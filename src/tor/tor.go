@@ -231,10 +231,11 @@ func (t bineTor) Close() error {
 	// Run the graceful control shutdown concurrently so the process timeout can
 	// still terminate Tor and release a wedged controller read.
 	controlDone := make(chan struct{})
+	controlConn := t.tor.Control
 	go func() {
-		if t.tor.Control != nil {
-			_ = t.tor.Control.Signal("SHUTDOWN")
-			_ = t.tor.Control.Close()
+		if controlConn != nil {
+			_ = controlConn.Signal("SHUTDOWN")
+			_ = controlConn.Close()
 		}
 		close(controlDone)
 	}()
