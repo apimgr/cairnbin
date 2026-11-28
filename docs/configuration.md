@@ -209,6 +209,8 @@ later scalars and lists replace earlier values. `secrets.yml` loads last. Hidden
 extensions and subdirectories are ignored. Explicit nulls and duplicate scalar
 keys are invalid; invalid values fall back to defaults, and an unreadable YAML file keeps its last good copy. The migration writes a private backup and moves area sections to their assigned files. Backups include `yaml.d/`, `secrets.yml`, and `assets/` when present.
 
+Unknown keys and invalid field types are ignored with one sanitized warning per entry naming its file, line, and key. Invalid values use the configured default, and the source file is left unchanged; these entries do not block startup or maintenance commands.
+
 ### Branding and SEO (`server.branding`, `server.seo`)
 
 ```yaml

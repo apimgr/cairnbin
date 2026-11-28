@@ -1,19 +1,23 @@
 package config
 
 import (
-	"log"
 	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
+type invalidBoolConfigValue struct {
+	key  string
+	line int
+}
+
 // normalizeBools rewrites every scalar that feeds a bool field of t into the
 // canonical true/false using ParseBool, so server.yml accepts the full PART 5
 // truthy/falsy set (enable, oui, si, ...) and not only YAML's own booleans. A
 // value ParseBool rejects is reported and turned into null, which leaves the
 // field at its default instead of failing startup.
-func normalizeBools(n *yaml.Node, t reflect.Type, path string) {
+func normalizeBools(n *yaml.Node, t reflect.Type, path string, warnings *[]invalidBoolConfigValue) {
 	if n == nil {
 		return
 	}
@@ -23,10 +27,10 @@ func normalizeBools(n *yaml.Node, t reflect.Type, path string) {
 	switch n.Kind {
 	case yaml.DocumentNode:
 		for _, c := range n.Content {
-			normalizeBools(c, t, path)
+			normalizeBools(c, t, path, warnings)
 		}
 	case yaml.AliasNode:
-		normalizeBools(n.Alias, t, path)
+		normalizeBools(n.Alias, t, path, warnings)
 	case yaml.ScalarNode:
 		if t.Kind() != reflect.Bool {
 			return
@@ -36,7 +40,9 @@ func normalizeBools(n *yaml.Node, t reflect.Type, path string) {
 		}
 		b, err := ParseBool(n.Value, false)
 		if err != nil {
-			log.Printf("[config] WARNING: invalid boolean %q for %s, using default", n.Value, path)
+			if warnings != nil {
+				*warnings = append(*warnings, invalidBoolConfigValue{key: path, line: n.Line})
+			}
 			n.Tag, n.Value, n.Style = "!!null", "null", 0
 			return
 		}
@@ -52,18 +58,18 @@ func normalizeBools(n *yaml.Node, t reflect.Type, path string) {
 			for i := 0; i+1 < len(n.Content); i += 2 {
 				key := n.Content[i].Value
 				if ft, ok := fields[key]; ok {
-					normalizeBools(n.Content[i+1], ft, join(path, key))
+					normalizeBools(n.Content[i+1], ft, join(path, key), warnings)
 				}
 			}
 		case reflect.Map:
 			for i := 0; i+1 < len(n.Content); i += 2 {
-				normalizeBools(n.Content[i+1], t.Elem(), join(path, n.Content[i].Value))
+				normalizeBools(n.Content[i+1], t.Elem(), join(path, n.Content[i].Value), warnings)
 			}
 		}
 	case yaml.SequenceNode:
 		if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 			for _, c := range n.Content {
-				normalizeBools(c, t.Elem(), path)
+				normalizeBools(c, t.Elem(), path, warnings)
 			}
 		}
 	}
@@ -114,11 +120,15 @@ func yamlFieldTypes(t reflect.Type) map[string]reflect.Type {
 // target's type, and returns the re-encoded document. Input that does not parse
 // is returned unchanged so the regular decode reports the syntax error.
 func normalizeBoolDocument(data []byte, target any) []byte {
+	return normalizeBoolDocumentWithWarnings(data, target, nil)
+}
+
+func normalizeBoolDocumentWithWarnings(data []byte, target any, warnings *[]invalidBoolConfigValue) []byte {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil || doc.Kind == 0 {
 		return data
 	}
-	normalizeBools(&doc, reflect.TypeOf(target), "")
+	normalizeBools(&doc, reflect.TypeOf(target), "", warnings)
 	out, err := yaml.Marshal(&doc)
 	if err != nil {
 		return data

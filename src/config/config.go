@@ -2637,7 +2637,7 @@ func LoadFile(path string) (*Config, error) {
 		}
 		cfg.FirstRun = true
 		cfg.fieldSources = fieldSources
-		return cfg, decodeErr
+		return cfg, nil
 	}
 
 	// A YAML type/unknown-key error (*yaml.TypeError) still fills every valid
@@ -2705,7 +2705,7 @@ func LoadFile(path string) (*Config, error) {
 		}
 	}
 
-	return cfg, decodeErr
+	return cfg, nil
 }
 
 // seedDatabaseEnvironment applies connection variables only while creating a
@@ -2774,7 +2774,10 @@ func ReadLanguage(path string) (string, error) {
 	}
 	cfg := DefaultConfig()
 	if _, err := decodeConfigFiles(path, cfg, false); err != nil {
-		return "", err
+		var typeErr *yaml.TypeError
+		if !errors.As(err, &typeErr) {
+			return "", err
+		}
 	}
 	return cfg.Server.Lang, nil
 }

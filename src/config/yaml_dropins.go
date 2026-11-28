@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -162,11 +163,17 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 			log.Printf("[config] warning: %s contains secrets but has mode %04o, expected 0600", source.path, source.mode.Perm())
 		}
 		probe := DefaultConfig()
-		if err := decodeConfig(data, probe); err != nil {
+		var boolWarnings []invalidBoolConfigValue
+		normalized := normalizeBoolDocumentWithWarnings(data, probe, &boolWarnings)
+		for _, warning := range boolWarnings {
+			log.Printf("[config] warning: invalid value in %s:%d (%s); using default", source.path, warning.line, warning.key)
+		}
+		if err := decodeConfig(normalized, probe); err != nil {
 			var typeErr *yaml.TypeError
 			if !errors.As(err, &typeErr) {
 				return nil, fmt.Errorf("%s: %w", source.path, err)
 			}
+			logConfigTypeWarnings(source.path, data, typeErr)
 			decodeErrors = append(decodeErrors, fmt.Errorf("%s: %w", source.path, err))
 		}
 
@@ -189,6 +196,7 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 				return nil, fmt.Errorf("decode merged config: %w", err)
 			}
 			if len(decodeErrors) == 0 {
+				logConfigTypeWarnings("merged config", encoded, typeErr)
 				decodeErrors = append(decodeErrors, fmt.Errorf("merged config: %w", err))
 			}
 		}
@@ -202,6 +210,63 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 		}
 	}
 	return fieldSources, errors.Join(decodeErrors...)
+}
+
+func logConfigTypeWarnings(source string, data []byte, typeErr *yaml.TypeError) {
+	for _, problem := range typeErr.Errors {
+		line, key := configErrorLocation(data, problem)
+		if strings.Contains(problem, "not found in type") {
+			log.Printf("[config] warning: ignored unknown key in %s:%d (%s)", source, line, key)
+			continue
+		}
+		log.Printf("[config] warning: invalid value in %s:%d (%s); using default", source, line, key)
+	}
+}
+
+func configErrorLocation(data []byte, problem string) (int, string) {
+	line := 0
+	if prefix, _, ok := strings.Cut(problem, ":"); ok {
+		line, _ = strconv.Atoi(strings.TrimPrefix(prefix, "line "))
+	}
+	if line == 0 {
+		return 1, "configuration"
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil || len(document.Content) == 0 {
+		return line, "configuration"
+	}
+	if key := yamlKeyAtLine(document.Content[0], "", line); key != "" {
+		return line, key
+	}
+	return line, "configuration"
+}
+
+func yamlKeyAtLine(node *yaml.Node, parent string, line int) string {
+	if node == nil {
+		return ""
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			keyNode, valueNode := node.Content[i], node.Content[i+1]
+			key := keyNode.Value
+			if parent != "" {
+				key = parent + "." + key
+			}
+			if childKey := yamlKeyAtLine(valueNode, key, line); childKey != "" {
+				return childKey
+			}
+			if keyNode.Line == line || valueNode.Line == line {
+				return key
+			}
+		}
+		return ""
+	}
+	for _, child := range node.Content {
+		if key := yamlKeyAtLine(child, parent, line); key != "" {
+			return key
+		}
+	}
+	return ""
 }
 
 func readYAMLDropIns(configPath string) ([]yamlConfigSource, error) {

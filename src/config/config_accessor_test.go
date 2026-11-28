@@ -260,13 +260,17 @@ func TestSetUpdateBranch_UpdatesExisting(t *testing.T) {
 
 // ─── Runtime-only onion hostname ──────────────────────────────────────────────
 
-func TestTorOnionAddressLegacyConfigKeyIsRejected(t *testing.T) {
+func TestTorOnionAddressLegacyConfigKeyIsIgnored(t *testing.T) {
 	path := tempConfigPath(t)
 	if err := os.WriteFile(path, []byte("server:\n  tor:\n    onion_address: legacyaddress.onion\n    contact_email: tor@example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.LoadFile(path); err == nil || !strings.Contains(err.Error(), "onion_address") {
-		t.Fatalf("Load legacy onion_address: err=%v, want unknown-key error", err)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("Load legacy onion_address: err=%v, want unknown key to be ignored", err)
+	}
+	if cfg.Server.Tor.OnionAddress != "" || cfg.Server.Tor.ContactEmail != "tor@example.test" {
+		t.Errorf("legacy Tor config = %+v, want no configurable onion address and contact email preserved", cfg.Server.Tor)
 	}
 }
 

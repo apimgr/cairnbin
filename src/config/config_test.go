@@ -4,6 +4,8 @@ package config_test
 // and the three ResolvePort paths (container, already set, random first-run).
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -196,13 +198,61 @@ func TestSaveAndLoadFile(t *testing.T) {
 	}
 }
 
-func TestLoad_UnknownKeyReturnsError(t *testing.T) {
+func TestLoad_UnknownKeyWarnsAndContinues(t *testing.T) {
 	path := tempConfigPath(t)
 	if err := os.WriteFile(path, []byte("server:\n  port: \"12345\"\n  unknown_option: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.LoadFile(path); err == nil || !strings.Contains(err.Error(), "unknown_option") {
-		t.Fatalf("Load error = %v; want an unknown-key error", err)
+	oldWriter, oldFlags := log.Writer(), log.Flags()
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() {
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	})
+
+	loaded, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile() error = %v, want unknown key to be ignored", err)
+	}
+	if loaded.Server.Port != "12345" {
+		t.Errorf("port = %q, want 12345", loaded.Server.Port)
+	}
+	if got := strings.Count(logs.String(), `ignored unknown key`); got != 1 {
+		t.Errorf("unknown key warning count = %d, want 1; log: %s", got, logs.String())
+	}
+	if !strings.Contains(logs.String(), "server.unknown_option") {
+		t.Errorf("unknown key warning omitted its key: %s", logs.String())
+	}
+}
+
+func TestLoad_InvalidTypeWarnsAndUsesDefault(t *testing.T) {
+	path := tempConfigPath(t)
+	contents := []byte("server:\n  port: '12345'\n  notifications:\n    database_error:\n      enabled: private-value-not-to-log\n")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defaultEnabled := config.DefaultConfig().Server.Notifications.DatabaseError.Enabled
+	oldWriter, oldFlags := log.Writer(), log.Flags()
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() {
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	})
+
+	loaded, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile() error = %v, want invalid value to use default", err)
+	}
+	if loaded.Server.Notifications.DatabaseError.Enabled != defaultEnabled {
+		t.Errorf("database_error.enabled = %v, want default %v", loaded.Server.Notifications.DatabaseError.Enabled, defaultEnabled)
+	}
+	if !strings.Contains(logs.String(), "server.notifications.database_error.enabled") {
+		t.Errorf("invalid value warning omitted its key: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "private-value-not-to-log") {
+		t.Errorf("invalid config value leaked into warning: %s", logs.String())
 	}
 }
 
@@ -1672,10 +1722,8 @@ func TestResolveFQDNUsesDomainNotReferenceValue(t *testing.T) {
 	}
 }
 
-// TestLoad_UnknownKeyStillGeneratesSecrets verifies a config with an unknown
-// key returns the error but remains usable: valid entries are kept and the
-// encryption key and operator token are generated, so token creation keeps
-// working, and the file with the invalid entry is not rewritten.
+// TestLoad_UnknownKeyStillGeneratesSecrets verifies unknown keys do not stop
+// configuration loading or secret generation, and the file is not rewritten.
 func TestLoad_UnknownKeyStillGeneratesSecrets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
 	in := "server:\n  port: \"12345\"\n  unknown_option: true\n"
@@ -1683,8 +1731,8 @@ func TestLoad_UnknownKeyStillGeneratesSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
-	if err == nil || !strings.Contains(err.Error(), "unknown_option") {
-		t.Fatalf("Load error = %v, want unknown_option error", err)
+	if err != nil {
+		t.Fatalf("LoadFile() error = %v, want unknown key to be ignored", err)
 	}
 	if cfg.Server.Port != "12345" {
 		t.Errorf("valid port not kept: %q", cfg.Server.Port)
