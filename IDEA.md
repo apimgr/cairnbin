@@ -352,7 +352,7 @@ No user roles exist. All native API endpoints are public. The only privilege dis
 | Operator / metrics token timing attack | `crypto/subtle.ConstantTimeCompare` for all token and hash comparisons — plain `==` is forbidden |
 | Storing illegal or abusive content | Operator responsibility; acceptable-use policy via `server.yml`; country blocklist for geographic restrictions |
 | Large paste upload to exhaust memory | Maximum paste size enforced at HTTP body layer before reading into memory |
-| Malicious backup restore (corrupted or tampered archive) | `VerifyBackup()` checks `sha256_manifest.txt` before any extraction; restore aborts if verification fails |
+| Malicious backup restore (corrupted or tampered archive) | `VerifyBackup()` validates the archive manifest's canonical `sha256` checksum and any incremental base before extraction; restore aborts if verification fails |
 | Backup key compromise via weak derivation | Backup encryption password derives key via Argon2id (not bcrypt, not PBKDF2) |
 | Unauthorized service install / data purge | `Install()` and `Uninstall()` require root privilege; `Uninstall()` requires interactive `[y/N]` confirmation |
 | Self-update supply-chain attack (tampered release binary) | SHA-256 checksum verified against the release asset list before `os.Rename`; update aborted on mismatch |

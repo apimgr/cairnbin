@@ -714,9 +714,10 @@ func BackupDaily(cfg BackupConfig) func(ctx context.Context) error {
 }
 
 // BackupHourly returns a task that replaces the rolling hourly incremental
-// ({project}-hourly.tar.gz[.enc]) with a fresh snapshot, then verifies it.
+// ({project}-hourly.tar.gz[.enc]) with the changes since the newest full.
 func BackupHourly(cfg BackupConfig) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
+		snapshotAt := time.Now().UTC()
 		if err := os.MkdirAll(cfg.BackupDir, 0o750); err != nil {
 			return fmt.Errorf("backup_hourly: mkdir: %w", err)
 		}
@@ -739,6 +740,40 @@ func BackupHourly(cfg BackupConfig) func(ctx context.Context) error {
 		if cfg.Password != "" {
 			ext = ".tar.gz.enc"
 		}
+		basePath := newestFullBackup(cfg.BackupDir, cfg.ProjectName)
+		if basePath == "" {
+			log.Printf("backup_hourly: no full backup exists; skipping hourly incremental")
+			return nil
+		}
+		baseName := filepath.Base(basePath)
+		baseEncrypted := strings.HasSuffix(basePath, ".enc")
+		if baseEncrypted != (cfg.Password != "") {
+			log.Printf("backup_hourly: backup encryption changed; skipping hourly incremental based on %s", baseName)
+			return nil
+		}
+		if baseEncrypted {
+			header, err := maintenance.ReadEncryptedBackupHeader(basePath)
+			if err != nil {
+				log.Printf("backup_hourly: corrupt base header in %s; skipping hourly incremental: %v", baseName, err)
+				return nil
+			}
+			if maintenance.BackupKeyIDForPassword(cfg.Password, header) != header.KeyID {
+				log.Printf("backup_hourly: backup password changed; skipping hourly incremental based on %s", baseName)
+				return nil
+			}
+		}
+		if err := maintenance.VerifyBackup(basePath, cfg.Password); err != nil {
+			log.Printf("backup_hourly: corrupt base backup %s; skipping hourly incremental: %v", baseName, err)
+			return nil
+		}
+		baseManifest, err := maintenance.ReadBackupManifest(basePath, cfg.Password)
+		if err != nil {
+			return fmt.Errorf("backup_hourly: read base manifest: %w", err)
+		}
+		baseSHA, err := maintenance.FileSHA256(basePath)
+		if err != nil {
+			return fmt.Errorf("backup_hourly: hash base backup: %w", err)
+		}
 
 		hourlyName := fmt.Sprintf("%s-hourly%s", cfg.ProjectName, ext)
 		hourlyPath := filepath.Join(cfg.BackupDir, hourlyName)
@@ -758,6 +793,10 @@ func BackupHourly(cfg BackupConfig) func(ctx context.Context) error {
 			DatabaseCacheEnabled: cfg.DatabaseCacheEnabled,
 			Database:             cfg.Database,
 			Filename:             tmpName,
+			BaseBackup:           baseName,
+			BaseManifest:         baseManifest,
+			BaseSHA256:           baseSHA,
+			SnapshotAt:           snapshotAt,
 			ComplianceEnabled:    cfg.Compliance,
 			Audit:                cfg.Audit,
 		}); err != nil {
@@ -780,7 +819,6 @@ func BackupHourly(cfg BackupConfig) func(ctx context.Context) error {
 			auditBackupFailed(cfg, hourlyName, err.Error())
 			return fmt.Errorf("backup_hourly: rename: %w", err)
 		}
-
 		info, _ := os.Stat(hourlyPath)
 		sizeBytes := int64(0)
 		if info != nil {
@@ -912,18 +950,21 @@ func applyRetention(cfg BackupConfig) error {
 		date time.Time
 	}
 	var backups []backupEntry
-	prefix := project + "_backup_"
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+		if e.IsDir() || !backupArchiveName(e.Name(), project) || rollingIncrementalName(e.Name(), project) {
 			continue
 		}
-		m := backupFileRE.FindStringSubmatch(e.Name())
-		if m == nil {
+		info, infoErr := e.Info()
+		if infoErr != nil {
 			continue
 		}
-		t, err := time.Parse("2006-01-02", m[1])
-		if err != nil {
-			continue
+		t := info.ModTime()
+		if strings.HasPrefix(e.Name(), project+"_backup_") {
+			if match := backupFileRE.FindStringSubmatch(e.Name()); match != nil {
+				if parsed, parseErr := time.Parse("2006-01-02", match[1]); parseErr == nil {
+					t = parsed
+				}
+			}
 		}
 		backups = append(backups, backupEntry{name: e.Name(), date: t})
 	}
@@ -959,6 +1000,7 @@ func applyRetention(cfg BackupConfig) error {
 	// Count how many of each tier we have seen (newest first).
 	countYearly, countMonthly, countWeekly, countDaily := 0, 0, 0, 0
 	var deleted []string
+	protectedBases := protectedIncrementalBases(dir, project)
 	for _, b := range backups {
 		t := classify(b.date)
 		keep := false
@@ -977,6 +1019,9 @@ func applyRetention(cfg BackupConfig) error {
 			keep = countDaily <= ret.MaxBackups
 		}
 		if !keep {
+			if _, protected := protectedBases[b.name]; protected {
+				continue
+			}
 			p := filepath.Join(dir, b.name)
 			if err := os.Remove(p); err != nil {
 				log.Printf("backup: retention: remove %s: %v", b.name, err)
@@ -991,7 +1036,7 @@ func applyRetention(cfg BackupConfig) error {
 	// cap — it overrides all count limits.
 	deleted = append(deleted, applySizeCap(dir, project, resolveSizeCap(dir, ret.MaxTotalSize))...)
 
-	auditBackupRetentionCleanup(cfg, deleted, "retention policy", len(backups)-len(deleted))
+	auditBackupRetentionCleanup(cfg, deleted, "retention policy", appBackupFileCount(dir, project))
 
 	return nil
 }

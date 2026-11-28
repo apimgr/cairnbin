@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/apimgr/cairnbin/src/audit"
+	"github.com/apimgr/cairnbin/src/maintenance"
 )
 
 func TestParseMaxTotalSize(t *testing.T) {
@@ -119,16 +120,16 @@ func TestApplySizeCap(t *testing.T) {
 			wantKept: []string{"2026-01-04"},
 		},
 		{
-			name:     "newest backup never deleted even over cap",
+			name:     "size cap overrides backup count retention",
 			sizes:    map[string]int{"2026-01-01": 100, "2026-01-02": 400},
 			capBytes: 200,
-			wantKept: []string{"2026-01-02"},
+			wantKept: nil,
 		},
 		{
-			name:     "single oversized backup survives",
+			name:     "single oversized backup is removed by hard cap",
 			sizes:    map[string]int{"2026-01-05": 1000},
 			capBytes: 100,
-			wantKept: []string{"2026-01-05"},
+			wantKept: nil,
 		},
 	}
 	for _, tc := range tests {
@@ -137,13 +138,6 @@ func TestApplySizeCap(t *testing.T) {
 			for date, size := range tc.sizes {
 				writeBackupFile(t, dir, project, date, size)
 			}
-			// Rolling incrementals must always survive the size cap.
-			for _, name := range []string{project + "-daily.tar.gz", project + "-hourly.tar.gz"} {
-				if err := os.WriteFile(filepath.Join(dir, name), make([]byte, 100), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-
 			applySizeCap(dir, project, tc.capBytes)
 
 			kept := map[string]bool{}
@@ -160,12 +154,133 @@ func TestApplySizeCap(t *testing.T) {
 					t.Errorf("%s should have been deleted (err=%v)", name, err)
 				}
 			}
-			for _, name := range []string{project + "-daily.tar.gz", project + "-hourly.tar.gz"} {
-				if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-					t.Errorf("incremental %s must never be deleted by the size cap: %v", name, err)
-				}
-			}
 		})
+	}
+}
+
+func TestSizeCapCountsRollingIncrementals(t *testing.T) {
+	dir := t.TempDir()
+	project := "testapp"
+	for _, date := range []string{"2026-01-01", "2026-01-02", "2026-01-03"} {
+		writeBackupFile(t, dir, project, date, 100)
+	}
+	for _, name := range []string{project + "-daily.tar.gz", project + "-hourly.tar.gz"} {
+		if err := os.WriteFile(filepath.Join(dir, name), make([]byte, 100), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	applySizeCap(dir, project, 350)
+
+	for _, date := range []string{"2026-01-01", "2026-01-02"} {
+		if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("%s_backup_%s.tar.gz", project, date))); !os.IsNotExist(err) {
+			t.Errorf("old backup %s should be pruned, err = %v", date, err)
+		}
+	}
+	for _, name := range []string{project + "_backup_2026-01-03.tar.gz", project + "-daily.tar.gz", project + "-hourly.tar.gz"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("backup %s should remain under cap, err = %v", name, err)
+		}
+	}
+}
+
+func TestRetentionAndSizeCapProtectIncrementalBases(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	backupDir := filepath.Join(root, "backup")
+	for _, dir := range []string{configDir, filepath.Join(dataDir, "db"), backupDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configFile := filepath.Join(configDir, "server.yml")
+	if err := os.WriteFile(configFile, []byte("mode: first\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseName := "testapp_backup_2026-01-01.tar.gz"
+	basePath := filepath.Join(backupDir, baseName)
+	if err := maintenance.Backup(maintenance.BackupOptions{
+		ConfigDir: configDir, DataDir: dataDir, BackupDir: backupDir, Filename: baseName,
+	}); err != nil {
+		t.Fatalf("create base backup: %v", err)
+	}
+	baseManifest, err := maintenance.ReadBackupManifest(basePath, "")
+	if err != nil {
+		t.Fatalf("read base manifest: %v", err)
+	}
+	baseSHA, err := maintenance.FileSHA256(basePath)
+	if err != nil {
+		t.Fatalf("hash base archive: %v", err)
+	}
+	if err := os.WriteFile(configFile, []byte("mode: second\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	incrementalName := "testapp-daily.tar.gz"
+	if err := maintenance.Backup(maintenance.BackupOptions{
+		ConfigDir: configDir, DataDir: dataDir, BackupDir: backupDir,
+		Filename: incrementalName, BaseBackup: baseName,
+		BaseManifest: baseManifest, BaseSHA256: baseSHA,
+	}); err != nil {
+		t.Fatalf("create daily incremental: %v", err)
+	}
+	newestName := "testapp_backup_2026-01-02.tar.gz"
+	newestPath := filepath.Join(backupDir, newestName)
+	if err := maintenance.Backup(maintenance.BackupOptions{
+		ConfigDir: configDir, DataDir: dataDir, BackupDir: backupDir, Filename: newestName,
+	}); err != nil {
+		t.Fatalf("create newest full backup: %v", err)
+	}
+	hourlyManifest, err := maintenance.ReadBackupManifest(newestPath, "")
+	if err != nil {
+		t.Fatalf("read hourly base manifest: %v", err)
+	}
+	hourlyBaseSHA, err := maintenance.FileSHA256(newestPath)
+	if err != nil {
+		t.Fatalf("hash hourly base archive: %v", err)
+	}
+	hourlyName := "testapp-hourly.tar.gz"
+	if err := maintenance.Backup(maintenance.BackupOptions{
+		ConfigDir: configDir, DataDir: dataDir, BackupDir: backupDir,
+		Filename: hourlyName, BaseBackup: newestName,
+		BaseManifest: hourlyManifest, BaseSHA256: hourlyBaseSHA,
+	}); err != nil {
+		t.Fatalf("create hourly incremental: %v", err)
+	}
+	latestName := "testapp_backup_2026-01-03.tar.gz"
+	if err := maintenance.Backup(maintenance.BackupOptions{
+		ConfigDir: configDir, DataDir: dataDir, BackupDir: backupDir, Filename: latestName,
+	}); err != nil {
+		t.Fatalf("create latest full backup: %v", err)
+	}
+	cfg := BackupConfig{
+		ProjectName: "testapp", BackupDir: backupDir,
+		Retention: BackupRetention{MaxBackups: 1},
+	}
+	if err := applyRetention(cfg); err != nil {
+		t.Fatalf("apply retention policy: %v", err)
+	}
+	if _, err := os.Stat(basePath); err != nil {
+		t.Fatalf("retention removed incremental base: %v", err)
+	}
+	if _, err := os.Stat(newestPath); err != nil {
+		t.Fatalf("retention removed hourly incremental base: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, latestName)); err != nil {
+		t.Fatalf("retention removed latest full: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, incrementalName)); err != nil {
+		t.Fatalf("retention removed daily incremental: %v", err)
+	}
+	applySizeCap(backupDir, "testapp", 1)
+	if _, err := os.Stat(basePath); err != nil {
+		t.Fatalf("size cap removed incremental base: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, incrementalName)); err != nil {
+		t.Fatalf("size cap removed daily incremental: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, hourlyName)); err != nil {
+		t.Fatalf("size cap removed hourly incremental: %v", err)
 	}
 }
 

@@ -371,8 +371,12 @@ Retention keys under `backup.retention`:
 
 `max_total_size` accepts a percent of the backup volume (`10%`) or an
 absolute size (`50G`, `500MB`); falsey values (`0`, `off`, `none`)
-disable the cap. When over the cap, oldest dated backups are pruned
-first — the newest backup is never deleted.
+disable the cap. The cap counts full backups and rolling incrementals,
+then prunes the oldest full archives first. Daily and hourly incrementals
+remain in their fixed replacement slots, and a full named as an incremental
+base is protected. The newest full can be removed when the hard cap requires
+it and it is not a protected base. If protected backup pairs alone exceed the
+cap, the server logs `backup.cap_exceeded_protected_base` and keeps the pair.
 
 Before each daily backup the server checks free disk space: the backup
 is skipped (with a `backup.skipped_disk_full` audit event) when free

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/cairnbin/src/maintenance"
 	"github.com/apimgr/cairnbin/src/task"
 )
 
@@ -313,7 +314,6 @@ func TestBackupDaily_CreatesBackup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "server.yml"), []byte("mode: production\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
 	cfg := task.BackupConfig{
 		ProjectName:   "cairnbin",
 		ConfigDir:     cfgDir,
@@ -494,6 +494,7 @@ func TestBackupHourly_CreatesRollingBackup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "server.yml"), []byte("mode: production\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	createHourlyBase(t, cfgDir, dataDir, bkpDir, "")
 
 	cfg := task.BackupConfig{
 		ProjectName:   "cairnbin",
@@ -513,6 +514,10 @@ func TestBackupHourly_CreatesRollingBackup(t *testing.T) {
 	if _, err := os.Stat(hourlyPath); err != nil {
 		t.Errorf("expected hourly backup at %s: %v", hourlyPath, err)
 	}
+	manifest, err := maintenance.ReadBackupManifest(hourlyPath, "")
+	if err != nil || manifest.Type != "incremental" {
+		t.Fatalf("hourly manifest type = %v, err = %v; want incremental", manifest, err)
+	}
 }
 
 func TestBackupHourly_WithEncryption(t *testing.T) {
@@ -528,6 +533,7 @@ func TestBackupHourly_WithEncryption(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "server.yml"), []byte("mode: production\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	createHourlyBase(t, cfgDir, dataDir, bkpDir, "secretpass")
 
 	cfg := task.BackupConfig{
 		ProjectName:   "cairnbin",
@@ -546,5 +552,23 @@ func TestBackupHourly_WithEncryption(t *testing.T) {
 	hourlyPath := filepath.Join(bkpDir, "cairnbin-hourly.tar.gz.enc")
 	if _, err := os.Stat(hourlyPath); err != nil {
 		t.Errorf("expected encrypted hourly backup at %s: %v", hourlyPath, err)
+	}
+	manifest, err := maintenance.ReadBackupManifest(hourlyPath, "secretpass")
+	if err != nil || manifest.Type != "incremental" {
+		t.Fatalf("hourly manifest type = %v, err = %v; want incremental", manifest, err)
+	}
+}
+
+func createHourlyBase(t *testing.T, configDir, dataDir, backupDir, password string) {
+	t.Helper()
+	filename := "cairnbin_backup_2026-11-20.tar.gz"
+	if password != "" {
+		filename += ".enc"
+	}
+	if err := maintenance.Backup(maintenance.BackupOptions{
+		ConfigDir: configDir, DataDir: dataDir, BackupDir: backupDir,
+		Filename: filename, Password: password,
+	}); err != nil {
+		t.Fatalf("create hourly base full backup: %v", err)
 	}
 }

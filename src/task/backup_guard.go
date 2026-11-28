@@ -13,9 +13,61 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/apimgr/cairnbin/src/audit"
+	"github.com/apimgr/cairnbin/src/maintenance"
 )
+
+// protectedIncrementalBases returns the full archives named by the currently
+// retained daily and hourly incrementals. Encrypted headers expose this name
+// without requiring a backup password.
+func protectedIncrementalBases(dir, project string) map[string]struct{} {
+	protected := make(map[string]struct{})
+	for _, suffix := range []string{"-daily.tar.gz", "-daily.tar.gz.enc", "-hourly.tar.gz", "-hourly.tar.gz.enc"} {
+		path := filepath.Join(dir, project+suffix)
+		if strings.HasSuffix(path, ".enc") {
+			header, err := maintenance.ReadEncryptedBackupHeader(path)
+			if err == nil && header.BaseBackup != "" {
+				protected[header.BaseBackup] = struct{}{}
+			}
+			continue
+		}
+		manifest, err := maintenance.ReadBackupManifest(path, "")
+		if err == nil && manifest.Type == "incremental" && manifest.BaseBackup != "" {
+			protected[manifest.BaseBackup] = struct{}{}
+		}
+	}
+	return protected
+}
+
+func rollingIncrementalName(name, project string) bool {
+	return name == project+"-daily.tar.gz" || name == project+"-daily.tar.gz.enc" ||
+		name == project+"-hourly.tar.gz" || name == project+"-hourly.tar.gz.enc"
+}
+
+func backupArchiveName(name, project string) bool {
+	return (strings.HasPrefix(name, project+"_backup_") || strings.HasPrefix(name, project+"-")) &&
+		(strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tar.gz.enc"))
+}
+
+func appBackupFileCount(dir, project string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if backupArchiveName(name, project) {
+			count++
+		}
+	}
+	return count
+}
 
 // defaultDiskThreshold is the disk-usage percentage above which backups are
 // skipped when no threshold is configured (PART 21 default 90%).
@@ -333,10 +385,9 @@ func resolveSizeCap(dir, setting string) int64 {
 	return int64(percent / 100 * float64(total))
 }
 
-// applySizeCap deletes the oldest retained dated full backups until their
-// total size fits under capBytes (PART 21 step 8: the size cap overrides all
-// count limits). The newest dated backup and the rolling incrementals are
-// never deleted; if the set is still over the cap a warning is logged.
+// applySizeCap counts all app backup files toward the cap and deletes the
+// oldest full archives first. Rolling incrementals stay available until their
+// normal replacement, and any full they reference is protected.
 // Returns the filenames actually deleted, for audit accounting.
 func applySizeCap(dir, project string, capBytes int64) []string {
 	if capBytes <= 0 {
@@ -349,32 +400,50 @@ func applySizeCap(dir, project string, capBytes int64) []string {
 	}
 	type backupFile struct {
 		name string
-		date string
+		date time.Time
 		size int64
 	}
 	var files []backupFile
 	var total int64
 	prefix := project + "_backup_"
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
-			continue
-		}
-		m := backupFileRE.FindStringSubmatch(e.Name())
-		if m == nil {
+		if e.IsDir() || !backupArchiveName(e.Name(), project) {
 			continue
 		}
 		info, ierr := e.Info()
 		if ierr != nil {
 			continue
 		}
-		files = append(files, backupFile{name: e.Name(), date: m[1], size: info.Size()})
-		total += info.Size()
+		if strings.HasPrefix(e.Name(), prefix) {
+			m := backupFileRE.FindStringSubmatch(e.Name())
+			date := info.ModTime()
+			if m != nil {
+				if parsed, parseErr := time.Parse("2006-01-02", m[1]); parseErr == nil {
+					date = parsed
+				}
+			}
+			files = append(files, backupFile{name: e.Name(), date: date, size: info.Size()})
+			total += info.Size()
+		} else {
+			// Daily and hourly incrementals count toward total storage but are
+			// replaced by their scheduled task, never pruned as dated fulls.
+			total += info.Size()
+			if !rollingIncrementalName(e.Name(), project) {
+				files = append(files, backupFile{name: e.Name(), date: info.ModTime(), size: info.Size()})
+			}
+		}
 	}
 	// Oldest first, so deletion walks from the oldest toward the newest.
-	sort.Slice(files, func(i, j int) bool { return files[i].date < files[j].date })
+	sort.Slice(files, func(i, j int) bool { return files[i].date.Before(files[j].date) })
 
 	var deleted []string
-	for i := 0; total > capBytes && i < len(files)-1; i++ {
+	protected := protectedIncrementalBases(dir, project)
+	protectedSkipped := false
+	for i := 0; total > capBytes && i < len(files); i++ {
+		if _, keep := protected[files[i].name]; keep {
+			protectedSkipped = true
+			continue
+		}
 		p := filepath.Join(dir, files[i].name)
 		if err := os.Remove(p); err != nil {
 			log.Printf("backup: retention: size cap remove %s: %v", files[i].name, err)
@@ -384,7 +453,9 @@ func applySizeCap(dir, project string, capBytes int64) []string {
 		deleted = append(deleted, files[i].name)
 		log.Printf("backup: retention: size cap removed %s (%d B)", files[i].name, files[i].size)
 	}
-	if total > capBytes {
+	if total > capBytes && protectedSkipped {
+		log.Printf("WARN backup.cap_exceeded_protected_base: backups remain above max_total_size (%d B > %d B); retained base pair is protected", total, capBytes)
+	} else if total > capBytes {
 		log.Printf("backup: retention: warning: backups still exceed max_total_size (%d B > %d B) after pruning", total, capBytes)
 	}
 	return deleted
