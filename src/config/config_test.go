@@ -374,6 +374,17 @@ func TestPeekServerAddressReadsOnlyAddress(t *testing.T) {
 	}
 }
 
+func TestPeekServerAPIVersionReadsOnlyVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	contents := "server:\n  api_version: v2\n  address: invalid but ignored\ndatabase: [invalid-for-config]\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.PeekServerAPIVersion(path); got != "v2" {
+		t.Fatalf("PeekServerAPIVersion() = %q, want %q", got, "v2")
+	}
+}
+
 func TestEarlyPeeksUseMergedDropInOrder(t *testing.T) {
 	path := tempConfigPath(t)
 	dropInDir := filepath.Join(filepath.Dir(path), "yaml.d")

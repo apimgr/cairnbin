@@ -4898,6 +4898,11 @@ func PeekServerAddress(path string) string {
 	return peekServerScalar(path, "address")
 }
 
+// PeekServerAPIVersion reads only server.api_version before full config loading.
+func PeekServerAPIVersion(path string) string {
+	return peekServerScalar(path, "api_version")
+}
+
 // PeekServerDaemonize reads only the manual-start daemonize setting. It is an
 // early startup exception needed to preserve daemon re-exec before privilege
 // drop; AI.md's early-peek list currently names only port and address.

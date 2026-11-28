@@ -840,6 +840,44 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	if pidFlag != "" {
 		pidFile = pidFlag
 	}
+	// --status is read-only. Docker runs it as root, so loading the full config
+	// here could migrate drop-ins and leave them root-owned after privilege drop.
+	if showStatus {
+		cfgPath := filepath.Join(configDir, "server.yml")
+		port := config.PeekServerPort(cfgPath)
+		if port == "" {
+			port = strings.TrimSpace(os.Getenv("PORT"))
+		}
+		if port == "" {
+			port = "80"
+		}
+		address := config.PeekServerAddress(cfgPath)
+		if listen := strings.TrimSpace(os.Getenv("LISTEN")); listen != "" {
+			address = listen
+		}
+		if address == "" || address == "0.0.0.0" || address == "[::]" || address == "::" {
+			address = "localhost"
+		}
+		apiVersion := config.PeekServerAPIVersion(cfgPath)
+		if apiVersion == "" {
+			apiVersion = "v1"
+		}
+		probeURL := "http://" + address + ":" + port + "/api/" + apiVersion + "/server/healthz"
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get(probeURL)
+		if err != nil || resp.StatusCode >= 500 {
+			detail := "server returned an error status"
+			if err != nil {
+				detail = err.Error()
+			}
+			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", detail))
+			return 1
+		}
+		_ = resp.Body.Close()
+		_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "status_healthy", "project_name", binaryName, "port", port))
+		return 0
+	}
+
 	for _, dir := range []string{configDir, dataDir, logsDir, cacheDir, backupDir} {
 		if err := paths.EnsureDir(dir); err != nil {
 			log.Printf("warning: could not create directory %s: %v", dir, err)
@@ -867,41 +905,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			log.Printf("ERROR: %v", err)
 			return 73
 		}
-	}
-
-	// --status probes the live server via HTTP and exits 0=healthy, 1=unhealthy (PART 8).
-	// Must run after paths are resolved but loads config independently.
-	if showStatus {
-		cfgPath := filepath.Join(configDir, "server.yml")
-		statusCfg, _ := config.LoadFile(cfgPath)
-		port := statusCfg.Server.Port
-		if port == "" {
-			port = "80"
-		}
-		// AI.md PART 11 Display Rules: never hardcode a static IP such as
-		// 127.0.0.1 — use the "localhost" name for this loopback self-probe.
-		address := statusCfg.Server.Address
-		if address == "" || address == "0.0.0.0" || address == "[::]" || address == "::" {
-			address = "localhost"
-		}
-		apiVersion := strings.TrimSpace(statusCfg.Server.APIVersion)
-		if apiVersion == "" {
-			apiVersion = "v1"
-		}
-		probeURL := "http://" + address + ":" + port + "/api/" + apiVersion + "/server/healthz"
-		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Get(probeURL)
-		if err != nil || resp.StatusCode >= 500 {
-			detail := "server returned an error status"
-			if err != nil {
-				detail = err.Error()
-			}
-			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", detail))
-			return 1
-		}
-		_ = resp.Body.Close()
-		_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "status_healthy", "project_name", binaryName, "port", port))
-		return 0
 	}
 
 	// ── Load config ───────────────────────────────────────────────────────────

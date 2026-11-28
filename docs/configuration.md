@@ -38,6 +38,8 @@ Override the directory with: `--config /path/to/config-dir` (the file inside is 
 --update [CMD]            Check/perform updates
 ```
 
+`--status` only reads the configured bind address, port, and API version before probing the health endpoint. It does not create, migrate, or rewrite configuration files, so it is safe for container health checks.
+
 ## server.yml Reference
 
 ```yaml

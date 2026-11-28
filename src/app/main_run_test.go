@@ -798,6 +798,32 @@ func TestRunStatusWithConfig(t *testing.T) {
 	}
 }
 
+func TestRunStatusDoesNotMigrateConfig(t *testing.T) {
+	tmp := t.TempDir()
+	configPath := filepath.Join(tmp, "server.yml")
+	contents := []byte("server:\n  port: '64001'\n  branding:\n    site_title: legacy title\n")
+	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PORT", "")
+	t.Setenv("LISTEN", "")
+
+	code, _, _ := runCapture("--config", tmp, "--status")
+	if code != 1 {
+		t.Fatalf("--status with no listener = %d, want 1", code)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(contents) {
+		t.Errorf("--status modified server.yml:\n got: %q\nwant: %q", got, contents)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "yaml.d")); !os.IsNotExist(err) {
+		t.Errorf("--status created yaml.d: stat error = %v", err)
+	}
+}
+
 // TestRunConfigFlagIsDirectory verifies --config names a directory: the flag
 // value is exported as CONFIG_DIR while run() executes and restored after.
 func TestRunConfigFlagIsDirectory(t *testing.T) {
