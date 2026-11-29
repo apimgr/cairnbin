@@ -75,7 +75,7 @@ func TestReports_NELLogsSanitizedFields(t *testing.T) {
 		t.Fatalf("read security log: %v", err)
 	}
 	got := string(logData)
-	for _, want := range []string{"event=security.network_error_report", "type=tcp.dns.error", "phase=dns", "protocol=h2"} {
+	for _, want := range []string{"event=security.browser_report", "route=nel", "media_type=application/reports+json", "count=1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("security log missing %q: %s", want, got)
 		}
@@ -96,20 +96,20 @@ func TestReports_Rejections(t *testing.T) {
 		t.Errorf("bad content type status=%d, want 415", rec.Code)
 	}
 	big := strings.Repeat("a", reportsMaxBody+10)
-	if rec := postReport(t, "csp", "application/json", big); rec.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("oversized status=%d, want 413", rec.Code)
+	if rec := postReport(t, "csp", "application/csp-report", big); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Errorf("oversized status=%d body=%q, want empty 204", rec.Code, rec.Body.String())
 	}
 }
 
 func TestReports_RateLimitedPerIP(t *testing.T) {
 	resetReportLimiter(t, 2)
-	if rec := postReport(t, "csp", "application/json", `{}`); rec.Code != http.StatusNoContent {
+	if rec := postReport(t, "csp", "application/csp-report", `{}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("first request status=%d, want 204", rec.Code)
 	}
-	if rec := postReport(t, "csp", "application/json", `{}`); rec.Code != http.StatusNoContent {
+	if rec := postReport(t, "csp", "application/csp-report", `{}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("second request status=%d, want 204", rec.Code)
 	}
-	if rec := postReport(t, "csp", "application/json", `{}`); rec.Code != http.StatusTooManyRequests {
+	if rec := postReport(t, "csp", "application/csp-report", `{}`); rec.Code != http.StatusTooManyRequests || rec.Body.Len() != 0 {
 		t.Errorf("third request status=%d, want 429", rec.Code)
 	}
 }

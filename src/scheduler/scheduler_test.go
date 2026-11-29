@@ -761,6 +761,29 @@ func TestScheduler_UsesConfiguredTimezoneForCronTasks(t *testing.T) {
 	}
 }
 
+func TestScheduler_TaskTimezoneOverridesConfiguredTimezone(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	s := scheduler.New(newMockDB())
+	s.SetLocation(loc)
+	if err := s.RegisterInLocation("utc", "UTC", "0 2 * * *", true, time.UTC, nopTask()); err != nil {
+		t.Fatalf("RegisterInLocation: %v", err)
+	}
+	if err := s.LoadPersistedState(); err != nil {
+		t.Fatalf("LoadPersistedState: %v", err)
+	}
+	state, ok := s.GetTask("utc")
+	if !ok {
+		t.Fatal("registered task is missing")
+	}
+	_, offset := state.NextRun.Zone()
+	if state.NextRun.Hour() != 2 || offset != 0 {
+		t.Fatalf("next run = %s, want 02:00 UTC", state.NextRun)
+	}
+}
+
 // ── Scheduler — RunNow prevents concurrent duplicate runs ────────────────────
 
 func TestScheduler_RunNow_AlreadyRunning(t *testing.T) {

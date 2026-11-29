@@ -6,19 +6,19 @@ import (
 	"fmt"
 )
 
-func migrateSchedulerSchema(ctx context.Context, db *sql.DB) error {
-	columns, err := sqliteTableColumns(ctx, db, "scheduler_tasks")
+func migrateSchedulerSchema(ctx context.Context, db *sql.DB, driver string) error {
+	columns, err := sqliteTableColumns(ctx, db, "scheduler_tasks", driver)
 	if err != nil {
 		return err
 	}
-	if err := renameSQLiteColumn(ctx, db, "scheduler_tasks", columns, "task_id", "id"); err != nil {
+	if err := renameSQLiteColumn(ctx, db, "scheduler_tasks", columns, "task_id", "id", driver); err != nil {
 		return err
 	}
-	columns, err = sqliteTableColumns(ctx, db, "scheduler_tasks")
+	columns, err = sqliteTableColumns(ctx, db, "scheduler_tasks", driver)
 	if err != nil {
 		return err
 	}
-	if err := renameSQLiteColumn(ctx, db, "scheduler_tasks", columns, "task_name", "name"); err != nil {
+	if err := renameSQLiteColumn(ctx, db, "scheduler_tasks", columns, "task_name", "name", driver); err != nil {
 		return err
 	}
 	for _, column := range []struct{ name, declaration string }{
@@ -33,20 +33,20 @@ func migrateSchedulerSchema(ctx context.Context, db *sql.DB) error {
 		{"locked_by", "TEXT"},
 		{"locked_at", "INTEGER"},
 	} {
-		if err := ensureSchedulerColumn(ctx, db, "scheduler_tasks", column.name, column.declaration); err != nil {
+		if err := ensureSchedulerColumn(ctx, db, "scheduler_tasks", column.name, column.declaration, driver); err != nil {
 			return err
 		}
 	}
 	for _, column := range []string{"last_run", "next_run"} {
-		if err := migrateSchedulerTimestamp(ctx, db, "scheduler_tasks", column); err != nil {
+		if err := migrateSchedulerTimestamp(ctx, db, "scheduler_tasks", column, driver); err != nil {
 			return err
 		}
 	}
-	historyColumns, err := sqliteTableColumns(ctx, db, "scheduler_history")
+	historyColumns, err := sqliteTableColumns(ctx, db, "scheduler_history", driver)
 	if err != nil {
 		return err
 	}
-	if err := renameSQLiteColumn(ctx, db, "scheduler_history", historyColumns, "ran_at", "started_at"); err != nil {
+	if err := renameSQLiteColumn(ctx, db, "scheduler_history", historyColumns, "ran_at", "started_at", driver); err != nil {
 		return err
 	}
 	for _, column := range []struct{ name, declaration string }{
@@ -58,7 +58,7 @@ func migrateSchedulerSchema(ctx context.Context, db *sql.DB) error {
 		{"duration_ms", "INTEGER"},
 	} {
 		if !historyColumns[column.name] {
-			if err := ensureSchedulerColumn(ctx, db, "scheduler_history", column.name, column.declaration); err != nil {
+			if err := ensureSchedulerColumn(ctx, db, "scheduler_history", column.name, column.declaration, driver); err != nil {
 				return err
 			}
 			historyColumns[column.name] = true
@@ -66,12 +66,12 @@ func migrateSchedulerSchema(ctx context.Context, db *sql.DB) error {
 	}
 	if historyColumns["error_msg"] && historyColumns["error"] {
 		statement := `UPDATE scheduler_history SET error = error_msg WHERE error IS NULL AND error_msg IS NOT NULL`
-		if _, err := db.ExecContext(ctx, statement); err != nil {
+		if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 			return fmt.Errorf("schema migration table scheduler_history statement %q: %w", statement, err)
 		}
 	}
 	for _, column := range []string{"started_at", "finished_at"} {
-		if err := migrateSchedulerTimestamp(ctx, db, "scheduler_history", column); err != nil {
+		if err := migrateSchedulerTimestamp(ctx, db, "scheduler_history", column, driver); err != nil {
 			return err
 		}
 	}
@@ -79,8 +79,8 @@ func migrateSchedulerSchema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func ensureSchedulerColumn(ctx context.Context, db *sql.DB, table, column, declaration string) error {
-	columns, err := sqliteTableColumns(ctx, db, table)
+func ensureSchedulerColumn(ctx context.Context, db *sql.DB, table, column, declaration, driver string) error {
+	columns, err := sqliteTableColumns(ctx, db, table, driver)
 	if err != nil {
 		return err
 	}
@@ -88,14 +88,14 @@ func ensureSchedulerColumn(ctx context.Context, db *sql.DB, table, column, decla
 		return nil
 	}
 	statement := `ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + declaration
-	if _, err := db.ExecContext(ctx, statement); err != nil {
+	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil
 }
 
-func migrateSchedulerTimestamp(ctx context.Context, db *sql.DB, table, column string) error {
-	columns, err := sqliteTableColumns(ctx, db, table)
+func migrateSchedulerTimestamp(ctx context.Context, db *sql.DB, table, column, driver string) error {
+	columns, err := sqliteTableColumns(ctx, db, table, driver)
 	if err != nil {
 		return err
 	}
@@ -103,15 +103,15 @@ func migrateSchedulerTimestamp(ctx context.Context, db *sql.DB, table, column st
 		return nil
 	}
 	statement := `UPDATE ` + table + ` SET ` + column + ` = CAST(strftime('%s', ` + column + `) AS INTEGER) WHERE typeof(` + column + `) = 'text' AND strftime('%s', ` + column + `) IS NOT NULL`
-	if _, err := db.ExecContext(ctx, statement); err != nil {
+	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil
 }
 
-func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+func sqliteTableColumns(ctx context.Context, db *sql.DB, table, driver string) (map[string]bool, error) {
 	statement := `PRAGMA table_info(` + table + `)`
-	rows, err := db.QueryContext(ctx, statement)
+	rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(statement, driver))
 	if err != nil {
 		return nil, fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
@@ -132,7 +132,7 @@ func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) (map[stri
 	return columns, nil
 }
 
-func renameSQLiteColumn(ctx context.Context, db *sql.DB, table string, columns map[string]bool, legacy, canonical string) error {
+func renameSQLiteColumn(ctx context.Context, db *sql.DB, table string, columns map[string]bool, legacy, canonical, driver string) error {
 	if columns[legacy] && columns[canonical] {
 		statement := `ALTER TABLE ` + table + ` RENAME COLUMN ` + legacy + ` TO ` + canonical
 		return fmt.Errorf("schema migration table %s statement %q: both columns already exist", table, statement)
@@ -145,7 +145,7 @@ func renameSQLiteColumn(ctx context.Context, db *sql.DB, table string, columns m
 		return fmt.Errorf("schema migration table %s statement %q: table has neither column", table, statement)
 	}
 	statement := `ALTER TABLE ` + table + ` RENAME COLUMN ` + legacy + ` TO ` + canonical
-	if _, err := db.ExecContext(ctx, statement); err != nil {
+	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil

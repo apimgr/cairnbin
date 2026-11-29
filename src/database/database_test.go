@@ -7,6 +7,7 @@ package database_test
 import (
 	crand "crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -58,6 +59,58 @@ func TestPersistentRateLimitUsesSlidingWindow(t *testing.T) {
 	}
 	if allowed, _, err := store.CheckRateLimit("ip:192.0.2.1:read", now.Add(time.Minute+time.Second), 3, time.Minute); err != nil || !allowed {
 		t.Fatalf("request after window allowed=%t err=%v", allowed, err)
+	}
+}
+
+func TestInsertAuditMirrorPersistsQueryableRow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.db")
+	db, err := database.NewDatabase("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	mirror, ok := db.(interface {
+		InsertAuditMirror(int64, string, string, string, string, string, string, string, bool) error
+	})
+	if !ok {
+		t.Fatal("database does not implement the audit mirror")
+	}
+	if err := mirror.InsertAuditMirror(1_800_000_000, "warn", "security", "security.test", "203.0.113.7", "endpoint", "/server/status", `{"audit_id":"01JTEST00000000000000000000"}`, false); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	var timestamp int64
+	var level, category, action, actorIP, targetType, targetID, details string
+	var success int
+	err = reader.QueryRow(`SELECT timestamp, level, category, action, actor_ip, target_type, target_id, details, success FROM audit_log`).Scan(&timestamp, &level, &category, &action, &actorIP, &targetType, &targetID, &details, &success)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timestamp != 1_800_000_000 || level != "warning" || category != "security" || action != "security.test" || actorIP != "203.0.113.7" || targetType != "endpoint" || targetID != "/server/status" || details != `{"audit_id":"01JTEST00000000000000000000"}` || success != 0 {
+		t.Fatalf("audit mirror row = (%d,%q,%q,%q,%q,%q,%q,%q,%d)", timestamp, level, category, action, actorIP, targetType, targetID, details, success)
+	}
+}
+
+func TestServerStatePutIfAbsentPreservesOriginalValue(t *testing.T) {
+	db := newTestDB(t)
+	state := db.(database.ServerStateDB)
+	if err := state.PutServerStateIfAbsent("deadline", `{"expires_at":"first"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.PutServerStateIfAbsent("deadline", `{"expires_at":"second"}`); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := state.GetServerState("deadline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || got != `{"expires_at":"first"}` {
+		t.Fatalf("state = %q, found %t", got, found)
 	}
 }
 

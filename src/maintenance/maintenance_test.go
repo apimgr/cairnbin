@@ -1,6 +1,12 @@
 package maintenance_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -98,6 +104,56 @@ func TestBackupAndVerify_NoEncryption(t *testing.T) {
 
 	if err := maintenance.VerifyBackup(bkpPath, ""); err != nil {
 		t.Fatalf("VerifyBackup error: %v", err)
+	}
+}
+
+func TestVerifyBackupReportsFileChecksumMismatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.tar.gz")
+	fileData := []byte("expected")
+	fileHash := sha256.Sum256(fileData)
+	manifestData, err := json.Marshal(maintenance.Manifest{
+		Version:  "1.0.0",
+		Type:     "full",
+		Files:    []maintenance.ManifestFile{{Path: "app.txt", Size: int64(len(fileData)), SHA256: hex.EncodeToString(fileHash[:])}},
+		Checksum: "sha256:" + hex.EncodeToString(fileHash[:]),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	archive, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(archive)
+	tw := tar.NewWriter(gz)
+	for _, entry := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "app.txt", data: []byte("tampered")},
+		{name: "manifest.json", data: manifestData},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o600, Size: int64(len(entry.data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	err = maintenance.VerifyBackup(path, "")
+	if err == nil || !bytes.Contains([]byte(err.Error()), []byte("file checksum mismatch: app.txt")) {
+		t.Fatalf("VerifyBackup error = %v, want file-specific checksum mismatch", err)
 	}
 }
 

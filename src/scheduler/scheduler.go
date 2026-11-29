@@ -60,6 +60,7 @@ type taskEntry struct {
 	schedule Schedule
 	fn       TaskFunc
 	enabled  bool
+	location *time.Location
 
 	// retry policy (PART 18) — configured via SetRetry.
 	retryOnFail bool
@@ -143,9 +144,13 @@ func (s *Scheduler) SetLocation(loc *time.Location) { s.loc = loc }
 // nextRun evaluates wall-clock cron fields in the configured scheduler zone.
 // Schedule.Next returns an absolute time, so converting the input preserves the
 // instant while making cron hour/day matching use the configured location.
-func (s *Scheduler) nextRun(schedule Schedule, after time.Time) time.Time {
-	if s.loc != nil {
-		after = after.In(s.loc)
+func (s *Scheduler) nextRun(schedule Schedule, after time.Time, locations ...*time.Location) time.Time {
+	loc := s.loc
+	if len(locations) > 0 && locations[0] != nil {
+		loc = locations[0]
+	}
+	if loc != nil {
+		after = after.In(loc)
 	}
 	return schedule.Next(after)
 }
@@ -202,6 +207,11 @@ func (s *Scheduler) SetRetry(id string, enabled bool, base time.Duration, maxRet
 // understood by ParseSchedule. enabled=false means the task is registered but
 // will not run until explicitly enabled.
 func (s *Scheduler) Register(id, name, schedExpr string, enabled bool, fn TaskFunc) error {
+	return s.RegisterInLocation(id, name, schedExpr, enabled, nil, fn)
+}
+
+// RegisterInLocation registers a task whose cron expression uses its own timezone.
+func (s *Scheduler) RegisterInLocation(id, name, schedExpr string, enabled bool, loc *time.Location, fn TaskFunc) error {
 	sched, err := ParseSchedule(schedExpr)
 	if err != nil {
 		return fmt.Errorf("scheduler.Register %q: %w", id, err)
@@ -216,6 +226,7 @@ func (s *Scheduler) Register(id, name, schedExpr string, enabled bool, fn TaskFu
 		schedule:   sched,
 		fn:         fn,
 		enabled:    enabled,
+		location:   loc,
 		lastStatus: "pending",
 	}
 	s.tasks[id] = e
@@ -282,7 +293,7 @@ func (s *Scheduler) LoadPersistedState() error {
 	for _, entry := range s.tasks {
 		state, ok := stateByID[entry.id]
 		if !ok {
-			entry.nextRun = s.nextRun(entry.schedule, now)
+			entry.nextRun = s.nextRun(entry.schedule, now, entry.location)
 			continue
 		}
 		entry.lastRun = state.LastRun
@@ -291,9 +302,9 @@ func (s *Scheduler) LoadPersistedState() error {
 		entry.runCount = state.RunCount
 		entry.failCount = state.FailCount
 		if entry.lastRun.IsZero() {
-			entry.nextRun = s.nextRun(entry.schedule, now)
+			entry.nextRun = s.nextRun(entry.schedule, now, entry.location)
 		} else {
-			entry.nextRun = s.nextRun(entry.schedule, entry.lastRun)
+			entry.nextRun = s.nextRun(entry.schedule, entry.lastRun, entry.location)
 		}
 		if err := s.db.UpsertSchedulerTask(toTaskState(entry)); err != nil {
 			return fmt.Errorf("register scheduler task %s: %w", entry.id, err)
@@ -410,9 +421,9 @@ func (s *Scheduler) SetSchedule(id, expression string) error {
 	}
 	e.schedule = schedule
 	if e.lastRun.IsZero() {
-		e.nextRun = s.nextRun(schedule, time.Now())
+		e.nextRun = s.nextRun(schedule, time.Now(), e.location)
 	} else {
-		e.nextRun = s.nextRun(schedule, e.lastRun)
+		e.nextRun = s.nextRun(schedule, e.lastRun, e.location)
 	}
 	s.persistState(e)
 	return nil
@@ -423,7 +434,7 @@ func (s *Scheduler) EnableTask(id string) {
 	s.mu.Lock()
 	if e, ok := s.tasks[id]; ok {
 		e.enabled = true
-		e.nextRun = s.nextRun(e.schedule, time.Now())
+		e.nextRun = s.nextRun(e.schedule, time.Now(), e.location)
 		s.persistState(e)
 	}
 	s.mu.Unlock()
@@ -598,13 +609,13 @@ func (s *Scheduler) execute(e *taskEntry) error {
 			retryMessage = []string{"task_id", e.id, "attempt", fmt.Sprint(e.retryAttempt), "max_attempts", fmt.Sprint(e.retryMax), "delay", delay.String()}
 		} else {
 			logLevel = "error"
-			next = s.nextRun(e.schedule, finished)
+			next = s.nextRun(e.schedule, finished, e.location)
 			e.retryAttempt = 0
 		}
 	} else {
 		e.runCount++
 		e.retryAttempt = 0
-		next = s.nextRun(e.schedule, finished)
+		next = s.nextRun(e.schedule, finished, e.location)
 	}
 	e.nextRun = next
 
@@ -656,7 +667,7 @@ func (s *Scheduler) loadState() {
 		s.mu.Lock()
 		now := time.Now()
 		for _, e := range s.tasks {
-			e.nextRun = s.nextRun(e.schedule, now)
+			e.nextRun = s.nextRun(e.schedule, now, e.location)
 		}
 		s.mu.Unlock()
 		return
@@ -669,7 +680,7 @@ func (s *Scheduler) loadState() {
 		// from a failed read with incomplete in-memory defaults.
 		s.mu.Lock()
 		for _, e := range s.tasks {
-			e.nextRun = s.nextRun(e.schedule, time.Now())
+			e.nextRun = s.nextRun(e.schedule, time.Now(), e.location)
 		}
 		s.mu.Unlock()
 		return
@@ -711,13 +722,13 @@ func (s *Scheduler) loadState() {
 			if liveLease {
 				e.nextRun = now.Add(-time.Second)
 			} else if !interrupted && !e.lastRun.IsZero() {
-				e.nextRun = s.nextRun(e.schedule, e.lastRun)
+				e.nextRun = s.nextRun(e.schedule, e.lastRun, e.location)
 			} else if !interrupted {
-				e.nextRun = s.nextRun(e.schedule, now)
+				e.nextRun = s.nextRun(e.schedule, now, e.location)
 			}
 		} else {
 			// First registration — compute initial nextRun and upsert.
-			e.nextRun = s.nextRun(e.schedule, now)
+			e.nextRun = s.nextRun(e.schedule, now, e.location)
 		}
 		// Always upsert to register new tasks and reflect schedule changes.
 		if err := s.db.UpsertSchedulerTask(toTaskState(e)); err != nil {

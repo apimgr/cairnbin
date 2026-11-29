@@ -294,11 +294,16 @@ see [CLI](cli.md#scheduler-maintenance).
 POST /api/v1/server/reports/{name}
 ```
 
-Accepts browser security reports for `csp`, `nel`, `default`, `deprecation`,
-`intervention`, and `crash`. The server bounds and sanitizes report fields,
-applies per-IP rate limits, and returns `204 No Content` without echoing the
-submitted body. See [Configuration](configuration.md) for the
-`web.reports.*` rate-limit settings.
+`name` is `csp`, `nel`, or `default`. `csp` accepts legacy
+`application/csp-report`; `nel` and `default` accept
+`application/reports+json`. Report types such as deprecation, intervention,
+and crash are sent to `default`, not used as route names. Both configured
+per-IP limits apply together: 60 reports per 60-second weighted window and 10
+per 10-second weighted window by default. Supported media types receive an
+empty `204` for valid or malformed payloads. Rate-limited requests receive an
+empty `429` with `Retry-After`; unsupported media types receive `415`. Report
+bodies and URLs are never logged or echoed. See
+[Configuration](configuration.md) for `web.reports.*` settings.
 
 ### Internal metrics
 

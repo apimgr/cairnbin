@@ -5055,6 +5055,7 @@ type ConfigManager struct {
 	current         *Config
 	lastModTime     time.Time
 	lastFingerprint string
+	reloadRejected  func([]string)
 	mu              sync.RWMutex
 }
 
@@ -5077,6 +5078,15 @@ func (m *ConfigManager) Get() *Config {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.current
+}
+
+// SetReloadRejectedHook registers a callback for rejected file reloads. The
+// callback receives configuration key names only; parse error text and values
+// are deliberately not passed to the application audit log.
+func (m *ConfigManager) SetReloadRejectedHook(hook func([]string)) {
+	m.mu.Lock()
+	m.reloadRejected = hook
+	m.mu.Unlock()
 }
 
 // Start launches the background polling goroutine; it runs until stop is closed.
@@ -5114,7 +5124,19 @@ func (m *ConfigManager) checkFileChanges() *Config {
 
 	next, err := LoadFile(m.configPath)
 	if err != nil {
-		log.Printf("[config] reload error: %v", err)
+		m.mu.Lock()
+		m.lastFingerprint = fingerprint
+		if info != nil {
+			m.lastModTime = info.ModTime()
+		}
+		m.mu.Unlock()
+		m.mu.RLock()
+		hook := m.reloadRejected
+		m.mu.RUnlock()
+		if hook != nil {
+			hook(rejectedConfigKeys(m.configPath, err))
+		}
+		log.Printf("[config] reload rejected; active settings remain in effect (%T)", err)
 		return nil
 	}
 
@@ -5130,6 +5152,107 @@ func (m *ConfigManager) checkFileChanges() *Config {
 
 	log.Printf("[config] reloaded from %s", m.configPath)
 	return next
+}
+
+var (
+	configErrorPathPattern  = regexp.MustCompile(`\b(?:server|paste|web|data)(?:\.[A-Za-z0-9_-]+)+\b`)
+	configErrorLinePattern  = regexp.MustCompile(`line\s+([0-9]+)`)
+	configKeyLinePattern    = regexp.MustCompile(`^\s*([A-Za-z0-9_-]+)\s*:`)
+	configSourcePathPattern = regexp.MustCompile(`^([^:]+):([0-9]+):`)
+)
+
+func rejectedConfigKeys(path string, cause error) []string {
+	if cause == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var keys []string
+	add := func(key string) {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			return
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+	}
+	for _, match := range configErrorPathPattern.FindAllString(cause.Error(), -1) {
+		if strings.HasSuffix(match, ".yml") || strings.HasSuffix(match, ".yaml") {
+			continue
+		}
+		add(match)
+	}
+	if len(keys) > 0 {
+		slices.Sort(keys)
+		return keys
+	}
+	sourceMatch := configSourcePathPattern.FindStringSubmatch(cause.Error())
+	if len(sourceMatch) == 3 {
+		sourcePath := sourceMatch[1]
+		if !filepath.IsAbs(sourcePath) {
+			sourcePath = filepath.Join(filepath.Dir(path), sourcePath)
+		}
+		baseDir, baseErr := filepath.Abs(filepath.Dir(path))
+		candidatePath, candidateErr := filepath.Abs(sourcePath)
+		if baseErr == nil && candidateErr == nil {
+			if rel, relErr := filepath.Rel(baseDir, candidatePath); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+				path = candidatePath
+			}
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	lineNumbers := configErrorLinePattern.FindAllStringSubmatch(cause.Error(), -1)
+	if len(sourceMatch) == 3 {
+		lineNumbers = append(lineNumbers, []string{sourceMatch[0], sourceMatch[2]})
+	}
+	lines := strings.Split(string(data), "\n")
+	for _, match := range lineNumbers {
+		lineNumber, convErr := strconv.Atoi(match[1])
+		if convErr != nil || lineNumber < 1 || lineNumber > len(lines) {
+			continue
+		}
+		type keyLevel struct {
+			indent int
+			key    string
+		}
+		var parents []keyLevel
+		var rejected string
+		for i := 0; i < lineNumber; i++ {
+			line := lines[i]
+			if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			indent := len(line) - len(strings.TrimLeft(line, " \t"))
+			keyMatch := configKeyLinePattern.FindStringSubmatch(line)
+			if len(keyMatch) == 0 {
+				continue
+			}
+			for len(parents) > 0 && parents[len(parents)-1].indent >= indent {
+				parents = parents[:len(parents)-1]
+			}
+			parts := make([]string, 0, len(parents)+1)
+			for _, parent := range parents {
+				parts = append(parts, parent.key)
+			}
+			parts = append(parts, keyMatch[1])
+			candidate := strings.Join(parts, ".")
+			if i == lineNumber-1 {
+				rejected = candidate
+				break
+			}
+			parents = append(parents, keyLevel{indent: indent, key: keyMatch[1]})
+		}
+		if rejected != "" {
+			add(rejected)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // applyHotSettings logs warnings for restart-required changes and applies
@@ -5345,7 +5468,7 @@ func migrateWebSecurityKeys(doc map[string]any) bool {
 type ReportsConfig struct {
 	// RateLimitPerMinute is the max reports per minute per IP across all types.
 	RateLimitPerMinute int `yaml:"rate_limit_per_minute"`
-	// RateLimitPerIPBurst is the short-burst allowance (max reports per second per IP).
+	// RateLimitPerIPBurst is the short-window ceiling (max reports per 10 seconds per IP).
 	RateLimitPerIPBurst int `yaml:"rate_limit_per_ip_burst"`
 }
 

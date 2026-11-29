@@ -195,6 +195,8 @@ func TestOwnerTokenRevealUsesOneUseViewCookie(t *testing.T) {
 
 func TestOwnerCookieMiddlewareMigratesLegacyPrimaryCookie(t *testing.T) {
 	s, primary := ownerTokenTestServer(t)
+	s.ownerCookieLegacyUntil = time.Now().Add(time.Hour)
+	s.ownerCookieStateLoaded = true
 	request := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
 	request.AddCookie(&http.Cookie{Name: browsercookie.LegacyOwnerTokenName, Value: primary})
 	recorder := httptest.NewRecorder()
@@ -218,7 +220,8 @@ func TestOwnerCookieMiddlewareMigratesLegacyPrimaryCookie(t *testing.T) {
 
 func TestOwnerCookieMigrationExpiresAfterConfiguredMaxAge(t *testing.T) {
 	s, _ := ownerTokenTestServer(t)
-	s.startTime = time.Now().Add(-s.ownerCookieMaxAge())
+	s.ownerCookieLegacyUntil = time.Now().Add(-time.Second)
+	s.ownerCookieStateLoaded = true
 	request := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
 	request.AddCookie(&http.Cookie{Name: browsercookie.LegacyOwnerTokenName, Value: "legacy"})
 	if cookies := s.ownerTokenCookies(request); len(cookies) != 0 {

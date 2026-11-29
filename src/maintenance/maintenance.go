@@ -1142,6 +1142,7 @@ func VerifyBackup(path, password string) error {
 	// Accumulate SHA-256 of all non-manifest content bytes to verify against
 	// the checksum field embedded in the manifest (same algorithm as Backup).
 	contentHash := sha256.New()
+	entryHashes := make(map[string]string)
 	var manifestFound bool
 	var manifestChecksum string
 	var manifest Manifest
@@ -1178,7 +1179,8 @@ func VerifyBackup(path, password string) error {
 		}
 		// 256 MiB cap per entry
 		lr := io.LimitReader(tr, 256<<20)
-		tee := io.TeeReader(lr, contentHash)
+		entryHash := sha256.New()
+		tee := io.TeeReader(lr, io.MultiWriter(contentHash, entryHash))
 		if _, err := io.Copy(f, tee); err != nil {
 			_ = f.Close()
 			return fmt.Errorf("verify: read entry %s: %w", hdr.Name, err)
@@ -1186,6 +1188,7 @@ func VerifyBackup(path, password string) error {
 		if err := f.Close(); err != nil {
 			return fmt.Errorf("verify: close extracted entry %s: %w", hdr.Name, err)
 		}
+		entryHashes[filepath.ToSlash(hdr.Name)] = hex.EncodeToString(entryHash.Sum(nil))
 
 		// Check 6: SQLite magic header for .db files.
 		if strings.HasSuffix(hdr.Name, ".db") {
@@ -1197,6 +1200,16 @@ func VerifyBackup(path, password string) error {
 
 	if !manifestFound {
 		return fmt.Errorf("verify: manifest.json missing from archive")
+	}
+	for _, file := range manifest.Files {
+		path := filepath.ToSlash(file.Path)
+		actual, ok := entryHashes[path]
+		if !ok {
+			return fmt.Errorf("verify: manifest file missing: %s", path)
+		}
+		if actual != file.SHA256 {
+			return fmt.Errorf("verify: file checksum mismatch: %s", path)
+		}
 	}
 
 	// Validate SHA-256 of content files against the manifest checksum field.

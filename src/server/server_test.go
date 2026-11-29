@@ -184,7 +184,7 @@ func newCSRFServer() *Server {
 
 func TestCSRFMiddleware(t *testing.T) {
 	s := newCSRFServer()
-	validToken, err := s.generateCSRFToken()
+	validToken, err := s.generateCSRFToken("")
 	if err != nil {
 		t.Fatalf("generateCSRFToken: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestCSRFMiddleware(t *testing.T) {
 		{
 			name: "cross-origin POST with mismatched token rejected",
 			build: func() *http.Request {
-				other, _ := s.generateCSRFToken()
+				other, _ := s.generateCSRFToken("")
 				r := newReq(http.MethodPost, "http://example.com/pastes")
 				r.Header.Set("Origin", "http://evil.com")
 				r.Header.Set("X-CSRF-Token", other)
@@ -365,6 +365,26 @@ func TestCSRFMiddleware(t *testing.T) {
 	}
 }
 
+func TestCSRFTokenIsCanonicalAndOwnerBound(t *testing.T) {
+	s := newCSRFServer()
+	token, err := s.generateCSRFToken("owner-one")
+	if err != nil {
+		t.Fatalf("generateCSRFToken: %v", err)
+	}
+	if len(token) != 86 {
+		t.Fatalf("token length = %d, want 86", len(token))
+	}
+	if !s.validateCSRFToken(token, "owner-one") {
+		t.Fatal("valid owner-bound token rejected")
+	}
+	if s.validateCSRFToken(token, "owner-two") {
+		t.Fatal("token accepted for a different owner cookie")
+	}
+	if s.validateCSRFToken(token+"=", "owner-one") {
+		t.Fatal("non-canonical base64url token accepted")
+	}
+}
+
 // TestCSRFMiddlewareMultipartToken exercises the browser no-JS create path:
 // the form posts multipart/form-data (file upload support), and the hidden
 // csrf_token field must be read from the multipart body. Regression: the
@@ -373,7 +393,7 @@ func TestCSRFMiddleware(t *testing.T) {
 // (AI.md PART 11 "double-submit ... or a csrf_token form field").
 func TestCSRFMiddlewareMultipartToken(t *testing.T) {
 	s := newCSRFServer()
-	validToken, err := s.generateCSRFToken()
+	validToken, err := s.generateCSRFToken("")
 	if err != nil {
 		t.Fatalf("generateCSRFToken: %v", err)
 	}
@@ -569,7 +589,7 @@ func TestCSRFMiddlewareCookieSecureResolution(t *testing.T) {
 
 func TestCSRFMiddlewareStableToken(t *testing.T) {
 	s := newCSRFServer()
-	validToken, err := s.generateCSRFToken()
+	validToken, err := s.generateCSRFToken("")
 	if err != nil {
 		t.Fatalf("generateCSRFToken: %v", err)
 	}
@@ -2542,6 +2562,18 @@ func TestOnConfigChange(t *testing.T) {
 			t.Errorf("expected no pending restart keys, got %v", keys)
 		}
 	})
+}
+
+func TestConfigAuditChangedKeysUsesDottedYAMLPaths(t *testing.T) {
+	before := config.DefaultConfig()
+	after := config.DefaultConfig()
+	after.Server.Port = "8081"
+	after.Web.Reports.RateLimitPerMinute = 61
+	got := configAuditChangedKeys(reflect.ValueOf(before).Elem(), reflect.ValueOf(after).Elem(), "")
+	want := []string{"server.port", "web.reports.rate_limit_per_minute"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("changed keys = %#v, want %#v", got, want)
+	}
 }
 
 // ─── Server.buildTorInfo ──────────────────────────────────────────────────────

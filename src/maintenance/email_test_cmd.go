@@ -19,6 +19,7 @@ import (
 // EmailOptions carries the resolved paths an email command needs.
 type EmailOptions struct {
 	ConfigDir string
+	DataDir   string
 	DBPath    string
 	LogDir    string
 	// To overrides the recipient; empty uses server.notifications.email.reply_to.
@@ -71,7 +72,7 @@ func RunEmail(action string, opts EmailOptions) error {
 	if to == "" {
 		return errors.New(i18n.TranslateFormat(lang, "cli.email_recipient_required", nil))
 	}
-	auth := AuthOptions{ConfigDir: opts.ConfigDir, DBPath: opts.DBPath, LogDir: opts.LogDir}
+	auth := AuthOptions{ConfigDir: opts.ConfigDir, DataDir: opts.DataDir, DBPath: opts.DBPath, LogDir: opts.LogDir}
 	cfg.Server.Notifications.Email.Enabled = true
 	if err := mailer.TestSMTP(); err != nil {
 		AuditMaintenanceEvent(auth, "email.test_failed", map[string]any{"stage": "connect"})

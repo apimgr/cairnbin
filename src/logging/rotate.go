@@ -175,7 +175,8 @@ type fileWriter struct {
 	size     int64
 	// periodStart anchors time-based rotation: the mtime the file had when it
 	// was opened (existing file) or the time of the first write (new file).
-	periodStart time.Time
+	periodStart  time.Time
+	beforeRotate func() error
 }
 
 // newFileWriter builds a writer for dir/filename with the given policies.
@@ -260,6 +261,11 @@ func (w *fileWriter) needsRotate(n int64, now time.Time) bool {
 // policy, and leaves the writer ready to reopen a fresh file. Callers must
 // hold w.mu.
 func (w *fileWriter) doRotate(now time.Time) error {
+	if w.beforeRotate != nil {
+		if err := w.beforeRotate(); err != nil {
+			return fmt.Errorf("prepare audit rotation: %w", err)
+		}
+	}
 	w.closeLocked()
 	rotated := w.path + "." + now.Format("2006-01-02")
 	if _, err := os.Stat(rotated); err == nil {

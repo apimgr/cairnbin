@@ -150,6 +150,12 @@ type RateLimitDB interface {
 	RateLimitExceeded(key string, now time.Time, limit int, window time.Duration) (bool, error)
 }
 
+// ServerStateDB stores non-secret values that must survive process restarts.
+type ServerStateDB interface {
+	PutServerStateIfAbsent(key, value string) error
+	GetServerState(key string) (string, bool, error)
+}
+
 // OwnerDB provides the owner and linked-token lifecycle without expanding the
 // general database contract used by services that do not manage credentials.
 type OwnerDB interface {
@@ -213,6 +219,8 @@ const (
 	dbReadTimeout = 5 * time.Second
 	// dbWriteTimeout is for INSERT, UPDATE, DELETE.
 	dbWriteTimeout = 10 * time.Second
+	// dbAuditMirrorTimeout bounds the best-effort mirror after the file is synced.
+	dbAuditMirrorTimeout = 2 * time.Second
 	// dbTxTimeout bounds a whole multi-statement transaction, BeginTx through
 	// Commit/Rollback, rather than a single statement.
 	dbTxTimeout = 30 * time.Second
@@ -330,7 +338,7 @@ func newSQLiteDB(path string, pool PoolConfig) (*SQLiteDB, error) {
 	db.SetConnMaxLifetime(pool.MaxLifetime)
 	db.SetConnMaxIdleTime(pool.MaxIdleTime)
 
-	store := &SQLiteDB{db: &instrumentedSQLDB{DB: db}, driver: "sqlite"}
+	store := &SQLiteDB{db: &instrumentedSQLDB{DB: db, driver: "sqlite"}, driver: "sqlite"}
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err = db.PingContext(checkCtx)
 	checkCancel()
@@ -346,12 +354,16 @@ func newSQLiteDB(path string, pool PoolConfig) (*SQLiteDB, error) {
 }
 
 func ensureSchema(db *sql.DB) error {
-	ctx, cancel := dbCtx(dbMigrationTimeout)
-	defer cancel()
-	return ensureSchemaContext(ctx, db)
+	return ensureSchemaDriver(db, "sqlite")
 }
 
-func ensureSchemaContext(ctx context.Context, db *sql.DB) error {
+func ensureSchemaDriver(db *sql.DB, driver string) error {
+	ctx, cancel := dbCtx(dbMigrationTimeout)
+	defer cancel()
+	return ensureSchemaContextDriver(ctx, db, driver)
+}
+
+func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS pastes (
 			id               TEXT PRIMARY KEY,
@@ -408,39 +420,11 @@ func ensureSchemaContext(ctx context.Context, db *sql.DB) error {
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
-
-		// Config key-value storage (PART 11 / PART 5): mirrors YAML structure as flat keys.
-		`CREATE TABLE IF NOT EXISTS config (
-			key        TEXT PRIMARY KEY,
-			value      TEXT NOT NULL,
-			type       TEXT NOT NULL DEFAULT 'string',
-			updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+		`CREATE TABLE IF NOT EXISTS server_state (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_config_key ON config(key)`,
-
-		// Config metadata: single-row version counter, incremented by trigger on change.
-		`CREATE TABLE IF NOT EXISTS config_meta (
-			id         INTEGER PRIMARY KEY CHECK (id = 1),
-			version    INTEGER NOT NULL DEFAULT 1,
-			updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
-		)`,
-		`INSERT OR IGNORE INTO config_meta (id, version) VALUES (1, 1)`,
-		// SQLite requires one event per trigger — one each for INSERT, UPDATE, DELETE.
-		`CREATE TRIGGER IF NOT EXISTS config_version_bump_ins
-			AFTER INSERT ON config
-			BEGIN
-				UPDATE config_meta SET version = version + 1, updated_at = strftime('%s','now') WHERE id = 1;
-			END`,
-		`CREATE TRIGGER IF NOT EXISTS config_version_bump_upd
-			AFTER UPDATE ON config
-			BEGIN
-				UPDATE config_meta SET version = version + 1, updated_at = strftime('%s','now') WHERE id = 1;
-			END`,
-		`CREATE TRIGGER IF NOT EXISTS config_version_bump_del
-			AFTER DELETE ON config
-			BEGIN
-				UPDATE config_meta SET version = version + 1, updated_at = strftime('%s','now') WHERE id = 1;
-			END`,
 
 		// Rate limiting: sliding-window counters per IP/key (PART 11).
 		`CREATE TABLE IF NOT EXISTS rate_limits (
@@ -518,6 +502,7 @@ func ensureSchemaContext(ctx context.Context, db *sql.DB) error {
 		// columns hold sanitized triage metadata with no PII or report detail.
 		`CREATE TABLE IF NOT EXISTS security_reports (
 			tracking_id        TEXT PRIMARY KEY,
+			id_window          INTEGER NOT NULL,
 			status             TEXT NOT NULL DEFAULT 'Received',
 			severity           TEXT NOT NULL DEFAULT '',
 			component          TEXT NOT NULL DEFAULT '',
@@ -560,6 +545,7 @@ func ensureSchemaContext(ctx context.Context, db *sql.DB) error {
 		`ALTER TABLE pastes ADD COLUMN is_link INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE security_reports ADD COLUMN token_last_used DATETIME`,
 		`ALTER TABLE security_reports ADD COLUMN closed_at DATETIME`,
+		`ALTER TABLE security_reports ADD COLUMN id_window INTEGER`,
 		`ALTER TABLE api_tokens ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'primary'`,
 		`ALTER TABLE api_tokens ADD COLUMN name TEXT`,
@@ -575,35 +561,38 @@ func ensureSchemaContext(ctx context.Context, db *sql.DB) error {
 			secondary = append(secondary, s)
 			continue
 		}
-		if _, err := db.ExecContext(ctx, s); err != nil {
+		if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(s, driver)); err != nil {
 			return schemaStatementError(s, err)
 		}
 	}
 	for _, s := range updates {
-		if err := applySchemaColumnAddition(ctx, db, s); err != nil {
+		if err := applySchemaColumnAddition(ctx, db, s, driver); err != nil {
 			return err
 		}
 	}
-	if err := migrateSchedulerSchema(ctx, db); err != nil {
+	if err := backfillSecurityReportWindows(ctx, db, driver); err != nil {
+		return fmt.Errorf("schema migration table security_reports column id_window: %w", err)
+	}
+	if err := migrateSchedulerSchema(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table scheduler_tasks/scheduler_history statement migrateSchedulerSchema: %w", err)
 	}
-	if err := ensureRateLimitPreviousCount(ctx, db); err != nil {
+	if err := ensureRateLimitPreviousCount(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table rate_limits statement ensureRateLimitPreviousCount: %w", err)
 	}
 	publicUUID := `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',(random() & 3) + 1,1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))`
 	statement := `UPDATE api_tokens SET public_id = ` + publicUUID + ` WHERE public_id = ''`
-	if _, err := db.ExecContext(ctx, statement); err != nil {
+	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 		return schemaStatementError(statement, err)
 	}
-	if err := migrateLegacyOwners(ctx, db); err != nil {
+	if err := migrateLegacyOwners(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table owners/api_tokens/pastes statement migrateLegacyOwners: %w", err)
 	}
 	statement = `INSERT OR IGNORE INTO owners(id) VALUES ('system')`
-	if _, err := db.ExecContext(ctx, statement); err != nil {
+	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 		return schemaStatementError(statement, err)
 	}
 	for _, statement := range append(secondary, `CREATE INDEX IF NOT EXISTS idx_sched_history_started ON scheduler_history(started_at)`, `CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id)`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id) WHERE public_id <> ''`, `CREATE TRIGGER IF NOT EXISTS trg_api_tokens_public_id AFTER INSERT ON api_tokens WHEN NEW.public_id = '' BEGIN UPDATE api_tokens SET public_id = `+publicUUID+` WHERE id = NEW.id; END`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_name ON api_tokens(owner_id, name) WHERE kind = 'linked' AND name IS NOT NULL`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND owner_id <> ''`) {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
+		if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 			return schemaStatementError(statement, err)
 		}
 	}
@@ -611,18 +600,67 @@ func ensureSchemaContext(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// PutServerStateIfAbsent atomically initializes persistent state without extending existing deadlines.
+func (s *SQLiteDB) PutServerStateIfAbsent(key, value string) error {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO server_state(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, key, value)
+	return err
+}
+
+// GetServerState reads one persistent state value.
+func (s *SQLiteDB) GetServerState(key string) (string, bool, error) {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM server_state WHERE key=?`, key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	return value, err == nil, err
+}
+
+// InsertAuditMirror writes the queryable audit row after the file log is synced.
+func (s *SQLiteDB) InsertAuditMirror(timestamp int64, level, category, action, actorIP, targetType, targetID, details string, success bool) error {
+	ctx, cancel := dbCtx(dbAuditMirrorTimeout)
+	defer cancel()
+	switch level {
+	case "warn":
+		level = "warning"
+	case "critical":
+		level = "security"
+	}
+	var ip, targetTypeValue, targetIDValue any
+	if actorIP != "" {
+		ip = actorIP
+	}
+	if targetType != "" {
+		targetTypeValue = targetType
+	}
+	if targetID != "" {
+		targetIDValue = targetID
+	}
+	successValue := 0
+	if success {
+		successValue = 1
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO audit_log(timestamp,level,category,action,actor_ip,target_type,target_id,details,success) VALUES(?,?,?,?,?,?,?,?,?)`, timestamp, level, category, action, ip, targetTypeValue, targetIDValue, details, successValue)
+	return err
+}
+
 func isSecondarySchemaStatement(statement string) bool {
 	statement = strings.ToUpper(strings.TrimSpace(statement))
 	return strings.HasPrefix(statement, "CREATE INDEX ") || strings.HasPrefix(statement, "CREATE UNIQUE INDEX ") || strings.HasPrefix(statement, "CREATE TRIGGER ")
 }
 
-func applySchemaColumnAddition(ctx context.Context, db *sql.DB, statement string) error {
+func applySchemaColumnAddition(ctx context.Context, db *sql.DB, statement, driver string) error {
+	statement = rewriteDatabaseIdentifiers(statement, driver)
 	fields := strings.Fields(statement)
 	if len(fields) < 6 || !strings.EqualFold(fields[0], "ALTER") || !strings.EqualFold(fields[1], "TABLE") || !strings.EqualFold(fields[3], "ADD") || !strings.EqualFold(fields[4], "COLUMN") {
 		return fmt.Errorf("schema migration table unknown statement %q: unsupported column migration", statement)
 	}
 	table, column := strings.Trim(fields[2], "`\"[];"), strings.Trim(fields[5], "`\"[];")
-	columns, err := sqliteTableColumns(ctx, db, table)
+	columns, err := sqliteTableColumns(ctx, db, table, driver)
 	if err != nil {
 		return err
 	}
@@ -633,6 +671,57 @@ func applySchemaColumnAddition(ctx context.Context, db *sql.DB, statement string
 		return schemaStatementError(statement, err)
 	}
 	return nil
+}
+
+func backfillSecurityReportWindows(ctx context.Context, db *sql.DB, driver string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, rewriteDatabaseIdentifiers(`SELECT tracking_id, created_at FROM security_reports WHERE id_window IS NULL`, driver))
+	if err != nil {
+		return err
+	}
+	type legacyReport struct {
+		id      string
+		created string
+	}
+	var reports []legacyReport
+	for rows.Next() {
+		var report legacyReport
+		if err := rows.Scan(&report.id, &report.created); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		reports = append(reports, report)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, report := range reports {
+		created, err := parseStoredTimestamp(report.created)
+		if err != nil {
+			return fmt.Errorf("report %s has unparseable created_at", report.id)
+		}
+		if _, err := tx.ExecContext(ctx, rewriteDatabaseIdentifiers(`UPDATE security_reports SET id_window=? WHERE tracking_id=? AND id_window IS NULL`, driver), created.Unix()/172800, report.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func parseStoredTimestamp(value string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05", "2006-01-02"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid timestamp")
 }
 
 func schemaStatementError(statement string, cause error) error {
@@ -672,9 +761,9 @@ func schemaStatementError(statement string, cause error) error {
 	return fmt.Errorf("schema migration table %s statement %q: %w", table, strings.Join(fields, " "), cause)
 }
 
-func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB) (resultErr error) {
+func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB, driver string) (resultErr error) {
 	statement := `PRAGMA table_info(rate_limits)`
-	rows, err := db.QueryContext(ctx, statement)
+	rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(statement, driver))
 	if err != nil {
 		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
 	}
@@ -703,7 +792,7 @@ func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB) (resultErr er
 		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
 	}
 	statement = `ALTER TABLE rate_limits ADD COLUMN prev_count INTEGER NOT NULL DEFAULT 0`
-	if _, err := db.ExecContext(ctx, statement); err != nil {
+	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
 		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
 	}
 	return nil
@@ -712,9 +801,9 @@ func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB) (resultErr er
 // migrateLegacyOwners upgrades resource-bound tokens to stable anonymous owners.
 // Each legacy token becomes the primary token for its former resource; existing
 // paste rows retain access through the newly assigned owner_id.
-func migrateLegacyOwners(ctx context.Context, db *sql.DB) error {
+func migrateLegacyOwners(ctx context.Context, db *sql.DB, driver string) error {
 	statement := `SELECT id, resource_type, resource_id FROM api_tokens WHERE owner_id = ''`
-	rows, err := db.QueryContext(ctx, statement)
+	rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(statement, driver))
 	if err != nil {
 		return fmt.Errorf("schema migration table api_tokens statement %q: %w", statement, err)
 	}
@@ -747,15 +836,15 @@ func migrateLegacyOwners(ctx context.Context, db *sql.DB) error {
 		}
 		table := "owners"
 		statement = `INSERT OR IGNORE INTO owners(id) VALUES (?)`
-		if _, err = tx.ExecContext(ctx, statement, ownerID); err == nil {
+		if _, err = tx.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver), ownerID); err == nil {
 			table = "api_tokens"
 			statement = `UPDATE api_tokens SET owner_id = ?, kind = 'primary', resource_type = 'owner', resource_id = ? WHERE id = ?`
-			_, err = tx.ExecContext(ctx, statement, ownerID, ownerID, rec.id)
+			_, err = tx.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver), ownerID, ownerID, rec.id)
 		}
 		if err == nil && rec.resourceType == "paste" {
 			table = "pastes"
 			statement = `UPDATE pastes SET owner_id = ? WHERE id = ? AND owner_id = ''`
-			_, err = tx.ExecContext(ctx, statement, ownerID, rec.resourceID)
+			_, err = tx.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver), ownerID, rec.resourceID)
 		}
 		if err != nil {
 			_ = tx.Rollback()
@@ -841,7 +930,7 @@ func (s *SQLiteDB) Ping() error {
 		}
 		migrationCtx, migrationCancel := dbCtx(dbMigrationTimeout)
 		defer migrationCancel()
-		if err := ensureSchemaContext(migrationCtx, s.db.DB); err != nil {
+		if err := ensureSchemaContextDriver(migrationCtx, s.db.DB, s.driver); err != nil {
 			s.setSchemaError(err)
 			return err
 		}

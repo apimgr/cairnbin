@@ -408,6 +408,43 @@ func TestServeSpec_ParameterStructure(t *testing.T) {
 	}
 }
 
+func TestServeSpec_BrowserReportContract(t *testing.T) {
+	h := swagger.New("API", "1.0.0", "https://example.com", "")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil)
+	rec := httptest.NewRecorder()
+	h.ServeSpec(rec, req)
+	var spec map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	paths := spec["paths"].(map[string]interface{})
+	path := paths["/api/v1/server/reports/{name}"].(map[string]interface{})
+	post := path["post"].(map[string]interface{})
+	params := post["parameters"].([]interface{})
+	if len(params) != 1 {
+		t.Fatalf("browser report parameters = %#v, want one path parameter", params)
+	}
+	param := params[0].(map[string]interface{})
+	if param["name"] != "name" || param["in"] != "path" || param["required"] != true {
+		t.Fatalf("browser report path parameter = %#v", param)
+	}
+	schema := param["schema"].(map[string]interface{})
+	enum := schema["enum"].([]interface{})
+	if strings.Join([]string{enum[0].(string), enum[1].(string), enum[2].(string)}, ",") != "csp,nel,default" {
+		t.Fatalf("browser report type enum = %#v", enum)
+	}
+	responses := post["responses"].(map[string]interface{})
+	if _, ok := responses["204"]; !ok {
+		t.Fatal("browser report OpenAPI response is missing 204")
+	}
+	if _, ok := responses["429"]; !ok {
+		t.Fatal("browser report OpenAPI response is missing 429")
+	}
+	if !strings.Contains(post["description"].(string), "empty 204") {
+		t.Fatalf("browser report description is inaccurate: %q", post["description"])
+	}
+}
+
 // TestServeSpec_CacheControlHeader confirms Cache-Control: no-cache is set.
 func TestServeSpec_CacheControlHeader(t *testing.T) {
 	h := swagger.New("API", "1.0.0", "https://example.com", "")

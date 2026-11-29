@@ -186,7 +186,7 @@ func (c *CachedDB) syncOnce() error {
 	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
 	if !c.remote.schemaReady.Load() {
-		if err := ensureSchema(c.remote.db.DB); err != nil {
+		if err := ensureSchemaDriver(c.remote.db.DB, c.remote.driver); err != nil {
 			return fmt.Errorf("initialize remote database schema: %w", err)
 		}
 		c.remote.schemaReady.Store(true)
@@ -523,7 +523,7 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 		return false, fmt.Errorf("restore seeding requires a libSQL database")
 	}
 	if !primary.schemaReady.Load() {
-		if err := ensureSchema(primary.db.DB); err != nil {
+		if err := ensureSchemaDriver(primary.db.DB, primary.driver); err != nil {
 			return false, fmt.Errorf("initialize remote database schema: %w", err)
 		}
 		primary.schemaReady.Store(true)
@@ -569,15 +569,6 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 		var count int64
 		if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(table)).Scan(&count); err != nil {
 			return false, fmt.Errorf("check remote table %q: %w", table, err)
-		}
-		if table == "config_meta" && count == 1 {
-			var version int64
-			if err := targetTx.QueryRowContext(ctx, `SELECT version FROM config_meta WHERE id = 1`).Scan(&version); err != nil {
-				return false, fmt.Errorf("check remote configuration metadata: %w", err)
-			}
-			if version == 1 {
-				continue
-			}
 		}
 		if table == "owners" && count == 1 {
 			var nonSystemOwners int64

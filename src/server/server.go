@@ -11,9 +11,11 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -332,9 +334,12 @@ type Server struct {
 	// silently drops all lines.
 	logManager *logging.Manager
 	// maintenance is the runtime self-healing maintenance-mode monitor (PART 20).
-	maintenance *health.Monitor
-	startTime   time.Time
-	stats       requestStats
+	maintenance            *health.Monitor
+	startTime              time.Time
+	ownerCookieLegacyUntil time.Time
+	ownerCookieStateMu     sync.Mutex
+	ownerCookieStateLoaded bool
+	stats                  requestStats
 	// schedHealthFn is an optional callback that reports whether the scheduler
 	// is running — set by main after constructing the server.
 	schedHealthFn func() bool
@@ -439,6 +444,20 @@ func (s *Server) SetAuditWriter(w *audit.Writer) {
 	s.auditLogger = w
 }
 
+// AuditConfigReloadRejected records key names only for a rejected file reload.
+func (s *Server) AuditConfigReloadRejected(keys []string) {
+	if s.auditLogger == nil {
+		return
+	}
+	s.auditLog(nil, audit.Entry{
+		Event: "config.reload_rejected", Category: "config", Severity: audit.SeverityWarn,
+		Actor: audit.Actor{Type: "system"}, Source: "config_file",
+		Target:  &audit.Target{Type: "config", ID: "server.yml"},
+		Details: map[string]any{"rejected_keys": append([]string(nil), keys...)},
+		Result:  audit.ResultFailure,
+	})
+}
+
 // auditLog records one audit entry from an *http.Request, filling the actor IP
 // and user-agent from the request. A nil auditLogger silently drops the entry.
 func (s *Server) auditLog(r *http.Request, e audit.Entry) {
@@ -451,15 +470,16 @@ func (s *Server) auditLog(r *http.Request, e audit.Entry) {
 	if e.Actor.UserAgent == "" && r != nil {
 		e.Actor.UserAgent = r.UserAgent()
 	}
+	if e.Source == "" && r != nil {
+		e.Source = "web"
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			e.Source = "api"
+		}
+	}
 	// Requests dispatched by the MCP endpoint are distinguishable in the audit
 	// trail (PART 11: the audit `source` is `mcp`).
 	if r != nil && mcp.FromContext(r.Context()) {
-		details := make(map[string]any, len(e.Details)+1)
-		for k, v := range e.Details {
-			details[k] = v
-		}
-		details["source"] = "mcp"
-		e.Details = details
+		e.Source = "mcp"
 	}
 	s.auditLogger.Log(e)
 }
@@ -778,6 +798,9 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		startTime:             time.Now(),
 	}
 	s.stats.lastHour = time.Now().Hour()
+	if err := s.loadOwnerCookieMigrationState(); err != nil {
+		log.Printf("server: owner cookie migration state unavailable: %v", err)
+	}
 
 	// Publish the build identity used by every asset URL, cache header, and the
 	// version-change purge cookie (AI.md PART 9, "Asset Version-Busting").
@@ -1478,6 +1501,10 @@ func (s *Server) auditConfigChange(prev, next *config.Config) {
 	if !reflect.DeepEqual(prev.Server.Database, next.Server.Database) {
 		keys = append(keys, "database")
 	}
+	fileKeys := configAuditChangedKeys(reflect.ValueOf(prev).Elem(), reflect.ValueOf(next).Elem(), "")
+	if len(fileKeys) > 0 {
+		s.auditLog(nil, audit.Entry{Event: "config.file_changed", Category: "config", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Source: "config_file", Target: &audit.Target{Type: "config", ID: "server.yml"}, Details: map[string]any{"changed_keys": fileKeys}})
+	}
 	if len(keys) == 0 {
 		return
 	}
@@ -1491,6 +1518,61 @@ func (s *Server) auditConfigChange(prev, next *config.Config) {
 	if !reflect.DeepEqual(prev.Server.Branding, next.Server.Branding) {
 		emit("config.branding_updated", nil)
 	}
+}
+
+func configAuditChangedKeys(before, after reflect.Value, prefix string) []string {
+	for before.IsValid() && before.Kind() == reflect.Pointer {
+		if before.IsNil() {
+			before = reflect.Zero(before.Type().Elem())
+		} else {
+			before = before.Elem()
+		}
+	}
+	for after.IsValid() && after.Kind() == reflect.Pointer {
+		if after.IsNil() {
+			after = reflect.Zero(after.Type().Elem())
+		} else {
+			after = after.Elem()
+		}
+	}
+	if !before.IsValid() || !after.IsValid() || before.Type() != after.Type() {
+		if prefix == "" {
+			return nil
+		}
+		return []string{prefix}
+	}
+	if before.Kind() != reflect.Struct {
+		if reflect.DeepEqual(before.Interface(), after.Interface()) || prefix == "" {
+			return nil
+		}
+		return []string{prefix}
+	}
+	var changed []string
+	t := before.Type()
+	for i := 0; i < before.NumField(); i++ {
+		field := t.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		yamlTag := field.Tag.Get("yaml")
+		if strings.Contains(yamlTag, ",inline") {
+			changed = append(changed, configAuditChangedKeys(before.Field(i), after.Field(i), prefix)...)
+			continue
+		}
+		tag := strings.Split(yamlTag, ",")[0]
+		if tag == "-" {
+			continue
+		}
+		if tag == "" {
+			tag = strings.ToLower(field.Name[:1]) + field.Name[1:]
+		}
+		key := tag
+		if prefix != "" {
+			key = prefix + "." + tag
+		}
+		changed = append(changed, configAuditChangedKeys(before.Field(i), after.Field(i), key)...)
+	}
+	return changed
 }
 
 // loggingFileOrFormatChanged reports whether any server.logs.* file path,
@@ -1731,9 +1813,17 @@ func (s *Server) setupRoutes() {
 
 	// Themed 404 / 405 handlers (PART 16) — never emit chi's plain text responses.
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			writeAPIError(w, req, http.StatusNotFound, "NOT_FOUND", "errors.not_found")
+			return
+		}
 		s.renderErrorPage(w, req, http.StatusNotFound, "The requested resource was not found.")
 	})
 	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			writeAPIError(w, req, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "errors.method_not_allowed")
+			return
+		}
 		s.renderErrorPage(w, req, http.StatusMethodNotAllowed, "That method is not allowed for this resource.")
 	})
 
@@ -2964,18 +3054,24 @@ type csrfTokenKeyType struct{}
 
 var csrfTokenKey csrfTokenKeyType
 
-// generateCSRFToken creates a new HMAC-SHA256 signed CSRF token using the server's csrfSecret.
-// Format: base64(32-random-bytes) + "." + base64(HMAC of those bytes).
-func (s *Server) generateCSRFToken() (string, error) {
+// generateCSRFToken creates an owner-cookie-bound signed double-submit token.
+func (s *Server) generateCSRFToken(ownerCookie string) (string, error) {
 	nonce := make([]byte, 32)
 	if _, err := crand.Read(nonce); err != nil {
 		return "", err
 	}
 	mac := hmac.New(sha256.New, s.csrfSecret)
-	mac.Write(nonce)
-	sig := mac.Sum(nil)
-	token := base64.RawURLEncoding.EncodeToString(nonce) + "." + base64.RawURLEncoding.EncodeToString(sig)
-	return token, nil
+	mac.Write([]byte("csrf-v1\x00"))
+	writeCSRFPart(mac, []byte(ownerCookie))
+	writeCSRFPart(mac, nonce)
+	return base64.RawURLEncoding.EncodeToString(append(nonce, mac.Sum(nil)...)), nil
+}
+
+func writeCSRFPart(mac io.Writer, part []byte) {
+	var length [4]byte
+	binary.BigEndian.PutUint32(length[:], uint32(len(part)))
+	_, _ = mac.Write(length[:])
+	_, _ = mac.Write(part)
 }
 
 // csrfTokenFromRequest returns the CSRF token resolved by csrfMiddleware for
@@ -2990,21 +3086,19 @@ func (s *Server) csrfTokenFromRequest(r *http.Request) string {
 }
 
 // validateCSRFToken reports whether token is a valid HMAC-signed CSRF token (constant-time).
-func (s *Server) validateCSRFToken(token string) bool {
-	parts := strings.SplitN(token, ".", 2)
-	if len(parts) != 2 {
+func (s *Server) validateCSRFToken(token, ownerCookie string) bool {
+	if len(token) != 86 {
 		return false
 	}
-	nonce, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil || len(nonce) != 32 {
+	decoded, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(decoded) != 64 || base64.RawURLEncoding.EncodeToString(decoded) != token {
 		return false
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return false
-	}
+	nonce, sig := decoded[:32], decoded[32:]
 	mac := hmac.New(sha256.New, s.csrfSecret)
-	mac.Write(nonce)
+	mac.Write([]byte("csrf-v1\x00"))
+	writeCSRFPart(mac, []byte(ownerCookie))
+	writeCSRFPart(mac, nonce)
 	expected := mac.Sum(nil)
 	return subtle.ConstantTimeCompare(sig, expected) == 1
 }
@@ -3041,11 +3135,16 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 
 		// Reuse a valid existing token; mint a fresh one only when absent/invalid.
 		token := ""
-		if hasCookie && s.validateCSRFToken(reqCookie.Value) {
+		ownerCookie, _ := r.Cookie(ownerCookieName)
+		ownerCookieValue := ""
+		if ownerCookie != nil {
+			ownerCookieValue = ownerCookie.Value
+		}
+		if hasCookie && s.validateCSRFToken(reqCookie.Value, ownerCookieValue) {
 			token = reqCookie.Value
 		}
 		if token == "" {
-			t, err := s.generateCSRFToken()
+			t, err := s.generateCSRFToken(ownerCookieValue)
 			if err != nil {
 				// Fail open — log and continue without setting the cookie.
 				log.Printf("csrf: token generation failed: %v", err)
@@ -3091,7 +3190,7 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 			switch {
 			case submitted == "":
 				reason = "token absent"
-			case !s.validateCSRFToken(submitted):
+			case !s.validateCSRFToken(submitted, ownerCookieValue):
 				reason = "token signature invalid"
 			case reqCookie == nil || subtle.ConstantTimeCompare([]byte(submitted), []byte(reqCookie.Value)) != 1:
 				reason = "token mismatch"

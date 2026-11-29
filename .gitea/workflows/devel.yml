@@ -5,14 +5,13 @@ on:
     # 3am UTC daily
     - cron: '0 3 * * *'
   push:
-    branches:
-      - main
-      - master
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.claude/**']
   workflow_dispatch:
 
 concurrency:
   group: devel-${{ gitea.ref }}
-  cancel-in-progress: ${{ gitea.ref == 'refs/heads/main' || gitea.ref == 'refs/heads/master' || gitea.ref == 'refs/heads/beta' }}
+  cancel-in-progress: ${{ gitea.ref == 'refs/heads/main' }}
 
 permissions:
   contents: read

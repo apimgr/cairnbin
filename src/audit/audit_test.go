@@ -2,7 +2,10 @@ package audit
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,11 +58,8 @@ func TestLog_FillsDefaults(t *testing.T) {
 		t.Fatalf("want 1 entry, got %d", len(entries))
 	}
 	e := entries[0]
-	if !strings.HasPrefix(e.ID, "audit_") {
-		t.Errorf("id should have audit_ prefix, got %q", e.ID)
-	}
-	if len(e.ID) != len("audit_")+26 {
-		t.Errorf("id length = %d, want %d", len(e.ID), len("audit_")+26)
+	if len(e.ID) != 26 {
+		t.Errorf("id length = %d, want a raw 26-character ULID", len(e.ID))
 	}
 	if e.Category != "security" {
 		t.Errorf("category derived from event = %q, want security", e.Category)
@@ -70,8 +70,159 @@ func TestLog_FillsDefaults(t *testing.T) {
 	if e.Result != ResultSuccess {
 		t.Errorf("result default = %q, want success", e.Result)
 	}
+	if e.Actor.Type != "anonymous" {
+		t.Errorf("actor type = %q, want anonymous", e.Actor.Type)
+	}
 	if !strings.HasPrefix(e.Time, "20") || !strings.HasSuffix(e.Time, "Z") {
 		t.Errorf("time not ISO8601 UTC: %q", e.Time)
+	}
+}
+
+func TestLog_HashChainAndRotationAnchor(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w.Log(Entry{Event: "server.started"})
+	w.Log(Entry{Event: "server.stopped"})
+	entries := readEntries(t, path)
+	if len(entries) != 2 || entries[0].Prev != zeroHash {
+		t.Fatalf("first entries = %#v, first prev should be zero hash", entries)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	firstHash := sha256.Sum256([]byte(lines[0]))
+	if got, want := entries[1].Prev, hex.EncodeToString(firstHash[:]); got != want {
+		t.Fatalf("second prev = %q, want %q", got, want)
+	}
+	if err := w.PrepareRotation(); err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := os.ReadFile(filepath.Join(filepath.Dir(path), "audit.anchor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastHash := sha256.Sum256([]byte(lines[1]))
+	if got, want := strings.TrimSpace(string(anchor)), hex.EncodeToString(lastHash[:]); got != want {
+		t.Fatalf("rotation anchor = %q, want %q", got, want)
+	}
+	info, err := os.Stat(filepath.Join(filepath.Dir(path), "audit.anchor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("anchor mode = %04o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestLog_ReportsBrokenChainOnce(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w.Log(Entry{Event: "security.initial_event"})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "initial_event", "tampered_event", 1))
+	if err := os.WriteFile(path, data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	w.Log(Entry{Event: "security.next_event"})
+	w2, _ := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w2.cfg.Dir = filepath.Dir(path)
+	w2.cfg.Filename = filepath.Base(path)
+	w2.Log(Entry{Event: "server.after_restart"})
+	w3, _ := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w3.cfg.Dir = filepath.Dir(path)
+	w3.cfg.Filename = filepath.Base(path)
+	w3.Log(Entry{Event: "server.after_second_restart"})
+	count := 0
+	for _, entry := range readEntries(t, path) {
+		if entry.Event == "security.audit_chain_broken" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("audit_chain_broken count = %d, want exactly one", count)
+	}
+}
+
+func TestLogSyncsBeforeMirroringAndIncludesAuditID(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	called := false
+	w.SetMirror(MirrorFunc(func(_ int64, _, _, action, actorIP, targetType, targetID, details string, success bool) error {
+		called = true
+		entries := readEntries(t, path)
+		if len(entries) != 1 || entries[0].Event != action {
+			t.Fatalf("mirror ran before durable file append: %#v", entries)
+		}
+		if entries[0].Actor.IP != actorIP || action != "security.status_viewed" || targetType != "endpoint" || targetID != "/server/status" || !success {
+			t.Fatalf("mirrored fields differ from file entry: entry=%+v actor_ip=%q target=%s/%s success=%t", entries[0], actorIP, targetType, targetID, success)
+		}
+		var mirrored map[string]any
+		if err := json.Unmarshal([]byte(details), &mirrored); err != nil {
+			t.Fatal(err)
+		}
+		if mirrored["audit_id"] != entries[0].ID {
+			t.Fatalf("mirror audit_id = %v, want %q", mirrored["audit_id"], entries[0].ID)
+		}
+		return nil
+	}))
+	w.Log(Entry{Event: "security.status_viewed", Actor: Actor{IP: "203.0.113.7"}, Target: &Target{Type: "endpoint", ID: "/server/status"}})
+	if !called {
+		t.Fatal("database mirror was not called")
+	}
+}
+
+func TestLogMirrorFailureIsRecordedWithoutRecursion(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	calls := 0
+	w.SetMirror(MirrorFunc(func(int64, string, string, string, string, string, string, string, bool) error {
+		calls++
+		return errors.New("unavailable")
+	}))
+	w.Log(Entry{Event: "server.started"})
+	entries := readEntries(t, path)
+	if len(entries) != 2 || entries[1].Event != "audit.mirror_failed" || entries[1].Details["audit_id"] != entries[0].ID {
+		t.Fatalf("mirror failure records = %#v", entries)
+	}
+	if calls != 1 {
+		t.Fatalf("mirror calls = %d, want 1 (failure event must not recurse)", calls)
+	}
+}
+
+func TestPrepareRotationDetectsTamperedFinalEntry(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w.Log(Entry{Event: "server.started"})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "server.started", "server.tampered", 1))
+	if err := os.WriteFile(path, data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.PrepareRotation(); err != nil {
+		t.Fatal(err)
+	}
+	entries := readEntries(t, path)
+	if len(entries) != 2 || entries[1].Event != "security.audit_chain_broken" {
+		t.Fatalf("rotation entries = %#v, want tamper event after edited final entry", entries)
+	}
+}
+
+func TestLog_SystemActorOmitsIP(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w.Log(Entry{Event: "config.file_changed", Source: "config_file"})
+	e := readEntries(t, path)[0]
+	if e.Actor.Type != "system" || e.Actor.IP != "" || e.Source != "config_file" {
+		t.Fatalf("system audit actor/source = %+v / %q", e.Actor, e.Source)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"ip":""`) {
+		t.Fatalf("system actor must omit actor.ip: %s", data)
 	}
 }
 

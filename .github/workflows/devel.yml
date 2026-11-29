@@ -5,14 +5,13 @@ on:
     # 3am UTC daily
     - cron: '0 3 * * *'
   push:
-    branches:
-      - main
-      - master
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.claude/**']
   workflow_dispatch:
 
 concurrency:
   group: devel-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/beta' }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 permissions:
   contents: read

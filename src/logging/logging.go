@@ -344,6 +344,14 @@ func (m *Manager) RotateCheck() error {
 	return firstErr
 }
 
+// SetAuditRotationHook runs before the audit file is renamed or pruned so the
+// audit writer can persist its chain anchor first.
+func (m *Manager) SetAuditRotationHook(hook func() error) {
+	if m != nil && m.audit != nil {
+		m.audit.beforeRotate = hook
+	}
+}
+
 // Reopen closes and reopens every log file handle. This backs the SIGUSR1
 // signal (PART 8): after external log rotation renames the live files, reopening
 // recreates them so writes continue into fresh files.

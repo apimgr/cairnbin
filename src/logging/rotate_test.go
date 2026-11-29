@@ -338,6 +338,39 @@ func TestFileWriter_RotateCheck_SizeHit(t *testing.T) {
 	}
 }
 
+func TestFileWriter_BeforeRotateHookRunsBeforePruning(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	if err := os.WriteFile(path, []byte("audit line\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	w := newFileWriter(dir, "audit.log", 0o640, RotatePolicy{MaxBytes: 1}, KeepPolicy{Mode: "none"}, false, false)
+	w.beforeRotate = func() error {
+		called = true
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, "audit.anchor"), data, 0o600)
+	}
+	if err := w.rotateCheck(); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("before-rotate hook was not called")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "audit.anchor")); err != nil {
+		t.Fatalf("anchor was not written before pruning: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("rotation did not leave a fresh active audit file")
+	}
+	if rotated, err := filepath.Glob(path + ".*"); err != nil || len(rotated) != 0 {
+		t.Fatalf("keep-none left rotated files %v (err %v)", rotated, err)
+	}
+}
+
 func TestFileWriter_RotateCheck_PeriodBoundary(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "quiet.log")

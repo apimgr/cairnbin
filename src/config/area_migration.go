@@ -19,7 +19,7 @@ var serverAreaFiles = map[string]string{
 	"logs": "logs.yml", "metrics": "metrics.yml", "notifications": "notifications.yml",
 	"tor": "tor.yml", "i2p": "i2p.yml",
 	"maintenance": "maintenance.yml", "scheduler": "maintenance.yml", "update": "maintenance.yml",
-	"auto_update": "maintenance.yml", "backup": "maintenance.yml", "restore": "maintenance.yml",
+	"backup": "maintenance.yml", "restore": "maintenance.yml",
 	"auth": "accounts.yml", "users": "accounts.yml", "orgs": "accounts.yml",
 	"session": "accounts.yml", "admin": "accounts.yml", "admin_path": "accounts.yml",
 	"cors": "web.yml", "csrf": "web.yml", "compression": "web.yml", "healthz": "web.yml",

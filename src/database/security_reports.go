@@ -26,6 +26,7 @@ const (
 // the researcher status page and the public acknowledgments page.
 type SecurityReport struct {
 	TrackingID string
+	IDWindow   int64
 	Status     string
 	// Severity is the researcher's self-assessment (Critical/High/Medium/Low/Informational).
 	Severity string
@@ -60,6 +61,9 @@ type SecurityReport struct {
 // CreateSecurityReport inserts a new coordinated-disclosure report.
 func (s *SQLiteDB) CreateSecurityReport(r *SecurityReport) error {
 	now := time.Now()
+	if r.IDWindow == 0 {
+		r.IDWindow = now.UTC().Unix() / 172800
+	}
 	r.CreatedAt = now
 	r.UpdatedAt = now
 	if r.Status == "" {
@@ -74,11 +78,11 @@ func (s *SQLiteDB) CreateSecurityReport(r *SecurityReport) error {
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO security_reports
-			(tracking_id, status, severity, component, encrypted_body, enc_method,
+			(tracking_id, id_window, status, severity, component, encrypted_body, enc_method,
 			 credit_preference, credit_name, token_hash, maintainer_comment,
 			 disclosure_days, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.TrackingID, r.Status, r.Severity, r.Component, r.EncryptedBody, r.EncMethod,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.TrackingID, r.IDWindow, r.Status, r.Severity, r.Component, r.EncryptedBody, r.EncMethod,
 		r.CreditPreference, r.CreditName, r.TokenHash, r.MaintainerComment,
 		r.DisclosureDays, r.CreatedAt, r.UpdatedAt,
 	)
@@ -234,11 +238,11 @@ func (s *SQLiteDB) GetSecurityReport(trackingID string) (*SecurityReport, error)
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	err := s.db.QueryRowContext(ctx,
-		`SELECT tracking_id, status, severity, component, encrypted_body, enc_method,
+		`SELECT tracking_id, id_window, status, severity, component, encrypted_body, enc_method,
 			credit_preference, credit_name, token_hash, maintainer_comment,
 			disclosure_days, created_at, updated_at, disclosed_at, closed_at, token_last_used
 		 FROM security_reports WHERE tracking_id = ?`, trackingID,
-	).Scan(&r.TrackingID, &r.Status, &r.Severity, &r.Component, &r.EncryptedBody,
+	).Scan(&r.TrackingID, &r.IDWindow, &r.Status, &r.Severity, &r.Component, &r.EncryptedBody,
 		&r.EncMethod, &r.CreditPreference, &r.CreditName, &r.TokenHash,
 		&r.MaintainerComment, &r.DisclosureDays, &r.CreatedAt, &r.UpdatedAt,
 		&disclosedAt, &closedAt, &tokenLastUsed)

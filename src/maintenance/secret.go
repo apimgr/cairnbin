@@ -36,6 +36,7 @@ const (
 // SecretOptions carries the resolved paths a secret rotation needs.
 type SecretOptions struct {
 	ConfigDir string
+	DataDir   string
 	DBPath    string
 	LogDir    string
 	// Stdin and Stdout default to the process streams; tests inject their own.
@@ -91,11 +92,10 @@ func RunSecret(action, name string, opts SecretOptions) error {
 	if err != nil {
 		return fmt.Errorf("secret rotate: load config: %w", err)
 	}
-	dbPath := cfg.Server.Database.Path
-	if strings.TrimSpace(dbPath) == "" {
-		dbPath = opts.DBPath
+	if strings.TrimSpace(cfg.Server.Database.Path) == "" && strings.TrimSpace(opts.DBPath) != "" {
+		cfg.Server.Database.Path = opts.DBPath
 	}
-	rawDB, err := database.NewDatabase(cfg.Server.Database.Type, dbPath)
+	rawDB, err := OpenConfiguredDatabase(cfg, opts.DataDir)
 	if err != nil {
 		return fmt.Errorf("secret rotate: open database: %w", err)
 	}
@@ -105,7 +105,7 @@ func RunSecret(action, name string, opts SecretOptions) error {
 		return errors.New("secret rotate: the configured database driver does not support secret rotation")
 	}
 
-	auth := AuthOptions{ConfigDir: opts.ConfigDir, DBPath: opts.DBPath, LogDir: opts.LogDir}
+	auth := AuthOptions{ConfigDir: opts.ConfigDir, DataDir: opts.DataDir, DBPath: opts.DBPath, LogDir: opts.LogDir}
 	if name == "installation_secret" {
 		n, err := rotateInstallationSecret(db, opts.ConfigDir)
 		if err != nil {

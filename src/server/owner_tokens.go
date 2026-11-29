@@ -18,6 +18,7 @@ import (
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/browsercookie"
 	"github.com/apimgr/cairnbin/src/common/secretbox"
+	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/go-chi/chi/v5"
 )
@@ -299,12 +300,66 @@ func (s *Server) ownerTokenCookies(r *http.Request) []*http.Cookie {
 }
 
 func (s *Server) ownerCookieMigrationActive() bool {
-	return s.startTime.IsZero() || time.Now().Before(s.startTime.Add(s.ownerCookieMaxAge()))
+	s.ownerCookieStateMu.Lock()
+	if !s.ownerCookieStateLoaded {
+		_ = s.loadOwnerCookieMigrationStateLocked()
+	}
+	s.ownerCookieStateMu.Unlock()
+	return !s.ownerCookieLegacyUntil.IsZero() && time.Now().Before(s.ownerCookieLegacyUntil)
 }
 
-func (s *Server) ownerCookieMaxAge() time.Duration {
-	if age := s.liveCfg().Server.Tokens.CookieMaxAge; age != "" {
-		if duration, err := parseOwnerCookieAge(age); err == nil && duration > 0 {
+func (s *Server) loadOwnerCookieMigrationState() error {
+	s.ownerCookieStateMu.Lock()
+	defer s.ownerCookieStateMu.Unlock()
+	return s.loadOwnerCookieMigrationStateLocked()
+}
+
+func (s *Server) loadOwnerCookieMigrationStateLocked() error {
+	if browsercookie.LegacyOwnerTokenName == "" {
+		s.ownerCookieStateLoaded = true
+		return nil
+	}
+	stateDB, ok := s.db.(database.ServerStateDB)
+	if !ok {
+		return fmt.Errorf("persistent server state is unavailable")
+	}
+	const key = "owner_cookie_legacy_window"
+	value, found, err := stateDB.GetServerState(key)
+	if err != nil {
+		return err
+	}
+	if !found {
+		started := time.Now().UTC()
+		window, _ := json.Marshal(map[string]string{"started_at": started.Format(time.RFC3339), "expires_at": started.Add(ownerCookieDuration(s.liveCfg())).Format(time.RFC3339)})
+		if err := stateDB.PutServerStateIfAbsent(key, string(window)); err != nil {
+			return err
+		}
+		value, found, err = stateDB.GetServerState(key)
+		if err != nil {
+			return err
+		}
+	}
+	if !found {
+		return fmt.Errorf("persistent migration deadline was not created")
+	}
+	var window struct {
+		StartedAt time.Time `json:"started_at"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal([]byte(value), &window); err != nil {
+		return fmt.Errorf("decode migration deadline: %w", err)
+	}
+	if window.StartedAt.IsZero() || window.ExpiresAt.IsZero() || !window.ExpiresAt.After(window.StartedAt) {
+		return fmt.Errorf("invalid persistent migration deadline")
+	}
+	s.ownerCookieLegacyUntil = window.ExpiresAt.UTC()
+	s.ownerCookieStateLoaded = true
+	return nil
+}
+
+func ownerCookieDuration(cfg *config.Config) time.Duration {
+	if cfg != nil && cfg.Server.Tokens.CookieMaxAge != "" {
+		if duration, err := parseOwnerCookieAge(cfg.Server.Tokens.CookieMaxAge); err == nil && duration > 0 {
 			return duration
 		}
 	}
@@ -397,7 +452,11 @@ func (s *Server) tokenAuditOwner(r *http.Request, ownerID, event, kind, prefix s
 	if prefix != "" {
 		details["token_prefix"] = prefix
 	}
-	s.auditLog(r, audit.Entry{Event: event, Category: "security", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Target: &audit.Target{Type: "owner", ID: ownerID}, Details: details})
+	actor := audit.Actor{Type: "anonymous"}
+	if ownerID != "" {
+		actor = audit.Actor{Type: "owner", ID: ownerID}
+	}
+	s.auditLog(r, audit.Entry{Event: event, Category: "security", Severity: audit.SeverityInfo, Actor: actor, Result: audit.ResultSuccess, Target: &audit.Target{Type: "owner", ID: ownerID}, Details: details})
 }
 
 func (s *Server) ownerTokenByID(db database.OwnerDB, ownerID, publicID string) (*database.APITokenRecord, error) {

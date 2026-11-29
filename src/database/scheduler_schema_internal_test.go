@@ -27,7 +27,7 @@ func TestSchedulerSchemaMigrationRenamesColumnsAndPreservesLegacyHistoryKey(t *t
 	if err := ensureSchema(db); err != nil {
 		t.Fatalf("ensureSchema: %v", err)
 	}
-	columns, err := sqliteTableColumns(context.Background(), db, "scheduler_tasks")
+	columns, err := sqliteTableColumns(context.Background(), db, "scheduler_tasks", "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestSchedulerSchemaMigrationRenamesColumnsAndPreservesLegacyHistoryKey(t *t
 	if err := db.QueryRow(`SELECT count(*) FROM scheduler_history WHERE task_id = 'daily'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("history count = %d, %v; want 1", count, err)
 	}
-	historyColumns, err := sqliteTableColumns(context.Background(), db, "scheduler_history")
+	historyColumns, err := sqliteTableColumns(context.Background(), db, "scheduler_history", "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}

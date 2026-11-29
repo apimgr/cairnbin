@@ -68,6 +68,22 @@ func (s *Server) validSecurityID(id string) bool {
 	return false
 }
 
+func (s *Server) securityIDWindowFor(id string) int64 {
+	if len(s.installSecret) == 0 {
+		return 0
+	}
+	now := time.Now().Unix() / securityIDWindow
+	for _, window := range []int64{now, now - 1} {
+		if subtle.ConstantTimeCompare([]byte(s.securityIDForWindow(window)), []byte(id)) == 1 {
+			return window
+		}
+		if len(s.prevInstallSecret) > 0 && subtle.ConstantTimeCompare([]byte(securityIDFor(s.prevInstallSecret, window)), []byte(id)) == 1 {
+			return window
+		}
+	}
+	return 0
+}
+
 // loadPreviousSecrets loads the parked pre-rotation secrets that are still
 // inside their grace windows (PART 11 → Secret Rotation): installation_secret
 // for 7 days, the at-rest encryption key for 30 days.

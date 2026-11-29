@@ -5,6 +5,7 @@ package config
 // are directly callable.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,39 @@ func tempInternalPath(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return filepath.Join(dir, "server.yml")
+}
+
+func TestCheckFileChanges_ReportsRejectedKeysWithoutValues(t *testing.T) {
+	path := tempInternalPath(t)
+	initial := DefaultConfig()
+	if err := Save(path, initial); err != nil {
+		t.Fatal(err)
+	}
+	m := NewConfigManager(path, initial)
+	if err := os.WriteFile(path, []byte("server: [invalid-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	rejections := 0
+	m.SetReloadRejectedHook(func(keys []string) {
+		rejections++
+		got = keys
+	})
+	if next := m.checkFileChanges(); next != nil {
+		t.Fatal("invalid file reload unexpectedly succeeded")
+	}
+	if len(got) != 1 || got[0] != "server" {
+		t.Fatalf("rejected keys = %#v, want [server]", got)
+	}
+	if next := m.checkFileChanges(); next != nil || rejections != 1 {
+		t.Fatalf("unchanged rejected file retried: next=%v, rejections=%d", next, rejections)
+	}
+	if err := os.WriteFile(path, []byte("server:\n  invalid-value: [value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if keys := rejectedConfigKeys(path, errors.New("line 2: invalid secret value")); len(keys) != 1 || keys[0] != "server.invalid-value" {
+		t.Fatalf("line-derived rejected keys = %#v, want [server.invalid-value]", keys)
+	}
 }
 
 // TestCheckFileChanges_NoFile verifies that checkFileChanges returns nil when

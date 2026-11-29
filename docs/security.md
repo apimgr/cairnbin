@@ -43,7 +43,7 @@
 - `Permissions-Policy` is fixed by the project's declared features and cannot be changed in deployment configuration
 - `web.csp` supports `*_src_extra` (append), `*_src_override` (replace), `reports_enabled`, and `reports_sample_rate` (0.0-1.0 fraction of CSP reports logged, default 1.0); `{request_nonce}` inside any `*_src_override` is replaced per response with a fresh nonce that is also rendered on server-side `<script>` tags
 - `Sec-GPC: 1` is honored as a privacy opt-out, suppresses non-essential cookies and tracking, and is recorded as `compliance.gpc_honored` in the audit log. `DNT: 1` is ignored unless `web.headers.honor_dnt` is enabled; honored DNT suppresses non-essential behavior without being reported as GPC.
-- Browser Network Error Logging reports are sent to `/api/v1/server/reports/nel`, sampled by `web.headers.nel.sample_rate`, and logged with sanitized fields; CSP and default reports use their own report endpoints.
+- Browser reports use `/api/v1/server/reports/csp` for legacy `application/csp-report`, `/api/v1/server/reports/nel` for NEL, and `/api/v1/server/reports/default` for modern default-group reports, both using `application/reports+json`. The server applies the configured minute and 10-second limits together across all report types. Valid and malformed supported payloads receive an empty `204`; rate-limited requests receive an empty `429` with `Retry-After`. Logs contain only the report route, media type, count, and client IP; report bodies and URLs are never logged.
 - Requests arriving over Tor or I2P never receive HSTS, `upgrade-insecure-requests`, or clearnet reporting URLs; clearnet HTML responses advertise the onion service with `Onion-Location`
 - `web.robots.ai_bots` (`default` and per-bot `allow`/`deny`) controls AI-crawler stanzas in `robots.txt`; `web.llms` (`enabled`, `include_endpoints`, `include_schemas`, `custom_sections`) controls `llms.txt`
 
@@ -66,6 +66,7 @@
 | `/server/security/policy` | Disclosure policy |
 | `/server/security/thanks` | Acknowledgment after a report is received |
 | `/server/security/report/{tracking_id}` | Researcher status page; the acknowledgment email's token can be used once per day and expires 30 days after the report closes |
+| `/api/v1/server/reports/{name}` | Browser report intake: `csp`, `nel`, or `default`; route-specific media types and shared per-IP rate limits |
 | `/server/dpo` | Public data-protection contact page; shows the configured DPO address or general contact address, and never exposes the admin address |
 | `/server/healthz` | Health page (HTML, text or JSON by content negotiation) |
 | `/api/v1/server/healthz`, `/api/healthz` | Health as JSON by default; text via `.txt`, `Accept: text/plain` or curl-style clients (same handler, no redirect) |
@@ -112,6 +113,10 @@ invalid. A match is rejected with `403` before the request handler runs.
 - Closed reports (`disclosed` or `wont_fix`) are removed after `server.security.reports.retention_days` (365 days by default); open reports are never purged. The daily `security_cleanup` task runs at 03:30 and also removes a rotated PGP private key after its 30-day in-flight grace period.
 - PGP key rotation re-encrypts retained PGP-protected report bodies and stores the new fingerprint commit marker in one database transaction. Key files are staged before that transaction; startup recovery completes a committed file swap or discards uncommitted staging before reports are accepted. If any report cannot be decrypted and re-encrypted, rotation aborts and the old key remains active. A second rotation replaces the prior `.old` key and restarts its 30-day grace period.
 - When `server.security.publish_pgp_key` is enabled, the public key is submitted to each configured `server.security.keyservers` endpoint. Transient network, rate-limit, and server errors are saved in `security/keyservers.state` and retried by the `keyserver_retry` task, up to eight attempts with exponential backoff capped at six hours; permanent 4xx responses are recorded as final. The state file is written with owner-only permissions so retries survive restarts.
+
+## Audit Records
+
+Audit events are written as append-only JSON Lines to the configured audit log and synced before a best-effort insert into the database `audit_log` mirror. Mirror rows retain the event ULID as `details.audit_id`; a failed insert creates an `audit.mirror_failed` audit entry and never replaces the file record. Each JSONL record includes an actor type, a top-level source when applicable, and a `prev` SHA-256 link to the prior line. Rotation stores the final line hash in the mode-0600 `audit.anchor`, so the chain continues when old files are pruned. Autonomous events use `actor.type: system` and omit actor IP; network events include the client IP. Configuration reload records include changed or rejected key names only and never include configuration values or credentials.
 
 ## Well-Known Namespace
 

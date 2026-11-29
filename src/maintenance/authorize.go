@@ -25,6 +25,7 @@ import (
 
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/config"
+	"github.com/apimgr/cairnbin/src/database"
 )
 
 // AuthOptions carries the inputs needed to authorize a sensitive maintenance
@@ -32,6 +33,7 @@ import (
 type AuthOptions struct {
 	// ConfigDir holds server.yml; the operator token (server.token) is read from it.
 	ConfigDir string
+	DataDir   string
 	// DBPath is the SQLite database used for the first-run emptiness check.
 	// Overridden by database.path from server.yml when that is set.
 	DBPath string
@@ -311,7 +313,10 @@ func databaseEmpty(dbPath string) (bool, error) {
 // writer from server.yml the same way RunPGP does; a disabled audit config
 // silently drops the entry.
 func AuditMaintenanceEvent(opts AuthOptions, event string, details map[string]any) {
-	cfg, _ := config.LoadFile(filepath.Join(opts.ConfigDir, "server.yml"))
+	cfg, err := config.LoadFile(filepath.Join(opts.ConfigDir, "server.yml"))
+	if err != nil || cfg == nil {
+		return
+	}
 	ac := cfg.Server.Logging.Audit
 	auditW := audit.New(audit.Config{
 		Enabled:          ac.Enabled,
@@ -326,10 +331,43 @@ func AuditMaintenanceEvent(opts AuthOptions, event string, details map[string]an
 			Server:        ac.Events.Server,
 		},
 	})
+	if !auditW.Enabled() {
+		return
+	}
+	dataDir := opts.DataDir
+	if dataDir == "" && opts.DBPath != "" {
+		dataDir = filepath.Dir(filepath.Dir(opts.DBPath))
+	}
+	db, dbErr := openAuditMirror(cfg, dataDir)
+	if db != nil {
+		defer func() { _ = db.Close() }()
+		if mirror, ok := db.(audit.Mirror); ok {
+			auditW.SetMirror(mirror)
+		}
+	}
+	if dbErr != nil || db == nil {
+		if dbErr == nil {
+			dbErr = fmt.Errorf("database did not open")
+		}
+		auditW.SetMirror(audit.MirrorFunc(func(int64, string, string, string, string, string, string, string, bool) error {
+			return dbErr
+		}))
+	}
 	auditW.Log(audit.Entry{
 		Event:    event,
 		Severity: audit.SeverityInfo,
 		Result:   audit.ResultSuccess,
 		Details:  details,
 	})
+}
+
+func openAuditMirror(cfg *config.Config, dataDir string) (database.DB, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("database configuration is unavailable")
+	}
+	driver := strings.ToLower(strings.TrimSpace(cfg.Server.Database.Type))
+	if strings.TrimSpace(dataDir) == "" && strings.TrimSpace(cfg.Server.Database.Path) == "" && driver != "libsql" && driver != "turso" {
+		return nil, fmt.Errorf("database data directory is unavailable")
+	}
+	return OpenConfiguredDatabase(cfg, dataDir)
 }

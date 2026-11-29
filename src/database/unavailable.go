@@ -23,6 +23,7 @@ type unavailableDB struct {
 var _ DB = (*unavailableDB)(nil)
 var _ OwnerDB = (*unavailableDB)(nil)
 var _ RateLimitDB = (*unavailableDB)(nil)
+var _ ServerStateDB = (*unavailableDB)(nil)
 var _ OwnerPasteLister = (*unavailableDB)(nil)
 var _ ConnectionProbe = (*unavailableDB)(nil)
 var _ interface {
@@ -80,6 +81,22 @@ func (u *unavailableDB) reconnect() (DB, error) {
 
 func (u *unavailableDB) use() (DB, error) {
 	return u.active()
+}
+
+// InsertAuditMirror delegates only to an already active database. Audit writes
+// never trigger a reconnect attempt when the database is unavailable.
+func (u *unavailableDB) InsertAuditMirror(timestamp int64, level, category, action, actorIP, targetType, targetID, details string, success bool) error {
+	db, err := u.active()
+	if err != nil {
+		return err
+	}
+	mirror, ok := db.(interface {
+		InsertAuditMirror(int64, string, string, string, string, string, string, string, bool) error
+	})
+	if !ok {
+		return fmt.Errorf("database audit mirror is unavailable")
+	}
+	return mirror.InsertAuditMirror(timestamp, level, category, action, actorIP, targetType, targetID, details, success)
 }
 
 func (u *unavailableDB) Close() error {
@@ -417,6 +434,30 @@ func (u *unavailableDB) RateLimitExceeded(key string, now time.Time, limit int, 
 		return false, fmt.Errorf("active database does not support rate-limit storage")
 	}
 	return store.RateLimitExceeded(key, now, limit, window)
+}
+
+func (u *unavailableDB) PutServerStateIfAbsent(key, value string) error {
+	db, err := u.use()
+	if err != nil {
+		return err
+	}
+	store, ok := db.(ServerStateDB)
+	if !ok {
+		return fmt.Errorf("active database does not support persistent server state")
+	}
+	return store.PutServerStateIfAbsent(key, value)
+}
+
+func (u *unavailableDB) GetServerState(key string) (string, bool, error) {
+	db, err := u.use()
+	if err != nil {
+		return "", false, err
+	}
+	store, ok := db.(ServerStateDB)
+	if !ok {
+		return "", false, fmt.Errorf("active database does not support persistent server state")
+	}
+	return store.GetServerState(key)
 }
 
 func (u *unavailableDB) ListAllAPITokens() ([]*APITokenRecord, error) {

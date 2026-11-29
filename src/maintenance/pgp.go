@@ -74,6 +74,9 @@ func RunPGP(action string, actionArgs []string, opts PGPOptions) error {
 			Server:        ac.Events.Server,
 		},
 	})
+	if mirror, ok := db.(audit.Mirror); ok {
+		auditW.SetMirror(mirror)
+	}
 
 	m := &pgpManager{
 		cfg:           cfg,

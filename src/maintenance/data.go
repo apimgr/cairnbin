@@ -21,6 +21,7 @@ import (
 // DataOptions carries the resolved paths RunData needs. Mirrors PGPOptions.
 type DataOptions struct {
 	ConfigDir string
+	DataDir   string
 	DBPath    string
 	LogDir    string
 }
@@ -50,11 +51,10 @@ func RunData(action, prefix string, opts DataOptions) error {
 	if err != nil {
 		return fmt.Errorf("data: load config: %w", err)
 	}
-	dbPath := cfg.Server.Database.Path
-	if strings.TrimSpace(dbPath) == "" {
-		dbPath = opts.DBPath
+	if strings.TrimSpace(cfg.Server.Database.Path) == "" && strings.TrimSpace(opts.DBPath) != "" {
+		cfg.Server.Database.Path = opts.DBPath
 	}
-	db, err := database.NewDatabase(cfg.Server.Database.Type, dbPath)
+	db, err := OpenConfiguredDatabase(cfg, opts.DataDir)
 	if err != nil {
 		return fmt.Errorf("data: open database: %w", err)
 	}
@@ -74,6 +74,9 @@ func RunData(action, prefix string, opts DataOptions) error {
 			Server:        ac.Events.Server,
 		},
 	})
+	if mirror, ok := db.(audit.Mirror); ok {
+		auditW.SetMirror(mirror)
+	}
 
 	switch action {
 	case "export":

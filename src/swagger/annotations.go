@@ -627,7 +627,7 @@ func projectRouteAnnotations(apiVersion string) []Route {
 		{"GET", apiBase + "/server/auth/check", "Check token", "Identifies the presented operator or owner token without returning it or updating its activity."},
 		{"GET", apiBase + "/server/contact", "Contact metadata", "Returns public contact-form metadata and available verification options."},
 		{"POST", apiBase + "/server/contact", "Submit contact message", "Submits a contact message after configured anti-spam verification."},
-		{"POST", apiBase + "/server/reports/{name}", "Submit report", "Submits a named security or abuse report and returns an acknowledgement."},
+		{"POST", apiBase + "/server/reports/{name}", "Receive browser security reports", "Accepts CSP reports using application/csp-report and NEL or Reporting API reports using application/reports+json. Valid or malformed reports with a supported media type return an empty 204; unsupported media types return 415, and rate-limited requests return an empty 429 with Retry-After."},
 		{"GET", apiBase + "/server/about", "About page data", "Returns public project and operator-supplied about-page data."},
 		{"GET", apiBase + "/server/dpo", "Data protection contact", "Returns the public data-protection contact details."},
 		{"GET", apiBase + "/server/help", "Help content", "Returns public help content."},
@@ -712,6 +712,21 @@ func projectRouteAnnotations(apiVersion string) []Route {
 					Description: name + " path parameter",
 					Schema:      map[string]interface{}{"type": "string"},
 				})
+			}
+		}
+		if definition.path == apiBase+"/server/reports/{name}" {
+			for i := range route.Params {
+				if route.Params[i].Name == "name" {
+					route.Params[i].Description = "Browser report type"
+					route.Params[i].Schema = map[string]interface{}{"type": "string", "enum": []string{"csp", "nel", "default"}}
+				}
+			}
+			route.Responses = map[int]ResponseSpec{
+				204: {Description: "Report accepted or discarded; empty response"},
+				404: {Description: "Unknown report type"},
+				405: {Description: "Method not allowed"},
+				415: {Description: "Unsupported media type", ContentType: "application/json"},
+				429: {Description: "Rate limit exceeded; empty response with Retry-After"},
 			}
 		}
 		routes = append(routes, route)

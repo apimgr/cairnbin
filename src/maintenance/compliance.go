@@ -17,6 +17,7 @@ import (
 // ComplianceOptions carries the resolved paths RunCompliance needs.
 type ComplianceOptions struct {
 	ConfigDir string
+	DataDir   string
 	LogDir    string
 }
 
@@ -103,6 +104,23 @@ func RunCompliance(action string, opts ComplianceOptions) error {
 			Server:        ac.Events.Server,
 		},
 	})
+	if auditW.Enabled() {
+		db, dbErr := openAuditMirror(cfg, opts.DataDir)
+		if db != nil {
+			defer func() { _ = db.Close() }()
+			if mirror, ok := db.(audit.Mirror); ok {
+				auditW.SetMirror(mirror)
+			}
+		}
+		if dbErr != nil || db == nil {
+			if dbErr == nil {
+				dbErr = fmt.Errorf("database did not open")
+			}
+			auditW.SetMirror(audit.MirrorFunc(func(int64, string, string, string, string, string, string, string, bool) error {
+				return dbErr
+			}))
+		}
+	}
 	auditW.Log(audit.Entry{
 		Event:    "compliance.report_generated",
 		Severity: audit.SeverityInfo,

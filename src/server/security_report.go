@@ -415,8 +415,13 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 		storedCreditName = creditName
 	}
 
+	securityID := strings.TrimSpace(r.PostFormValue("security_id"))
+	if securityID == "" {
+		securityID = strings.TrimSpace(r.URL.Query().Get("security_id"))
+	}
 	rec := &database.SecurityReport{
 		TrackingID:       trackingID,
+		IDWindow:         s.securityIDWindowFor(securityID),
 		Severity:         severity,
 		Component:        sanitized,
 		EncryptedBody:    sealed,

@@ -31,7 +31,9 @@ const (
 
 // Actor identifies who performed an action.
 type Actor struct {
-	IP        string `json:"ip"`
+	Type      string `json:"type"`
+	ID        string `json:"id,omitempty"`
+	IP        string `json:"ip,omitempty"`
 	UserAgent string `json:"user_agent,omitempty"`
 }
 
@@ -50,10 +52,12 @@ type Entry struct {
 	Category string         `json:"category"`
 	Severity string         `json:"severity"`
 	Actor    Actor          `json:"actor"`
+	Source   string         `json:"source,omitempty"`
 	Target   *Target        `json:"target,omitempty"`
 	Details  map[string]any `json:"details,omitempty"`
 	Result   string         `json:"result"`
 	Reason   string         `json:"reason,omitempty"`
+	Prev     string         `json:"prev"`
 }
 
 // EventCategories toggles which event categories are recorded
@@ -75,10 +79,25 @@ type Config struct {
 	Events           EventCategories
 }
 
+// Mirror receives a record after its authoritative JSONL entry is synced.
+type Mirror interface {
+	InsertAuditMirror(timestamp int64, level, category, action, actorIP, targetType, targetID, details string, success bool) error
+}
+
+// MirrorFunc adapts a function into a Mirror.
+type MirrorFunc func(timestamp int64, level, category, action, actorIP, targetType, targetID, details string, success bool) error
+
+func (f MirrorFunc) InsertAuditMirror(timestamp int64, level, category, action, actorIP, targetType, targetID, details string, success bool) error {
+	return f(timestamp, level, category, action, actorIP, targetType, targetID, details, success)
+}
+
 // Writer appends audit entries to the audit log file.
 type Writer struct {
-	mu  sync.Mutex
-	cfg Config
+	mu          sync.Mutex
+	cfg         Config
+	initialized bool
+	prevHash    string
+	mirror      Mirror
 }
 
 // New returns a Writer for the given config. A nil Writer, or one whose config
@@ -93,6 +112,16 @@ func New(cfg Config) *Writer {
 // Enabled reports whether the writer will record entries.
 func (w *Writer) Enabled() bool {
 	return w != nil && w.cfg.Enabled && w.cfg.Dir != ""
+}
+
+// SetMirror configures the best-effort queryable database mirror.
+func (w *Writer) SetMirror(mirror Mirror) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.mirror = mirror
+	w.mu.Unlock()
 }
 
 // categoryEnabled maps an event category to its config toggle. Unknown
@@ -132,7 +161,7 @@ func (w *Writer) Log(e Entry) {
 	now := time.Now().UTC()
 	if e.ID == "" {
 		if id, err := newULID(now); err == nil {
-			e.ID = "audit_" + id
+			e.ID = id
 		}
 	}
 	if e.Time == "" {
@@ -143,6 +172,13 @@ func (w *Writer) Log(e Entry) {
 	}
 	if e.Result == "" {
 		e.Result = ResultSuccess
+	}
+	if e.Actor.Type == "" {
+		if e.Actor.IP == "" {
+			e.Actor.Type = "system"
+		} else {
+			e.Actor.Type = "anonymous"
+		}
 	}
 	if !w.cfg.IncludeUserAgent {
 		e.Actor.UserAgent = ""
@@ -157,29 +193,118 @@ func (w *Writer) Log(e Entry) {
 		}
 	}
 
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ensureChainLocked()
+	w.appendLocked(e, true)
+}
+
+func (w *Writer) appendLocked(e Entry, mirror bool) {
+	e.Prev = w.prevHash
 	line, err := json.Marshal(e)
 	if err != nil {
 		log.Printf("audit: marshal failed: %v", err)
 		return
 	}
-	line = append(line, '\n')
-
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	path := filepath.Join(w.cfg.Dir, w.cfg.Filename)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(filepath.Join(w.cfg.Dir, w.cfg.Filename), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
 	if err != nil {
 		log.Printf("audit: open failed: %v", err)
 		return
 	}
-	defer func() {
-		if err := f.Close(); err != nil {
-			log.Printf("audit: close failed: %v", err)
-		}
-	}()
-	if _, err := f.Write(line); err != nil {
+	lineHash := hashLine(line)
+	if _, err := f.Write(append(line, '\n')); err != nil {
 		log.Printf("audit: write failed: %v", err)
+		w.initialized = false
+		_ = f.Close()
+		return
 	}
+	w.prevHash = lineHash
+	if err := f.Sync(); err != nil {
+		log.Printf("audit: fsync failed: %v", err)
+		w.initialized = false
+		_ = f.Close()
+		return
+	}
+	if err := f.Close(); err != nil {
+		log.Printf("audit: close failed: %v", err)
+		return
+	}
+	if mirror && w.mirror != nil && e.Event != "audit.mirror_failed" {
+		if err := w.mirrorEntry(e); err != nil {
+			log.Printf("audit.mirror_failed: audit_id=%s", e.ID)
+			w.appendLocked(Entry{
+				Event: "audit.mirror_failed", Category: "server", Severity: SeverityWarn,
+				Actor: Actor{Type: "system"}, Details: map[string]any{"audit_id": e.ID}, Result: ResultFailure,
+			}, false)
+		}
+	}
+}
+
+func (w *Writer) mirrorEntry(e Entry) error {
+	details := make(map[string]any, len(e.Details)+7)
+	for key, value := range e.Details {
+		details[key] = value
+	}
+	details["audit_id"] = e.ID
+	details["actor_type"] = e.Actor.Type
+	if e.Actor.ID != "" {
+		details["actor_id"] = e.Actor.ID
+	}
+	if e.Source != "" {
+		details["source"] = e.Source
+	}
+	if e.Reason != "" {
+		details["reason"] = e.Reason
+	}
+	if e.Actor.UserAgent != "" {
+		details["user_agent"] = e.Actor.UserAgent
+	}
+	details["prev"] = e.Prev
+	detailsJSON, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.Time)
+	if err != nil {
+		return err
+	}
+	targetType, targetID := "", ""
+	if e.Target != nil {
+		targetType, targetID = e.Target.Type, e.Target.ID
+	}
+	return w.mirror.InsertAuditMirror(at.Unix(), e.Severity, e.Category, e.Event, e.Actor.IP, targetType, targetID, string(detailsJSON), e.Result == ResultSuccess)
+}
+
+// PrepareRotation verifies the active chain and writes the anchor before the
+// logging manager renames or prunes the current audit file.
+func (w *Writer) PrepareRotation() error {
+	if !w.Enabled() {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ensureChainLocked()
+	checkpoint := w.prevHash
+	last, issue, reported, err := inspectChain(filepath.Join(w.cfg.Dir, w.cfg.Filename), filepath.Join(w.cfg.Dir, "audit.anchor"))
+	if err != nil {
+		return err
+	}
+	if issue == nil && checkpoint != "" && last != checkpoint {
+		issue = &chainIssue{reason: "chain_mismatch"}
+	}
+	if issue != nil && !reported {
+		w.reportChainIssueLocked(issue)
+		last = w.prevHash
+	}
+	if last == "" {
+		last = w.prevHash
+	}
+	if err := writeAnchor(w.cfg.Dir, last); err != nil {
+		return err
+	}
+	w.prevHash = last
+	w.initialized = true
+	return nil
 }
 
 // maskEmails replaces the local part of any email-like token with its first

@@ -39,3 +39,20 @@ func TestInstrumentedSQLDBRecordsQueriesAndPoolStats(t *testing.T) {
 		t.Errorf("database error metric = %v, want %v", got, errorBefore+1)
 	}
 }
+
+func TestRewriteDatabaseIdentifiers(t *testing.T) {
+	query := `SELECT id FROM pastes WHERE title='pastes' AND note="audit_log" /* rate_limits */ -- backups
+AND owner_id IN (SELECT id FROM owners)`
+	want := `SELECT id FROM srv_pastes WHERE title='pastes' AND note="srv_audit_log" /* rate_limits */ -- backups
+AND owner_id IN (SELECT id FROM srv_owners)`
+	if got := rewriteDatabaseIdentifiers(query, "libsql"); got != want {
+		t.Fatalf("libSQL rewrite = %q, want %q", got, want)
+	}
+	if got := rewriteDatabaseIdentifiers(query, "sqlite"); got != query {
+		t.Fatalf("SQLite rewrite changed query: %q", got)
+	}
+	index := "CREATE INDEX IF NOT EXISTS idx_pastes_created_at ON pastes(created_at)"
+	if got, want := rewriteDatabaseIdentifiers(index, "libsql"), "CREATE INDEX IF NOT EXISTS srv_idx_pastes_created_at ON srv_pastes(created_at)"; got != want {
+		t.Fatalf("libSQL index rewrite = %q, want %q", got, want)
+	}
+}

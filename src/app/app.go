@@ -281,6 +281,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		// authorization proof (AI.md PART 5 sensitive operations).
 		mcAuthOpts := maintenance.AuthOptions{
 			ConfigDir:   mcConfigDir,
+			DataDir:     mcDataDir,
 			DBPath:      paths.GetDBPath(appName),
 			LogDir:      paths.GetLogsDir(appName),
 			ServiceUser: appName,
@@ -548,6 +549,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			}
 			dataOpts := maintenance.DataOptions{
 				ConfigDir: mcConfigDir,
+				DataDir:   mcDataDir,
 				DBPath:    paths.GetDBPath(appName),
 				LogDir:    paths.GetLogsDir(appName),
 			}
@@ -576,6 +578,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			}
 			if err := maintenance.RunSecret(maintenanceArg, secretName, maintenance.SecretOptions{
 				ConfigDir: mcConfigDir,
+				DataDir:   mcDataDir,
 				DBPath:    paths.GetDBPath(appName),
 				LogDir:    paths.GetLogsDir(appName),
 			}); err != nil {
@@ -589,6 +592,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			}
 			complianceOpts := maintenance.ComplianceOptions{
 				ConfigDir: mcConfigDir,
+				DataDir:   mcDataDir,
 				LogDir:    paths.GetLogsDir(appName),
 			}
 			if err := maintenance.RunCompliance(maintenanceArg, complianceOpts); err != nil {
@@ -603,6 +607,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			}
 			emailOpts := maintenance.EmailOptions{
 				ConfigDir: paths.GetConfigDir(appName),
+				DataDir:   paths.GetDataDir(appName),
 				DBPath:    paths.GetDBPath(appName),
 				LogDir:    paths.GetLogsDir(appName),
 				Stdout:    stdout,
@@ -723,6 +728,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			_, _ = fmt.Fprintln(stdout, cliMessage(updateLang, "update_installed"))
 			maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{
 				ConfigDir: paths.GetConfigDir(appName),
+				DataDir:   paths.GetDataDir(appName),
 				LogDir:    paths.GetLogsDir(appName),
 			}, "server.updated", map[string]any{
 				"old_version": Version,
@@ -1251,6 +1257,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			Server:        ac.Events.Server,
 		},
 	})
+	if mirror, ok := db.(audit.Mirror); ok {
+		auditW.SetMirror(mirror)
+	}
 	for _, key := range []string{
 		"server.token",
 		"server.security.encryption_key",
@@ -1317,6 +1326,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		},
 		Security: logFileOpts(logCfg.Security),
 	})
+	logMgr.SetAuditRotationHook(auditW.PrepareRotation)
 	defer logMgr.Close()
 	previousLogWriter, previousLogFlags := log.Writer(), log.Flags()
 	log.SetOutput(logMgr.StandardLogWriter())
@@ -1386,7 +1396,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	logSchedErr(sched.Register("keyserver_retry", "PGP Keyserver Retry", "@every 15m", true, func(ctx context.Context) error {
 		return srv.RetryKeyserverPublications(ctx)
 	}))
-	logSchedErr(sched.Register("log_rotation", "Log Rotation", "0 0 * * *", true,
+	logSchedErr(sched.RegisterInLocation("log_rotation", "Log Rotation", "0 0 * * *", true, time.UTC,
 		task.LogRotation(logMgr)))
 	if reportDB, ok := db.(interface {
 		DeleteExpiredSecurityReports(time.Time) (int64, error)
@@ -1534,6 +1544,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	})
 	srv.SetLogDir(logsDir)
 	srv.SetAuditWriter(auditW)
+	cfgMgr.SetReloadRejectedHook(srv.AuditConfigReloadRejected)
 	srv.SetLogManager(logMgr)
 
 	// Temporary IP blocks auto-release when their duration expires (PART 11):
@@ -1617,6 +1628,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	if maintenanceCmd == "scheduler" {
 		schedulerAuth := maintenance.AuthOptions{
 			ConfigDir:   configDir,
+			DataDir:     dataDir,
 			DBPath:      paths.GetDBPath(appName),
 			LogDir:      paths.GetLogsDir(appName),
 			ServiceUser: appName,

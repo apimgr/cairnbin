@@ -113,9 +113,9 @@ web:
     # e.g. "'self' https://example.com"
     embed_frame_ancestors: "*"
   reports:
-    # max browser reports per minute per client IP, across all report types
+    # max browser reports per 60-second weighted window per client IP
     rate_limit_per_minute: 60
-    # short-burst allowance per client IP (reports in one second)
+    # simultaneous short-window ceiling per client IP (reports in 10 seconds)
     rate_limit_per_ip_burst: 10
 ```
 
