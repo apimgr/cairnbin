@@ -173,6 +173,9 @@ func Backup(opts BackupOptions) error {
 	if err := os.MkdirAll(opts.BackupDir, 0o700); err != nil {
 		return fmt.Errorf("creating backup dir: %w", err)
 	}
+	if err := setBackupOwnership(opts.BackupDir); err != nil {
+		return fmt.Errorf("setting backup directory ownership: %w", err)
+	}
 
 	ts := time.Now().UTC().Format("2006-01-02_150405")
 	ext := ".tar.gz"
@@ -242,10 +245,16 @@ func Backup(opts BackupOptions) error {
 			if err != nil {
 				return "", fmt.Errorf("create temporary database snapshot directory: %w", err)
 			}
+			if err := setBackupOwnership(snapshotDir); err != nil {
+				return "", fmt.Errorf("set temporary database snapshot directory ownership: %w", err)
+			}
 		}
 		path := filepath.Join(snapshotDir, "server.db")
 		if err := snapshotter.SnapshotTo(path); err != nil {
 			return "", err
+		}
+		if err := setBackupOwnership(path); err != nil {
+			return "", fmt.Errorf("set temporary database snapshot ownership: %w", err)
 		}
 		return path, nil
 	}
@@ -574,6 +583,9 @@ func Backup(opts BackupOptions) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("closing staged backup: %w", err)
+	}
+	if err := setBackupOwnership(tmpPath); err != nil {
+		return fmt.Errorf("setting staged backup ownership: %w", err)
 	}
 	if err := VerifyBackup(tmpPath, opts.Password); err != nil {
 		return fmt.Errorf("verifying staged backup: %w", err)
