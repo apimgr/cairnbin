@@ -20,7 +20,7 @@ POST https://pste.us/api/v1/pastes
 | `content` | string | required | Paste body text. If the entire trimmed content is exactly one absolute `http://`/`https://` URL and nothing else, the paste is auto-detected as a link — there is no field to request this explicitly |
 | `title` | string | `""` | Optional title |
 | `language` | string | `text` | Chroma language identifier; ignored when content is auto-detected as a link |
-| `visibility` | string | `public` | `public` or `unlisted` |
+| `visibility` | string | Saved owner default, or `public` for a new owner | `public` or `unlisted` |
 | `expires_in` | string | `never` | `1h`, `1d`, `1w`, `1m`, `3m`, `6m`, `1y`, `18m`, `2y`, `never`, or seconds |
 | `burn_after` | integer | `0` | Delete after N views; `0` = disabled; max `9999` |
 
@@ -46,6 +46,14 @@ POST https://pste.us/api/v1/pastes
 ```
 
 `visibility` is `0` for public and `1` for unlisted.
+
+When a request is authenticated with an existing owner token and omits
+`visibility`, it uses that owner's saved default. A new owner starts with
+`public`. Every successful native create saves its effective visibility as
+that owner's next default; the primary owner can change it in the web
+Preferences page. The value follows the owner across linked tokens, primary
+token rotation, and identity restore. Compatibility create routes retain their
+protocol-defined behavior.
 
 !!! warning
     A new owner receives an `owner_token` in the creation response. It remains viewable, masked by default, at `/server/preferences/tokens`; use a linked token for long-lived clients.

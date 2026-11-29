@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/apimgr/cairnbin/src/common/i18n"
+	"github.com/apimgr/cairnbin/src/database"
 )
 
 // prefCookiePrefix names every app-specific guest preference cookie
@@ -276,23 +278,38 @@ func (s *Server) preferencesPageData(r *http.Request, theme, lang string) map[st
 	data["CCPAEnabled"] = privacy.Data.Sold
 	data["ConsentAnalyticsConfigured"] = cfg.Server.Tracking.Enabled()
 	data["RegisteredPreferences"] = s.hubPageData(s.preferencePageRegistry(), lang)
-	if primary, db, ok := s.requireOwnerForPage(r); ok {
-		data["HasOwnerPrimary"] = true
-		tokens, err := db.ListOwnerTokens(primary.OwnerID)
-		if err == nil {
-			items := make([]map[string]any, 0, len(tokens))
-			hasLinkedTokens := false
-			for _, token := range tokens {
-				items = append(items, tokenSummary(token))
-				if token.Kind == "linked" {
-					hasLinkedTokens = true
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if primary, db, ok := s.requireOwnerForPage(r); ok {
+			data["HasOwnerPrimary"] = true
+			data["OwnerDefaultVisibility"] = ownerDefaultVisibility(db, primary.OwnerID)
+			tokens, err := db.ListOwnerTokens(primary.OwnerID)
+			if err == nil {
+				items := make([]map[string]any, 0, len(tokens))
+				hasLinkedTokens := false
+				for _, token := range tokens {
+					items = append(items, tokenSummary(token))
+					if token.Kind == "linked" {
+						hasLinkedTokens = true
+					}
 				}
+				data["OwnerTokens"] = items
+				data["HasLinkedTokens"] = hasLinkedTokens
 			}
-			data["OwnerTokens"] = items
-			data["HasLinkedTokens"] = hasLinkedTokens
 		}
 	}
 	return data
+}
+
+func ownerDefaultVisibility(db database.OwnerDB, ownerID string) int {
+	visibility, err := db.GetOwnerDefaultVisibility(ownerID)
+	if err != nil {
+		log.Printf("warning: read owner visibility preference: %v", err)
+		return 0
+	}
+	if visibility == 1 {
+		return 1
+	}
+	return 0
 }
 
 func (s *Server) preferencesSyncPageData(r *http.Request, theme, lang string) map[string]interface{} {

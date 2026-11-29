@@ -52,6 +52,20 @@
         </div>
       </section>
 
+      {{if .HasOwnerPrimary}}
+      <section class="section-card" aria-labelledby="preferences-visibility-default">
+        <h2 id="preferences-visibility-default">{{t .Lang "preferences.visibility_default_title"}}</h2>
+        <p>{{t .Lang "preferences.visibility_default_desc"}}</p>
+        <div class="form-group">
+          <label class="form-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
+          <select id="default-visibility" name="default_visibility" class="form-input">
+            <option value="0"{{if eq .OwnerDefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
+            <option value="1"{{if eq .OwnerDefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
+          </select>
+        </div>
+      </section>
+      {{end}}
+
       <section class="section-card" aria-labelledby="preferences-application">
         <h2 id="preferences-application">{{t .Lang "preferences.app_pref_title"}}</h2>
         <p>{{t .Lang "preferences.app_pref_desc"}}</p>

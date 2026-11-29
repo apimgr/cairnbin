@@ -524,6 +524,20 @@ func TestServeUI_BodyContainsSpecURL(t *testing.T) {
 	}
 }
 
+func TestServeUI_PathPrefixUsesTrustedBaseURLResolver(t *testing.T) {
+	const base = "https://paste.example.com/mount"
+	h := swagger.New("API", "1.0.0", "/mount", "")
+	h.SetBaseURLResolver(func(_ *http.Request) string { return base })
+	req := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
+	rec := httptest.NewRecorder()
+	h.ServeUI(rec, req)
+
+	want := `data-spec-url="` + base + `/api/swagger?lang=en"`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("Swagger UI spec URL omitted the trusted host or path prefix; want %q", want)
+	}
+}
+
 // TestServeUI_IsValidHTML confirms the body starts with <!DOCTYPE html> and
 // contains </html>, which are the outermost document markers.
 func TestServeUI_IsValidHTML(t *testing.T) {

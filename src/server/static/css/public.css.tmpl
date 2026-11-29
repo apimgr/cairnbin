@@ -5,326 +5,6 @@
    Load order (AI.md PART 16): common -> components -> public
    ============================================ */
 
-/* ============================================
-   Header / Navigation
-   AI.md "Header Layout": single row, 4 zones —
-   {logo/text} {links} {profile/preferences} {theme_toggle}
-   ============================================ */
-/* PART 16: header/nav/footer never pin to the viewport — the header scrolls
-   with the page (only the toast container and cookie banner may be fixed). */
-.header {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    padding: var(--space-4) var(--space-6);
-    background: var(--color-bg-secondary);
-    border-bottom: 1px solid var(--color-border);
-}
-
-.site-brand {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    font-size: var(--font-size-xl);
-    font-weight: 700;
-    color: var(--color-text-primary);
-    text-decoration: none;
-    flex: 0 0 auto;
-}
-
-.site-brand:hover {
-    color: var(--color-text-primary);
-}
-
-.site-brand-icon {
-    width: 40px;
-    height: 40px;
-    background: var(--color-accent-gradient);
-    border-radius: var(--radius-lg);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 20px;
-}
-
-/* Operator-configured/embedded-default logo (AI.md PART 16 "Image Sources") */
-.site-brand-logo {
-    height: 40px;
-    width: auto;
-    max-width: 160px;
-    border-radius: var(--radius-lg);
-}
-
-/* Zone 2: nav links — mobile base is hidden (hamburger takes over) */
-.nav-links {
-    display: none;
-}
-
-.nav-link {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: 44px;
-    padding: var(--space-2) var(--space-4);
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-sm);
-    font-weight: 500;
-    border-radius: var(--radius-md);
-    transition: all var(--transition-fast);
-}
-
-.nav-link:hover {
-    color: var(--color-text-primary);
-    background: var(--color-bg-hover);
-}
-
-.nav-link.active {
-    color: var(--color-accent-primary);
-    background: var(--color-accent-tint);
-}
-
-/* The state checkbox stays keyboard-focusable (visually hidden, not display:none)
-   so the hamburger menu is operable with Space; its label shows the focus ring */
-.nav-checkbox {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    opacity: 0;
-}
-
-body:has(.nav-checkbox:focus-visible) .nav-toggle {
-    box-shadow: var(--focus-ring-offset);
-}
-
-/* Hamburger toggle — mobile only */
-.nav-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    margin-inline-start: auto;
-    font-size: var(--font-size-xl);
-    color: var(--color-text-primary);
-    cursor: pointer;
-    border-radius: var(--radius-md);
-    flex: 0 0 auto;
-}
-
-.nav-toggle:hover {
-    background: var(--color-bg-hover);
-}
-
-/* Slide-in mobile panel (CSS-only, driven by the hidden .nav-checkbox) */
-.nav-panel {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-end: 0;
-    width: min(280px, 85vw);
-    height: 100dvh;
-    max-width: 100%;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-6) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom));
-    background: var(--color-bg-secondary);
-    border-inline-start: 1px solid var(--color-border);
-    box-shadow: var(--shadow-lg);
-    transform: translateX(100%);
-    transition: transform var(--transition-fast), visibility var(--transition-fast);
-    visibility: hidden;
-    z-index: var(--z-drawer);
-}
-
-[dir="rtl"] .nav-panel {
-    transform: translateX(-100%);
-}
-
-.nav-close {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-end;
-    width: 44px;
-    height: 44px;
-    font-size: var(--font-size-lg);
-    color: var(--color-text-primary);
-    cursor: pointer;
-    border-radius: var(--radius-md);
-    margin-bottom: var(--space-2);
-}
-
-.nav-close:hover {
-    background: var(--color-bg-hover);
-}
-
-.nav-panel .nav-link {
-    width: 100%;
-}
-
-.nav-overlay {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: var(--color-backdrop-subtle);
-    z-index: var(--z-overlay);
-    cursor: pointer;
-}
-
-body:has(.nav-checkbox:checked) {
-    overflow: hidden;
-}
-
-body:has(.nav-checkbox:checked) .nav-panel {
-    transform: none;
-    visibility: visible;
-}
-
-body:has(.nav-checkbox:checked) .nav-overlay {
-    display: block;
-}
-
-body:has(.nav-checkbox:checked) .nav-panel,
-body:has(.nav-checkbox:checked) .nav-overlay {
-    visibility: visible;
-}
-
-/* Zone 3 + 4: profile/preferences + theme toggle, always header-right */
-.header-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex: 0 0 auto;
-}
-
-.header-link {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    color: var(--color-text-secondary);
-    border-radius: var(--radius-md);
-    transition: all var(--transition-fast);
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: var(--font-size-lg);
-}
-
-.header-link:hover {
-    color: var(--color-text-primary);
-    background: var(--color-bg-hover);
-}
-
-.icon-preferences {
-    line-height: 1;
-}
-
-/* CSS-only dropdown (profile/preferences zone, shown when an owner_token exists) */
-.dropdown {
-    position: relative;
-}
-
-.dropdown-menu {
-    display: none;
-    position: absolute;
-    inset-inline-end: 0;
-    top: calc(100% + var(--space-2));
-    min-width: 200px;
-    background: var(--color-bg-secondary);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-lg);
-    padding: var(--space-2);
-    z-index: var(--z-dropdown);
-}
-
-.dropdown:hover .dropdown-menu,
-.dropdown:focus-within .dropdown-menu {
-    display: block;
-}
-
-.dropdown-item {
-    display: block;
-    padding: var(--space-2) var(--space-3);
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-sm);
-    border-radius: var(--radius-md);
-    white-space: nowrap;
-}
-
-.dropdown-item:hover {
-    color: var(--color-text-primary);
-    background: var(--color-bg-hover);
-}
-
-.dropdown-divider {
-    height: 1px;
-    margin: var(--space-2) 0;
-    background: var(--color-border);
-}
-
-/* Desktop (768px+): inline nav links, no hamburger */
-@media (min-width: 768px) {
-    .nav-links {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: var(--space-1);
-        flex: 1;
-    }
-
-    .nav-checkbox,
-    .nav-toggle,
-    .nav-panel,
-    .nav-overlay {
-        display: none;
-    }
-}
-
-/* Smart menu (PART 16): app.js measures the links and picks one state per
-   viewport, overriding the width-based defaults above. No JS = defaults. */
-.header.nav-measure .nav-links {
-    display: flex;
-    position: absolute;
-    visibility: hidden;
-    flex: none;
-    white-space: nowrap;
-}
-
-.header.nav-fit .nav-links {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    flex: 1;
-}
-
-.header.nav-fit .nav-toggle,
-body:has(.header.nav-fit) .nav-panel,
-body:has(.header.nav-fit) .nav-overlay {
-    display: none;
-}
-
-.header.nav-overflow .nav-links {
-    display: none;
-}
-
-.header.nav-overflow .nav-toggle,
-body:has(.header.nav-overflow) .nav-panel {
-    display: flex;
-}
-
-body:has(.header.nav-overflow) .nav-overlay {
-    display: none;
-}
-
-body:has(.header.nav-overflow):has(.nav-checkbox:checked) .nav-overlay {
-    display: block;
-}
-
 .owner-token-page {
     max-width: 72rem;
 }
@@ -432,6 +112,7 @@ body:has(.header.nav-overflow):has(.nav-checkbox:checked) .nav-overlay {
     margin-top: var(--space-2);
 }
 
+/* md */
 @media (min-width: 768px) {
     .owner-token-page {
         max-width: 40rem;
@@ -500,17 +181,6 @@ body:has(.header.nav-overflow):has(.nav-checkbox:checked) .nav-overlay {
     }
 }
 
-@media (min-width: 1024px) {
-    .owner-token-page {
-        max-width: 72rem;
-    }
-
-    .owner-token-layout {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        align-items: start;
-    }
-}
-
 /* ============================================
    Main Content
    ============================================ */
@@ -530,6 +200,7 @@ main {
 }
 
 /* Tablet+: 90% centered container, capped at 1400px (PART 16 Container) */
+/* md */
 @media (min-width: 768px) {
     .container {
         width: 90%;
@@ -1009,273 +680,6 @@ main {
 }
 
 /* ============================================
-   Footer
-   ============================================ */
-.footer {
-    background: var(--color-bg-secondary);
-    border-top: 1px solid var(--color-border);
-    padding: var(--space-8) 0;
-    margin-top: auto;
-}
-
-.footer-content {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-5);
-    max-width: 1280px;
-    margin: 0 auto;
-    padding: 0 var(--space-4);
-    text-align: center;
-}
-
-/* Footer rows are consecutive <p> elements with tight spacing, never <br> spacers */
-.footer p {
-    margin: var(--space-1) 0;
-}
-
-@media (min-width: 768px) {
-    .footer-content {
-        padding: 0 var(--space-6);
-    }
-}
-
-/* Operator custom branding rendered above the default footer (PART 16) */
-.footer-brand {
-    max-width: 100%;
-    color: var(--color-text-secondary, var(--color-text-primary));
-    font-size: var(--font-size-sm);
-    overflow-wrap: break-word;
-    word-break: break-word;
-}
-
-/* Tor onion address row — icon, monospace address box, copy button */
-.footer-onion {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    max-width: 100%;
-}
-
-.footer-onion-icon {
-    font-size: 20px;
-    flex-shrink: 0;
-}
-
-.footer-onion-address {
-    background: var(--color-bg-tertiary, var(--color-bg));
-    border-radius: var(--radius-md);
-    padding: var(--space-3) var(--space-4);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    color: var(--color-text-secondary, var(--color-text-primary));
-}
-
-.footer-onion-copy {
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 18px;
-    padding: var(--space-2);
-    border-radius: var(--radius-md);
-    color: var(--color-text-muted);
-    flex-shrink: 0;
-    transition: color var(--transition-fast);
-}
-
-.footer-onion-copy:hover,
-.footer-onion-copy.copied {
-    color: var(--color-accent);
-}
-
-/* I2P eepsite address row — mirrors .footer-onion (icon, monospace address box, copy button) */
-.footer-i2p {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    max-width: 100%;
-}
-
-.footer-i2p-icon {
-    font-size: 20px;
-    flex-shrink: 0;
-}
-
-.footer-i2p-address {
-    background: var(--color-bg-tertiary, var(--color-bg));
-    border-radius: var(--radius-md);
-    padding: var(--space-3) var(--space-4);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    color: var(--color-text-secondary, var(--color-text-primary));
-}
-
-.footer-i2p-copy {
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 18px;
-    padding: var(--space-2);
-    border-radius: var(--radius-md);
-    color: var(--color-text-muted);
-    flex-shrink: 0;
-    transition: color var(--transition-fast);
-}
-
-.footer-i2p-copy:hover,
-.footer-i2p-copy.copied {
-    color: var(--color-accent);
-}
-
-.footer-links {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-}
-
-.lang-selector {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-}
-
-.lang-select {
-    min-height: 44px;
-    padding-inline: var(--space-3);
-    color: var(--color-text-primary);
-    background: var(--color-bg-secondary);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
-    font-size: var(--font-size-sm);
-}
-
-.lang-selector-go[hidden] {
-    display: none;
-}
-
-.footer-link {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--color-accent);
-    font-size: var(--font-size-sm);
-    transition: color var(--transition-fast);
-}
-
-.footer-link:hover {
-    color: var(--color-text-primary);
-}
-
-.footer-sep {
-    color: var(--color-text-muted);
-    user-select: none;
-}
-
-.footer-install {
-    display: flex;
-    justify-content: center;
-}
-
-.footer-install-btn {
-    background: none;
-    border: none;
-    padding: 0;
-    cursor: pointer;
-    font-family: inherit;
-    min-height: 44px;
-    min-width: 44px;
-}
-
-.install-dialog {
-    background: var(--color-bg-card);
-    color: var(--color-text-primary);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    padding: var(--space-5);
-    max-width: 24rem;
-    width: 90%;
-}
-
-.install-dialog::backdrop {
-    background: var(--color-backdrop);
-}
-
-.install-dialog-title {
-    margin-block-end: var(--space-4);
-    font-size: var(--font-size-lg);
-}
-
-.install-dialog-steps {
-    margin-block-end: var(--space-4);
-    padding-inline-start: var(--space-5);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-}
-
-.install-dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-2);
-}
-
-.confirm-dialog-message {
-    margin: 0 0 var(--space-4);
-    overflow-wrap: break-word;
-}
-
-.footer-made {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-    color: var(--color-text-muted);
-    font-size: var(--font-size-sm);
-}
-
-.footer-repo {
-    color: var(--color-accent);
-    transition: color var(--transition-fast);
-}
-
-.footer-repo:hover {
-    color: var(--color-text-primary);
-}
-
-.footer-version {
-    font-family: var(--font-mono);
-    color: var(--color-text-muted);
-}
-
-.footer-update {
-    color: var(--color-text-muted);
-    transition: color var(--transition-fast);
-}
-
-.footer-update:hover {
-    color: var(--color-accent);
-}
-
-.footer-commit {
-    font-family: var(--font-mono);
-    color: var(--color-text-muted);
-    transition: color var(--transition-fast);
-}
-
-.footer-commit:hover {
-    color: var(--color-accent);
-}
-
-.footer-meta {
-    color: var(--color-text-muted);
-    font-size: var(--font-size-xs);
-}
-
-
-/* ============================================
    Responsive Design — MOBILE-FIRST
    Base styles target mobile (<768px).
    min-width queries progressively enhance for larger screens.
@@ -1317,6 +721,7 @@ main {
 }
 
 /* Tablet (768px+): restore larger-screen type scale and layout */
+/* md */
 @media (min-width: 768px) {
     :root {
         --font-size-5xl: 3.5rem;
@@ -1347,18 +752,6 @@ main {
     }
 }
 
-/* Desktop (1024px+): full desktop grid layouts */
-@media (min-width: 1024px) {
-    .features-grid {
-        grid-template-columns: repeat(3, 1fr);
-    }
-
-    .results-grid {
-        grid-template-columns: repeat(3, 1fr);
-    }
-}
-
-
 /* ============================================
    Extended Form Styles
    ============================================ */
@@ -1388,6 +781,7 @@ main {
     gap: var(--space-4);
 }
 
+/* md */
 @media (min-width: 768px) {
     .form-row {
         grid-template-columns: repeat(2, 1fr);
@@ -1466,15 +860,10 @@ main {
     margin-bottom: var(--space-8);
 }
 
+/* md */
 @media (min-width: 768px) {
     .api-overview {
         grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-@media (min-width: 1024px) {
-    .api-overview {
-        grid-template-columns: repeat(4, 1fr);
     }
 }
 
@@ -1856,6 +1245,7 @@ main {
     text-overflow: ellipsis;
 }
 
+/* md */
 @media (min-width: 768px) {
     .embed-snippet-row {
         flex-direction: row;
@@ -1935,6 +1325,7 @@ main {
     margin-bottom: var(--space-5);
 }
 
+/* md */
 @media (min-width: 768px) {
     .paste-form .form-row {
         grid-template-columns: repeat(3, 1fr);
@@ -2253,6 +1644,7 @@ main {
     word-break: break-word;
 }
 
+/* md */
 @media (min-width: 768px) {
     .info-list {
         grid-template-columns: max-content 1fr;
@@ -2273,6 +1665,7 @@ main {
     white-space: nowrap;
 }
 
+/* md */
 @media (min-width: 768px) {
     .badge {
         font-size: var(--font-size-sm);
@@ -2341,6 +1734,7 @@ main {
     font-size: var(--font-size-sm);
 }
 
+/* md */
 @media (min-width: 768px) {
     .data-table {
         min-width: 0;
@@ -2396,6 +1790,7 @@ main {
 }
 
 /* Tablet+: features flow horizontally; entries with a code-block take a full row */
+/* md */
 @media (min-width: 768px) {
     .section-card .feature-list {
         flex-direction: row;
@@ -2509,4 +1904,34 @@ main {
     flex-wrap: wrap;
     gap: var(--space-4);
     justify-content: center;
+}
+
+/* lg */
+@media (min-width: 1024px) {
+    .owner-token-page {
+        max-width: 72rem;
+    }
+
+    .owner-token-layout {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: start;
+    }
+}
+
+/* lg */
+@media (min-width: 1024px) {
+    .features-grid {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    .results-grid {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+/* lg */
+@media (min-width: 1024px) {
+    .api-overview {
+        grid-template-columns: repeat(4, 1fr);
+    }
 }

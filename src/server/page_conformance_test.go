@@ -589,7 +589,7 @@ func assertHeaderConformance(t *testing.T, name string, root *html.Node) {
 			children = append(children, child)
 		}
 	}
-	if len(children) < 4 || children[0].Data != "a" || !hasClass(children[0], "site-brand") || children[1].Data != "nav" || !hasClass(children[1], "nav-links") || children[2].Data != "label" || !hasClass(children[2], "nav-toggle") || children[3].Data != "div" || !hasClass(children[3], "header-actions") {
+	if len(children) < 4 || children[0].Data != "a" || !hasClass(children[0], "site-brand") || children[1].Data != "nav" || !hasClass(children[1], "nav-links") || children[2].Data != "label" || !hasClass(children[2], "nav-toggle") || children[3].Data != "div" || !hasClass(children[3], "site-header-actions") {
 		t.Errorf("%s header does not follow the shared brand, navigation, menu, actions order", name)
 		return
 	}

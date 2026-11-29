@@ -4457,9 +4457,17 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, r, "create.html", map[string]interface{}{
-		"SiteTitle": s.liveCfg().Web.SiteTitle,
-		"Theme":     s.liveCfg().Web.Theme,
+		"SiteTitle":         s.liveCfg().Web.SiteTitle,
+		"Theme":             s.liveCfg().Web.Theme,
+		"DefaultVisibility": s.createPageVisibility(r),
 	})
+}
+
+func (s *Server) createPageVisibility(r *http.Request) int {
+	if primary, db, ok := s.requireOwnerForPage(r); ok {
+		return ownerDefaultVisibility(db, primary.OwnerID)
+	}
+	return 0
 }
 
 // handleWebCreate handles browser form submissions to POST /pastes. The form
@@ -4480,11 +4488,18 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := map[string]interface{}{
-		"SiteTitle": s.liveCfg().Web.SiteTitle,
-		"Theme":     s.liveCfg().Web.Theme,
+		"SiteTitle":         s.liveCfg().Web.SiteTitle,
+		"Theme":             s.liveCfg().Web.Theme,
+		"DefaultVisibility": s.createPageVisibility(r),
 	}
 
 	resp, status, err := s.pasteHandler.CreateFromForm(r)
+	switch r.FormValue("visibility") {
+	case "0", "public":
+		data["DefaultVisibility"] = 0
+	case "1", "unlisted":
+		data["DefaultVisibility"] = 1
+	}
 	if err != nil {
 		if status == 0 {
 			status = http.StatusBadRequest
@@ -4496,6 +4511,7 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data["Created"] = resp
+	data["DefaultVisibility"] = int(resp.Visibility)
 	// Derive full raw/download URLs from the same base as the view Link
 	// (Link is "{base}/{id}") so all three URLs share an identical origin.
 	base := strings.TrimSuffix(resp.Link, "/"+resp.ID)
@@ -6118,12 +6134,9 @@ func nextTheme(cur string) string {
 }
 
 // handlePreferencesSet is the single POST endpoint behind every no-JS
-// preference control on /server/preferences (AI.md 23489: "the server sets
-// the same cookies on its POST endpoints"). It persists the `theme` cookie
-// and any `cairnbin_pref_*` fields present on the form, then redirects back
-// so each control feels in-place. The theme cookie is server-readable so the
-// next render emits the correct class on <html> with no FOUC (AI.md 21588,
-// 23294, 24084).
+// preference control on /server/preferences. It persists the guest preference
+// cookies and, for an authenticated primary owner, the owner-scoped visibility
+// default, then redirects back so each control feels in-place.
 //
 // A form carries only the field it is for, so a bare theme form must not
 // clobber the app-specific cookies (and vice versa) — each field is written
@@ -6135,7 +6148,9 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 		r.PostForm = url.Values{}
 	}
 	if r.PostFormValue("action") == "reset" {
-		s.resetPreferences(w, r)
+		if s.resetPreferences(w, r) {
+			setFlash(w, r, "preferences_save_failed", s.cookieSecure(r))
+		}
 		w.Header().Set("Clear-Site-Data", `"storage"`)
 		prefSeeOther(w, s.prefRedirectDest(r, r.PostFormValue("redirect"), "/"))
 		return
@@ -6146,7 +6161,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 	// are dropped; a save always answers 303, never a 4xx page (rule 9).
 	merged := url.Values{}
 	for name, values := range r.PostForm {
-		if name != "code" && name != "redirect" && name != "csrf_token" && name != "consent_form" && name != "consent_preferences" && name != "consent_analytics" && name != "ccpa_opt_out" && name != "action" {
+		if name != "code" && name != "redirect" && name != "csrf_token" && name != "consent_form" && name != "consent_preferences" && name != "consent_analytics" && name != "ccpa_opt_out" && name != "action" && name != "default_visibility" {
 			merged[name] = values
 		}
 	}
@@ -6193,15 +6208,45 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 	}
 	applied, blockedPrefs := s.applyGuestPrefs(w, prefsReq, valid)
 	blocked = append(blocked, blockedPrefs...)
-	if len(applied) > 0 && refererIsPreferencesPage(r) {
-		setFlash(w, r, "preferences_saved", s.cookieSecure(r))
+	visibilitySaved := false
+	visibilitySaveFailed := false
+	if r.PostForm.Has("default_visibility") {
+		value := r.PostFormValue("default_visibility")
+		if value == "0" || value == "public" || value == "1" || value == "unlisted" {
+			if primary, db, ok := s.requireOwnerForPage(r); ok {
+				visibility := 0
+				if value == "1" || value == "unlisted" {
+					visibility = 1
+				}
+				if err := db.SetOwnerDefaultVisibility(primary.OwnerID, visibility); err != nil {
+					log.Printf("warning: save owner visibility preference: %v", err)
+					visibilitySaveFailed = true
+				} else {
+					visibilitySaved = true
+				}
+			}
+		}
+	}
+	if refererIsPreferencesPage(r) {
+		if visibilitySaveFailed {
+			setFlash(w, r, "preferences_save_failed", s.cookieSecure(r))
+		} else if len(applied) > 0 || visibilitySaved {
+			setFlash(w, r, "preferences_saved", s.cookieSecure(r))
+		}
 	}
 	dest := s.prefRedirectDest(r, r.PostFormValue("redirect"), "/")
 	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && preferenceConsentMissing(prefsReq))
 	prefSeeOther(w, dest)
 }
 
-func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) {
+func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) bool {
+	visibilityResetFailed := false
+	if primary, db, ok := s.requireOwnerForPage(r); ok {
+		if err := db.SetOwnerDefaultVisibility(primary.OwnerID, 0); err != nil {
+			log.Printf("warning: reset owner visibility preference: %v", err)
+			visibilityResetFailed = true
+		}
+	}
 	seen := map[string]bool{"theme": true, i18n.CookieName(): true, "cookie_consent": true, "ccpa_opt_out": true, "cairnbin_build": true, "dismissed_announcements": true, flashCookieName: true}
 	for _, cookie := range r.Cookies() {
 		if strings.HasPrefix(cookie.Name, prefCookiePrefix) {
@@ -6212,6 +6257,7 @@ func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), Secure: s.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 	}
 	s.auditConsentUpdate(r, consentState{Essential: true, Timestamp: time.Now().Unix()})
+	return visibilityResetFailed
 }
 
 func (s *Server) handleTerms(w http.ResponseWriter, r *http.Request) {

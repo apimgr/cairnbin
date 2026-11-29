@@ -404,8 +404,8 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-32; PART 3
 
 | Command | Purpose | Output Location | When to Use |
 |---------|---------|-----------------|-------------|
-| `make build` | **Debug binaries** | `binaries/` (all 8 platforms) | Active coding, debugging, verification |
-| `make release` | **Production binaries** | `releases/` (all 8 platforms) | Check the production artifacts locally |
+| `make build` | **Debug binaries** | `$PROJECT_TMP_DIR/go/bin/` (all 8 platforms) | Active coding, debugging, verification |
+| `make release` | **Production binaries** | `$PROJECT_TMP_DIR/go/release/` (all platforms) | Check the production artifacts locally |
 | `make test` | **Phase 1 — Toolchain Gate** | Coverage report | Before commits; after code changes |
 
 | NEVER (locally) | ALWAYS (Makefile targets) |
@@ -423,7 +423,7 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-32; PART 3
 
 ```bash
 # After make build, debug in Docker with tools
-BUILD_DIR="$PWD/binaries"
+BUILD_DIR="$PROJECT_TMP_DIR/go/bin"
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$BUILD_DIR:/app" alpine:latest sh -c "
   # Required debug tools
   apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates
@@ -470,12 +470,12 @@ The Incus preference applies to the full-app check, `tests/incus.sh`, which a de
 **Local Development Workflow:**
 ```bash
 # 1. Active development
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
 
 # 2. Debug in Docker (with tools)
-BUILD_DIR="$PWD/binaries"
+BUILD_DIR="$PROJECT_TMP_DIR/go/bin"
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$BUILD_DIR:/app" alpine:latest sh -c "
   apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates
   /app/{project_name} --help
@@ -485,9 +485,9 @@ docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | 
 make test
 
 # 5. Production check (before release)
-# Production binaries (stripped) to releases/
+# Production binaries (stripped) to $PROJECT_TMP_DIR/go/release/
 make release
-# Output: releases/{project_name}-{os}-{arch}, checksums and the source archive
+# Output: $PROJECT_TMP_DIR/go/release/{project_name}-{os}-{arch}, checksums and the source archive
 # Full systemd testing (PREFERRED)
 ./tests/incus.sh
 ```
@@ -983,8 +983,8 @@ docker/Dockerfile           # Multi-stage Dockerfile
 docker/docker-compose.yml   # Production docker-compose
 docker/rootfs/              # BUILD-TIME container filesystem overlay (entrypoint.sh, service configs)
 volumes/                    # RUNTIME volume data if created locally (gitignored)
-binaries/                   # Build output (gitignored)
-releases/                   # Release artifacts (gitignored)
+$PROJECT_TMP_DIR/go/bin/     # Local build output (outside checkout)
+$PROJECT_TMP_DIR/go/release/ # Local release output (outside checkout)
 ```
 
 **Notes:**
@@ -1230,9 +1230,9 @@ Quick reference: Accept `yes/no`, `true/false`, `1/0`, `on/off`, `enable/disable
 | `config/` in root | Config is embedded, runtime-generated in OS dirs |
 | `data/` in root | Data goes to OS data directory at runtime |
 | `logs/` in root | Logs go to OS log directory at runtime |
-| `tmp/`, `temp/` in root | Use `/tmp/{project_org}/{internal_name}-XXXXXX/` |
+| `tmp/`, `temp/` in root | Use `$PROJECT_TMP_DIR/runs/{run-id}/` under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/` |
 | `test-data/` in root | Test data goes to temp directories |
-| `build/`, `dist/`, `out/` | Use `binaries/` (gitignored) |
+| `build/`, `dist/`, `out/` | Use `$PROJECT_TMP_DIR/{language}/build/` or the language output path; never create generated output in the checkout |
 | `vendor/` | Use Go modules, not vendoring |
 | `node_modules/` | This is a Go project |
 | `lib/`, `libs/` | Use proper Go package structure |
@@ -2002,8 +2002,8 @@ Instructions for how this agent should behave...
 | `.aider/` | Auto | Aider AI config (regenerated) | **Yes** |
 | `.ai/` | Auto | Generic AI config (regenerated) | **Yes** |
 | `.windsurf/` | Auto | Windsurf AI config — team config (rules/) is **committed**; personal settings.json is gitignored | Partial |
-| `binaries/` | Auto | Build output | **Yes** |
-| `releases/` | Auto | Release artifacts | **Yes** |
+| `$PROJECT_TMP_DIR/go/bin/` | Runtime temp | Local build output | N/A — outside checkout |
+| `$PROJECT_TMP_DIR/{language}/release/` | Runtime temp | Local release artifacts | N/A — outside checkout |
 | `volumes/` | Auto | Runtime volume data (if created locally) | **Yes** |
 
 **RULE: If a directory doesn't appear in this list, it MUST NOT exist - ask before creating.**
@@ -2716,7 +2716,7 @@ Before I proceed, can you confirm [specific question]?
 
 **Problem:** images larger than ~1000×1000 push enough tokens into context to cause errors, slow inference, or crash a turn outright.
 
-**Rule:** before reading any image file, check its dimensions. If either dimension exceeds 1000 px, produce a downscaled copy in `${TMPDIR:-/tmp}` and read THAT copy. The original is never modified.
+**Rule:** before reading any image file, check its dimensions. If either dimension exceeds 1000 px, produce a downscaled copy in `${TMPDIR:-$HOME/.local/tmp}` and read THAT copy. The original is never modified.
 
 **Detection (no guessing — use a command):**
 
@@ -2750,7 +2750,7 @@ read -r w h <<< "$dims"
 # resize_for_context <input-image> → echoes path to a ≤1000×1000 copy (or original if already small)
 resize_for_context() {
   local img="$1"
-  local out="${TMPDIR:-/tmp}/$(basename "$img" | sed 's/\.[^.]*$//').ctx.png"
+  local out="${TMPDIR:-$HOME/.local/tmp}/$(basename "$img" | sed 's/\.[^.]*$//').ctx.png"
 
   # Read dimensions (try identify → magick → gm → vipsheader → sips → ffprobe → file)
   local w h
@@ -2798,7 +2798,7 @@ resize_for_context() {
 - Always check dimensions BEFORE reading. Reading first to "see what's in it" is the failure mode this rule prevents.
 - Never assume an image is small because of its filename or extension. Run the dimension check.
 - If no resizer is installed, do NOT silently fall back to reading the original — STOP and tell the user which tool to install (the error message above lists the options).
-- The resized copy goes in `${TMPDIR:-/tmp}` and is the file actually read into context. The original is read-only.
+- The resized copy goes in `${TMPDIR:-$HOME/.local/tmp}` and is the file actually read into context. The original is read-only.
 - 1000×1000 is the ceiling, not a target. If the resizer keeps aspect ratio (all six above do), the long edge is exactly 1000 and the short edge is smaller — that is correct.
 - Multi-page formats (PDF, GIF, multi-frame TIFF) — apply the same rule per page/frame, or extract a single page first (`pdftoppm`, `magick "$pdf[0]"`, etc.).
 - This rule applies to images the AI itself opens for analysis. Images served by the application at runtime are governed by PART 16 (Web Frontend) instead.
@@ -2859,7 +2859,7 @@ fi
 **Migration procedure (NEVER overwrite without confirmation):**
 
 1. **Detect** — run the check above. If all three sections exist exactly once, no migration needed; proceed.
-2. **Backup** — copy the existing file into the project's temp directory, never into the repository (the root files are exhaustive): `mkdir -p "${TMPDIR:-/tmp}/{project_org}" && BAK=$(mktemp -d "${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX") && cp IDEA.md "$BAK/IDEA.md.preMigration.bak"`. Tell the user the backup path. The previous version is also in git history.
+2. **Backup** — copy the existing file into the project's temp directory, never into the repository (the root files are exhaustive): `mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs" && BAK=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX") && cp IDEA.md "$BAK/IDEA.md.preMigration.bak"`. Tell the user the backup path. The previous version is also in git history.
 3. **Read the whole file** before proposing anything. Do NOT skim.
 4. **Map old content to the new sections:**
 
@@ -3673,7 +3673,7 @@ When the specification is unclear:
 | **Makefile structure** | Targets, variables, Docker commands |
 | **Makefile targets** | `build`, `test`, `release`, `docker`, `clean`, `help` |
 | **CI/CD workflows** | GitHub/Gitea/Jenkins pipeline structure |
-| **Directory layout** | `src/`, `docker/`, `binaries/`, etc. |
+| **Directory layout** | `src/`, `docker/`, and committed project files; no generated output directories |
 | **Config file format** | YAML structure, standard keys |
 | **Health endpoints** | `/server/healthz`, `/api/{api_version}/server/healthz` format |
 | **API response format** | JSON structure, error format, pagination |
@@ -4426,12 +4426,12 @@ When working on this project, the following roles are assumed based on the task:
 
 ```bash
 # CORRECT - Use Makefile targets
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
-# Production binaries (stripped) to releases/
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
+# Production binaries (stripped) to $PROJECT_TMP_DIR/go/release/
 make release
-# Output: releases/{project_name}-{os}-{arch}, checksums and the source archive
+# Output: $PROJECT_TMP_DIR/go/release/{project_name}-{os}-{arch}, checksums and the source archive
 # Run unit tests
 make test
 
@@ -5393,11 +5393,11 @@ curl -q -LSsf -H "Authorization: Bearer TOKEN" {official_site}/api/{api_version}
 git clone {PLATFORM_REPO_URL}
 cd {project_name}
 
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
 
-# Full build (all platforms, outputs to binaries/)
+# Full build (all platforms, outputs to $PROJECT_TMP_DIR/go/bin/)
 make build
 
 # Test
@@ -5409,7 +5409,7 @@ make test
 ```
 src/           # Source code
 tests/         # Test files
-binaries/      # Built binaries (gitignored)
+$PROJECT_TMP_DIR/go/bin/  # Local build output (outside checkout)
 ```
 
 ## Disclaimer
@@ -5696,9 +5696,9 @@ This software includes the following third-party libraries:
 | **ISC** | ✓ YES | Similar to MIT |
 | **MPL 2.0** | ✓ YES | Mozilla libraries |
 | **Public Domain/Unlicense** | Optional (recommended) | CC0, WTFPL |
-| **GPL/AGPL/LGPL** | ⚠️ AVOID | Copyleft licenses - do not use |
+| **GPL / AGPL / LGPL** | Attribution and notices may be required, but they do not grant permission or satisfy other license conditions |
 
-**NEVER use GPL/AGPL/LGPL licensed dependencies** - they require derivative works to be open-sourced under the same license.
+**For code dependencies,** GPL-family licenses can impose source and licensing obligations when code is copied, linked, or combined; review the exact license and integration before use. Separate documentation, data, and other independent works may retain their own licenses when redistribution is permitted and every condition is met. See the License Compatibility Matrix below. Attribution alone is not permission.
 
 ### How to Identify Dependencies
 
@@ -5711,8 +5711,8 @@ go list -m all
 # Use go-licenses tool (recommended)
 go install github.com/google/go-licenses@latest
 # Reports are working files: they go to the project's temp directory, never into the repository root (the root inventories are exhaustive)
-mkdir -p "${TMPDIR:-/tmp}/{project_org}"
-LICDIR=$(mktemp -d "${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+LICDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
 go-licenses csv ./src/... > "$LICDIR/licenses.csv"
 go-licenses save ./src/... --save_path="$LICDIR/third_party_licenses"
 ```
@@ -5914,8 +5914,8 @@ echo "✓ All licenses are compatible"
 # Generate license report
 echo "Generating license report..."
 # Reports are working files in the temp directory, removed on exit: never written into the repository (the root inventories are exhaustive)
-mkdir -p "${TMPDIR:-/tmp}/{project_org}"
-LICDIR=$(mktemp -d "${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+LICDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
 trap 'rm -rf "$LICDIR"' EXIT
 go-licenses csv ./src/... $IGNORE > "$LICDIR/licenses.csv"
 go-licenses save ./src/... $IGNORE --save_path="$LICDIR/third_party_licenses"
@@ -5970,7 +5970,7 @@ package main
 |---------|----------------|------------------|
 | No LICENSE.md file | Legally ambiguous | Always include LICENSE.md |
 | Missing embedded licenses | License violation | Include ALL dependency licenses |
-| Using GPL dependencies | Forces project to be GPL | Use MIT/Apache/BSD alternatives |
+| Using copyleft code without compatibility review | May impose source, licensing, or relinking obligations | Review the exact license, version, integration, and distribution; document any approved exception |
 | Outdated license attributions | Inaccurate legal compliance | Update when dependencies change |
 | Only listing library names | Incomplete attribution | Preserve copyright notices; follow Option A/B format rules (full text only where the license requires it, e.g. Apache 2.0 NOTICE) |
 | Mixing incompatible licenses | Legal conflicts | Verify compatibility |
@@ -5982,8 +5982,8 @@ package main
 
 | Required | Rule |
 |----------|------|
-| **Source** | The exact origin: URL or publisher, version, and retrieval date |
-| **Terms** | The license or terms of use. They MUST allow redistribution inside a project released under the project's license, checked against the License Compatibility Matrix below |
+| **Source and item-level license** | Record origin, author or publisher, version, license identifier and text/reference, retrieval date, and modifications for each independently licensed item (including each page in a multi-source corpus) |
+| **Terms** | Verify the license permits this exact copying, modification, packaging, and redistribution. Independent content may keep its own license when distributed separately; attribution alone does not grant permission |
 | **Attribution** | The notice the terms require (author, license, link, changes made) |
 | **Record** | In the project's third-party notices (`LICENSE.md`, "Third-Party Licenses") and on the attribution surface (`/server/about`, or the README when the project has no web page) |
 | **Per-record provenance** | When records come from several sources, every record or file carries a `source` key that names its entry in the third-party notices |
@@ -5994,12 +5994,16 @@ package main
 
 ## License Compatibility Matrix
 
-| Project License | Can Use Dependencies Licensed As |
-|----------------|----------------------------------|
-| **MIT** | MIT, Apache 2.0, BSD, ISC, MPL 2.0 (as an unmodified dependency: its file-level copyleft covers only its own files; a modified MPL file is published under MPL, and attribution is required as above), Public Domain |
-| **MIT** | ❌ **CANNOT use:** GPL, AGPL, LGPL |
+This is guidance, not a blanket license determination. Evaluate the exact work and how it is used: code copied into or linked with the application can create a combined work; a collection of independent manuals, data, or assets can retain separate licenses when the terms permit that distribution and the works remain independent. Preserve each work's required notices and conditions. Attribution alone never grants permission.
 
-**When in doubt:** Choose MIT/Apache 2.0/BSD licensed alternatives.
+| Use | Rule |
+|-----|------|
+| MIT project code + code dependencies | Follow the default allow/deny policy; copyleft integration requires license-specific review and a documented exception |
+| MIT project + separate bundled work | May coexist only when redistribution is permitted, each work remains identifiable under its own license, and all conditions are met; do not relicense it as MIT |
+
+**Code dependency exception:** A code dependency blocked by the default scanner may be used only after `IDEA.md` records its exact module, version, license, integration method, rationale, and obligations; the release materials accurately state the resulting licenses; and the scanner is updated with a scoped exception. Update `distribution_license` only if the application distribution license changes. LGPL may permit an independently licensed application when its applicable relinking, replacement, source, and notice conditions are met. A GPL/AGPL combined work may carry broader copyleft obligations. An unknown license is never an exception: identify its terms or obtain written permission first.
+
+**When in doubt:** Identify the exact license and integration terms before copying, linking, modifying, or distributing the work.
 
 ## Resources
 
@@ -6011,7 +6015,7 @@ package main
 
 ---
 
-**License Rules:** LICENSE.md required in root. Embed third-party licenses. No GPL/AGPL/LGPL. Update when deps change. Automate checking in CI/CD.
+**License Rules:** `LICENSE.md` is required in the root and must preserve every required third-party notice and license. Attribution does not replace permission or other license conditions. Apply the code-dependency policy to linked or copied code; review independent bundled content under its own license and record its provenance. Update records when dependencies or content change; automate checks where practical.
 
 ---
 
@@ -6258,8 +6262,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │   ├── config/             # Config volumes per service
 │   ├── data/               # Data volumes per service
 │   └── db/                 # Database volumes per type
-├── binaries/               # Built binaries (gitignored) - ALL binaries here
-├── releases/               # Release binaries (gitignored)
+# Local binaries and releases: $PROJECT_TMP_DIR/go/{bin,release}/ (outside checkout)
 ├── README.md               # Production first, dev last
 ├── LICENSE.md              # MIT + embedded licenses
 ├── AI.md                   # Project specification
@@ -6274,8 +6277,8 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 ```
 
 **Gitignored directories:**
-- `binaries/` - All build output (local + all platforms)
-- `releases/` - Release output
+- Local build output: `$PROJECT_TMP_DIR/go/bin/` (outside the checkout)
+- Local release output: `$PROJECT_TMP_DIR/go/release/` (outside checkout)
 - `volumes/` - Runtime volume data (if created locally)
 
 **Note:** `docker/rootfs/` (build-time container overlay) is COMMITTED, never gitignored.
@@ -6483,7 +6486,7 @@ Makefile
 | **Git** | `.git/`, `.gitignore`, `.gitattributes` | Not needed, adds size |
 | **CI/CD** | `.github/`, `.gitea/`, `.forgejo/`, `.gitlab-ci.yml`, `Jenkinsfile` | CI files not needed in container |
 | **Runtime** | `volumes/` | Runtime volumes, not build-time |
-| **Build output** | `binaries/`, `releases/` | Container builds from source |
+| **Build output** | `$PROJECT_TMP_DIR/go/bin/`, `$PROJECT_TMP_DIR/go/release/` | Container builds from source; no output in checkout |
 | **Tests** | `tests/` | Test scripts not needed in production |
 | **Docs** | `docs/`, `*.md`, then re-include `!README.md` | Documentation is not needed in the container, but the root README stays: builds and embedded tests may read it |
 | **Build files** | `Makefile` | Build happens inside Docker, not needed |
@@ -6527,7 +6530,7 @@ Makefile
 | Path | Means | NOT |
 |------|-------|-----|
 | `docker/` | `{project_root}/docker/` | `{cwd}/docker/` |
-| `binaries/` | `{project_root}/binaries/` | `{cwd}/binaries/` |
+| `$PROJECT_TMP_DIR/go/bin/` | Outside project checkout | Outside working directory |
 | `src/` | `{project_root}/src/` | `{cwd}/src/` |
 
 **Rules:**
@@ -34608,12 +34611,20 @@ func DoUpdate(ctx context.Context, release *Release) error {
         return fmt.Errorf("no binary found for %s/%s", runtime.GOOS, runtime.GOARCH)
     }
 
-    // Download to a temp file under the {project_org}/{internal_name}-XXXXXX namespace (never the OS temp root)
-    orgDir := filepath.Join(os.TempDir(), "{project_org}")
-    if err := os.MkdirAll(orgDir, 0o755); err != nil {
-        return fmt.Errorf("failed to create temp namespace: %w", err)
+    // Download inside a disposable child of the stable project temp root.
+    tmpBase := os.Getenv("TMPDIR")
+    if tmpBase == "" {
+        home, err := os.UserHomeDir()
+        if err != nil {
+            return fmt.Errorf("resolve home directory for temp files: %w", err)
+        }
+        tmpBase = filepath.Join(home, ".local", "tmp")
     }
-    tmpDir, err := os.MkdirTemp(orgDir, "{internal_name}-")
+    runRoot := filepath.Join(tmpBase, "{project_org}", "{internal_name}", "runs")
+    if err := os.MkdirAll(runRoot, 0o700); err != nil {
+        return fmt.Errorf("failed to create project temp run directory: %w", err)
+    }
+    tmpDir, err := os.MkdirTemp(runRoot, "{internal_name}-")
     if err != nil {
         return fmt.Errorf("failed to create temp dir: %w", err)
     }
@@ -35888,17 +35899,17 @@ func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, s c
 
 # PART 25: MAKEFILE
 
-**Six targets (`build`, `test`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.** `clean` is a housekeeping target that removes `binaries/` and `releases/` and builds nothing; `help` lists the targets, builds nothing and is the default goal. There is no `all` target and none is required. A CI job named `lint` (or `secret-scan`, `vuln-scan`) is a job of the CI file and runs its tools directly in the toolchain container: it is not a Makefile target and adds none.
+**Six targets (`build`, `test`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.** `clean` is a housekeeping target that removes only `$PROJECT_TMP_DIR/go/bin/` and `$PROJECT_TMP_DIR/go/release/` and builds nothing; `help` lists the targets, builds nothing and is the default goal. There is no `all` target and none is required. A CI job named `lint` (or `secret-scan`, `vuln-scan`) is a job of the CI file and runs its tools directly in the toolchain container: it is not a Makefile target and adds none.
 
 ## Targets
 
 | Target | Purpose | Output Location | When to Use |
 |--------|---------|-----------------|-------------|
-| `build` | Debug binaries, all 8 platforms (symbols kept, no optimization) | `binaries/` | Active coding, debugging, cross-platform verification |
+| `build` | Debug binaries, all 8 platforms (symbols kept, no optimization) | `$PROJECT_TMP_DIR/go/bin/` | Active coding, debugging, cross-platform verification |
 | `test` | Lints, vulnerability scan, unit tests with coverage, then the binary checks (start, `--help`, `--version`, CLI) | Coverage report | Before every commit |
-| `release` | Production binaries, all 8 platforms (stripped, optimized), source archive and checksums; never tags or publishes | `releases/` | Checking the production artifacts locally |
+| `release` | Production binaries, all 8 platforms (stripped, optimized), source archive and checksums; never tags or publishes | `$PROJECT_TMP_DIR/go/release/` | Checking the production artifacts locally |
 | `docker` | Build the host-platform container image locally (no push: CI/CD publishes) | `$REGISTRY` tags | Container deployment |
-| `clean` | Remove `binaries/` and `releases/` | none | Fresh start |
+| `clean` | Remove `$PROJECT_TMP_DIR/go/bin/` and `$PROJECT_TMP_DIR/go/release/` | none | Fresh start |
 | `help` | List the targets (the default goal) | Terminal | Finding the right target |
 
 ## Versioning
@@ -36040,7 +36051,7 @@ format_version_tag() {
 ### Directory Structure
 
 ```
-binaries/
+$PROJECT_TMP_DIR/go/bin/
 ├── {project_name}                      # Local server binary
 ├── {project_name}-cli                  # Local CLI binary (if src/client/ exists)
 ├── {project_name}-linux-amd64          # Server distributions
@@ -36060,7 +36071,7 @@ binaries/
 
 | Context | Path |
 |---------|------|
-| Temp build | `$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")` |
+| Temp build | `$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")` |
 
 **If built with musl → strip binary before release. Final name has NO `-musl` suffix.**
 
@@ -36130,14 +36141,16 @@ DEBUG_LDFLAGS := \
 DEBUG_GCFLAGS := all=-N -l
 
 # Directories
-BINDIR := binaries
-RELDIR := releases
+BINDIR = $(PROJECT_TMP_DIR)/go/bin
+RELDIR = $(PROJECT_TMP_DIR)/go/release
 
 # Go directories (persistent across builds)
 # GO_CACHE: module download cache — safe to share across concurrent builds (Go file-locks writes)
 # GO_BUILD: compile cache — scoped per project to prevent corruption when multiple projects build concurrently
-GO_CACHE  ?= $(HOME)/go/pkg/mod
-GO_BUILD  ?= $(HOME)/.cache/go-build/$(PROJECT_NAME)
+TMP_ROOT ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR ?= $(TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+GO_CACHE  ?= $(PROJECT_TMP_DIR)/go/mod
+GO_BUILD  ?= $(PROJECT_TMP_DIR)/go/build
 
 # Build targets - all 8 platforms
 PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,windows/arm64,freebsd/amd64,freebsd/arm64
@@ -36162,9 +36175,13 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 	--name $(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) \
 	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
 	-v $(PWD):/app \
+	-v $(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR) \
 	-v $(GO_CACHE):/usr/local/share/go/pkg/mod \
 	-v $(GO_BUILD):/usr/local/share/go/cache \
 	-w /app \
+	-e PROJECT_TMP_DIR=$(PROJECT_TMP_DIR) \
+	-e GOMODCACHE=/usr/local/share/go/pkg/mod \
+	-e GOCACHE=/usr/local/share/go/cache \
 	-e CGO_ENABLED=0 \
 	-e GOFLAGS=-buildvcs=false
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
@@ -36285,8 +36302,8 @@ test:
 	@mkdir -p $(GO_CACHE) $(GO_BUILD)
 	@echo "Running tests with coverage..."
 	@$(GO_DOCKER) sh -c " \
-		mkdir -p \"\$${TMPDIR:-/tmp}/$(PROJECT_ORG)\" && \
-		COVDIR=\$$(mktemp -d \"\$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX\") && \
+		mkdir -p \"\$${TMPDIR:-$(HOME)/.local/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)/runs\" && \
+		COVDIR=\$$(mktemp -d \"\$${TMPDIR:-$(HOME)/.local/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)/runs/$(INTERNAL_NAME)-XXXXXX\") && \
 		go mod download && \
 		go vet ./... && \
 		staticcheck ./... && \
@@ -36391,14 +36408,14 @@ All Docker builds use persistent Go module caching to avoid re-downloading depen
 
 | Cache | Local Path (`?=` default) | Container Path |
 |-------|--------------------------|----------------|
-| Module cache (`GO_CACHE`) | `~/go/pkg/mod` | `/usr/local/share/go/pkg/mod` |
-| Build cache (`GO_BUILD`) | `~/.cache/go-build/{project_name}` | `/usr/local/share/go/cache` |
+| Module cache (`GO_CACHE`) | `$PROJECT_TMP_DIR/go/mod` | `/usr/local/share/go/pkg/mod` |
+| Build cache (`GO_BUILD`) | `$PROJECT_TMP_DIR/go/build` | `/usr/local/share/go/cache` |
 
 **Benefits:**
-- First build downloads modules once
-- Subsequent builds use cached modules
-- Shared across all projects on the same machine
-- Significantly faster builds after first run
+- The first build downloads modules once into the project-scoped cache
+- Subsequent builds and tests reuse the same cache
+- Every build and test in this project reuses its single module cache and single build cache; other projects have separate roots
+- Builds are faster after the first run
 
 ## Target Details
 
@@ -36407,19 +36424,19 @@ All Docker builds use persistent Go module caching to avoid re-downloading depen
 1. **Runs `clean` first** (removes previous build artifacts)
 2. Creates cache directories if needed
 3. Downloads Go modules (cached)
-4. Builds the DEBUG binaries: the local platform (`binaries/{project_name}`, plus `-cli` and `-agent` when they exist) and every platform (`binaries/{project_name}-{os}-{arch}`, 8 platforms)
+4. Builds the DEBUG binaries: the local platform (`$PROJECT_TMP_DIR/go/bin/{project_name}`, plus `-cli` and `-agent` when they exist) and every platform (`$PROJECT_TMP_DIR/go/bin/{project_name}-{os}-{arch}`, 8 platforms)
 5. Debug build: symbols and DWARF are kept (no `-s -w`), the optimizer and inlining are off (`-gcflags "all=-N -l"`) and `-trimpath` is not used, so a debugger or a stack trace shows real source lines; version info is still embedded via `-ldflags`
 6. All builds via Docker (`casjaysdev/go:latest`), in ONE container for the whole target (dependencies, the local binary and every platform in a single `sh -c` run, never a container per platform)
 7. Debug binaries are for development, debugging and the binary checks of `make test`; they are never published
 
 ### `make release`
 
-1. Empties `releases/` first and does not run `clean`
-2. Builds the PRODUCTION binaries for every platform into `releases/{project_name}-{os}-{arch}` (8 platforms; the CLI and agent binaries too when they exist)
+1. Empties `$PROJECT_TMP_DIR/go/release/` first and does not run `clean`
+2. Builds the PRODUCTION binaries for every platform into `$PROJECT_TMP_DIR/go/release/{project_name}-{os}-{arch}` (8 platforms; the CLI and agent binaries too when they exist)
 3. Production build: `-s -w` (symbols stripped), `-trimpath`, optimized, `CGO_ENABLED=0` static binaries, Version, CommitID, BuildEpoch and OfficialSite embedded via `-ldflags`
-4. Writes `releases/version.txt` with the current version (unprefixed)
+4. Writes `$PROJECT_TMP_DIR/go/release/version.txt` with the current version (unprefixed)
 5. Creates the source archive (excludes `.git`, `.github`, `.gitea`, `binaries/`, `releases/`) and generates `sha256.txt` / `sha512.txt` for every other staged release asset; neither manifest includes itself or the other manifest
-6. **Builds only: it never tags, pushes or creates a release.** CI/CD tags, builds and publishes (`v{version}` for a stable release), so `releases/` is for checking the production artifacts locally
+6. **Builds only: it never tags, pushes or creates a release.** CI/CD tags, builds and publishes (`v{version}` for a stable release), so `$PROJECT_TMP_DIR/go/release/` is for checking the production artifacts locally
 7. All builds via Docker (`casjaysdev/go:latest`), in ONE container
 
 ### `make docker`
@@ -36447,28 +36464,28 @@ All Docker builds use persistent Go module caching to avoid re-downloading depen
 
 | Command | Purpose | Output | When to Use |
 |---------|---------|--------|-------------|
-| `make build` | **Debug binaries** | `binaries/` (all 8 platforms) | Active coding, debugging, cross-platform verification |
+| `make build` | **Debug binaries** | `$PROJECT_TMP_DIR/go/bin/` (all 8 platforms) | Active coding, debugging, cross-platform verification |
 | `make test` | **Phase 1 + Phase 2 basic tier** | Coverage report | Before commits; after code changes |
-| `make release` | **Production binaries** | `releases/` (all 8 platforms, source archive, checksums) | Checking the production artifacts locally |
+| `make release` | **Production binaries** | `$PROJECT_TMP_DIR/go/release/` (all 8 platforms, source archive, checksums) | Checking the production artifacts locally |
 | `make docker` | **Container image** | Local image store | Container deployment |
-| `make clean` | **Housekeeping** | removes `binaries/` and `releases/` | Fresh start |
+| `make clean` | **Housekeeping** | removes `$PROJECT_TMP_DIR/go/bin/` and `$PROJECT_TMP_DIR/go/release/` | Fresh start |
 | `make help` | **Target list** | Terminal | Finding the right target |
 
 **Local Development Workflow:**
 
 | Stage | Command | Purpose |
 |-------|---------|---------|
-| **1. Coding** | `make build` | Debug binaries to `binaries/` |
+| **1. Coding** | `make build` | Debug binaries to `$PROJECT_TMP_DIR/go/bin/` |
 | **2. Quick Test** | Run binary in Docker | Debug with curl, file, bash tools |
 | **3. Phase 1 + Phase 2 basic tier** | `make test` | Lints, vulnerability scan, unit tests, then `./tests/run_tests.sh` (start, `--help`, `--version`, CLI) |
 | **4. Full OS testing** | `./tests/incus.sh` | Real init systems (PREFERRED) |
-| **5. Production check** | `make release` | Production binaries to `releases/` |
+| **5. Production check** | `make release` | Production binaries to `$PROJECT_TMP_DIR/go/release/` |
 
 **Debugging in Docker (Local Development):**
 
 ```bash
 # After make build, test in Docker with debug tools
-BUILD_DIR="$PWD/binaries"
+BUILD_DIR="$PROJECT_TMP_DIR/go/bin"
 docker run --rm \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   -v "$BUILD_DIR:/app" \
@@ -36493,16 +36510,16 @@ docker run --rm \
 **Typical workflow:**
 ```bash
 # Active development
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
 # Gates, unit tests and the basic binary checks (before every commit)
 make test
 
 # Before release
-# Production binaries (stripped) to releases/
+# Production binaries (stripped) to $PROJECT_TMP_DIR/go/release/
 make release
-# Output: releases/{project_name}-{os}-{arch}, checksums and the source archive
+# Output: $PROJECT_TMP_DIR/go/release/{project_name}-{os}-{arch}, checksums and the source archive
 # Full systemd testing (PREFERRED)
 ./tests/incus.sh
 ```
@@ -36511,31 +36528,31 @@ make release
 
 | Rule | Description |
 |------|-------------|
-| **binaries/** | Build output only - temporary, gitignored |
-| **releases/** | Release artifacts only - packaged for distribution |
+| **go/bin/** | Local build output, outside the source checkout |
+| **go/release/** | Release artifacts only - packaged for distribution |
 | **version.txt** | Every release includes `version.txt` with current version |
 
 ## NEVER Copy or Symlink Binaries
 
-**Binaries are NEVER copied or symlinked. They stay in `binaries/` until explicitly moved for release.**
+**Local binaries stay under `$PROJECT_TMP_DIR/go/bin/`; release builds write fresh outputs under `$PROJECT_TMP_DIR/go/release/`.**
 
 ### Prohibited Actions
 
 | Action | Example | Why Prohibited |
 |--------|---------|----------------|
-| **Symlink to PATH** | `ln -s binaries/app /usr/local/bin/app` | Creates maintenance nightmare |
-| **Copy to system dirs** | `cp binaries/app /usr/local/bin/` | Stale binaries, version confusion |
-| **Symlink for testing** | `ln -s ../binaries/app test/app` | Use full path instead |
-| **Copy between dirs** | `cp binaries/app releases/app` | Use the CI/CD release process (or the `make release` build below) |
-| **Install locally** | Any form of "installing" the binary on the development machine | Run from `binaries/` directly |
+| **Symlink to PATH** | `ln -s "$PROJECT_TMP_DIR/go/bin/app" /usr/local/bin/app` | Creates maintenance nightmare |
+| **Copy to system dirs** | `cp "$PROJECT_TMP_DIR/go/bin/app" /usr/local/bin/` | Stale binaries, version confusion |
+| **Symlink for testing** | `ln -s "$PROJECT_TMP_DIR/go/bin/app" test/app` | Use the test container directly |
+| **Copy between dirs** | `cp "$PROJECT_TMP_DIR/go/bin/app" "$PROJECT_TMP_DIR/go/release/app"` | Use the CI/CD release process (or the `make release` build below) |
+| **Run locally in a container** | Any local binary verification | Mount `$PROJECT_TMP_DIR/go/bin/` into the test container and run it there |
 
 ### Correct Usage
 
 | Task | WRONG | CORRECT |
 |------|-------|---------|
-| **Run binary** | `ln -s binaries/app ~/bin/app && app` | `./binaries/app` or `binaries/app` |
-| **Test binary** | `cp binaries/app /tmp/ && /tmp/app` | `./binaries/app --test` |
-| **Release** | `cp binaries/* releases/` by hand | CI/CD handles release artifacts; `make release` builds production binaries fresh into `releases/` for a local check |
+| **Run binary** | `ln -s "$PROJECT_TMP_DIR/go/bin/app" ~/bin/app && app` | Run it inside Docker/Incus with `$PROJECT_TMP_DIR/go/bin/app` mounted read-only |
+| **Test binary** | `cp "$PROJECT_TMP_DIR/go/bin/app" "$RUN_DIR/app" && "$RUN_DIR/app"` | Run it inside its test container from `$PROJECT_TMP_DIR/go/bin/app` |
+| **Release** | `cp $PROJECT_TMP_DIR/go/bin/* $PROJECT_TMP_DIR/go/release/` by hand | CI/CD handles release artifacts; `make release` builds production binaries fresh into `$PROJECT_TMP_DIR/go/release/` for a local check |
 | **Deploy** | Copy binary to server | Use container or package manager |
 
 ### Why This Rule Exists
@@ -36550,14 +36567,14 @@ make release
 
 ### The Only Exceptions: CI/CD Release, `make release` and Disposable Test Containers
 
-The **only** times binaries are copied are the CI/CD release process, the `make release` target, which builds production binaries fresh into `releases/` (it never copies from `binaries/` and never uploads), and disposable test containers (below). In CI/CD they are:
+The **only** times binaries are copied are the CI/CD release process, the `make release` target, which builds production binaries fresh into `$PROJECT_TMP_DIR/go/release/` (it never copies from the debug output and never uploads), and disposable test containers (below). In CI/CD they are:
 1. Built fresh by CI/CD
 2. Stripped (debug symbols removed)
 3. Uploaded directly to release (GitHub Releases, registry, etc.)
 
 **This is handled by CI/CD, not manual commands.**
 
-**Disposable test containers (the third exception).** `tests/*.sh` may push the binary into a Docker or Incus test container, and may copy it under another name inside that container for the rename test (PART 28). That copy exists only inside the container, the file in `binaries/` is never modified, and the container is removed when the test ends. Copies on the host (`/tmp`, `/usr/local/bin`, `releases/` by hand) stay prohibited, with ONE allowance: a test script may stage the binary it tests in its own `{tempdir}/{project_org}/{internal_name}-XXXXXX/` directory (to pick the musl build), and its `trap` removes that directory.
+**Disposable test containers (the third exception).** `tests/*.sh` may push the binary into a Docker or Incus test container, and may copy it under another name inside that container for the rename test (PART 28). That copy exists only inside the container, the file in `$PROJECT_TMP_DIR/go/bin/` is never modified, and the container is removed when the test ends. Copies on the host (`/tmp`, `/usr/local/bin`, `releases/` by hand) stay prohibited, with ONE allowance: a test script may stage the binary it tests in its own `$PROJECT_TMP_DIR/runs/{run-id}/` directory (to pick the musl build), and its `trap` removes that directory.
 
 **Operator-side install (the fourth exception).** `--service --install` (PART 23) and the packages and installers (PART 24) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
 
@@ -36681,7 +36698,7 @@ The **only** times binaries are copied are the CI/CD release process, the `make 
 | File | Purpose | When Updated |
 |------|---------|--------------|
 | `release.txt` | Local-build version (Makefile only) | Manual |
-| `releases/version.txt` | Included in release archive | During release build |
+| `$PROJECT_TMP_DIR/go/release/version.txt` | Included in release archive | During release build |
 
 ## Release Summary
 
@@ -37383,7 +37400,7 @@ $TEMP_DIR/
     └── data/
 ```
 
-**Why this works:** The `./volumes/` path in `docker run`/`docker-compose.yml` is relative to where the container command runs from, not where it lives in the repo. Dockerfile's `COPY docker/rootfs/ /` uses build context (`.` project root).
+**Why this works:** A relative host path in `docker run` is resolved from the CLI's current working directory. In Docker Compose, relative paths are resolved from the parent directory of the first Compose file (`-f`), or from the selected project directory; therefore, copy the Compose file into `$TEMP_DIR` and keep its `./volumes/` tree beside it there. Dockerfile's `COPY docker/rootfs/ /` uses the build context (`.` project root).
 
 ### Volume Paths (Local Side)
 
@@ -37434,8 +37451,8 @@ $TEMP_DIR/
 # Use git top-level
 PROJECT_ROOT="$(git rev-parse --show-toplevel)"
 # Or use absolute path: PROJECT_ROOT="/path/to/your/project"
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
 mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
 
 # Copy docker-compose.test.yml
@@ -37451,9 +37468,9 @@ rm -rf "$TEMP_DIR"
 
 **Example paths:**
 ```
-/tmp/netutils/pastebin-aB3xY9/      # Example: pastebin project
-/tmp/apimgr/jokes-k9mN2p/           # Example: jokes project
-/tmp/casapps/linktree-Qw5rT1/       # Example: different org
+${TMPDIR:-$HOME/.local/tmp}/netutils/pastebin/
+${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes/
+${TMPDIR:-$HOME/.local/tmp}/casapps/linktree/
 ```
 
 **Why temp dir:**
@@ -37575,8 +37592,8 @@ networks:
 
 **AI/Automated Testing Workflow (REQUIRED — prefer `tests/` scripts; this is the fallback):**
 ```bash
-mkdir -p "${TMPDIR:-/tmp}/{project_org}"
-TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
 mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
 cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
 cd "$TEMP_DIR" && docker compose up --abort-on-container-exit
@@ -37698,7 +37715,7 @@ rm -rf "$TEMP_DIR"
 - Auto-cancel older in-progress runs for the same ref on push workflows targeting `main`
 
 **CI/CD workflows MUST NOT:**
-- Reference local user paths like `~/.local/share/go` (use `/tmp/`, or a provider-native cache)
+- Do not store caches in home directories, bare `/tmp`, or secondary cache trees. Use the canonical paths in "Go Module Caching" locally; CI may persist only those same paths using a provider-native cache service.
 - Use Makefile targets (commands must be explicit for visibility)
 - Depend on local Docker containers for builds (GitHub/Gitea Actions use native Go)
 - Cross-cancel different release refs - only older runs for the exact same branch/tag ref may be auto-canceled
@@ -37857,8 +37874,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run tests with coverage
         run: |
-          mkdir -p "${TMPDIR:-/tmp}/${{ github.repository_owner }}"
-          COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}-XXXXXX")
+          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs"
+          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
           mkdir -p "$COVDIR/data"
           TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
@@ -38956,8 +38973,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run tests with coverage
         run: |
-          mkdir -p "${TMPDIR:-/tmp}/${{ gitea.repository_owner }}"
-          COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${{ gitea.repository_owner }}/${{ env.INTERNAL_NAME }}-XXXXXX")
+          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ env.INTERNAL_NAME }}/runs"
+          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITEA_ENV"
           mkdir -p "$COVDIR/data"
           TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
@@ -40191,8 +40208,8 @@ test:
   <<: *go-build
   stage: test
   script:
-    - mkdir -p "${TMPDIR:-/tmp}/${CI_PROJECT_NAMESPACE}"
-    - COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${CI_PROJECT_NAMESPACE}/${INTERNAL_NAME}-XXXXXX")
+    - mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${CI_PROJECT_NAMESPACE}/${INTERNAL_NAME}/runs"
+    - COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${CI_PROJECT_NAMESPACE}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
     - mkdir -p "$COVDIR/data"
     - TMPDIR="$COVDIR" go test -v -cover ./... -args -test.gocoverdir="$COVDIR/data"
     - go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
@@ -40829,8 +40846,8 @@ pipeline {
         RELDIR = 'releases'
         INTERNAL_NAME = '{internal_name}'
         // Jenkins-native Go caches: persistent directories on the agent under JENKINS_HOME, never user home paths
-        GO_CACHE = "${JENKINS_HOME}/cache/${PROJECT_ORG}/${PROJECT_NAME}/go-mod"
-        GO_BUILD = "${JENKINS_HOME}/cache/${PROJECT_ORG}/${PROJECT_NAME}/go-build"
+        GO_CACHE = "${env.TMPDIR ?: env.HOME + '/.local/tmp'}/${PROJECT_ORG}/${INTERNAL_NAME}/go/mod"
+        GO_BUILD = "${env.TMPDIR ?: env.HOME + '/.local/tmp'}/${PROJECT_ORG}/${INTERNAL_NAME}/go/build"
 
         // =========================================================================
         // GIT PROVIDER CONFIGURATION
@@ -41250,8 +41267,8 @@ pipeline {
                 '''
                 // Coverage gate, the same 60% as the other providers: the profile goes to a temp dir, never into the workspace
                 sh '''
-                    mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-                    COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+                    mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+                    COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
                     docker run --rm -v ${WORKSPACE}:/app -v ${COVDIR}:/cov -v ${GO_CACHE}:/usr/local/share/go/pkg/mod -v ${GO_BUILD}:/usr/local/share/go/cache -w /app casjaysdev/go:latest sh -c 'mkdir -p /cov/data && TMPDIR=/cov go test -cover ./... -args -test.gocoverdir=/cov/data && go tool covdata textfmt -i=/cov/data -o=/cov/coverage.out'
                     PCT=$(docker run --rm -v ${WORKSPACE}:/app -v ${COVDIR}:/cov -w /app casjaysdev/go:latest go tool cover -func=/cov/coverage.out | awk '/^total:/ {gsub("%","",$3); print int($3)}')
                     rm -rf "$COVDIR"
@@ -41585,7 +41602,7 @@ pipeline {
 | Agent labels | `amd64` and `arm64` MUST be available |
 | Docker | Required for builds (casjaysdev/go:latest) |
 | Docker buildx | Required on amd64 runner for multi-arch builds |
-| Go caches | `${GO_CACHE}` and `${GO_BUILD}`, directories under `${JENKINS_HOME}/cache/{project_org}/{project_name}/` (created by the Setup stage) |
+| Go caches | `${GO_CACHE}` and `${GO_BUILD}`, directories under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/go/` |
 
 ### Credentials Setup (Jenkins → Credentials → Add Credentials)
 
@@ -41673,7 +41690,7 @@ When a test or debug step requires `reboot`, `systemctl`, `iptables`, `mount`, p
 
 | Test Need | Run It Where |
 |-----------|--------------|
-| Run or test the compiled binary | `docker run --rm -v "$BUILD_DIR:/app" alpine:latest /app/{project_name}` or `./tests/docker.sh` / `./tests/incus.sh` |
+| Run or test the compiled binary | `docker run --rm -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest /app/{project_name}` or `./tests/docker.sh` / `./tests/incus.sh` |
 | Test systemd service install/start/stop | `incus exec {instance_name} -- systemctl ...` (Debian container) |
 | Test OpenRC service install/start/stop | `incus exec {instance_name} -- rc-service ...` (Alpine container) |
 | Test firewall integration | `docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" --cap-add=NET_ADMIN ...` |
@@ -41693,13 +41710,13 @@ When a test or debug step requires `reboot`, `systemctl`, `iptables`, `mount`, p
 
 | REQUIRED | Example |
 |----------|---------|
-| Temp directory | `/tmp/{project_org}/{internal_name}-XXXXXX/` |
-| Volume mounts | `/tmp/{project_org}/{internal_name}-XXXXXX/volumes/` |
+| Temp directory | `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/` |
+| Volume mounts | `$PROJECT_TMP_DIR/runs/{run-id}/volumes/` |
 | Test databases | In temp directory, never project |
 
 **The project directory is for SOURCE CODE ONLY. All runtime/test data goes to the OS temp directory.**
 
-**Build artifacts are not runtime or test data.** `make` writes them to `binaries/` and `releases/` in the project root (the Makefile's `BINDIR` and `RELDIR`, both gitignored), and the test scripts read the binaries from there; each script takes the directory from `BINDIR` (default `binaries`) and builds its host-platform binary into it directly (the scripts never call `make`), so a project that overrides it stays consistent. Everything a test or a running binary WRITES (configs, databases, logs, volumes) stays in the temp directory. The toolchain container mounts the project at `/app` as SOURCE (written only for the build output under `binaries/` and `releases/` and for the generated Swagger source); the prohibition on project-directory mounts covers runtime and test DATA, never that source mount. `make test` regenerates the Swagger source (`src/swagger/operations_generated.go` and `src/swagger/swagger.json`) before testing: those generated files are committed source and the one stated exception to "no project files during tests".
+**The checkout contains source, not generated artifacts.** Local Make targets write build binaries and release outputs to the single stable language output paths under `$PROJECT_TMP_DIR` (`go/bin` and `go/release`, or `rust/bin` and `rust/release`). Test coverage, logs, runtime data, and disposable output use a run directory under `$PROJECT_TMP_DIR/runs/`. Bind-mount these paths into build containers; do not write generated output into the checkout. CI may create artifacts in its ephemeral job workspace only when the provider's artifact uploader requires workspace-relative paths. `make test` may regenerate declared generated source files only when the template explicitly identifies them as committed source.
 
 ## AI Docker Compose Rules
 
@@ -41727,8 +41744,8 @@ When a test or debug step requires `reboot`, `systemctl`, `iptables`, `mount`, p
 **AI testing workflow (fallback, when no `tests/` script exists):**
 ```bash
 # 1. Create temp directory (REQUIRED)
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
 mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
 
 # 2. Copy ONLY docker-compose.test.yml to temp dir
@@ -41751,8 +41768,8 @@ rm -rf "$TEMP_DIR"
 | `./volumes/` | ❌ NEVER in the source repo | Pollutes project directory |
 | `./docker/rootfs/` | ❌ NEVER for runtime | Build-time overlay only |
 | `$TEMP_DIR/volumes/` | ✅ ALWAYS | Proper temp directory isolation |
-| `/tmp/{org}/{project}-XXXXXX/volumes/` | ✅ ALWAYS | Full path equivalent |
-| `binaries/`, `releases/` | ✅ Build output only | The one exception: gitignored artifacts written by `make build` and the test scripts, and nothing else in the project tree |
+| `$PROJECT_TMP_DIR/runs/{run-id}/volumes/` | ✅ ALWAYS | Runtime volume data under the stable project root |
+| `binaries/`, `releases/`, `target/` | ❌ Do not create in the checkout | Local outputs belong under `$PROJECT_TMP_DIR/go/`; CI may use its ephemeral workspace for uploaded artifacts |
 
 ### Summary
 
@@ -41796,117 +41813,93 @@ Config files are NEVER in the repository. They are generated at RUNTIME:
 
 ## Temporary Directory Structure
 
-**CRITICAL: NEVER use `/tmp` root directory directly. ALWAYS use `/tmp/{project_org}/{internal_name}-XXXXXX` structure.**
+Every project uses ONE stable temporary root. Do not create a new project root for each build, test, or E2E run:
 
-**FORBIDDEN:**
-- ❌ `/tmp/myfile` - Root tmp directory
-- ❌ `/tmp/{project_name}` - Missing org prefix
-- ❌ `mktemp -d` - No org/project structure
-- ❌ `/tmp/test-data` - Generic paths
+```text
+${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/
+├── go/{mod,build,bin,release}/ # Go module/build caches and local outputs
+├── rust/{cargo,rustup,sccache,target,bin,release}/ # Rust caches and local outputs
+├── android/{gradle,build}/ # Gradle user cache and Android build outputs
+└── runs/{run-id}/        # disposable runtime, test, coverage, and build outputs
+```
 
-**REQUIRED:**
-- ✓ `/tmp/{project_org}/{internal_name}-XXXXXX/` - Full structure
-- ✓ `/tmp/cloudops/echoip-aB3xY9/` - Org + project + random
-- ✓ `mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX"` - Proper command
+Only create the language-specific cache paths the project uses. `{internal_name}` is stable; never add a random suffix to the project root. The single root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}`. `$TMPDIR` wins when set; otherwise use `$HOME/.local/tmp` on every platform. Never fall back to `/tmp` directly.
 
-**See "Inferring Variables from Path" section for how to detect `ORG` and `PROJECT`.**
-
-### Creating Temp Directories
-
-**Always use `{project_org}/{internal_name}-` structure for identifiable temp dirs:**
-
-| Language | How to Create Prefixed Temp Dir |
-|----------|--------------------------------|
-| Shell | `mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}" && mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX"` |
-| Go | `os.MkdirAll(filepath.Join(os.TempDir(), projectOrg), 0755); os.MkdirTemp(filepath.Join(os.TempDir(), projectOrg), projectName+"-")` |
-| Python | `os.makedirs(f"{tempfile.gettempdir()}/{project_org}", exist_ok=True); tempfile.mkdtemp(prefix=f"{project_name}-", dir=f"{tempfile.gettempdir()}/{project_org}")` |
-
-**Result:** `/tmp/cloudops/echoip-aB3xY9` or `/tmp/netutils/pastebin-k9mN2p` (identifiable by org and project)
-
-### Directory Structure
-
-| Purpose | Path Pattern | Example |
-|---------|--------------|---------|
-| Dev/Test runtime | `{tempdir}/{project_org}/{internal_name}-XXXXXX/` | `/tmp/{project_org}/{internal_name}-aB3xY9/` |
-| Config volume | `{tempdir}/{project_org}/{internal_name}-XXXXXX/volumes/config/` | `/tmp/{project_org}/{internal_name}-aB3xY9/volumes/config/` |
-| Data volume | `{tempdir}/{project_org}/{internal_name}-XXXXXX/volumes/data/` | `/tmp/{project_org}/{internal_name}-aB3xY9/volumes/data/` |
-
-### OS Temp Directories
-
-| OS | Default Temp Dir | Env Var |
-|----|------------------|---------|
-| Linux | `/tmp` | `$TMPDIR` |
-| macOS | `/var/folders/.../T/` | `$TMPDIR` |
-| Windows | `C:\Users\{user}\AppData\Local\Temp` | `%TEMP%` |
-| FreeBSD | `/tmp` | `$TMPDIR` |
-
-### Rules
-
-| Rule | Description |
-|------|-------------|
-| **NEVER** | Use project directory for test/runtime data |
-| **NEVER** | Hardcode `/tmp` - use `os.TempDir()` or `mktemp` |
-| **NEVER** | Use bare `mktemp -d` without org prefix |
-| **ALWAYS** | Let `mktemp` fill the six trailing `X` of `{internal_name}-XXXXXX` itself; the 8-character `/dev/urandom` suffix is for container, instance and VM names (`--name`), never for directories |
-| **ALWAYS** | Use `{project_org}/{internal_name}-` structure for all temp dirs |
-| **ALWAYS** | Detect org from git remote or directory path |
-
-### Cleanup
-
-Remove ONLY the directory this run created, by the exact path saved when it was made. The org directory is shared by every project and every session of the organization: listing it is fine, deleting it or any other entry in it never is. `make clean` removes `BINDIR` and `RELDIR` only and never touches the temp directory. Directories left by other runs expire with the OS temp cleaner.
+### Shared project root and per-run isolation
 
 ```bash
-# List what exists for this org (read-only)
-ls -la "${TMPDIR:-/tmp}/${PROJECT_ORG}/"
-
-# Remove the directory THIS run created (the path saved from mktemp)
-rm -rf "$TEST_DIR"
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
+trap 'rm -rf "$RUN_DIR"' EXIT INT TERM
 ```
 
-### Correct vs Incorrect
+`mktemp` is allowed only for a disposable child under this one root when concurrent runs need isolation. Save its exact path and clean only that run directory. Never make run-specific copies of a language cache (`go-cache-fresh`, `test-go-cache`, `build-go-cache`, or similar); every build and test uses the same cache path for that project and language.
 
-| WRONG | RIGHT | Why |
-|-------|-------|-----|
-| `/tmp/` | `/tmp/{project_org}/{internal_name}-XXXXXX/` | NEVER use root tmp |
-| `/tmp/myfile` | `/tmp/cloudops/echoip-aB3xY9/myfile` | Always use org/project structure |
-| `/tmp/echoip` | `/tmp/cloudops/echoip-kL9mN2/` | Missing org, missing random suffix |
-| `/tmp/test-data/` | `/tmp/devtools/quotesvc-Qw5rT1/test-data/` | Generic path not allowed |
-| `mktemp -d` | `mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX"` | Must include org/project |
-| `os.TempDir()` alone | `os.MkdirTemp(filepath.Join(os.TempDir(), projectOrg), projectName+"-")` | Must nest under org |
-| Hardcoded org name | Detect from git remote or path | Auto-detect, never hardcode |
+### Runtime code uses the same stable root
 
-**Rule: ALL temp directories MUST be under `{temp_root}/{project_org}/{internal_name}-XXXXXX/` - no exceptions. `{temp_root}` is the OS temp root: `$TMPDIR` when set, else `/tmp` on Linux and BSD, the per-user temp directory on macOS and `%TEMP%` on Windows; the org/project prefix applies under it on every platform, and `/tmp` in the examples stands for it.**
-
-### Summary: Temp Directory Rules
-
-**The ONLY acceptable temp directory pattern:**
+**Go:**
+```go
+func projectTempRoot(projectOrg, internalName string) (string, error) {
+    if root := os.Getenv("PROJECT_TMP_DIR"); root != "" {
+        if err := os.MkdirAll(root, 0o700); err != nil {
+            return "", fmt.Errorf("create project temp root: %w", err)
+        }
+        return root, nil
+    }
+    base := os.Getenv("TMPDIR")
+    if base == "" {
+        home, err := os.UserHomeDir()
+        if err != nil {
+            return "", fmt.Errorf("resolve home directory for temp root: %w", err)
+        }
+        base = filepath.Join(home, ".local", "tmp")
+    }
+    root := filepath.Join(base, projectOrg, internalName)
+    if err := os.MkdirAll(root, 0o700); err != nil {
+        return "", fmt.Errorf("create project temp root: %w", err)
+    }
+    return root, nil
+}
 ```
-/tmp/{project_org}/{internal_name}-XXXXXX/
+
+**Rust:**
+```rust
+fn project_temp_root(project_org: &str, internal_name: &str) -> std::io::Result<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "home directory is unavailable"))?;
+    let base = std::env::var_os("TMPDIR")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".local").join("tmp"));
+    let root = base.join(project_org).join(internal_name);
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
+}
 ```
 
-**Breaking it down:**
-- `/tmp/` or `$TMPDIR` - the OS temp root (`$TMPDIR`, else `/tmp`; the per-user temp directory on macOS; `%TEMP%` on Windows); the prefix below applies under it on every platform
-- `{project_org}/` - Organization directory (cloudops, acmesoft, etc.)
-- `{internal_name}-XXXXXX` - Project directory with random suffix
+Create run directories only under `project_temp_root(...).join("runs")`; never call `os.TempDir()` or `std::env::temp_dir()` alone for project-owned data.
 
-**Examples of CORRECT paths:**
-- `/tmp/cloudops/echoip-aB3xY9/` ✓
-- `/tmp/netutils/pastebin-k9mN2p/` ✓
-- `/tmp/apimgr/jokes-Qw5rT1/` ✓
+### Language cache locations
 
-**Examples of WRONG paths:**
-- `/tmp/echoip/` ❌ (missing org)
-- `/tmp/myfile` ❌ (no structure at all)
-- `/tmp/test-data/` ❌ (generic path)
-- `/tmp/cloudops/` ❌ (no project directory)
+| Language | Canonical project cache paths | Tool settings |
+|----------|-------------------------------|---------------|
+| Go | `$PROJECT_TMP_DIR/go/{mod,build,bin,release}` | Set `GOMODCACHE` and `GOCACHE` to `go/mod` and `go/build`; local binaries and release outputs go in `go/bin` and `go/release`. |
+| Rust | `$PROJECT_TMP_DIR/rust/{cargo,rustup,sccache,target,bin,release}` | Set `CARGO_HOME`, `RUSTUP_HOME`, `SCCACHE_DIR`, and `CARGO_TARGET_DIR` to their matching paths; local binaries and release outputs go in `rust/bin` and `rust/release`. |
+| Android/Kotlin/Java | `$PROJECT_TMP_DIR/android/gradle` and `$PROJECT_TMP_DIR/android/build` | Set `GRADLE_USER_HOME`; configure every module's Gradle build directory under `android/build`. |
 
-**Why this structure:**
-- Prevents conflicts between projects
-- Makes cleanup exact: each run removes the one directory it created
-- Identifies which project created temp files
-- Prevents pollution of root `/tmp` directory
-- Multiple projects can run simultaneously
+Do not put caches or generated outputs in the source checkout, a container workspace, `$HOME/go`, `$HOME/.cache`, `$HOME/.cargo`, `$HOME/.gradle`, or a provider-specific alternate cache path. In containers, bind-mount the canonical host cache directories and set the corresponding tool variables inside the container. CI may use its native cache service only to persist these same canonical paths; it must not create a second cache tree.
 
+### Output and cleanup rules
+
+Persistent local build outputs go in the language-specific `bin`, `release`, or `target` paths listed above. Run-specific test data, coverage files, logs, E2E data, compose files, and runtime volumes go under `$PROJECT_TMP_DIR/runs/{run-id}/`. The repository contains source and intentional project files only. Do not create `binaries/`, `releases/`, `target/`, `.gradle/`, `.cache/`, `coverage.out`, or test logs in the checkout.
+
+Clean the current run directory with its saved exact path when the run ends. At least weekly, inspect `$PROJECT_TMP_DIR/runs/` and remove only run directories older than 7 days after confirming no process or container is using them. At least monthly, inspect the sizes of the project's language caches and outputs. Keep one cache per language; never create `fresh`, test-specific, or build-specific cache copies. Go's build cache is managed by the Go tool; `go clean -cache` clears it, while `go clean -modcache` removes the entire module cache and should be used only when reclaiming space justifies downloading dependencies again. `cargo clean` removes the project's Cargo build artifacts; Cargo manages its global registry cache automatically on supported versions. Gradle manages unused cache entries automatically, and `./gradlew clean` removes project build outputs. Stop active builds before cleanup and follow each tool version's documented cache behavior. Never delete the project root or caches as part of ordinary run cleanup.
+
+Use mode `0700` for the project root and run directories when they may hold credentials, test secrets, or private runtime data. Keep credentials out of build caches and logs.
 ## Container Usage
 
 **⚠️ NEVER RUN BINARIES DIRECTLY ON THE LOCAL MACHINE. ALWAYS USE CONTAINERS. ⚠️**
@@ -41923,7 +41916,7 @@ rm -rf "$TEST_DIR"
 | **NEVER run binaries locally** | All binaries run inside containers, never directly. This includes EVERY invocation: `--help`, `--version`, `--status` and any other flag. There is no harmless command |
 | **NEVER** | Run `go build` directly on local machine |
 | **NEVER** | Run `go test` directly on local machine |
-| **NEVER** | Run `binaries/{project_name}` on local machine |
+| **NEVER** | Run `$PROJECT_TMP_DIR/go/bin/{project_name}` on local machine |
 | **NEVER** | Run `$BUILD_DIR/{project_name}` on local machine |
 | **ALWAYS** | Build inside container, run inside container |
 
@@ -41947,7 +41940,7 @@ rm -rf "$TEST_DIR"
 | **Shared run prefix** | Ad-hoc runs reuse the Makefile prefix flags: `--rm --no-healthcheck`, `--memory`, `--cpus`, `--cpu-shares` and the cache mounts. `--no-healthcheck` stops the toolchain image's service `HEALTHCHECK` from polling a one-shot container. Examples in this specification may show a shortened `docker run` (without `--name` or the shared prefix) to keep one subject visible; the rule governs every command a project ships (Makefile, scripts, docs, CI), where the full flags are written out |
 | **One container per phase** | Steps that belong together run in ONE `docker run ... sh -c "a && b && c"`, never a container per step (`go mod tidy`, then `go mod download`, then `gofmt`, then `go vet`, then one package's tests). Checks a Makefile target does not cover are batched into one container as well. The Makefile targets follow the same rule: `build`, `test` and `release` each run in ONE container, the cross-compile loop over every platform included |
 | **Gate once per change set** | `make test` runs ONCE, after the edits for a change are finished. A failure is fixed, then the full gate runs again; no container per hypothesis, per file or per formatting fix |
-| **Capture once** | Every long-running command an AI session runs (`make test`, `make build`, an image build, a `tests/*.sh` script, a sync) is captured to a log from its FIRST run, never rerun just to see its output. The log is a project-scoped temp file under `${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX/` (never in the project tree), written with `cmd 2>&1 | tee "$LOG" | tail -n 40` so the terminal shows only a short tail; the exit status is the command's own (`set -o pipefail`). After a failure the log is read with `grep` or `tail`, and the command is rerun only after a change that could alter the result. The log is removed when the task is done |
+| **Capture once** | Every long-running command an AI session runs (`make test`, `make build`, an image build, a `tests/*.sh` script, a sync) is captured to a log from its FIRST run, never rerun just to see its output. The log is a project-scoped temp file under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX/` (never in the project tree), written with `cmd 2>&1 | tee "$LOG" | tail -n 40` so the terminal shows only a short tail; the exit status is the command's own (`set -o pipefail`). After a failure the log is read with `grep` or `tail`, and the command is rerun only after a change that could alter the result. The log is removed when the task is done |
 | **One at a time** | At most ONE toolchain container (a `make` target, a `tests/*.sh` script or an ad-hoc run) per repository at any moment; a second one never starts while the first is running. Sub-agents and forks never start containers: the main session runs the gate |
 | **Bounded** | Every container run has a time ceiling: the Makefile prefix wraps `docker run` in `timeout -k 30 $(DOCKER_TIMEOUT)` (default `3600`), and a script or an ad-hoc run does the same. A hung `go vet`, test or build is stopped by the ceiling instead of holding a container, CPU and memory for hours; a run that hits it is diagnosed, never retried with the same value. The signal is forwarded to the container's PID 1, and anything that survives is removed by exact name (Docker Container Rules) |
 | **Teardown even on failure** | A script that starts a container, sidecar, network or volume removes it in a `trap cleanup EXIT INT TERM` handler registered BEFORE the first one starts (see "Test Scripts (tests/ directory)") - a failed or interrupted run leaves nothing behind |
@@ -42000,7 +41993,7 @@ rm -rf "$TEST_DIR"
 | **Same rules** | Every backend follows "Incus Discipline" in its own terms: VM names `{project_name}-XXXXXXXX-{init}`, `trap cleanup EXIT INT TERM` before the first create (removing by exact name), caps (`VIRT_CPUS=2`, `VIRT_MEM_MB=4096`, `VIRT_DISK_GB=10`), a low CPU priority where the backend has one ("CPU priority of a VM" below), a ceiling on every wait and every hypervisor call (`VM_BOOT_WAIT`, default `180`; `VIRT_OP_TIMEOUT`, default `600`), one VM at a time, and an end-of-task check that lists nothing |
 | **Secure Boot** | Platform specific: each hypervisor has its own default and its own switch (table below). `VIRT_SECUREBOOT=default` (the default) leaves the hypervisor's setting untouched; `VIRT_SECUREBOOT=off` turns Secure Boot off for an image whose bootloader is not signed and fails to boot. Nothing is ever turned on or off silently, and `off` is never the default |
 | **Images** | Incus pulls `images:debian/trixie` and `images:alpine/{latest_stable}` itself. libvirt and VirtualBox have no image server: the caller points `VIRT_IMAGE_SYSTEMD` and `VIRT_IMAGE_OPENRC` at a cloud-init capable qcow2 (libvirt) or an OVA (VirtualBox). A missing or unreadable image exits `69` and names the variable |
-| **Guest access** | Incus uses its agent. libvirt and VirtualBox use SSH with a throwaway key pair generated under `{tempdir}/{project_org}/{internal_name}-XXXXXX/` and removed by the trap; the public key is injected through cloud-init, and host key checking is off because the VM is disposable |
+| **Guest access** | Incus uses its agent. libvirt and VirtualBox use SSH with a throwaway key pair generated under `$PROJECT_TMP_DIR/runs/{run-id}/` and removed by the trap; the public key is injected through cloud-init, and host key checking is off because the VM is disposable |
 
 **Backend operations (the six functions every backend implements):**
 
@@ -42354,7 +42347,7 @@ make test
 
 **Coverage data is collected with `-test.gocoverdir` and converted with `go tool covdata textfmt`; `-coverprofile` is not used.** Every test process writes its own file into the coverage directory, so no profile file is shared between processes (a shared one can end up malformed, `expected "mode: set"`). The directory is the project-scoped temp directory of the Test Output rule, never the project tree.
 
-**In CI/CD Pipeline (REQUIRED):** `PROJECT_NAME` and `INTERNAL_NAME` below come from the workflow's top-level `env:` block (PART 28; `INTERNAL_NAME` is the IDEA.md `internal_name`). A provider runs the toolchain either as a job container (`container: image: casjaysdev/go:latest`, where the same commands run directly and `COVDIR` is created inside that container under `/tmp/{project_org}/{internal_name}-XXXXXX`) or, as shown here, through an explicit `docker run` of the same image from a host-runner job; both are valid, and the example shows the `docker run` form because the coverage directory lives outside the workspace and is mounted in.
+**In CI/CD Pipeline (REQUIRED):** `PROJECT_NAME` and `INTERNAL_NAME` below come from the workflow's top-level `env:` block (PART 28; `INTERNAL_NAME` is the IDEA.md `internal_name`). A provider runs the toolchain either as a job container (`container: image: casjaysdev/go:latest`, where the same commands run directly and `COVDIR` is created inside that container under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}`) or, as shown here, through an explicit `docker run` of the same image from a host-runner job; both are valid, and the example shows the `docker run` form because the coverage directory lives outside the workspace and is mounted in.
 
 ```yaml
 # .github/workflows/ci.yml (coverage job; the top-level env block sits above `jobs:` and every step sees it as a shell variable too)
@@ -42371,8 +42364,8 @@ test:
       run: |
         # coverage data goes to a project-scoped temp directory outside the workspace, mounted into the container; two separate docker run
         # invocations share it through the mount, and the project tree stays clean
-        mkdir -p "${TMPDIR:-/tmp}/${{ github.repository_owner }}"
-        COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}-XXXXXX")
+        mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs"
+        COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
         echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
         docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD:/app -v "$COVDIR":/cov -w /app casjaysdev/go:latest \
           sh -c 'mkdir -p /cov/data && TMPDIR=/cov go test -cover ./... -args -test.gocoverdir=/cov/data && go tool covdata textfmt -i=/cov/data -o=/cov/coverage.out'
@@ -42557,16 +42550,17 @@ This strategy is the developer's explicit full-app check (`tests/incus.sh`, or `
 ```bash
 # 1. Prebuild: a developer or an AI session uses make when a Makefile exists; the tests/*.sh scripts never call it and build their own host-platform binary directly
 # If Makefile exists (standard for all bootstrapped projects)
-# → binaries/{project_name} and binaries/{project_name}-cli for this host, plus the platform-suffixed binaries of every platform
+# → $PROJECT_TMP_DIR/go/bin/{project_name} and $PROJECT_TMP_DIR/go/bin/{project_name}-cli for this host, plus platform-suffixed binaries
 make build
 
 # If no Makefile exists yet (bootstrap or manual equivalent)
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-mkdir -p "$GO_CACHE" "$GO_BUILD"
-docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD:/app -w /app \
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin"
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD:/app -v "$PROJECT_TMP_DIR:/project-tmp" -w /app \
   -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o /app/binaries/{project_name} ./src
+  casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/project-tmp/go/bin/{project_name}" ./src
 
 # 2. Full-app check run by the developer (prefer Incus, fallback to Docker; tests/run_tests.sh itself is Docker-only)
 if command -v incus &>/dev/null; then
@@ -42576,7 +42570,7 @@ if command -v incus &>/dev/null; then
   INSTANCE="{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
   trap 'incus delete --force "$INSTANCE" 2>/dev/null || true' EXIT INT TERM
   incus launch images:debian/trixie "$INSTANCE" -c limits.cpu=2 -c limits.memory=4GiB -c limits.cpu.priority=2
-  incus file push binaries/{project_name} ${INSTANCE}/usr/local/bin/
+  incus file push $PROJECT_TMP_DIR/go/bin/{project_name} ${INSTANCE}/usr/local/bin/
   timeout 60 incus exec ${INSTANCE} -- chmod +x /usr/local/bin/{project_name}
   timeout 60 incus exec ${INSTANCE} -- {project_name} --help
   timeout 120 incus exec ${INSTANCE} -- {project_name} --service --install
@@ -42585,7 +42579,7 @@ if command -v incus &>/dev/null; then
 else
   # FALLBACK: Quick test in Docker (alpine, no systemd)
   echo "Incus not available, testing with Docker..."
-  docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest \
+  docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest \
     /app/{project_name} --help
 fi
 ```
@@ -42616,7 +42610,7 @@ fi
 
 **docker.sh and incus.sh MUST:**
 1. Host cache dirs (`GO_CACHE`/`GO_BUILD`) provide persistent Go cache across builds
-2. Build the host-platform binaries directly with the toolchain container (casjaysdev/go:latest, the same debug flags as `make build`, output to `binaries/`); no test script calls `make build` (it builds every platform) or adds a Makefile target:
+2. Build the host-platform binaries directly with the toolchain container (casjaysdev/go:latest, the same debug flags as `make build`, output to `$PROJECT_TMP_DIR/go/bin/`); no test script calls `make build` (it builds every platform) or adds a Makefile target:
    - Server (`./src`)
    - Client (`./src/client`) if exists
 3. Install test tools in container (Docker: `apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates`)
@@ -42651,27 +42645,31 @@ set -eo pipefail
 # Detect project info
 PROJECT_NAME=$(basename "$PWD")
 PROJECT_ORG=$(basename "$(dirname "$PWD")")
-# The build output directory is the Makefile's BINDIR (default binaries)
-BIN_DIR="${BINDIR:-binaries}"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+# The build output directory is the Makefile BINDIR (default $PROJECT_TMP_DIR/go/bin)
+BIN_DIR="${BINDIR:-$PROJECT_TMP_DIR/go/bin}"
 
 # Build the host-platform debug binaries directly with the toolchain container; never `make build` (it builds every platform)
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin" "$BIN_DIR"
 docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   --memory=4g --cpus=2 --cpu-shares=256 \
-  -v $PWD:/app \
-  -v $GO_CACHE:/usr/local/share/go/pkg/mod \
-  -v $GO_BUILD:/usr/local/share/go/cache \
-  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BIN_OUT="${BIN_DIR}/${PROJECT_NAME}" \
-  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "/app/${BIN_OUT}" ./src \
-    && if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "/app/${BIN_OUT}-cli" ./src/client; fi'
+  -v "$PWD:/app" \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BIN_OUT="/project-tmp/go/bin/${PROJECT_NAME}" \
+  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "${BIN_OUT}" ./src \
+    && if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "${BIN_OUT}-cli" ./src/client; fi'
 
 echo "Testing in Docker (Alpine)..."
 docker run --rm \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-  -v "$PWD/$BIN_DIR:/app" \
+  -v "$BIN_DIR:/app:ro" \
   alpine:latest sh -c "
     set -e
 
@@ -42680,9 +42678,6 @@ docker run --rm \
 
     FAILURES=0
     fail() { echo \"✗ FAILED: \$*\" >&2; FAILURES=\$((FAILURES + 1)); }
-
-    chmod +x /app/${PROJECT_NAME}
-    [ -f /app/${PROJECT_NAME}-cli ] && chmod +x /app/${PROJECT_NAME}-cli
 
     echo '=== Version Check ==='
     /app/${PROJECT_NAME} --version
@@ -42850,22 +42845,25 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The build output directory is the Makefile's BINDIR (default binaries); every build below passes it on
-BIN_DIR="${BINDIR:-binaries}"
+# The build output directory is the Makefile BINDIR (default $PROJECT_TMP_DIR/go/bin); every build below passes it on
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+BIN_DIR="${BINDIR:-$PROJECT_TMP_DIR/go/bin}"
 
 # Build the host-platform debug binaries directly with the toolchain container; never `make build` (it builds every platform)
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin" "$BIN_DIR"
 docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   --memory=4g --cpus=2 --cpu-shares=256 \
-  -v $PWD:/app \
-  -v $GO_CACHE:/usr/local/share/go/pkg/mod \
-  -v $GO_BUILD:/usr/local/share/go/cache \
-  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BIN_OUT="${BIN_DIR}/${PROJECT_NAME}" \
-  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "/app/${BIN_OUT}" ./src \
-    && if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "/app/${BIN_OUT}-cli" ./src/client; fi'
+  -v "$PWD:/app" \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BIN_OUT="/project-tmp/go/bin/${PROJECT_NAME}" \
+  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "${BIN_OUT}" ./src \
+    && if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "${BIN_OUT}-cli" ./src/client; fi'
 
 REMOTE_LIB=$(cat <<'REMOTE_LIB_EOF'
 INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
@@ -43312,15 +43310,17 @@ detect_backend
 
 # Detect project info
 PROJECT_NAME=$(basename "$PWD")
-# The build output directory is the Makefile's BINDIR (default binaries)
-BIN_DIR="${BINDIR:-binaries}"
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
+# The build output directory is the Makefile BINDIR (default $PROJECT_TMP_DIR/go/bin)
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+BIN_DIR="${BINDIR:-$PROJECT_TMP_DIR/go/bin}"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin" "$BIN_DIR"
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-  -v "$PWD:/app" -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -v "$PWD:/app" -v "$PROJECT_TMP_DIR:/project-tmp" -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest go build -buildvcs=false -gcflags "all=-N -l" -o "/app/${BIN_DIR}/${PROJECT_NAME}" ./src
+  casjaysdev/go:latest go build -buildvcs=false -gcflags "all=-N -l" -o "/project-tmp/go/bin/${PROJECT_NAME}" ./src
 VM_PREFIX="${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
 VMS=()
 
@@ -43449,7 +43449,7 @@ fi
 | **Permissions** | Executable (`chmod +x tests/*.sh`) |
 | **Build method** | ALWAYS use Docker (casjaysdev/go:latest) with host cache dirs (`GO_CACHE`/`GO_BUILD`) |
 | **Go cache** | Host cache dirs bind-mounted: `GO_CACHE` → mod cache, `GO_BUILD` → build cache |
-| **Build location** | `binaries/` in the project root (same output as `make build`) |
+| **Build location** | `$(PROJECT_TMP_DIR)/go/bin/` (same output as `make build`; outside the checkout) |
 | **Build all components** | Build server, client (if `src/client/` exists) |
 | **Test container tools** | Docker alpine MUST install: `apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates` |
 | **Test all binaries** | Test `--version` and `--help` for server and client if built |
@@ -43644,14 +43644,14 @@ echo '=== All open API smoke tests passed ==='
 **When a Makefile exists (standard for all bootstrapped projects), always use make targets:**
 
 ```bash
-# debug binaries for all 8 platforms → binaries/
+# debug binaries for all 8 platforms → $PROJECT_TMP_DIR/go/bin/
 make build
 # run unit tests with coverage inside Docker
 make test
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
-# production binaries to releases/
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
+# production binaries to $PROJECT_TMP_DIR/go/release/
 make release
 ```
 
@@ -43669,22 +43669,25 @@ PROJECT_PATH="/root/Projects/github/apimgr/{project_name}"
 
 # Go cache directories (same as Makefile - speeds up builds significantly)
 # Go cache bind-mounted from host: GO_CACHE (mod) and GO_BUILD (build cache)
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-mkdir -p "$GO_CACHE" "$GO_BUILD"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin"
 
 # Common docker run for Go commands
 GO_DOCKER="docker run --rm \
-  --name \"${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)\" \
-  -v $PROJECT_PATH:/app \
-  -v $GO_CACHE:/usr/local/share/go/pkg/mod \
-  -v $GO_BUILD:/usr/local/share/go/cache \
+  --name \"${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \\n' | cut -c1-8)\" \
+  -v \"$PROJECT_PATH:/app\" \
+  -v \"$PROJECT_TMP_DIR:/project-tmp\" \
+  -v \"$GO_CACHE:/usr/local/share/go/pkg/mod\" \
+  -v \"$GO_BUILD:/usr/local/share/go/cache\" \
   -w /app \
+  -e PROJECT_TMP_DIR=/project-tmp \
   -e CGO_ENABLED=0 \
   -e GOFLAGS=-buildvcs=false"
 
-# Build (outputs to binaries/ which can be mounted into test containers)
-$GO_DOCKER casjaysdev/go:latest go build -buildvcs=false -o /app/binaries/{project_name} ./src
+# Build (outputs to $PROJECT_TMP_DIR/go/bin/ which can be mounted into test containers)
+$GO_DOCKER casjaysdev/go:latest go build -buildvcs=false -o "/project-tmp/go/bin/{project_name}" ./src
 
 # Run tests
 $GO_DOCKER casjaysdev/go:latest go test ./...
@@ -43706,37 +43709,41 @@ $GO_DOCKER casjaysdev/go:latest go vet ./...
 
 # Interactive shell (for debugging)
 docker run --rm \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   -v $PROJECT_PATH:/app \
-  -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-  -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+  -v "${GO_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/go/mod}:/usr/local/share/go/pkg/mod" \
+  -v "${GO_BUILD:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/go/build}:/usr/local/share/go/cache" \
   -w /app \
   casjaysdev/go:latest sh
 ```
 
 ## Build and Test
 
-**Build outputs to `binaries/`, test by running in container. Developers and AI sessions use `make build` when a Makefile exists; the `tests/*.sh` scripts never call it.**
+**Build outputs to `$PROJECT_TMP_DIR/go/bin/`, test by running in container. Developers and AI sessions use `make build` when a Makefile exists; the `tests/*.sh` scripts never call it.**
 
 ```bash
 # If Makefile exists (standard for all bootstrapped projects)
-# → binaries/{project_name}-{os}-{arch} (all 8 platforms)
+# → $PROJECT_TMP_DIR/go/bin/{project_name}-{os}-{arch} (all 8 platforms)
 make build
 
 # If no Makefile exists yet (bootstrap or manual equivalent)
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-mkdir -p "$GO_CACHE" "$GO_BUILD"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin"
 docker run --rm \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-  -v $PWD:/app \
-  -v $GO_CACHE:/usr/local/share/go/pkg/mod \
-  -v $GO_BUILD:/usr/local/share/go/cache \
+  -v "$PWD:/app" \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o /app/binaries/{project_name} ./src
+  casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/project-tmp/go/bin/{project_name}" ./src
 
 # Test in Docker (quick) - install tools first
-docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest sh -c "
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest sh -c "
   apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
   /app/{project_name} --help
 "
@@ -43746,13 +43753,13 @@ docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | 
 INSTANCE="{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
 trap 'for i in "$INSTANCE" "${INSTANCE}-openrc"; do incus delete --force "$i" 2>/dev/null || true; done' EXIT INT TERM
 incus launch images:debian/trixie "$INSTANCE" -c limits.cpu=2 -c limits.memory=4GiB -c limits.cpu.priority=2
-incus file push binaries/{project_name} ${INSTANCE}/usr/local/bin/
+incus file push $PROJECT_TMP_DIR/go/bin/{project_name} ${INSTANCE}/usr/local/bin/
 incus exec ${INSTANCE} -- {project_name} --help
 incus delete ${INSTANCE} --force
 
 # Test in Incus (full OS with OpenRC) - PREFERRED, newest numbered Alpine release
 incus launch images:alpine/3.24 "${INSTANCE}-openrc" -c limits.cpu=2 -c limits.memory=4GiB -c limits.cpu.priority=2
-incus file push binaries/{project_name} ${INSTANCE}-openrc/usr/local/bin/
+incus file push $PROJECT_TMP_DIR/go/bin/{project_name} ${INSTANCE}-openrc/usr/local/bin/
 incus exec ${INSTANCE}-openrc -- {project_name} --help
 incus delete ${INSTANCE}-openrc --force
 ```
@@ -43762,22 +43769,22 @@ incus delete ${INSTANCE}-openrc --force
 ```bash
 # Build (Makefile-first)
 # If Makefile exists (standard for all bootstrapped projects)
-# → binaries/{project_name}
+# → $PROJECT_TMP_DIR/go/bin/{project_name}
 make build
 # If no Makefile exists yet (bootstrap or manual equivalent)
-# GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"; GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-# mkdir -p "$GO_CACHE" "$GO_BUILD" binaries
+# GO_CACHE="${GO_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/go/mod}"; GO_BUILD="${GO_BUILD:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/go/build}"
+# mkdir -p "$GO_CACHE" "$GO_BUILD" "$PROJECT_TMP_DIR/go/bin"
 # docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD:/app -v $GO_CACHE:/usr/local/share/go/pkg/mod \
 #   -v $GO_BUILD:/usr/local/share/go/cache -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-#   casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o /app/binaries/{project_name} ./src
+#   casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/project-tmp/go/bin/{project_name}" ./src
 
 # Create prefixed temp dir for test data
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEST_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
 mkdir -p $TEST_DIR/{config,data,logs}
 
 # Quick test in Docker (install tools first)
-docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest sh -c "
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest sh -c "
   apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
   /app/{project_name} --help
   /app/{project_name} --version
@@ -43785,8 +43792,9 @@ docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | 
 
 # Full test with config/data in Docker
 docker run --rm \
+  -v "$PROJECT_TMP_DIR:/project-tmp" \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-  -v $PWD/binaries:/app \
+  -v "$PROJECT_TMP_DIR/go/bin:/app:ro" \
   -v $TEST_DIR:/test \
   alpine:latest /app/{project_name} \
     --config /test/config \
@@ -43803,17 +43811,17 @@ rm -rf $TEST_DIR
 
 ```bash
 # Create prefixed temp dir
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEST_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
 mkdir -p $TEST_DIR/{config,data,logs}
 
 # Build (Makefile-first)
 # If Makefile exists (standard for all bootstrapped projects)
-# → binaries/{project_name}
+# → $PROJECT_TMP_DIR/go/bin/{project_name}
 make build
 # If no Makefile exists yet:
-# docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD:/app -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-#   casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o /app/binaries/{project_name} ./src
+# docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD:/app -v "$PROJECT_TMP_DIR:/project-tmp" -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+#   casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/project-tmp/go/bin/{project_name}" ./src
 
 # Launch Incus container (use latest Debian stable)
 INSTANCE="{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
@@ -43821,7 +43829,7 @@ trap 'incus delete --force "$INSTANCE" 2>/dev/null || true' EXIT INT TERM
 incus launch images:debian/trixie "$INSTANCE" -c limits.cpu=2 -c limits.memory=4GiB -c limits.cpu.priority=2
 
 # Push binary and test data
-incus file push binaries/{project_name} ${INSTANCE}/usr/local/bin/
+incus file push $PROJECT_TMP_DIR/go/bin/{project_name} ${INSTANCE}/usr/local/bin/
 incus exec ${INSTANCE} -- mkdir -p /etc/{internal_org}/{internal_name} /var/lib/{internal_org}/{internal_name}
 
 # Test
@@ -43957,11 +43965,11 @@ rm -rf $TEST_DIR
 |---------|---------|
 | Temp build dir | `rm -rf $BUILD_DIR` (saved from mktemp) |
 | Temp test dir | `rm -rf $TEST_DIR` (saved from mktemp) |
-| All mktemp dirs | Cleaned automatically on reboot |
-| Project binaries | `rm -rf binaries/{project_name}*` |
-| Project releases | `rm -rf releases/{project_name}*` |
+| Run output | Remove this run on exit; weekly prune completed runs older than 7 days after confirming no process or container uses them |
+| Project binaries | `rm -f "$PROJECT_TMP_DIR/go/bin/"{project_name}*` |
+| Project releases | `rm -f "$PROJECT_TMP_DIR/go/release/"{project_name}*` |
 
-**Note:** Always use `mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX"` and save the path to a variable for cleanup. Temp dirs are auto-cleaned on reboot.
+**Note:** Always use `mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX"` and save the path to a variable for cleanup. The project temp root persists; remove the current run on exit and inspect stale run directories at least weekly.
 
 ### NEVER Delete Without Confirmation
 
@@ -49002,7 +49010,7 @@ userAgent := fmt.Sprintf("%s-cli/%s", projectName, version)
 |------|--------|
 | 1. Discover | CLI's `/api/autodiscover` response includes `cli_versions: { "linux-amd64": {"version": "1.2.3", "sha256": "..."}, ... }` and `cli_min_version` (the value of `server.update.cli_min_version`; omitted or empty means no minimum is enforced). CLI checks on every start (it's short-lived; no separate poll loop needed) and additionally on `{project_name}-cli --update check`. |
 | 2. Decide | If `current_version < cli_versions[os-arch].version`: prompt the user (interactive) OR auto-update silently (when `update.auto: true` AND the run is non-interactive; `update.auto` is the consent and nothing earlier is required). If `current_version < cli_min_version`: refuse to make further requests until updated; print "this CLI is too old; the server requires {min_version} — run '{project_name}-cli --update yes' to upgrade." |
-| 3. Download | Fetch `/api/{api_version}/cli/binaries/{filename}` (`{filename}` is `{project_name}-cli-{os}-{arch}[.exe]`) over HTTPS. Save to a tmp path (`/tmp/{project_org}/{internal_name}-XXXXXX/cli.update.tmp` per the spec's tmp-dir rules). |
+| 3. Download | Fetch `/api/{api_version}/cli/binaries/{filename}` (`{filename}` is `{project_name}-cli-{os}-{arch}[.exe]`) over HTTPS. Save to a tmp path (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/cli.update.tmp` per the spec's tmp-dir rules). |
 | 4. Verify SHA-256 | Same `verifyChecksum()` from PART 22 — match against the `sha256` from autodiscover. Mismatch → delete temp, abort with stderr error. |
 | 5. Atomic swap | Same platform-specific `replaceBinary()` from PART 22. The CLI is user-installed (typically `/usr/local/bin/` or `~/bin/`) — if the user lacks write permission to the install path, CLI prints "you do not have permission to update {binary_path}; ask your admin or move the binary to a writable path" and exits cleanly. |
 | 6. Re-exec | After successful replace, CLI `exec`s the new binary with the original argv to continue the in-progress command. (Server restarts via service manager; CLI just re-execs since it's foreground.) |
@@ -51580,13 +51588,13 @@ func detectInput(args []string) (content string, source string) {
 ### Local Development (Makefile + Docker)
 
 ```bash
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
 
-# Production binaries (stripped) to releases/
+# Production binaries (stripped) to $PROJECT_TMP_DIR/go/release/
 make release
-# Output: releases/{project_name}-{os}-{arch}, checksums and the source archive
+# Output: $PROJECT_TMP_DIR/go/release/{project_name}-{os}-{arch}, checksums and the source archive
 ```
 
 ### CI/CD (Direct go build - NOT Makefile)
@@ -52347,6 +52355,12 @@ maintainer_email: jane@example.com
 - [ ] Use TODO.AI.md for tasks when 3+ items
 - [ ] Use PLAN.AI.md for implementation planning
 
+### Temporary Artifacts and Caches
+
+- [ ] One stable temp root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; only disposable run children are unique
+- [ ] Build, test, E2E, and CI reuse the same per-project Go caches; no fresh, test-specific, or build-specific cache copies exist
+- [ ] Generated outputs stay under the language paths in the temp root, run data is removed after use, and stale runs are pruned only after checking for active processes
+
 ### Rule Files (.claude/rules/)
 
 - [ ] **All 13 rule files exist** - ai-rules, project-rules, config-rules, binary-rules, backend-rules, api-rules, frontend-rules, features-rules, service-rules, makefile-rules, docker-rules, cicd-rules, testing-rules
@@ -52437,32 +52451,31 @@ maintainer_email: jane@example.com
 | `go build` locally | `make build` |
 | `go test` locally | `make test` (includes coverage enforcement) |
 | `go mod tidy` locally | Handled by `make build` and `make release` automatically |
-| `./binaries/{project_name}` locally | Run binary inside Docker/Incus container |
+| `$PROJECT_TMP_DIR/go/bin/{project_name}` locally | Run binary inside Docker/Incus container |
 | Go installed locally | Use Makefile targets (they use Docker internally) |
 
-**Go Cache (Host Bind-Mounts):**
-```bash
-# Go cache bind-mounted from host: GO_CACHE (mod) and GO_BUILD (build cache)
-# Defaults: GO_CACHE=$HOME/go/pkg/mod  GO_BUILD=$HOME/.cache/go-build/${PROJECT_NAME}
-# Mount in Docker: -v $GO_CACHE:/usr/local/share/go/pkg/mod -v $GO_BUILD:/usr/local/share/go/cache
+**Go Cache (one shared cache per project):**
+```makefile
+TMP_ROOT ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR := $(TMP_ROOT)/$(PROJECTORG)/$(INTERNAL_NAME)
+GO_CACHE ?= $(PROJECT_TMP_DIR)/go/mod
+GO_BUILD ?= $(PROJECT_TMP_DIR)/go/build
 ```
+Set `GOMODCACHE=$(GO_CACHE)` and `GOCACHE=$(GO_BUILD)` in every Go container. Bind-mount these same two paths for build, test, E2E, and CI jobs; never create `fresh`, `build`, or `test` copies of either cache.
 
 **Temp Directory Workflow:**
-| NEVER | ALWAYS |
-|-------|--------|
-| `docker compose up` in project dir | Use temp directory workflow |
-| Runtime data in project directory | `/tmp/{project_org}/{internal_name}-XXXXXX/` |
-| `mktemp -d` (bare) | `mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX"` |
-| `/tmp/myfile` | `/tmp/{project_org}/{internal_name}-XXXXXX/myfile` |
-
 ```bash
-# Temp dir workflow
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
-mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
-cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
-cd "$TEMP_DIR" && docker compose up -d
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
+trap 'rm -rf "$RUN_DIR"' EXIT INT TERM
+mkdir -p "$RUN_DIR/volumes/config" "$RUN_DIR/volumes/data"
+cp docker/docker-compose.test.yml "$RUN_DIR/docker-compose.yml"
+cd "$RUN_DIR" && docker compose up -d
 ```
+
+The project root is stable and shared by every run. Only disposable run data gets a unique child directory. Test data, coverage files, logs, runtime data, and compose volumes belong under `RUN_DIR`; local binaries and release outputs stay in the single stable language output directory under `PROJECT_TMP_DIR`, never in the repository checkout.
 
 **Project Directory Rules:**
 | NEVER Create | Reason |
@@ -52487,9 +52500,9 @@ cd "$TEMP_DIR" && docker compose up -d
 
 **Makefile Targets:**
 ```bash
-# Debug binaries (symbols kept) to binaries/
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/go/bin/
 make build
-# Output: binaries/{project_name}, binaries/{project_name}-cli (debug)
+# Output: $PROJECT_TMP_DIR/go/bin/{project_name}, $PROJECT_TMP_DIR/go/bin/{project_name}-cli (debug)
 # Run tests in container
 make test
 # Build Docker image
@@ -52507,9 +52520,9 @@ make docker
 **File Locations:**
 | Type | Development/Test | Production |
 |------|------------------|------------|
-| Config | `/tmp/{org}/{proj}-XXX/volumes/config/` | `/etc/{org}/{proj}/` (Linux) |
-| Data | `/tmp/{org}/{proj}-XXX/volumes/data/` | `/var/lib/{org}/{proj}/` (Linux) |
-| Binary | `binaries/{project_name}` | `/usr/local/bin/{project_name}` |
+| Config | `$PROJECT_TMP_DIR/runs/{run-id}/volumes/config/` | `/etc/{org}/{proj}/` (Linux) |
+| Data | `$PROJECT_TMP_DIR/runs/{run-id}/volumes/data/` | `/var/lib/{org}/{proj}/` (Linux) |
+| Binary | `$PROJECT_TMP_DIR/go/bin/{project_name}` | `/usr/local/bin/{project_name}` |
 
 ---
 
@@ -53279,7 +53292,7 @@ make docker
 ### Quality Gates
 
 - [ ] Tests pass before release
-- [ ] License check passes (no GPL/AGPL)
+- [ ] Code-dependency license check passes; bundled content has item-level license and provenance review
 - [ ] Build succeeds on all platforms
 - [ ] Docker image builds successfully
 

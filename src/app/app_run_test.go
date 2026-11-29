@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,20 +32,26 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		t.Fatalf("release test port: %v", err)
 	}
 
-	tempBase := projectScopedTempBase()
-	if err := os.MkdirAll(tempBase, 0o755); err != nil {
-		t.Fatalf("create project-scoped temp base: %v", err)
+	tempRoot := projectScopedTempRoot()
+	if tempRoot == "" {
+		t.Fatal("resolve project-scoped temp directory")
 	}
-	tempBaseInfo, err := os.Stat(tempBase)
-	if err != nil {
-		t.Fatalf("stat project-scoped temp base: %v", err)
+	runBase := filepath.Join(tempRoot, "runs")
+	for _, dir := range []string{tempRoot, runBase} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("create project-scoped temp directory: %v", err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("stat project-scoped temp directory: %v", err)
+		}
+		mode := info.Mode().Perm()
+		if err := os.Chmod(dir, mode|0o011); err != nil {
+			t.Fatalf("allow the service identity to traverse the project temp directory: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, mode) })
 	}
-	tempBaseMode := tempBaseInfo.Mode().Perm()
-	if err := os.Chmod(tempBase, tempBaseMode|0o011); err != nil {
-		t.Fatalf("allow the service identity to traverse the project temp base: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(tempBase, tempBaseMode) })
-	root, err := os.MkdirTemp(tempBase, "cairnbin-run-")
+	root, err := os.MkdirTemp(runBase, "cairnbin-run-")
 	if err != nil {
 		t.Fatalf("create app runtime temp dir: %v", err)
 	}
@@ -132,13 +139,23 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	}
 }
 
-func projectScopedTempBase() string {
-	for dir := os.TempDir(); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if strings.EqualFold(filepath.Base(dir), "apimgr") {
-			return dir
-		}
+func projectScopedTempRoot() string {
+	if projectTempDir := os.Getenv("PROJECT_TMP_DIR"); projectTempDir != "" {
+		return projectTempDir
 	}
-	return filepath.Join(os.TempDir(), "apimgr")
+	buildInfo, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	moduleParts := strings.Split(buildInfo.Main.Path, "/")
+	if len(moduleParts) < 2 {
+		return ""
+	}
+	tempRoot := os.Getenv("TMPDIR")
+	if tempRoot == "" {
+		tempRoot = filepath.Join(os.Getenv("HOME"), ".local", "tmp")
+	}
+	return filepath.Join(tempRoot, moduleParts[len(moduleParts)-2], moduleParts[len(moduleParts)-1])
 }
 
 func TestRunAppHelperProcess(t *testing.T) {

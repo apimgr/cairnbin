@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -219,13 +220,20 @@ func hasSelectedOption(page, field, value string) bool {
 	return findSelect(doc)
 }
 
-func csrfClient(t *testing.T, base string) (*http.Client, string) {
+func csrfClient(t *testing.T, base string, ownerToken ...string) (*http.Client, string) {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &http.Client{Timeout: 15 * time.Second, Jar: jar}
+	if len(ownerToken) > 0 && ownerToken[0] != "" {
+		baseURL, err := url.Parse(base)
+		if err != nil {
+			t.Fatalf("parse base URL for owner cookie: %v", err)
+		}
+		jar.SetCookies(baseURL, []*http.Cookie{{Name: "cairnbin_owner_token_karmassz", Value: ownerToken[0], Path: "/"}})
+	}
 	resp, err := getHTML(c, base+"/create")
 	if err != nil {
 		t.Fatalf("GET /create for CSRF token: %v", err)
@@ -1605,9 +1613,44 @@ func captureFailureArtifacts(t *testing.T, ctx context.Context) {
 	t.Helper()
 	dir := os.Getenv("E2E_ARTIFACT_DIR")
 	if dir == "" {
-		dir = filepath.Join(os.TempDir(), "apimgr", "cairnbin-e2e-artifacts")
+		org := os.Getenv("E2E_PROJECT_ORG")
+		internalName := os.Getenv("E2E_INTERNAL_NAME")
+		if org == "" || internalName == "" {
+			buildInfo, ok := debug.ReadBuildInfo()
+			if !ok {
+				return
+			}
+			moduleParts := strings.Split(buildInfo.Main.Path, "/")
+			if len(moduleParts) < 2 {
+				return
+			}
+			org, internalName = moduleParts[len(moduleParts)-2], moduleParts[len(moduleParts)-1]
+		}
+		if org == "" || internalName == "" || filepath.Base(org) != org || filepath.Base(internalName) != internalName || org == "." || org == ".." || internalName == "." || internalName == ".." {
+			return
+		}
+		tmpRoot := os.Getenv("TMPDIR")
+		if tmpRoot == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return
+			}
+			tmpRoot = filepath.Join(home, ".local", "tmp")
+		}
+		runsDir := filepath.Join(tmpRoot, org, internalName, "runs")
+		if os.MkdirAll(runsDir, 0o700) != nil {
+			return
+		}
+		var err error
+		dir, err = os.MkdirTemp(runsDir, internalName+"-")
+		if err != nil {
+			return
+		}
 	}
 	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	if os.Chmod(dir, 0o700) != nil {
 		return
 	}
 	name := strings.NewReplacer("/", "_", "\\", "_").Replace(t.Name())
@@ -1704,7 +1747,7 @@ func TestTier2NoJS(t *testing.T) {
 		t.Fatal("no-JS create flow did not display the newly issued primary token")
 	}
 
-	const linkTarget = "https://example.invalid/no-js-link"
+	linkTarget := base + "/create?e2e=no-js-link"
 	linkCtx, linkCancel := browserContext(t)
 	defer linkCancel()
 	linkWaitCtx, linkWaitCancel := context.WithTimeout(linkCtx, 30*time.Second)
@@ -1763,7 +1806,7 @@ func TestTier2NoJS(t *testing.T) {
 func TestTier2OwnerTokenManagementFormsWithoutJavaScript(t *testing.T) {
 	base := baseURL(t)
 	_, primary := createPaste(t, base, map[string]interface{}{"content": "tier 2 owner token forms"})
-	formClient, csrf := csrfClient(t, base)
+	formClient, csrf := csrfClient(t, base, primary)
 	formClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	postForm := func(path string, values url.Values, token string) (*http.Response, []byte) {
 		t.Helper()
@@ -1871,6 +1914,12 @@ func TestTier3OwnerTokenManagementWithJavaScript(t *testing.T) {
 			return network.SetCookie("cairnbin_owner_token_karmassz", primary).WithURL(base).WithSecure(false).Do(ctx)
 		})); err != nil {
 			t.Fatalf("set browser owner cookie: %v", err)
+		}
+		if err := chromedp.Run(ctx,
+			chromedp.Navigate(base+"/server/preferences/tokens"),
+			chromedp.WaitReady("body", chromedp.ByQuery),
+		); err != nil {
+			t.Fatalf("refresh owner-token page after setting cookie: %v", err)
 		}
 	}
 	post := func(path string, values map[string]string) (int, []byte) {
@@ -2107,6 +2156,7 @@ func TestTier3FullBrowser(t *testing.T) {
 	defer cancel()
 	var failures []string
 	var failuresMu sync.Mutex
+	requestURLs := make(map[network.RequestID]string)
 	chromedp.ListenTarget(ctx, func(event any) {
 		var failure string
 		switch e := event.(type) {
@@ -2118,8 +2168,17 @@ func TestTier3FullBrowser(t *testing.T) {
 					failure += " " + arg.Value.String()
 				}
 			}
+		case *network.EventRequestWillBeSent:
+			failuresMu.Lock()
+			requestURLs[e.RequestID] = e.Request.URL
+			failuresMu.Unlock()
 		case *network.EventLoadingFailed:
-			failure = e.ErrorText
+			failuresMu.Lock()
+			requestURL := requestURLs[e.RequestID]
+			failuresMu.Unlock()
+			if !strings.Contains(requestURL, "example.invalid/") {
+				failure = fmt.Sprintf("%s (%s)", e.ErrorText, requestURL)
+			}
 		case *network.EventResponseReceived:
 			if e.Type != network.ResourceTypeDocument && e.Response.Status >= 400 {
 				failure = fmt.Sprintf("%s returned %v", e.Response.URL, e.Response.Status)
@@ -2155,7 +2214,7 @@ func TestTier3FullBrowser(t *testing.T) {
 	if !strings.Contains(html, `name="content"`) {
 		t.Fatal("create page is missing the server-rendered paste content field")
 	}
-	const linkTarget = "https://example.invalid/browser-link"
+	linkTarget := base + "/create?e2e=browser-link"
 	var linkPasteURL string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(base+"/create"),
@@ -2276,6 +2335,17 @@ func TestTier3FullBrowser(t *testing.T) {
 		} else if strings.TrimSpace(html) == "" {
 			t.Errorf("%s rendered without a page title", page)
 		}
+		if page == "/server/docs/swagger" {
+			var specURL string
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#app')?.dataset.specUrl || ''`, &specURL)); err != nil {
+				t.Errorf("read Swagger spec URL: %v", err)
+			} else {
+				parsedSpecURL, parseErr := url.Parse(specURL)
+				if parseErr != nil || parsedSpecURL.Scheme == "" || parsedSpecURL.Host == "" || parsedSpecURL.Path != "/api/swagger" {
+					t.Errorf("Swagger spec URL is not an absolute /api/swagger URL: %q", specURL)
+				}
+			}
+		}
 	}
 	baseParsed, err := url.Parse(base)
 	if err != nil {
@@ -2333,17 +2403,29 @@ func TestTier3FullBrowser(t *testing.T) {
 			}
 		}
 	}
-	const browserPasteContent = "e2e full browser rendered paste content"
+	const browserPasteContent = "first browser paste line\nsecond browser paste line\nthird browser paste line"
 	pasteID, _ := createPaste(t, base, map[string]interface{}{"content": browserPasteContent, "syntax": "text"})
+	var lineNumbersJSON string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(base+"/"+pasteID),
 		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
 		chromedp.Text(`#paste-code`, &html, chromedp.ByQuery),
+		chromedp.Evaluate(`(() => { const gutter = document.querySelector('#paste-code table tr:first-child td:first-child pre'); if (!gutter) return ''; const rect = gutter.getBoundingClientRect(); return JSON.stringify({text: gutter.innerText, display: getComputedStyle(gutter).display, width: rect.width}); })()`, &lineNumbersJSON),
 	); err != nil {
 		t.Fatalf("load created paste in full browser: %v", err)
 	}
-	if !strings.Contains(html, browserPasteContent) {
-		t.Errorf("full browser paste content = %q, want it to contain %q", strings.TrimSpace(html), browserPasteContent)
+	if !strings.Contains(html, "first browser paste line") || !strings.Contains(html, "third browser paste line") {
+		t.Errorf("full browser paste content = %q, want all three lines", strings.TrimSpace(html))
+	}
+	var lineNumbers struct {
+		Text    string  `json:"text"`
+		Display string  `json:"display"`
+		Width   float64 `json:"width"`
+	}
+	if err := json.Unmarshal([]byte(lineNumbersJSON), &lineNumbers); err != nil {
+		t.Errorf("decode rendered paste line-number gutter %q: %v", lineNumbersJSON, err)
+	} else if !strings.Contains(lineNumbers.Text, "1") || !strings.Contains(lineNumbers.Text, "2") || !strings.Contains(lineNumbers.Text, "3") || lineNumbers.Display == "none" || lineNumbers.Width == 0 {
+		t.Errorf("paste line-number gutter = %+v, want visible numbers 1, 2, and 3", lineNumbers)
 	}
 	var overflowDetails string
 	if err := chromedp.Run(ctx,
@@ -2354,6 +2436,40 @@ func TestTier3FullBrowser(t *testing.T) {
 		t.Errorf("check mobile layout: %v", err)
 	} else if overflowDetails != "[]" {
 		t.Errorf("home page has horizontal overflow at 375px viewport: %s", overflowDetails)
+	}
+	for _, viewport := range []struct {
+		width int
+		cols  int
+	}{
+		{639, 1}, {640, 1}, {767, 1},
+		{768, 2}, {1023, 2},
+		{1024, 3}, {1279, 3}, {1280, 3}, {1920, 3},
+	} {
+		var columns int
+		if err := chromedp.Run(ctx,
+			emulation.SetDeviceMetricsOverride(int64(viewport.width), 900, 1, false),
+			chromedp.Navigate(base+"/"),
+			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.Evaluate(`getComputedStyle(document.querySelector('.features-grid')).gridTemplateColumns.split(' ').length`, &columns),
+		); err != nil {
+			t.Errorf("check %dpx responsive layout: %v", viewport.width, err)
+			continue
+		}
+		if columns != viewport.cols {
+			t.Errorf("features grid at %dpx has %d columns, want %d", viewport.width, columns, viewport.cols)
+		}
+	}
+	var desktopNavDisplay, desktopToggleDisplay string
+	if err := chromedp.Run(ctx,
+		emulation.SetDeviceMetricsOverride(1920, 1080, 1, false),
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Evaluate(`getComputedStyle(document.querySelector('#navigation')).display`, &desktopNavDisplay),
+		chromedp.Evaluate(`getComputedStyle(document.querySelector('.nav-toggle')).display`, &desktopToggleDisplay),
+	); err != nil {
+		t.Errorf("check 1920px desktop navigation: %v", err)
+	} else if desktopNavDisplay != "flex" || desktopToggleDisplay != "none" {
+		t.Errorf("1920px navigation rendered as nav=%q toggle=%q, want nav=flex toggle=none", desktopNavDisplay, desktopToggleDisplay)
 	}
 	failuresMu.Lock()
 	defer failuresMu.Unlock()
@@ -2494,7 +2610,12 @@ func TestTier3RecentSearchAndSavedSort(t *testing.T) {
 
 func TestTier3RegisteredPageRoutes(t *testing.T) {
 	base := baseURL(t)
-	resp, err := client().Get(base + "/debug/routes")
+	req, err := http.NewRequest(http.MethodGet, base+"/debug/routes", nil)
+	if err != nil {
+		t.Fatalf("create debug route inventory request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+e2eOperatorToken)
+	resp, err := client().Do(req)
 	if err != nil {
 		t.Fatalf("GET debug route inventory: %v", err)
 	}
@@ -2519,6 +2640,7 @@ func TestTier3RegisteredPageRoutes(t *testing.T) {
 	defer cancel()
 	var failures []string
 	var failuresMu sync.Mutex
+	requestURLs := make(map[network.RequestID]string)
 	chromedp.ListenTarget(ctx, func(event any) {
 		var failure string
 		switch e := event.(type) {
@@ -2530,8 +2652,17 @@ func TestTier3RegisteredPageRoutes(t *testing.T) {
 					failure += " " + arg.Value.String()
 				}
 			}
+		case *network.EventRequestWillBeSent:
+			failuresMu.Lock()
+			requestURLs[e.RequestID] = e.Request.URL
+			failuresMu.Unlock()
 		case *network.EventLoadingFailed:
-			failure = e.ErrorText
+			failuresMu.Lock()
+			requestURL := requestURLs[e.RequestID]
+			failuresMu.Unlock()
+			if !strings.Contains(requestURL, "example.invalid/") {
+				failure = fmt.Sprintf("%s (%s)", e.ErrorText, requestURL)
+			}
 		case *network.EventResponseReceived:
 			if e.Type != network.ResourceTypeDocument && e.Response.Status >= 400 {
 				failure = fmt.Sprintf("%s returned %v", e.Response.URL, e.Response.Status)
@@ -2614,5 +2745,84 @@ func TestTier3RegisteredPageRoutes(t *testing.T) {
 	defer failuresMu.Unlock()
 	if len(failures) > 0 {
 		t.Errorf("registered browser pages reported console or resource failures: %s", strings.Join(failures, "; "))
+	}
+}
+
+func TestTier3ResponsiveHeaderAndPreferencesHub(t *testing.T) {
+	base := baseURL(t)
+	ctx, cancel := browserContext(t)
+	defer cancel()
+
+	for _, width := range []int{639, 640, 767, 768, 1023, 1024, 1279, 1280, 1366, 1920} {
+		var stateJSON string
+		if err := chromedp.Run(ctx,
+			emulation.SetDeviceMetricsOverride(int64(width), 900, 1, false),
+			chromedp.Navigate(base+"/"),
+			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.Sleep(50*time.Millisecond),
+			chromedp.Evaluate(`(() => { const header = document.querySelector('.header'); const nav = document.querySelector('#navigation'); const toggle = document.querySelector('.nav-toggle'); const navDisplay = getComputedStyle(nav).display; const toggleDisplay = getComputedStyle(toggle).display; const collapsed = document.documentElement.classList.contains('nav-collapsed'); let fits = true; if (window.innerWidth >= 768) { header.classList.add('nav-measure'); const needed = nav.offsetWidth; header.classList.remove('nav-measure'); const style = getComputedStyle(header); const gap = parseFloat(style.columnGap) || 0; const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0); const available = header.clientWidth - padding - header.querySelector('.site-brand').offsetWidth - header.querySelector('.site-header-actions').offsetWidth - gap * 2; fits = needed <= available; } return JSON.stringify({innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, nav: navDisplay, toggle: toggleDisplay, collapsed, fits, containerWidth: document.querySelector('main .container').getBoundingClientRect().width}); })()`, &stateJSON),
+		); err != nil {
+			t.Errorf("inspect home layout at %dpx: %v", width, err)
+			continue
+		}
+		var state struct {
+			InnerWidth     int     `json:"innerWidth"`
+			ScrollWidth    int     `json:"scrollWidth"`
+			Nav            string  `json:"nav"`
+			Toggle         string  `json:"toggle"`
+			Collapsed      bool    `json:"collapsed"`
+			Fits           bool    `json:"fits"`
+			ContainerWidth float64 `json:"containerWidth"`
+		}
+		if err := json.Unmarshal([]byte(stateJSON), &state); err != nil {
+			t.Errorf("decode home layout at %dpx: %v", width, err)
+			continue
+		}
+		if state.ScrollWidth > state.InnerWidth {
+			t.Errorf("home page overflows at %dpx: scrollWidth=%d", width, state.ScrollWidth)
+		}
+		if width < 768 {
+			if state.Nav != "none" || state.Toggle == "none" || state.Collapsed {
+				t.Errorf("%dpx navigation = nav:%q toggle:%q, want hamburger only", width, state.Nav, state.Toggle)
+			}
+		} else if state.Fits {
+			if state.Nav != "flex" || state.Toggle != "none" || state.Collapsed {
+				t.Errorf("%dpx navigation = nav:%q toggle:%q collapsed:%t, want inline links that fit", width, state.Nav, state.Toggle, state.Collapsed)
+			}
+		} else if state.Nav != "none" || state.Toggle == "none" || !state.Collapsed {
+			t.Errorf("%dpx navigation = nav:%q toggle:%q collapsed:%t, want hamburger for overflowing links", width, state.Nav, state.Toggle, state.Collapsed)
+		}
+		minimumContainerWidth := float64(width) * 0.75
+		if minimumContainerWidth > 1400 {
+			minimumContainerWidth = 1400
+		}
+		if width >= 1024 && state.ContainerWidth < minimumContainerWidth {
+			t.Errorf("%dpx main container width %.0f looks like a narrow/mobile layout", width, state.ContainerWidth)
+		}
+
+		var prefsStateJSON string
+		if err := chromedp.Run(ctx,
+			chromedp.Navigate(base+"/server/preferences"),
+			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.Evaluate(`JSON.stringify({innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, columns: getComputedStyle(document.querySelector('.hub-list')).gridTemplateColumns.split(' ').length})`, &prefsStateJSON),
+		); err != nil {
+			t.Errorf("inspect preferences layout at %dpx: %v", width, err)
+			continue
+		}
+		var prefsState struct {
+			InnerWidth  int `json:"innerWidth"`
+			ScrollWidth int `json:"scrollWidth"`
+			Columns     int `json:"columns"`
+		}
+		if err := json.Unmarshal([]byte(prefsStateJSON), &prefsState); err != nil {
+			t.Errorf("decode preferences layout at %dpx: %v", width, err)
+			continue
+		}
+		if prefsState.ScrollWidth > prefsState.InnerWidth {
+			t.Errorf("preferences page overflows at %dpx: scrollWidth=%d", width, prefsState.ScrollWidth)
+		}
+		if width >= 1024 && prefsState.Columns < 2 {
+			t.Errorf("preferences hub has %d columns at %dpx, want at least 2", prefsState.Columns, width)
+		}
 	}
 }

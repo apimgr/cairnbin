@@ -651,7 +651,7 @@
     "cookie_preferences_description": "Remember your settings such as theme (dark/light), language, and UI preferences. Disabling will reset to defaults on each visit.",
     "cookie_analytics_description": "Help us understand how visitors use our site to improve the experience. Analytics data is anonymized and never sold.",
     "cookie_analytics_description_sold": "Help us understand how visitors use our site to improve the experience. Analytics data may be shared with third parties.",
-    "default_data_collection": "**Information handled to provide the service:**\n\n- Paste content and the optional title, language, expiry, visibility, and burn-after-read settings you submit\n- IP address and request details used for rate limiting, abuse prevention, and security logs\n- Owner tokens, stored as a SHA-256 hash with an encrypted recoverable copy; compatibility protocols may use their own delete tokens\n- Theme, language, and consent preferences stored in browser cookies\n- If an operator enables analytics and a visitor consents, the configured provider receives the analytics data described in the Cookies section\n\nGeoIP country information is derived from the IP address using a downloaded database; the visitor's IP is not sent to a GeoIP lookup service.",
+    "default_data_collection": "**Information handled to provide the service:**\n\n- Paste content and the optional title, language, expiry, visibility, and burn-after-read settings you submit\n- IP address and request details used for rate limiting, abuse prevention, and security logs\n- Owner tokens, stored as a SHA-256 hash with an encrypted recoverable copy; compatibility protocols may use their own delete tokens\n- Theme, language, and consent preferences stored in browser cookies\n- If an operator enables analytics and a visitor consents, the configured provider receives the analytics data described in the Cookies section\n\nGeoIP country information is derived from the IP address using a downloaded database; the visitor's IP is not sent to a GeoIP lookup service.\n\n- The owner's default paste visibility (public or unlisted) is stored with the anonymous owner identity and used for future native pastes.",
     "default_data_usage": "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nCairnbin has no user accounts, paid tiers, or targeted advertising.",
     "default_data_usage_sold": "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nThe operator has configured this instance to sell or share data. The categories and conditions are listed in the data-sharing section below; use the opt-out control on this page to record a device-level opt-out.",
     "default_data_security": "**How information is protected:**\n\n- Owner and compatibility delete tokens are stored as hashes; owner tokens also have an encrypted recoverable copy\n- Paste and token data are stored in the database configured by the operator (local SQLite by default, or remote libSQL/Turso when configured)\n- Public-site connections use HTTPS/TLS; Tor and I2P addresses use their overlay network transport\n- Operator actions are subject to access controls and audit logging\n- Backups can be encrypted by the operator"
@@ -704,7 +704,7 @@
     "default_tagline": "Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche.",
     "default_description": "Cairnbin is a public paste sharing service for code snippets, configuration files, logs, and other text. Create and share pastes without an account, or use compatible clients for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche.",
     "default_feature_1": "Server-side syntax highlighting and safe media previews",
-    "default_feature_2": "Configurable expiry, unlisted pastes, and burn-after-read deletion",
+    "default_feature_2": "Configurable expiry, per-owner visibility defaults, and burn-after-read deletion",
     "default_feature_3": "Owner tokens for paste deletion and token management",
     "default_feature_4": "Native REST API, OpenAPI/Swagger, GraphQL, and MCP support",
     "default_feature_5": "Compatible with pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche clients",
@@ -725,6 +725,8 @@
     "lang_desc": "Choose your preferred language for this browser.",
     "app_pref_title": "Browsing preferences",
     "app_pref_desc": "Default sorting and page size for the recent pastes list.",
+    "visibility_default_title": "Default paste visibility",
+    "visibility_default_desc": "New native pastes use this choice. Creating a native paste saves its visibility as the next default.",
     "token_title": "Saved Token",
     "token_desc": "Forget the paste-ownership token saved in this browser. Your pastes are not deleted — you just won't be able to edit or delete them from here unless you re-enter the token.",
     "export_title": "Export",
@@ -780,7 +782,7 @@
     "owner_confirm_revoke": "Revoke this linked token?",
     "owner_confirm_rotate_primary": "Rotate the primary token? Existing copies will stop working.",
     "reset": "Reset",
-    "reset_warning": "This erases the theme and lang cookies, cairnbin_pref_* cookies, cookie_consent, ccpa_opt_out, cairnbin_build, dismissed_announcements, flash, any age-verification or content-acknowledgment cookies, forwarding preferences, and this site’s localStorage, sessionStorage, and IndexedDB.",
+    "reset_warning": "This erases the theme and lang cookies, cairnbin_pref_* cookies, cookie_consent, ccpa_opt_out, cairnbin_build, dismissed_announcements, flash, any age-verification or content-acknowledgment cookies, forwarding preferences, and this site’s localStorage, sessionStorage, and IndexedDB. When signed in, it also resets the owner’s default paste visibility to Public.",
     "erase": "Erase everything"
   },
   "announcements": {

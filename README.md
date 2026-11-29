@@ -26,7 +26,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Language auto-detection from file extension on upload
 - Expiry options: `1h`, `1d`, `1w`, `1m`, `3m`, `6m`, `1y`, `18m`, `2y`, `never`, or custom seconds
 - Burn after N reads — paste deleted once view count reaches threshold
-- Public and unlisted visibility
+- Public and unlisted visibility, with a persistent per-owner default managed in Preferences
 - Link pastes — auto-detected when content is exactly one `http://`/`https://` URL and nothing else; visiting the paste 302-redirects to the target (`/{id}/raw` returns the target URL as text instead)
 - Owner token — cryptographically random `own_...` value issued with a new owner and returned as `owner_token`, required to delete a paste, and viewable masked by default in `/server/preferences/tokens`
 - Raw paste view at `/raw/{id}` and `/{id}/raw`
@@ -296,14 +296,8 @@ Requires Docker (no local Go toolchain needed):
 git clone https://github.com/apimgr/cairnbin
 cd cairnbin
 
-# Full build (all 8 platforms, outputs to binaries/)
+# Full build (all 8 platforms, outputs to $PROJECT_TMP_DIR/go/bin/)
 make build
-
-# Current platform only
-make local
-
-# Quick development build
-make dev
 
 # Run unit tests
 make test
@@ -312,20 +306,11 @@ make test
 bash tests/e2e.sh
 ```
 
-### Usage (local build)
+### Run a local build in Docker
 
 ```bash
-# Start server (binds all interfaces on a random port in 64000-64999, saved to server.yml on first run)
-./cairnbin
-
-# Custom address and port
-./cairnbin --address 127.0.0.1 --port 8080
-
-# Show version
-./cairnbin --version
-
-# Show status
-./cairnbin --status
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
+docker run --rm -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest /app/cairnbin --version
 ```
 
 ## Disclaimer

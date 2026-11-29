@@ -112,8 +112,8 @@
               <label for="visibility" class="form-label">{{t .Lang "paste.visibility_label"}}</label>
               <select id="visibility" name="visibility" class="form-input"
                   aria-describedby="visibility-error" aria-invalid="false">
-                <option value="0">{{t .Lang "paste.visibility_public"}}</option>
-                <option value="1">{{t .Lang "paste.visibility_unlisted"}}</option>
+                <option value="0"{{if eq .DefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
+                <option value="1"{{if eq .DefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
               </select>
               <span id="visibility-error" class="field-error" role="alert" hidden></span>
             </div>

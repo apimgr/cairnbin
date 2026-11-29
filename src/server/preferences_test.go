@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -238,6 +239,69 @@ func TestPreferencesPageRenders(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("preferences.html missing %q", want)
 		}
+	}
+}
+
+func TestOwnerVisibilityDefaultPreferencesPersistAndReset(t *testing.T) {
+	s, primary := ownerTokenTestServer(t)
+	ownerCookie := &http.Cookie{Name: ownerCookieName, Value: primary}
+	ownerDB, ok := s.ownerDB()
+	if !ok {
+		t.Fatal("server does not expose owner-token storage")
+	}
+
+	preferencesRequest := httptest.NewRequest(http.MethodGet, "/server/preferences", nil)
+	preferencesRequest.AddCookie(ownerCookie)
+	data := s.preferencesPageData(preferencesRequest, "dark", "en")
+	if data["HasOwnerPrimary"] != true || data["OwnerDefaultVisibility"] != 0 {
+		t.Fatalf("owner visibility preference data = %#v, want primary owner and public default", data)
+	}
+
+	form := url.Values{
+		"default_visibility": {"1"},
+		"redirect":           {"/server/preferences"},
+	}
+	post := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.Header.Set("Referer", "https://example.test/server/preferences")
+	post.AddCookie(ownerCookie)
+	rec := httptest.NewRecorder()
+	s.handlePreferencesSet(rec, post)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("save status = %d, want 303", rec.Code)
+	}
+	primaryRecord, err := ownerDB.GetOwnerTokenByHash(sha256.Sum256([]byte(primary)))
+	if err != nil {
+		t.Fatalf("resolve primary owner: %v", err)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility(primaryRecord.OwnerID); err != nil || got != 1 {
+		t.Fatalf("saved default = %d, err %v; want unlisted (1)", got, err)
+	}
+
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	createRequest := httptest.NewRequest(http.MethodGet, "/create", nil)
+	createRequest.AddCookie(ownerCookie)
+	createRec := httptest.NewRecorder()
+	s.handleCreatePage(createRec, createRequest)
+	if createRec.Code != http.StatusOK || !strings.Contains(createRec.Body.String(), `<option value="1" selected>`) {
+		t.Fatalf("create page did not select the persisted unlisted default: status=%d", createRec.Code)
+	}
+
+	resetForm := url.Values{"action": {"reset"}, "redirect": {"/server/preferences"}}
+	reset := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(resetForm.Encode()))
+	reset.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reset.AddCookie(ownerCookie)
+	resetRec := httptest.NewRecorder()
+	s.handlePreferencesSet(resetRec, reset)
+	if resetRec.Code != http.StatusSeeOther {
+		t.Fatalf("reset status = %d, want 303", resetRec.Code)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility(primaryRecord.OwnerID); err != nil || got != 0 {
+		t.Fatalf("reset default = %d, err %v; want public (0)", got, err)
 	}
 }
 

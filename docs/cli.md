@@ -85,7 +85,7 @@ cairnbin-cli create [file] [flags]
 | `--syntax LANG` | Alias for `--lang` |
 | `--expire DURATION`, `--expiry DURATION` | `1h`, `1d`, `1w`, `1m`, `3m`, `6m`, `1y`, `18m`, `2y`, `never`, or seconds; default follows `defaults.expire` |
 | `--burn N` | Delete after N views (1–9999; `0` = disabled) |
-| `--public public\|unlisted` | Set visibility; default is unlisted and follows `defaults.public` |
+| `--public public\|unlisted` | Set visibility; default is unlisted and follows `defaults.public`. The CLI sends its resolved value, which becomes the owner's next server-side default when using an owner token |
 | `--unlisted` | Alias for `--public unlisted` |
 | `--title TITLE` | Optional paste title |
 | `--file PATH` | Read content from this file, even when the value could be treated as literal text |

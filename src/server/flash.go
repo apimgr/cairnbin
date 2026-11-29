@@ -23,6 +23,7 @@ var flashMessages = map[string]struct {
 	kind string
 }{
 	"preferences_saved": {i18nKey: "preferences.saved", kind: "success"},
+	"preferences_save_failed": {i18nKey: "errors.server_error", kind: "error"},
 }
 
 // flashView is the template-facing flash message.

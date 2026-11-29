@@ -119,6 +119,68 @@ func TestCreatePaste_JSON(t *testing.T) {
 	}
 }
 
+func TestCreatePasteUsesAndUpdatesOwnerDefaultVisibility(t *testing.T) {
+	h, db := newTestHandler(t)
+	ownerDB := db.(database.OwnerDB)
+
+	first := createViaAPI(t, h, `{"content":"first","visibility":"unlisted"}`)
+	firstData, ok := first["data"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("first create data has type %T", first["data"])
+	}
+	token, _ := firstData["owner_token"].(string)
+	if token == "" {
+		t.Fatal("first create did not return its owner token")
+	}
+	tokenRecord, err := ownerDB.GetOwnerTokenByHash(sha256.Sum256([]byte(token)))
+	if err != nil {
+		t.Fatalf("resolve owner token: %v", err)
+	}
+
+	createWithToken := func(body string) map[string]interface{} {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/pastes", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		h.CreatePaste(rr, req)
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("create status = %d, want 201: %s", rr.Code, rr.Body.String())
+		}
+		var response map[string]interface{}
+		if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+			t.Fatalf("decode create response: %v", err)
+		}
+		data, ok := response["data"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("create data has type %T", response["data"])
+		}
+		return data
+	}
+	visibility := func(data map[string]interface{}) int {
+		t.Helper()
+		value, ok := data["visibility"].(float64)
+		if !ok {
+			t.Fatalf("visibility has type %T, want JSON number", data["visibility"])
+		}
+		return int(value)
+	}
+
+	if got := visibility(createWithToken(`{"content":"inherits unlisted"}`)); got != 1 {
+		t.Errorf("omitted visibility = %d, want unlisted (1)", got)
+	}
+	if got := visibility(createWithToken(`{"content":"switches to public","visibility":"public"}`)); got != 0 {
+		t.Errorf("explicit public visibility = %d, want 0", got)
+	}
+	if got := visibility(createWithToken(`{"content":"inherits public"}`)); got != 0 {
+		t.Errorf("omitted visibility after explicit public = %d, want 0", got)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility(tokenRecord.OwnerID); err != nil || got != 0 {
+		t.Errorf("stored owner default = %d, err %v; want public (0)", got, err)
+	}
+}
+
 // TestCreatePaste_EmptyContent expects 400 when content is empty.
 func TestCreatePaste_EmptyContent(t *testing.T) {
 	cases := []struct {

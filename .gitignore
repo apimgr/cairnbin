@@ -113,11 +113,11 @@ default.env
 *.tmp
 *.temp
 
-# Build output
+# Build output, including artifacts left by earlier workflows.
 binaries/
 releases/
 
-# Stray host-built binaries (must live in binaries/, never repo root)
+# Stray host-built binaries (build outputs belong outside the repository)
 /client
 /cairnbin
 /cairnbin-cli

@@ -162,6 +162,8 @@ type ServerStateDB interface {
 type OwnerDB interface {
 	ListAllAPITokens() ([]*APITokenRecord, error)
 	PurgeIdleOwners(days int) (int64, error)
+	GetOwnerDefaultVisibility(ownerID string) (int, error)
+	SetOwnerDefaultVisibility(ownerID string, visibility int) error
 	CreatePasteWithPrimaryToken(paste *model.Paste, tokenHash, tokenPrefix, tokenSuffix, tokenEnc string) error
 	CreateOwnerWithPrimaryToken(ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc string) error
 	GetOwnerTokenByHash(tokenHash [32]byte) (*APITokenRecord, error)
@@ -553,7 +555,8 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		`CREATE TABLE IF NOT EXISTS owners (
 			id           TEXT PRIMARY KEY,
 			created_at   INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
-			last_seen_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+			last_seen_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+			default_visibility INTEGER NOT NULL DEFAULT 0
 		)`,
 
 		// Coordinated-disclosure security reports (PART 11). The vulnerability
@@ -612,6 +615,7 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		`ALTER TABLE api_tokens ADD COLUMN token_suffix TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_tokens ADD COLUMN public_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_tokens ADD COLUMN rotated_at INTEGER`,
+		`ALTER TABLE owners ADD COLUMN default_visibility INTEGER NOT NULL DEFAULT 0`,
 	}
 
 	var secondary []string
@@ -1145,16 +1149,23 @@ func (s *SQLiteDB) RateLimitExceeded(key string, now time.Time, limit int, windo
 // CreatePaste inserts a new paste.
 func (s *SQLiteDB) CreatePaste(p *model.Paste) error {
 	preparePaste(p)
-	ctx, cancel := dbCtx(dbWriteTimeout)
+	ctx, cancel := dbCtx(dbTxTimeout)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO pastes
+	return s.Write(ctx, func(tx WriteTx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes
 			(id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt,
-		p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt,
-	)
-	return err
+			p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if p.OwnerID != "" {
+			_, err := tx.ExecContext(ctx, `UPDATE owners SET default_visibility = ? WHERE id = ?`, p.Visibility, p.OwnerID)
+			return err
+		}
+		return nil
+	})
 }
 
 func preparePaste(p *model.Paste) {
@@ -1179,7 +1190,7 @@ func (s *SQLiteDB) CreatePasteWithPrimaryToken(p *model.Paste, tokenHash, tokenP
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes (id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt, p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, p.OwnerID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id, default_visibility) VALUES (?, ?)`, p.OwnerID, p.Visibility); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
@@ -1771,6 +1782,51 @@ func (s *SQLiteDB) CreateOwnerWithPrimaryToken(ownerID, tokenHash, tokenPrefix, 
 		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
 		return err
 	})
+}
+
+// GetOwnerDefaultVisibility returns the owner-scoped visibility default.
+func (s *SQLiteDB) GetOwnerDefaultVisibility(ownerID string) (int, error) {
+	if ownerID == "" {
+		return model.VisibilityPublic, fmt.Errorf("owner ID is required")
+	}
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var visibility int
+	err := s.readDB.QueryRowContext(ctx, `SELECT default_visibility FROM owners WHERE id = ?`, ownerID).Scan(&visibility)
+	if err == sql.ErrNoRows {
+		return model.VisibilityPublic, nil
+	}
+	if err != nil {
+		return model.VisibilityPublic, err
+	}
+	if visibility != model.VisibilityPublic && visibility != model.VisibilityUnlisted {
+		return model.VisibilityPublic, fmt.Errorf("owner %q has invalid default visibility %d", ownerID, visibility)
+	}
+	return visibility, nil
+}
+
+// SetOwnerDefaultVisibility changes the default used by subsequent owner paste creation.
+func (s *SQLiteDB) SetOwnerDefaultVisibility(ownerID string, visibility int) error {
+	if ownerID == "" {
+		return fmt.Errorf("owner ID is required")
+	}
+	if visibility != model.VisibilityPublic && visibility != model.VisibilityUnlisted {
+		return fmt.Errorf("invalid owner default visibility %d", visibility)
+	}
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	result, err := s.db.ExecContext(ctx, `UPDATE owners SET default_visibility = ? WHERE id = ?`, visibility, ownerID)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return fmt.Errorf("owner not found")
+	}
+	return nil
 }
 
 // GetOwnerTokenByHash validates and returns an active token and touches its owner.

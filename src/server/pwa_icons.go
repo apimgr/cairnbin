@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -10,26 +11,32 @@ import (
 	"net/http"
 )
 
-// pwaIconAccent is the brand accent colour used as the icon background,
-// matching the manifest's theme_color (see handleManifest).
+// pwaIconAccent colors the procedural icon fallback; checked-in app icons use
+// their own palette and the manifest retains the configured theme color.
 var pwaIconAccent = color.RGBA{R: 0x63, G: 0x66, B: 0xf1, A: 0xff}
 
 // pwaIconMark is the colour of the glyph drawn on top of the accent
 // background (a stylised paste/clipboard card).
 var pwaIconMark = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 
-// generatePWAIconPNG renders a single-colour rounded-square (or, for
-// maskable icons, full-bleed square) background with a simple geometric
-// "paste card" glyph, and returns the encoded PNG bytes. This avoids any
-// CGO-based rasterizer or font/emoji rendering dependency (binary-rules.md
-// forbids CGO) by drawing everything with basic geometry on the stdlib
-// image/draw canvas.
+// generatePWAIconPNG returns the pre-rendered Cairnbin icon at the requested
+// size, with a procedural fallback for sizes that have no checked-in asset.
 //
 // maskable icons follow the PWA "safe zone" convention: the background
 // fills the entire canvas edge-to-edge (no transparency, no rounded
 // corners) and the glyph is confined to the inner ~80% so Android adaptive
 // icon masks never clip it.
 func generatePWAIconPNG(size int, maskable bool) []byte {
+	assetName := fmt.Sprintf("icon-%d.png", size)
+	if maskable {
+		assetName = fmt.Sprintf("icon-maskable-%d.png", size)
+	} else if size <= 48 {
+		assetName = fmt.Sprintf("favicon-%d.png", size)
+	}
+	if data, err := staticFS.ReadFile("static/icons/" + assetName); err == nil {
+		return data
+	}
+
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 
 	if maskable {

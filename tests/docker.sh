@@ -17,12 +17,15 @@ DOCKER_NETWORK_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
 DOCKER_PORT="$((62000 + RANDOM % 3000))"
 DOCKER_BRIDGE_IP="172.17.0.1"
 DOCKER_BASE_URL="http://${DOCKER_BRIDGE_IP}:${DOCKER_PORT}"
-DOCKER_TEMP_DIR=""
+DOCKER_RUN_DIR=""
 DOCKER_ERRORS=0
 DOCKER_TOR_WAIT="${TOR_WAIT:-300}"
 DOCKER_I2P_WAIT="${I2P_WAIT:-600}"
-DOCKER_GO_CACHE="${GO_CACHE:-${HOME}/go/pkg/mod}"
-DOCKER_GO_BUILD="${GO_BUILD:-${HOME}/.cache/go-build/${DOCKER_PROJECT_NAME}}"
+DOCKER_TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}"
+DOCKER_PROJECT_TMP_DIR="${DOCKER_TMP_ROOT}/${DOCKER_PROJECT_ORG}/${DOCKER_INTERNAL_NAME}"
+DOCKER_GO_CACHE="${DOCKER_PROJECT_TMP_DIR}/go/mod"
+DOCKER_GO_BUILD="${DOCKER_PROJECT_TMP_DIR}/go/build"
+DOCKER_BIN_DIR="${DOCKER_PROJECT_TMP_DIR}/go/bin"
 DOCKER_COMMIT_ID="$(git -C "${DOCKER_PROJECT_DIR}" rev-parse --short=7 HEAD)"
 DOCKER_VERSION="${VERSION:-$(sed -n 's/[[:space:]]//gp' "${DOCKER_PROJECT_DIR}/release.txt" 2>/dev/null | head -n1)}"
 DOCKER_BUILD_EPOCH="$(date -u +%s)"
@@ -102,7 +105,7 @@ __cleanup() {
   docker rm -f "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
   docker rm -f "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
   docker network rm "${DOCKER_NETWORK_NAME}" >/dev/null 2>&1 || true
-  [[ -n "${DOCKER_TEMP_DIR}" && -d "${DOCKER_TEMP_DIR}" ]] && rm -rf "${DOCKER_TEMP_DIR}"
+  [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]] && rm -rf "${DOCKER_RUN_DIR}"
 }
 trap __cleanup EXIT
 trap '__cleanup; exit 130' INT
@@ -124,21 +127,24 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
 fi
 
 # ── Build host-platform binaries with the Docker toolchain ───────────────────
-mkdir -p "${TMPDIR:-/tmp}/${DOCKER_PROJECT_ORG}"
-DOCKER_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${DOCKER_PROJECT_ORG}/${DOCKER_INTERNAL_NAME}-XXXXXX")"
-mkdir -p "${DOCKER_PROJECT_DIR}/binaries" "${DOCKER_GO_CACHE}" "${DOCKER_GO_BUILD}" \
-  "${DOCKER_TEMP_DIR}/config/${DOCKER_INTERNAL_NAME}" "${DOCKER_TEMP_DIR}/data/${DOCKER_INTERNAL_NAME}"
-__info "Building server and CLI into binaries/ with casjaysdev/go:latest"
+mkdir -p "${DOCKER_PROJECT_TMP_DIR}/runs" "${DOCKER_BIN_DIR}" "${DOCKER_GO_CACHE}" "${DOCKER_GO_BUILD}"
+DOCKER_RUN_DIR="$(mktemp -d "${DOCKER_PROJECT_TMP_DIR}/runs/${DOCKER_INTERNAL_NAME}-XXXXXX")"
+mkdir -p "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}" \
+  "${DOCKER_RUN_DIR}/volumes/data/${DOCKER_INTERNAL_NAME}" \
+  "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}" \
+  "${DOCKER_RUN_DIR}/volumes/tormig-data/${DOCKER_INTERNAL_NAME}"
+__info "Building server and CLI into ${DOCKER_BIN_DIR} with casjaysdev/go:latest"
 docker run --rm --no-healthcheck --name "${DOCKER_PROJECT_NAME}-build-${DOCKER_RANDOM_SUFFIX}" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
-  -v "${DOCKER_PROJECT_DIR}:/app" -v "${DOCKER_GO_CACHE}:/usr/local/share/go/pkg/mod" \
-  -v "${DOCKER_GO_BUILD}:/usr/local/share/go/cache" -w /app \
+  -v "${DOCKER_PROJECT_DIR}:/app:ro" -v "${DOCKER_GO_CACHE}:/go/mod" \
+  -v "${DOCKER_GO_BUILD}:/go/build" -v "${DOCKER_BIN_DIR}:/go/bin" -w /app \
+  -e GOMODCACHE=/go/mod -e GOCACHE=/go/build \
   -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
   -e BUILD_LDFLAGS="-X main.Version=${DOCKER_VERSION} -X main.CommitID=${DOCKER_COMMIT_ID} -X main.BuildEpoch=${DOCKER_BUILD_EPOCH} -X main.OfficialSite=${DOCKER_OFFICIAL_SITE}" \
   -e BUILD_GCFLAGS='all=-N -l' casjaysdev/go:latest sh -c 'set -e; go mod download; \
-  go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o binaries/cairnbin ./src; \
-  if [ -d src/client ]; then go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o binaries/cairnbin-cli ./src/client; fi'
-cat >"${DOCKER_TEMP_DIR}/config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
+  go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin ./src; \
+  if [ -d src/client ]; then go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin-cli ./src/client; fi'
+cat >"${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
 server:
   geoip:
     enabled: false
@@ -158,7 +164,7 @@ server:
       window: 60
     global_burst: 2000
 EOF
-chmod 600 "${DOCKER_TEMP_DIR}/config/${DOCKER_INTERNAL_NAME}/server.yml"
+chmod 600 "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml"
 
 # ── Start a disposable Alpine container and install test tools ────────────────
 __info "Starting compiled binary in Alpine on port ${DOCKER_PORT}"
@@ -166,23 +172,23 @@ docker network create "${DOCKER_NETWORK_NAME}" >/dev/null
 docker run --rm --detach --name "${DOCKER_CONTAINER_NAME}" \
   --network "${DOCKER_NETWORK_NAME}" \
   --publish "${DOCKER_BRIDGE_IP}:${DOCKER_PORT}:80" \
-  --volume "${DOCKER_PROJECT_DIR}/binaries:/build:ro" \
-  --volume "${DOCKER_TEMP_DIR}/config:/config" \
-  --volume "${DOCKER_TEMP_DIR}/data:/data" \
+  --volume "${DOCKER_BIN_DIR}:/build:ro" \
+  --volume "${DOCKER_RUN_DIR}/volumes/config:/config" \
+  --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --help >/dev/null
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c 'cp /build/cairnbin /tmp/renamed-server && chmod 700 /tmp/renamed-server && /tmp/renamed-server --help' >"${DOCKER_TEMP_DIR}/renamed-server-help.txt"
-if grep -F 'renamed-server' "${DOCKER_TEMP_DIR}/renamed-server-help.txt" >/dev/null; then
+docker exec "${DOCKER_CONTAINER_NAME}" sh -c 'cp /build/cairnbin /tmp/renamed-server && chmod 700 /tmp/renamed-server && /tmp/renamed-server --help' >"${DOCKER_RUN_DIR}/renamed-server-help.txt"
+if grep -F -- 'renamed-server' "${DOCKER_RUN_DIR}/renamed-server-help.txt" >/dev/null; then
   __pass "Server binary rename is reflected in --help"
 else
   __fail "Server --help did not show the renamed executable"
 fi
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c 'cp /build/cairnbin-cli /tmp/renamed-cli && chmod 700 /tmp/renamed-cli && /tmp/renamed-cli --help' >"${DOCKER_TEMP_DIR}/renamed-cli-help.txt"
-if grep -F 'renamed-cli' "${DOCKER_TEMP_DIR}/renamed-cli-help.txt" >/dev/null; then
+docker exec "${DOCKER_CONTAINER_NAME}" sh -c 'cp /build/cairnbin-cli /tmp/renamed-cli && chmod 700 /tmp/renamed-cli && /tmp/renamed-cli --help' >"${DOCKER_RUN_DIR}/renamed-cli-help.txt"
+if grep -F -- 'renamed-cli' "${DOCKER_RUN_DIR}/renamed-cli-help.txt" >/dev/null; then
   __pass "CLI binary rename is reflected in --help"
 else
   __fail "CLI --help did not show the renamed executable"
@@ -210,24 +216,24 @@ __pass "Compiled server binary is running in Alpine"
 # The scheduler is controlled through the server binary maintenance CLI.
 docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}" \
-  --maintenance scheduler list >"${DOCKER_TEMP_DIR}/scheduler-list.txt"
-if grep -F 'backup_daily' "${DOCKER_TEMP_DIR}/scheduler-list.txt" >/dev/null; then
+  --maintenance scheduler list >"${DOCKER_RUN_DIR}/scheduler-list.txt"
+if grep -F -- 'backup_daily' "${DOCKER_RUN_DIR}/scheduler-list.txt" >/dev/null; then
   __pass "Scheduler maintenance CLI lists registered tasks"
 else
   __fail "Scheduler maintenance CLI omitted backup_daily"
 fi
 docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}" \
-  --maintenance scheduler run database_check >"${DOCKER_TEMP_DIR}/scheduler-run.txt"
-if grep -F 'Task database_check completed.' "${DOCKER_TEMP_DIR}/scheduler-run.txt" >/dev/null; then
+  --maintenance scheduler run database_check >"${DOCKER_RUN_DIR}/scheduler-run.txt"
+if grep -F -- 'Task database_check completed.' "${DOCKER_RUN_DIR}/scheduler-run.txt" >/dev/null; then
   __pass "Scheduler maintenance CLI runs a registered task"
 else
   __fail "Scheduler maintenance CLI did not complete database_check"
 fi
 docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}" \
-  --maintenance scheduler history database_check >"${DOCKER_TEMP_DIR}/scheduler-history.txt"
-if grep -F 'success' "${DOCKER_TEMP_DIR}/scheduler-history.txt" >/dev/null; then
+  --maintenance scheduler history database_check >"${DOCKER_RUN_DIR}/scheduler-history.txt"
+if grep -F -- 'success' "${DOCKER_RUN_DIR}/scheduler-history.txt" >/dev/null; then
   __pass "Scheduler maintenance CLI reads persisted task history"
 else
   __fail "Scheduler task history omitted the successful manual run"
@@ -235,7 +241,7 @@ fi
 
 # Exercise CLI reads and writes against the running server.
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
-  --server http://127.0.0.1 list --limit 10 >"${DOCKER_TEMP_DIR}/cli-list.txt"
+  --server http://127.0.0.1 list --limit 10 >"${DOCKER_RUN_DIR}/cli-list.txt"
 __pass "CLI list command"
 DOCKER_CLI_CREATE=$(printf 'cairnbin cli integration test\n' | docker exec -i "${DOCKER_CONTAINER_NAME}" \
   /build/cairnbin-cli --server http://127.0.0.1 --output json create)
@@ -246,7 +252,7 @@ if [[ -z "${DOCKER_CLI_ID}" || -z "${DOCKER_CLI_TOKEN}" ]]; then
 else
   DOCKER_CLI_GET=$(docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
     --server http://127.0.0.1 get "${DOCKER_CLI_ID}")
-  if printf '%s' "${DOCKER_CLI_GET}" | grep -F 'cairnbin cli integration test' >/dev/null; then
+  if printf '%s' "${DOCKER_CLI_GET}" | grep -F -- 'cairnbin cli integration test' >/dev/null; then
     __pass "CLI get command"
   else
     __fail "CLI get did not return the created paste"
@@ -626,8 +632,7 @@ __pass "--status flag: ok"
 # Proves the compiled binary migrates a legacy key without changing its address.
 __info "--- Tor key-format migration verification ---"
 
-mkdir -p "${DOCKER_TEMP_DIR}/tormig-config/${DOCKER_INTERNAL_NAME}" "${DOCKER_TEMP_DIR}/tormig-data/${DOCKER_INTERNAL_NAME}"
-cat >"${DOCKER_TEMP_DIR}/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
+cat >"${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
 server:
   geoip:
     enabled: false
@@ -639,7 +644,7 @@ server:
       smtp:
         host: localhost
 EOF
-chmod 600 "${DOCKER_TEMP_DIR}/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml"
+chmod 600 "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml"
 
 __tormig_wait_hostname() {
   local timeout="$1" waited=0
@@ -654,9 +659,9 @@ __tormig_wait_hostname() {
 
 docker run --rm --detach --name "${DOCKER_TORMIG_NAME}" \
   --network "${DOCKER_NETWORK_NAME}" \
-  --volume "${DOCKER_PROJECT_DIR}/binaries:/build:ro" \
-  --volume "${DOCKER_TEMP_DIR}/tormig-config:/config" \
-  --volume "${DOCKER_TEMP_DIR}/tormig-data:/data" \
+  --volume "${DOCKER_BIN_DIR}:/build:ro" \
+  --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
+  --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_TORMIG_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
 docker exec --detach "${DOCKER_TORMIG_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
@@ -690,9 +695,9 @@ if __tormig_wait_hostname 200; then
   docker rm -f "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
   docker run --rm --detach --name "${DOCKER_TORMIG_NAME}" \
     --network "${DOCKER_NETWORK_NAME}" \
-    --volume "${DOCKER_PROJECT_DIR}/binaries:/build:ro" \
-    --volume "${DOCKER_TEMP_DIR}/tormig-config:/config" \
-    --volume "${DOCKER_TEMP_DIR}/tormig-data:/data" \
+    --volume "${DOCKER_BIN_DIR}:/build:ro" \
+    --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
+    --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
     --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
   docker exec "${DOCKER_TORMIG_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
   docker exec --detach "${DOCKER_TORMIG_NAME}" "/build/${DOCKER_PROJECT_NAME}" \

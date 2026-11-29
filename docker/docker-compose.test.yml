@@ -3,8 +3,9 @@
 # MUST be copied to a temp directory before running — NEVER run from project directory.
 #
 # Workflow:
-#   mkdir -p "${TMPDIR:-/tmp}/apimgr"
-#   TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/apimgr/cairnbin-XXXXXX")
+#   PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
+#   mkdir -p "$PROJECT_TMP_DIR/runs"
+#   TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/cairnbin-XXXXXX")
 #   mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
 #   cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
 #   cd "$TEMP_DIR" && docker compose up --abort-on-container-exit

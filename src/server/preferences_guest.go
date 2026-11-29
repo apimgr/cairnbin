@@ -251,10 +251,9 @@ func prefSeeOther(w http.ResponseWriter, dest string) {
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-// handlePreferences serves the guest preferences hub — GET /server/preferences,
-// API-mirrored at GET /api/{api_version}/server/preferences. It reports the
-// preferences resolved from the request's cookies; nothing is read from or
-// written to the database.
+// handlePreferences serves the guest preferences hub and the primary owner's
+// visibility default when a browser owner cookie is present. Its API mirror
+// remains limited to the guest preferences resolved from request cookies.
 func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	theme := s.themeFromRequest(r)
 	lang := i18n.LangFromRequest(r)

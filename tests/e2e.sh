@@ -26,8 +26,11 @@ set -euo pipefail
 # ── Variables ────────────────────────────────────────────────────────────────
 E2E_SCRIPT_NAME="$(basename -- "$0")"
 E2E_PROJECT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
-E2E_PROJECT_ORG="apimgr"
-E2E_PROJECT_NAME="cairnbin"
+E2E_PROJECT_ORG="$(awk -F': *' '$1 == "project_org" { print $2; exit }' "${E2E_PROJECT_DIR}/IDEA.md")"
+E2E_INTERNAL_NAME="$(awk -F': *' '$1 == "internal_name" { print $2; exit }' "${E2E_PROJECT_DIR}/IDEA.md")"
+E2E_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${E2E_PROJECT_DIR}/IDEA.md")"
+E2E_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+E2E_PROJECT_TMP_DIR="${E2E_TMP_ROOT}/${E2E_PROJECT_ORG}/${E2E_INTERNAL_NAME}"
 E2E_IMAGE_NAME="${E2E_PROJECT_NAME}:e2e-$$"
 E2E_COMPOSE_PROJECT="${E2E_PROJECT_NAME}-e2e-$$"
 E2E_CONTAINER_NAME="${E2E_PROJECT_NAME}-app"
@@ -41,6 +44,11 @@ E2E_ARTIFACT_DIR=""
 E2E_KEEP=false
 E2E_ERRORS=0
 E2E_TEST_PID=""
+
+if [[ -z "${E2E_PROJECT_ORG}" || -z "${E2E_INTERNAL_NAME}" || -z "${E2E_PROJECT_NAME}" ]]; then
+  printf '[FAIL] project_org, internal_name, and project_name must be set in IDEA.md\n' >&2
+  exit 1
+fi
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 __pass() { printf "[PASS] %s\n" "$*"; }
@@ -71,10 +79,11 @@ __cleanup() {
       if [[ -f "${E2E_TEMP_DIR}/e2e.log" ]]; then
         cp -- "${E2E_TEMP_DIR}/e2e.log" "${E2E_ARTIFACT_DIR}/e2e.log"
       fi
-      local preserved_dir
-      preserved_dir="$(mktemp -d "${TMPDIR:-/tmp}/${E2E_PROJECT_ORG}/${E2E_PROJECT_NAME}-e2e-artifacts-XXXXXX")"
-      cp -a -- "${E2E_ARTIFACT_DIR}/." "${preserved_dir}/"
-      __info "Failure artifacts preserved at ${preserved_dir}"
+      local preserved_run
+      preserved_run="$(mktemp -d "${E2E_PROJECT_TMP_DIR}/runs/${E2E_INTERNAL_NAME}-XXXXXX")"
+      mkdir -p "${preserved_run}/artifacts"
+      cp -a -- "${E2E_ARTIFACT_DIR}/." "${preserved_run}/artifacts/"
+      __info "Failure artifacts preserved at ${preserved_run}/artifacts"
     fi
     \rm -rf -- "${E2E_TEMP_DIR}"
   fi
@@ -98,14 +107,16 @@ command -v docker >/dev/null 2>&1 || {
 }
 
 # ── Temp dir (mandated pattern) ─────────────────────────────────────────────
-mkdir -p "${TMPDIR:-/tmp}/${E2E_PROJECT_ORG}"
-E2E_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${E2E_PROJECT_ORG}/${E2E_PROJECT_NAME}-XXXXXX")"
+mkdir -p "${E2E_PROJECT_TMP_DIR}/runs"
+mkdir -p "${E2E_PROJECT_TMP_DIR}/go/mod" "${E2E_PROJECT_TMP_DIR}/go/build"
+E2E_TEMP_DIR="$(mktemp -d "${E2E_PROJECT_TMP_DIR}/runs/${E2E_INTERNAL_NAME}-XXXXXX")"
 mkdir -p "${E2E_TEMP_DIR}/volumes/config" "${E2E_TEMP_DIR}/volumes/data"
-mkdir -p "${E2E_TEMP_DIR}/volumes/config/cairnbin"
+mkdir -p "${E2E_TEMP_DIR}/volumes/config/${E2E_INTERNAL_NAME}"
 mkdir -p "${E2E_TEMP_DIR}/ready"
 E2E_ARTIFACT_DIR="${E2E_TEMP_DIR}/artifacts"
 mkdir -p "${E2E_ARTIFACT_DIR}"
-cat >"${E2E_TEMP_DIR}/volumes/config/cairnbin/server.yml" <<'EOF'
+chmod 700 "${E2E_ARTIFACT_DIR}"
+cat >"${E2E_TEMP_DIR}/volumes/config/${E2E_INTERNAL_NAME}/server.yml" <<'EOF'
 server:
   rate_limit:
     read:
@@ -150,6 +161,16 @@ EOF
 chmod 600 "${E2E_TEMP_DIR}/volumes/config/cairnbin/server.yml"
 __info "Temp dir: ${E2E_TEMP_DIR}"
 
+__info "Preparing the shared project Go caches..."
+timeout 300s docker run --rm --no-healthcheck \
+  --name "${E2E_PROJECT_NAME}-e2e-deps-$$" \
+  -v "${E2E_PROJECT_DIR}:/app" \
+  -v "${E2E_PROJECT_TMP_DIR}/go/mod:/go/pkg/mod" \
+  -v "${E2E_PROJECT_TMP_DIR}/go/build:/go/build-cache" \
+  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+  -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/go/build-cache \
+  casjaysdev/go:latest go mod download
+
 # ── Build local image ───────────────────────────────────────────────────────
 __info "Building local image ${E2E_IMAGE_NAME}..."
 docker build --build-arg BUILD_TAGS=e2e -f "${E2E_PROJECT_DIR}/docker/Dockerfile" -t "${E2E_IMAGE_NAME}" "${E2E_PROJECT_DIR}"
@@ -185,14 +206,16 @@ E2E_BROWSER_URL="http://${E2E_BROWSER_IP}:9222"
     --name "cairnbin-e2e-runner-$$" --network cairnbin \
     --label=cairnbin.e2e.runner=true --network-alias=cairnbin-e2e-runner \
     -v "${E2E_PROJECT_DIR}:/app" \
-    -v "${HOME}/go/pkg/mod:/usr/local/share/go/pkg/mod" \
-    -v "${HOME}/.cache/go-build/cairnbin:/usr/local/share/go/cache" \
+    -v "${E2E_PROJECT_TMP_DIR}/go/mod:/go/pkg/mod" \
+    -v "${E2E_PROJECT_TMP_DIR}/go/build:/go/build-cache" \
     -v "${E2E_TEMP_DIR}/ready:/e2e" -v "${E2E_ARTIFACT_DIR}:/artifacts" \
     -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+    -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/go/build-cache \
+    -e E2E_PROJECT_ORG="${E2E_PROJECT_ORG}" -e E2E_INTERNAL_NAME="${E2E_INTERNAL_NAME}" \
     -e E2E_READY_FILE=/e2e/ready -e E2E_SERVER_IP_FILE=/e2e/server-ip \
     -e CAIRNBIN_E2E_UPDATE_API_URL=http://cairnbin-e2e-runner:64980/update \
     -e E2E_BROWSER_URL="${E2E_BROWSER_URL}" -e E2E_ARTIFACT_DIR=/artifacts \
-    casjaysdev/go:latest sh -c 'go mod download && go test -tags e2e -count=1 ./tests/e2e/...'
+    casjaysdev/go:latest go test -tags e2e -count=1 ./tests/e2e/...
 ) >"${E2E_TEMP_DIR}/e2e.log" 2>&1 &
 E2E_TEST_PID=$!
 E2E_FIXTURES_READY=false

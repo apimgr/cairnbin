@@ -57,12 +57,14 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The build output directory is the Makefile's BINDIR (default binaries); every build below passes it on
-BIN_DIR="${BINDIR:-binaries}"
+# Keep Incus test binaries in the shared project output directory.
+TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}"
+PROJECT_TMP_DIR="${TMP_ROOT}/${PROJECT_ORG}/${INTERNAL_NAME}"
+BIN_DIR="${PROJECT_TMP_DIR}/go/bin"
 
 # Build the host-platform debug binaries directly with the toolchain container; never `make build` (it builds every platform)
-GO_CACHE="${GO_CACHE:-${HOME}/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-${HOME}/.cache/go-build/${PROJECT_NAME}}"
+GO_CACHE="${PROJECT_TMP_DIR}/go/mod"
+GO_BUILD="${PROJECT_TMP_DIR}/go/build"
 VERSION="${VERSION:-$(sed -n 's/[[:space:]]//gp' release.txt 2>/dev/null | head -n1)}"
 COMMIT_ID="$(git rev-parse --short=7 HEAD)"
 BUILD_EPOCH="$(date -u +%s)"
@@ -74,12 +76,13 @@ mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
 timeout "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
-  -v "${PROJECT_DIR}:/app" -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
-  -v "${GO_BUILD}:/usr/local/share/go/cache" -w /app \
+  -v "${PROJECT_DIR}:/app:ro" -v "${GO_CACHE}:/go/mod" \
+  -v "${GO_BUILD}:/go/build" -v "${BIN_DIR}:/go/bin" -w /app \
+  -e GOMODCACHE=/go/mod -e GOCACHE=/go/build \
   -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BUILD_LDFLAGS="${BUILD_LDFLAGS}" \
   casjaysdev/go:latest sh -c "set -e; go mod download; \
-  go build -buildvcs=false -gcflags 'all=-N -l' -ldflags \"\$BUILD_LDFLAGS\" -o /app/${BIN_DIR}/${PROJECT_NAME} ./src; \
-  if [ -d src/client ]; then go build -buildvcs=false -gcflags 'all=-N -l' -ldflags \"\$BUILD_LDFLAGS\" -o /app/${BIN_DIR}/${PROJECT_NAME}-cli ./src/client; fi"
+  go build -buildvcs=false -gcflags 'all=-N -l' -ldflags \"\$BUILD_LDFLAGS\" -o /go/bin/${PROJECT_NAME} ./src; \
+  if [ -d src/client ]; then go build -buildvcs=false -gcflags 'all=-N -l' -ldflags \"\$BUILD_LDFLAGS\" -o /go/bin/${PROJECT_NAME}-cli ./src/client; fi"
 
 REMOTE_LIB=$(
   cat <<'REMOTE_LIB_EOF'

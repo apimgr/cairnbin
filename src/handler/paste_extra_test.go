@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -278,6 +279,26 @@ func TestHighlightedContent(t *testing.T) {
 			resultNoLN := handler.HighlightedContent(paste, false)
 			_ = resultNoLN
 		})
+	}
+}
+
+func TestHighlightedContentRendersLineNumbersInSeparateCell(t *testing.T) {
+	paste := &model.Paste{
+		Language: "text",
+		Content:  "first\nsecond\nthird",
+	}
+	markup := string(handler.HighlightedContent(paste, true))
+	lineNumberCell := regexp.MustCompile(`(?s)<table[^>]*>\s*<tr>\s*<td[^>]*>\s*<pre[^>]*>(.*?)</pre>\s*</td>`)
+	match := lineNumberCell.FindStringSubmatch(markup)
+	if len(match) != 2 {
+		t.Fatalf("line-numbered output has no separate gutter cell: %s", markup)
+	}
+	numberText := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(match[1], "")
+	if got := strings.Join(strings.Fields(numberText), ","); got != "1,2,3" {
+		t.Errorf("line-number gutter = %q, want 1,2,3", got)
+	}
+	if withoutNumbers := string(handler.HighlightedContent(paste, false)); strings.Contains(withoutNumbers, "<table") {
+		t.Errorf("line-number-free output unexpectedly includes a gutter table: %s", withoutNumbers)
 	}
 }
 

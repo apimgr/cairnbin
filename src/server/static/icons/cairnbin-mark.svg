@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Cairnbin</title>
+  <desc id="desc">A faceted cyan paste mark framed by a dark technical ring.</desc>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101d43"/>
+      <stop offset="0.55" stop-color="#080f27"/>
+      <stop offset="1" stop-color="#030817"/>
+    </linearGradient>
+    <linearGradient id="brand" x1="0" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#e7ffff"/>
+      <stop offset="0.22" stop-color="#43f4ff"/>
+      <stop offset="0.62" stop-color="#168cff"/>
+      <stop offset="1" stop-color="#2143ca"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c9e9ff"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#dcaaff"/>
+      <stop offset="1" stop-color="#8155ff"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="9" result="blur"/>
+      <feOffset dy="8" result="offset"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.55"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="round">
+      <rect x="16" y="16" width="480" height="480" rx="128"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#round)">
+    <rect width="512" height="512" fill="url(#surface)"/>
+    <circle cx="256" cy="256" r="218" fill="none" stroke="#152d5c" stroke-width="2"/>
+    <circle cx="256" cy="256" r="202" fill="none" stroke="#32dfff" stroke-opacity="0.72" stroke-width="5"/>
+    <circle cx="256" cy="256" r="187" fill="none" stroke="#5269ad" stroke-opacity="0.58" stroke-width="2" stroke-dasharray="2 12"/>
+    <circle cx="256" cy="256" r="170" fill="none" stroke="#19356d" stroke-width="3"/>
+
+    <g fill="none" stroke-linecap="round">
+      <path d="M256 38v24M256 450v24M38 256h24M450 256h24" stroke="#36e9ff" stroke-opacity="0.74" stroke-width="4"/>
+      <path d="M104 104l17 17M391 391l17 17M408 104l-17 17M121 391l-17 17" stroke="#9a7cff" stroke-opacity="0.8" stroke-width="4"/>
+      <path d="M256 66v19M256 427v19M66 256h19M427 256h19" stroke="#8aa2e8" stroke-opacity="0.58" stroke-width="2"/>
+    </g>
+    <g filter="url(#glow)">
+      <circle cx="256" cy="39" r="5" fill="#76f8ff"/>
+      <circle cx="473" cy="256" r="5" fill="#76f8ff"/>
+      <circle cx="104" cy="104" r="4" fill="#bd9aff"/>
+      <circle cx="408" cy="408" r="4" fill="#bd9aff"/>
+    </g>
+
+    <path d="M331 171H244l-68 60v50l68 60h87" fill="none" stroke="#050b1c" stroke-width="62" stroke-linecap="square" stroke-linejoin="bevel" filter="url(#shadow)"/>
+    <path d="M331 171H244l-68 60v50l68 60h87" fill="none" stroke="url(#brand)" stroke-width="48" stroke-linecap="square" stroke-linejoin="bevel"/>
+    <path d="M321 178h-74l-61 54v47l61 54h74" fill="none" stroke="#a7fbff" stroke-opacity="0.55" stroke-width="5" stroke-linecap="square" stroke-linejoin="bevel"/>
+    <path d="M245 174l-65 58v22l58-51 40-1z" fill="#e9ffff" fill-opacity="0.42"/>
+    <path d="M180 283l65 54h39l-44-22-60-53z" fill="#081b55" fill-opacity="0.74"/>
+
+    <g filter="url(#shadow)">
+      <path d="M278 207h61l39 39v90h-100z" fill="url(#paper)" stroke="#e8fbff" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M339 207v39h39" fill="#9dcbff" stroke="#7aaeff" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M299 267h47M299 286h54M299 305h36" fill="none" stroke="#2775d8" stroke-width="7" stroke-linecap="round"/>
+      <path d="M299 267h28" fill="none" stroke="url(#accent)" stroke-width="7" stroke-linecap="round"/>
+    </g>
+  </g>
+  <rect x="17.5" y="17.5" width="477" height="477" rx="126.5" fill="none" stroke="#9befff" stroke-opacity="0.6" stroke-width="3"/>
+</svg>

@@ -553,6 +553,16 @@ func (h *PasteHandler) createFromRequest(r *http.Request) (*model.CreateResponse
 	if supportsOwners && ownerID == "" {
 		return nil, http.StatusInternalServerError, fmt.Errorf("failed to resolve owner identity")
 	}
+	if req.Visibility == "" && supportsOwners && !newOwner {
+		defaultVisibility, err := ownerDB.GetOwnerDefaultVisibility(ownerID)
+		if err != nil {
+			log.Printf("warning: read owner visibility preference: %v", err)
+			return nil, http.StatusInternalServerError, fmt.Errorf("failed to read owner visibility preference")
+		}
+		if defaultVisibility == int(model.VisibilityUnlisted) {
+			vis = model.VisibilityUnlisted
+		}
+	}
 
 	paste := &model.Paste{
 		ID:          pasteID,

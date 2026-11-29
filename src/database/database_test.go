@@ -1315,6 +1315,73 @@ func TestCreatePasteWithPrimaryTokenIsAtomic(t *testing.T) {
 	}
 }
 
+func TestOwnerDefaultVisibilityPersistsAndIsScoped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "owner-visibility.db")
+	db, err := database.NewDatabase("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ownerDB := db.(database.OwnerDB)
+	for _, ownerID := range []string{"visibility-owner-one", "visibility-owner-two"} {
+		_, _, hash, prefix := makeToken(t)
+		if err := ownerDB.CreateOwnerWithPrimaryToken(ownerID, hash, prefix, "test", "encrypted"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility("visibility-owner-one"); err != nil || got != model.VisibilityPublic {
+		t.Fatalf("new owner's visibility = %d, %v; want public", got, err)
+	}
+	if err := ownerDB.SetOwnerDefaultVisibility("visibility-owner-one", model.VisibilityUnlisted); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility("visibility-owner-two"); err != nil || got != model.VisibilityPublic {
+		t.Fatalf("other owner's visibility = %d, %v; want public", got, err)
+	}
+	paste := samplePaste("visibility-default-update")
+	paste.OwnerID = "visibility-owner-one"
+	paste.Visibility = model.VisibilityPublic
+	if err := db.CreatePaste(paste); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility("visibility-owner-one"); err != nil || got != model.VisibilityPublic {
+		t.Fatalf("visibility after owner paste create = %d, %v; want public", got, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = database.NewDatabase("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ownerDB = db.(database.OwnerDB)
+	if got, err := ownerDB.GetOwnerDefaultVisibility("visibility-owner-one"); err != nil || got != model.VisibilityPublic {
+		t.Fatalf("reopened owner's visibility = %d, %v; want persisted public", got, err)
+	}
+	if err := ownerDB.SetOwnerDefaultVisibility("visibility-owner-one", model.VisibilityUnlisted); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility("visibility-owner-one"); err != nil || got != model.VisibilityUnlisted {
+		t.Fatalf("updated owner's visibility = %d, %v; want unlisted", got, err)
+	}
+}
+
+func TestCreatePasteWithPrimaryTokenSetsOwnerDefaultVisibility(t *testing.T) {
+	db := newTestDB(t)
+	ownerDB := db.(database.OwnerDB)
+	_, _, hash, prefix := makeToken(t)
+	paste := samplePaste("first-unlisted-paste")
+	paste.OwnerID = "first-unlisted-owner"
+	paste.Visibility = model.VisibilityUnlisted
+	if err := ownerDB.CreatePasteWithPrimaryToken(paste, hash, prefix, "test", "encrypted"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ownerDB.GetOwnerDefaultVisibility(paste.OwnerID); err != nil || got != model.VisibilityUnlisted {
+		t.Fatalf("first owner's visibility = %d, %v; want unlisted", got, err)
+	}
+}
+
 func TestLegacyTokenMigrationAssignsPasteOwner(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy.db")

@@ -24,9 +24,9 @@ type Handler struct {
 	version string
 	// apiVersion is the {api_version} route segment (PART 14); defaults to "v1".
 	apiVersion string
-	// static override; takes precedence over baseURLFn
+	// Absolute static override; path-only baseurl values are handled by baseURLFn.
 	baseURL string
-	// dynamic resolver; used when baseURL is empty
+	// Dynamic trusted resolver; used when baseURL is empty or a path prefix.
 	baseURLFn func(*http.Request) string
 	// assetPrefixFn resolves the {baseurl} path prefix (PART 12) for
 	// static asset links (CSS/JS); returns "" when unset.
@@ -53,7 +53,7 @@ func New(title, version, baseURL, apiVersion string) *Handler {
 
 // SetBaseURLResolver registers a trusted dynamic base-URL resolver.
 // When set, it is called instead of the bare request-header fallback when
-// the static baseURL field is empty. The resolver is expected to honour
+// baseURL is empty or a path prefix. The resolver is expected to honour
 // the PART 12 trusted-proxy rules (e.g. Server.baseURL).
 func (h *Handler) SetBaseURLResolver(fn func(*http.Request) string) {
 	h.baseURLFn = fn
@@ -171,11 +171,12 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolveBase returns the effective base URL for the current request.
-// Priority: static baseURL field → registered trusted resolver → bare connection.
+// Absolute static baseURL takes priority, then the trusted resolver, then the
+// request origin plus any path-only baseURL prefix.
 // X-Forwarded-* headers are never read here; the resolver (e.g. Server.baseURL)
 // applies the PART 12 trusted-proxy gate instead (header-spoofing guard).
 func (h *Handler) resolveBase(r *http.Request) string {
-	if h.baseURL != "" {
+	if h.baseURL != "" && !strings.HasPrefix(h.baseURL, "/") {
 		return h.baseURL
 	}
 	if h.baseURLFn != nil {
@@ -185,7 +186,7 @@ func (h *Handler) resolveBase(r *http.Request) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host
+	return scheme + "://" + r.Host + strings.TrimRight(h.baseURL, "/")
 }
 
 // buildSpec generates the OpenAPI 3.0.3 document from the route annotations.

@@ -484,6 +484,30 @@ func (u *unavailableDB) PurgeIdleOwners(days int) (int64, error) {
 	return store.PurgeIdleOwners(days)
 }
 
+func (u *unavailableDB) GetOwnerDefaultVisibility(ownerID string) (int, error) {
+	db, err := u.use()
+	if err != nil {
+		return model.VisibilityPublic, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return model.VisibilityPublic, fmt.Errorf("active database does not support owner preferences")
+	}
+	return store.GetOwnerDefaultVisibility(ownerID)
+}
+
+func (u *unavailableDB) SetOwnerDefaultVisibility(ownerID string, visibility int) error {
+	db, err := u.use()
+	if err != nil {
+		return err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return fmt.Errorf("active database does not support owner preferences")
+	}
+	return store.SetOwnerDefaultVisibility(ownerID, visibility)
+}
+
 func (u *unavailableDB) CreatePasteWithPrimaryToken(paste *model.Paste, tokenHash, tokenPrefix, tokenSuffix, tokenEnc string) error {
 	db, err := u.use()
 	if err != nil {

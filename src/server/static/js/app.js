@@ -1617,13 +1617,23 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
 (function () {
     const header = document.querySelector('.header');
     if (!header) return;
+    const root = document.documentElement;
+    const desktop = window.matchMedia('(min-width: 768px)');
     const links = header.querySelector('.nav-links');
     const brand = header.querySelector('.site-brand');
-    const actions = header.querySelector('.header-actions');
+    const actions = header.querySelector('.site-header-actions');
     if (!links || !brand || !actions) return;
 
     function update() {
-        header.classList.remove('nav-fit', 'nav-overflow');
+        header.classList.remove('nav-measure');
+        if (!desktop.matches) {
+            root.classList.remove('nav-collapsed');
+            const menu = document.getElementById('nav-toggle');
+            if (menu) menu.checked = false;
+            return;
+        }
+
+        root.classList.remove('nav-collapsed');
         header.classList.add('nav-measure');
         const needed = links.offsetWidth;
         header.classList.remove('nav-measure');
@@ -1632,7 +1642,7 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
         const padding = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
         const available = header.clientWidth - padding - brand.offsetWidth - actions.offsetWidth - gap * 2;
         const fits = needed <= available;
-        header.classList.add(fits ? 'nav-fit' : 'nav-overflow');
+        root.classList.toggle('nav-collapsed', !fits);
         if (fits) {
             const menu = document.getElementById('nav-toggle');
             if (menu) menu.checked = false;
