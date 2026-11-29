@@ -847,23 +847,14 @@ textarea:user-invalid ~ .field-error {
 }
 
 #site-banner-stack {
-    position: fixed;
-    inset-inline: 0;
-    z-index: var(--z-banner);
-}
-
-#site-banner-stack[data-position="top"] {
-    top: 0;
-}
-
-#site-banner-stack[data-position="bottom"] {
-    bottom: 0;
+    position: static;
 }
 
 .sw-update-banner__btn-apply {
     background: var(--color-info);
     border: none;
     color: var(--color-text-inverse);
+    min-height: 44px;
     padding: var(--space-1) var(--space-3);
     border-radius: var(--radius-sm);
     cursor: pointer;
@@ -878,6 +869,8 @@ textarea:user-invalid ~ .field-error {
     border: none;
     color: inherit;
     cursor: pointer;
+    min-width: 44px;
+    min-height: 44px;
     padding: var(--space-1);
 }
 
@@ -887,10 +880,19 @@ textarea:user-invalid ~ .field-error {
    ============================================ */
 
 .cookie-banner {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: var(--z-banner);
     width: 100%;
     background: var(--color-accent-primary);
     color: var(--color-on-accent);
     box-shadow: var(--shadow-lg);
+}
+
+.cookie-banner-top {
+    top: 0;
+    bottom: auto;
 }
 
 .cookie-banner-content {

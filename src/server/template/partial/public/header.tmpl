@@ -2,7 +2,7 @@
   <a href="#main-content" class="skip-link">{{t .Lang "nav.skip_to_content"}}</a>
   <a href="#navigation" class="skip-link">{{t .Lang "nav.skip_to_navigation"}}</a>
   {{$c := consentInfo .Lang}}
-  <div id="site-banner-stack" data-position="{{if and (not .HasConsented) (ne .CurrentPath "/server/preferences")}}{{$c.Position}}{{else}}top{{end}}">
+  <div id="site-banner-stack">
   {{if and (not .HasConsented) (ne .CurrentPath "/server/preferences")}}
   <div id="cookie-consent" class="cookie-banner cookie-banner-{{$c.Position}}" data-sold="{{if $c.DataSold}}true{{else}}false{{end}}">
     <div class="cookie-banner-content">

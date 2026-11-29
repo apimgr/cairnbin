@@ -158,8 +158,11 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 		t.Error("head template is missing the request baseurl for frontend PWA registration")
 	}
 	styles := read("static/css/components.css.tmpl")
-	if !strings.Contains(styles, `#site-banner-stack {`+"\n"+`    position: fixed;`) || !strings.Contains(styles, `#site-banner-stack[data-position="top"]`) || !strings.Contains(styles, `#site-banner-stack[data-position="bottom"]`) {
-		t.Error("banner stack must be fixed to the viewport and honor the configured top or bottom position")
+	if !strings.Contains(styles, `#site-banner-stack {`+"\n"+`    position: static;`) {
+		t.Error("announcement and PWA update banners must remain in page flow before the header")
+	}
+	if !strings.Contains(styles, `.cookie-banner {`+"\n"+`    position: fixed;`) || !strings.Contains(styles, `    bottom: 0;`+"\n"+`    z-index: var(--z-banner);`) {
+		t.Error("cookie consent must remain fixed to the bottom of the viewport above the header")
 	}
 }
 
