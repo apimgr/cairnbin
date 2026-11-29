@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -184,7 +185,7 @@ func (s *SQLiteDB) GetOwnerTokenByHashReadOnly(tokenHash [32]byte) (*APITokenRec
 	var stored string
 	var expires, lastUsed, revoked sql.NullInt64
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
 	if err != nil {
 		return nil, err
 	}
@@ -240,10 +241,49 @@ func dbCtx(timeout time.Duration) (context.Context, context.CancelFunc) {
 // SQLiteDB implements DB for SQLite.
 type SQLiteDB struct {
 	db                *instrumentedSQLDB
+	readDB            *instrumentedSQLDB
 	driver            string
 	schemaReady       atomic.Bool
 	schemaMigrationMu sync.Mutex
 	schemaErr         atomic.Pointer[schemaFailure]
+	activityMu        sync.Mutex
+	activity          map[int64]tokenActivity
+	activityStop      chan struct{}
+	activityDone      chan struct{}
+	activityCloseOnce sync.Once
+	rateMu            sync.Mutex
+	rateLimits        map[string]rateLimitActivity
+	rateDirty         map[string]rateLimitActivity
+}
+
+// WriteTx exposes only transaction operations supported by the store layer.
+type WriteTx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*instrumentedSQLRows, error)
+	QueryRowContext(context.Context, string, ...any) *instrumentedSQLRow
+}
+
+// Write runs a bounded, retryable SQLite write transaction.
+func (s *SQLiteDB) Write(ctx context.Context, fn func(WriteTx) error) error {
+	return s.WriteWithTimeout(ctx, dbWriteTimeout, fn)
+}
+
+// WriteWithTimeout supports the bounded five-minute encryption rotations in PART 11.
+func (s *SQLiteDB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn func(WriteTx) error) error {
+	if s.driver != "sqlite" {
+		ctx, cancel := context.WithTimeout(ctx, dbTxTimeout)
+		defer cancel()
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := fn(tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		return tx.Commit()
+	}
+	return s.db.WriteWithTimeout(ctx, timeout, func(tx *instrumentedSQLTx) error { return fn(tx) })
 }
 
 type schemaFailure struct{ err error }
@@ -317,39 +357,58 @@ func newSQLiteDB(path string, pool PoolConfig) (*SQLiteDB, error) {
 		return nil, fmt.Errorf("create db dir: %w", err)
 	}
 
-	// busy_timeout (via _pragma, modernc.org/sqlite's DSN param for PRAGMA
-	// statements) makes concurrent writers block and retry, up to the given
-	// milliseconds, on SQLITE_BUSY instead of failing immediately — required
-	// for correctness whenever two writers can legitimately race for the same
-	// row (e.g. concurrent burn-after-read view increments).
-	db, err := sql.Open("sqlite", path+"?_foreign_keys=on&_journal_mode=WAL&_pragma=busy_timeout(10000)")
-	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
-	}
-
-	// Connection pool settings (PART 10), from server.database.pool.
-	// SQLite WAL mode supports 1 writer + concurrent readers, so the default
-	// 5 open conns is safe; libsql/remote deployments raise it in server.yml.
 	if pool.MaxOpen <= 0 {
 		pool = DefaultPool()
 	}
-	db.SetMaxOpenConns(pool.MaxOpen)
-	db.SetMaxIdleConns(pool.MaxIdle)
-	db.SetConnMaxLifetime(pool.MaxLifetime)
-	db.SetConnMaxIdleTime(pool.MaxIdleTime)
+	base := path
+	if !strings.HasPrefix(base, "file:") {
+		base = "file:" + base
+	}
+	pragmas := "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
+	writeDB, err := sql.Open("sqlite", base+pragmas+"&_txlock=immediate")
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	readDB, err := sql.Open("sqlite", base+pragmas+"&_pragma=query_only(1)")
+	if err != nil {
+		_ = writeDB.Close()
+		return nil, fmt.Errorf("open sqlite read handle: %w", err)
+	}
 
-	store := &SQLiteDB{db: &instrumentedSQLDB{DB: db, driver: "sqlite"}, driver: "sqlite"}
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	writeDB.SetConnMaxLifetime(0)
+	readDB.SetMaxOpenConns(pool.MaxOpen)
+	readDB.SetMaxIdleConns(pool.MaxIdle)
+	readDB.SetConnMaxLifetime(pool.MaxLifetime)
+	readDB.SetConnMaxIdleTime(pool.MaxIdleTime)
+	writer := &instrumentedSQLDB{DB: writeDB, driver: "sqlite", retryWrites: true}
+	reader := &instrumentedSQLDB{DB: readDB, driver: "sqlite"}
+	store := &SQLiteDB{db: writer, readDB: reader, driver: "sqlite"}
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	err = db.PingContext(checkCtx)
+	err = writer.PingContext(checkCtx)
+	if err == nil {
+		err = reader.PingContext(checkCtx)
+	}
+	var journalMode string
+	if err == nil {
+		err = writer.QueryRowContext(checkCtx, "PRAGMA journal_mode").Scan(&journalMode)
+		if err == nil && !strings.EqualFold(journalMode, "wal") {
+			err = fmt.Errorf("SQLite journal mode is %q, want WAL", journalMode)
+		}
+	}
 	checkCancel()
 	if err != nil {
+		_ = reader.Close()
+		_ = writer.Close()
 		return store, fmt.Errorf("database connection check: %w", err)
 	}
-	if err := ensureSchema(db); err != nil {
+	if err := ensureSchema(writeDB); err != nil {
 		store.setSchemaError(err)
 		return store, err
 	}
 	store.schemaReady.Store(true)
+	store.startActivityFlusher()
 	return store, nil
 }
 
@@ -613,7 +672,7 @@ func (s *SQLiteDB) GetServerState(key string) (string, bool, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	var value string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM server_state WHERE key=?`, key).Scan(&value)
+	err := s.readDB.QueryRowContext(ctx, `SELECT value FROM server_state WHERE key=?`, key).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -868,7 +927,19 @@ func isAlreadyExists(err error) bool {
 }
 
 // Close closes the database connection.
-func (s *SQLiteDB) Close() error { return s.db.Close() }
+func (s *SQLiteDB) Close() error {
+	s.stopActivityFlusher()
+	if s.readDB == s.db {
+		return s.db.Close()
+	}
+	var checkpointErr error
+	if s.driver == "sqlite" {
+		_, checkpointErr = s.db.ExecContext(context.Background(), `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	readErr := s.readDB.Close()
+	writeErr := s.db.Close()
+	return errors.Join(checkpointErr, readErr, writeErr)
+}
 
 // SnapshotTo writes a transactionally consistent SQLite snapshot to path,
 // including committed pages that still reside in the source WAL file.
@@ -915,6 +986,9 @@ func (s *SQLiteDB) Ping() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	err := s.db.PingContext(ctx)
+	if err == nil {
+		err = s.readDB.PingContext(ctx)
+	}
 	cancel()
 	if err != nil {
 		return err
@@ -935,6 +1009,7 @@ func (s *SQLiteDB) Ping() error {
 			return err
 		}
 		s.schemaReady.Store(true)
+		s.startActivityFlusher()
 	}
 	return nil
 }
@@ -945,67 +1020,90 @@ func (s *SQLiteDB) setSchemaError(err error) {
 	}
 }
 
-// CheckRateLimit atomically increments a persistent two-window counter and
-// evaluates its weighted sliding-window count.
+// CheckRateLimit updates the in-memory SQLite rate counter and queues it for
+// the periodic persistence flush.
 func (s *SQLiteDB) CheckRateLimit(key string, now time.Time, limit int, window time.Duration) (bool, time.Duration, error) {
 	if key == "" || limit <= 0 || window <= 0 {
 		return false, 0, fmt.Errorf("invalid rate limit parameters")
 	}
-	ctx, cancel := dbCtx(dbWriteTimeout)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	if s.driver != "sqlite" {
+		return s.checkRateLimitPersistent(key, now, limit, window)
+	}
+	_, _, err := s.getRateLimitActivity(key)
 	if err != nil {
 		return false, 0, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	s.rateMu.Lock()
+	entry, loaded := s.rateLimits[key]
+	if !loaded {
+		entry.windowStart = now.Unix()
+	}
+	entry, allowed, retryAfter := advanceRateLimit(entry, now, limit, window)
+	s.rateLimits[key] = entry
+	s.rateDirty[key] = entry
+	s.rateMu.Unlock()
+	if allowed {
+		return true, 0, nil
+	}
+	return false, retryAfter, nil
+}
+
+func advanceRateLimit(entry rateLimitActivity, now time.Time, limit int, window time.Duration) (rateLimitActivity, bool, time.Duration) {
 	nowUnix := now.Unix()
-	lastCleanup := lastRateLimitCleanup.Load()
-	if nowUnix-lastCleanup >= 300 && lastRateLimitCleanup.CompareAndSwap(lastCleanup, nowUnix) {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM rate_limits WHERE window_start < ?`, nowUnix-3600); err != nil {
-			return false, 0, err
-		}
-	}
 	windowSeconds := int64(window / time.Second)
-	var count, previous int
-	var start int64
-	err = tx.QueryRowContext(ctx, `SELECT count, prev_count, window_start FROM rate_limits WHERE key = ?`, key).Scan(&count, &previous, &start)
-	if err == sql.ErrNoRows {
-		count, previous, start = 0, 0, nowUnix
-	} else if err != nil {
-		return false, 0, err
-	} else if nowUnix >= start+windowSeconds {
-		if nowUnix < start+2*windowSeconds {
-			previous = count
+	if nowUnix >= entry.windowStart+windowSeconds {
+		if nowUnix < entry.windowStart+2*windowSeconds {
+			entry.previous = entry.count
 		} else {
-			previous = 0
+			entry.previous = 0
 		}
-		count = 0
-		if nowUnix < start+2*windowSeconds {
-			start += windowSeconds
+		entry.count = 0
+		if nowUnix < entry.windowStart+2*windowSeconds {
+			entry.windowStart += windowSeconds
 		} else {
-			start = nowUnix
+			entry.windowStart = nowUnix
 		}
 	}
-	elapsed := nowUnix - start
+	elapsed := nowUnix - entry.windowStart
 	weight := 1 - float64(elapsed)/float64(windowSeconds)
 	if weight < 0 {
 		weight = 0
 	}
-	weighted := float64(previous)*weight + float64(count)
-	allowed := weighted < float64(limit)
+	allowed := float64(entry.previous)*weight+float64(entry.count) < float64(limit)
 	if allowed {
-		count++
+		entry.count++
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO rate_limits(key,count,prev_count,window_start,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count, prev_count=excluded.prev_count, window_start=excluded.window_start, updated_at=excluded.updated_at`, key, count, previous, start, nowUnix); err != nil {
-		return false, 0, err
+	entry.updatedAt = nowUnix
+	if allowed {
+		return entry, true, 0
 	}
-	if err := tx.Commit(); err != nil {
+	return entry, false, time.Duration(windowSeconds-elapsed) * time.Second
+}
+
+func (s *SQLiteDB) checkRateLimitPersistent(key string, now time.Time, limit int, window time.Duration) (bool, time.Duration, error) {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	var allowed bool
+	var retryAfter time.Duration
+	err := s.Write(ctx, func(tx WriteTx) error {
+		var entry rateLimitActivity
+		if err := tx.QueryRowContext(ctx, `SELECT count, prev_count, window_start, updated_at FROM rate_limits WHERE key = ?`, key).Scan(&entry.count, &entry.previous, &entry.windowStart, &entry.updatedAt); err != nil {
+			if err != sql.ErrNoRows {
+				return err
+			}
+			entry.windowStart = now.Unix()
+		}
+		entry, allowed, retryAfter = advanceRateLimit(entry, now, limit, window)
+		_, err := tx.ExecContext(ctx, `INSERT INTO rate_limits(key,count,prev_count,window_start,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count, prev_count=excluded.prev_count, window_start=excluded.window_start, updated_at=excluded.updated_at`, key, entry.count, entry.previous, entry.windowStart, entry.updatedAt)
+		return err
+	})
+	if err != nil {
 		return false, 0, err
 	}
 	if allowed {
 		return true, 0, nil
 	}
-	return false, time.Duration(windowSeconds-elapsed) * time.Second, nil
+	return false, retryAfter, nil
 }
 
 // RateLimitExceeded checks a persisted weighted window without consuming a
@@ -1015,11 +1113,22 @@ func (s *SQLiteDB) RateLimitExceeded(key string, now time.Time, limit int, windo
 	if key == "" || limit <= 0 || window <= 0 {
 		return false, fmt.Errorf("invalid rate limit parameters")
 	}
+	if s.driver == "sqlite" {
+		entry, loaded, err := s.getRateLimitActivity(key)
+		if err != nil {
+			return false, err
+		}
+		if !loaded {
+			return false, nil
+		}
+		_, allowed, _ := advanceRateLimit(entry, now, limit, window)
+		return !allowed, nil
+	}
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	var count, previous int
 	var start int64
-	err := s.db.QueryRowContext(ctx, `SELECT count, prev_count, window_start FROM rate_limits WHERE key = ?`, key).Scan(&count, &previous, &start)
+	err := s.readDB.QueryRowContext(ctx, `SELECT count, prev_count, window_start FROM rate_limits WHERE key = ?`, key).Scan(&count, &previous, &start)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -1075,23 +1184,16 @@ func (s *SQLiteDB) CreatePasteWithPrimaryToken(p *model.Paste, tokenHash, tokenP
 	preparePaste(p)
 	ctx, cancel := dbCtx(dbTxTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	return s.Write(ctx, func(tx WriteTx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes (id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt, p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, p.OwnerID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
 		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `INSERT INTO pastes (id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt, p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, p.OwnerID); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // GetPasteByID retrieves a paste by ID without touching views.
@@ -1101,7 +1203,7 @@ func (s *SQLiteDB) GetPasteByID(id string) (*model.Paste, error) {
 
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at
 		 FROM pastes WHERE id = ?`, id,
 	).Scan(&p.ID, &p.OwnerID, &p.Title, &p.Content, &p.Language, &p.ContentType, &p.Visibility, &p.IsLink,
@@ -1136,7 +1238,7 @@ func (s *SQLiteDB) GetPublicPastes(page, limit int) ([]model.PasteListItem, int,
 	defer cancel()
 
 	var total int
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM pastes WHERE visibility = 0 AND (expires_at IS NULL OR expires_at > ?)`,
 		now,
 	).Scan(&total)
@@ -1144,7 +1246,7 @@ func (s *SQLiteDB) GetPublicPastes(page, limit int) ([]model.PasteListItem, int,
 		return nil, 0, err
 	}
 
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB.QueryContext(ctx,
 		`SELECT id, title, language, content_type, views, expires_at, burn_after, created_at
 		 FROM pastes
 		 WHERE visibility = 0 AND (expires_at IS NULL OR expires_at > ?)
@@ -1253,7 +1355,7 @@ func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy,
 
 	var total int
 	countArgs := append([]interface{}{}, args...)
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM pastes `+where, countArgs...,
 	).Scan(&total)
 	if err != nil {
@@ -1264,7 +1366,7 @@ func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy,
 	// caller input, so this interpolation cannot inject SQL.
 	query := `SELECT id, title, language, content_type, views, expires_at, burn_after, created_at
 		 FROM pastes ` + where + ` ORDER BY ` + column + ` ` + direction + `, id ASC LIMIT ? OFFSET ?`
-	rows, err := s.db.QueryContext(ctx, query, append(args, limit, offset)...)
+	rows, err := s.readDB.QueryContext(ctx, query, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1306,36 +1408,26 @@ func escapeLikeTerm(s string) string {
 func (s *SQLiteDB) IncrementViewsAndCheckBurn(id string) (views int, burned bool, err error) {
 	ctx, cancel := dbCtx(dbTxTimeout)
 	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var burnAfter int
-	err = tx.QueryRowContext(ctx,
-		`UPDATE pastes SET views = views + 1, updated_at = ? WHERE id = ? RETURNING views, burn_after`,
-		time.Now(), id,
-	).Scan(&views, &burnAfter)
-	if err == sql.ErrNoRows {
-		return 0, false, fmt.Errorf("paste not found")
-	}
-	if err != nil {
-		return 0, false, err
-	}
-
-	if burnAfter > 0 && views >= burnAfter {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM pastes WHERE id = ?`, id); err != nil {
-			return 0, false, err
+	err = s.Write(ctx, func(tx WriteTx) error {
+		var burnAfter int
+		if err := tx.QueryRowContext(ctx,
+			`UPDATE pastes SET views = views + 1, updated_at = ? WHERE id = ? RETURNING views, burn_after`,
+			time.Now(), id,
+		).Scan(&views, &burnAfter); err != nil {
+			if err == sql.ErrNoRows {
+				return fmt.Errorf("paste not found")
+			}
+			return err
 		}
-		burned = true
-	}
-
-	if err = tx.Commit(); err != nil {
-		return 0, false, err
-	}
-	return views, burned, nil
+		if burnAfter > 0 && views >= burnAfter {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM pastes WHERE id = ?`, id); err != nil {
+				return err
+			}
+			burned = true
+		}
+		return nil
+	})
+	return views, burned, err
 }
 
 // DeletePaste removes a paste by ID with no token check (admin / internal use).
@@ -1359,7 +1451,7 @@ func (s *SQLiteDB) DeletePasteByToken(id, deleteTokenHash string) error {
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
 	var storedHash string
-	err := s.db.QueryRowContext(ctx, `SELECT delete_token_hash FROM pastes WHERE id = ?`, id).Scan(&storedHash)
+	err := s.readDB.QueryRowContext(ctx, `SELECT delete_token_hash FROM pastes WHERE id = ?`, id).Scan(&storedHash)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("paste not found or invalid token")
 	}
@@ -1439,7 +1531,7 @@ func (s *SQLiteDB) UpsertSchedulerTask(t *TaskState) error {
 func (s *SQLiteDB) GetSchedulerTask(taskID string) (*TaskState, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	row := s.db.QueryRowContext(ctx, `
+	row := s.readDB.QueryRowContext(ctx, `
 		SELECT id, name, schedule, last_run, last_status, last_error,
 		       next_run, run_count, fail_count, enabled, locked_by, locked_at
 		FROM   scheduler_tasks WHERE id = ?`, taskID)
@@ -1450,7 +1542,7 @@ func (s *SQLiteDB) GetSchedulerTask(taskID string) (*TaskState, error) {
 func (s *SQLiteDB) ListSchedulerTasks() ([]*TaskState, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT id, name, schedule, last_run, last_status, last_error,
 		       next_run, run_count, fail_count, enabled, locked_by, locked_at
 		FROM   scheduler_tasks ORDER BY id`)
@@ -1553,7 +1645,7 @@ func (s *SQLiteDB) ListTaskHistory(taskID string, limit int) ([]*TaskHistory, er
 	}
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT task_id, started_at, finished_at, status, error, duration_ms
 		FROM   scheduler_history
 		WHERE  task_id = ?
@@ -1599,7 +1691,7 @@ func (s *SQLiteDB) EnsureAppSecret(key string) ([]byte, error) {
 	var encoded string
 	rCtx, rCancel := dbCtx(dbReadTimeout)
 	defer rCancel()
-	err := s.db.QueryRowContext(rCtx,
+	err := s.readDB.QueryRowContext(rCtx,
 		`SELECT value FROM app_secrets WHERE key = ?`, key,
 	).Scan(&encoded)
 	if err == nil {
@@ -1631,7 +1723,7 @@ func (s *SQLiteDB) EnsureAppSecret(key string) ([]byte, error) {
 		var existing string
 		rCtx2, rCancel2 := dbCtx(dbReadTimeout)
 		defer rCancel2()
-		if qErr := s.db.QueryRowContext(rCtx2,
+		if qErr := s.readDB.QueryRowContext(rCtx2,
 			`SELECT value FROM app_secrets WHERE key = ?`, key,
 		).Scan(&existing); qErr == nil {
 			raw, decErr := base64.StdEncoding.DecodeString(existing)
@@ -1650,7 +1742,7 @@ func (s *SQLiteDB) CountPastes() (int64, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	var count int64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pastes`).Scan(&count)
+	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM pastes`).Scan(&count)
 	return count, err
 }
 
@@ -1681,19 +1773,13 @@ func (s *SQLiteDB) CreateAPIToken(tokenHash, tokenPrefix, resourceType, resource
 func (s *SQLiteDB) CreateOwnerWithPrimaryToken(ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc string) error {
 	ctx, cancel := dbCtx(dbTxTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	return s.Write(ctx, func(tx WriteTx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, ownerID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
 		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, ownerID); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // GetOwnerTokenByHash validates and returns an active token and touches its owner.
@@ -1706,7 +1792,7 @@ func (s *SQLiteDB) GetOwnerTokenByHash(tokenHash [32]byte) (*APITokenRecord, err
 	var stored string
 	var expires, lastUsed, revoked sql.NullInt64
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
 	if err != nil {
 		return nil, err
 	}
@@ -1722,15 +1808,22 @@ func (s *SQLiteDB) GetOwnerTokenByHash(tokenHash [32]byte) (*APITokenRecord, err
 		t := time.Unix(lastUsed.Int64, 0)
 		rec.LastUsedAt = &t
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at <= ? THEN ? ELSE last_used_at END WHERE id = ?`, now-60, now, rec.ID); err != nil {
-		return nil, err
+	updateLastUsed := !lastUsed.Valid || lastUsed.Int64 <= now-60
+	if s.driver == "sqlite" {
+		s.queueTokenActivity(rec.ID, rec.OwnerID, time.Unix(now, 0), updateLastUsed)
+	} else {
+		if updateLastUsed {
+			if _, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, rec.ID); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE owners SET last_seen_at = ? WHERE id = ?`, now, rec.OwnerID); err != nil {
+			return nil, err
+		}
 	}
-	if !lastUsed.Valid || lastUsed.Int64 <= now-60 {
+	if updateLastUsed {
 		lastUsedAt := time.Unix(now, 0)
 		rec.LastUsedAt = &lastUsedAt
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE owners SET last_seen_at = ? WHERE id = ?`, now, rec.OwnerID); err != nil {
-		return nil, err
 	}
 	return rec, nil
 }
@@ -1743,7 +1836,7 @@ func (s *SQLiteDB) GetOwnerTokenByID(ownerID string, id int64) (*APITokenRecord,
 	rec := &APITokenRecord{}
 	var created int64
 	var expires, used, revoked sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND id = ?`, ownerID, id).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND id = ?`, ownerID, id).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
 	if err != nil {
 		return nil, err
 	}
@@ -1770,7 +1863,7 @@ func (s *SQLiteDB) GetOwnerTokenByPublicID(ownerID, publicID string) (*APITokenR
 	rec := &APITokenRecord{}
 	var created int64
 	var expires, used, revoked sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND public_id = ?`, ownerID, publicID).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND public_id = ?`, ownerID, publicID).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
 	if err != nil {
 		return nil, err
 	}
@@ -1819,7 +1912,7 @@ func (s *SQLiteDB) CreateLinkedToken(ownerID, tokenHash, tokenPrefix, tokenSuffi
 func (s *SQLiteDB) ListOwnerTokens(ownerID string) ([]*APITokenRecord, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? ORDER BY kind, created_at`, ownerID)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? ORDER BY kind, created_at`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1910,18 +2003,20 @@ func (s *SQLiteDB) VerifyAPIToken(tokenHash [32]byte, resourceType, resourceID s
 	defer cancel()
 	var storedHash string
 	var id int64
+	var ownerID string
+	var lastUsed sql.NullInt64
 	var expiresAt sql.NullInt64
 	var revokedAt sql.NullInt64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT t.id, t.token_hash, t.expires_at, t.revoked_at
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT t.id, t.owner_id, t.token_hash, t.last_used_at, t.expires_at, t.revoked_at
 		 FROM api_tokens t JOIN pastes p ON p.id = ?
 		 WHERE t.token_hash = ? AND t.owner_id = p.owner_id AND t.owner_id <> ''`,
 		resourceID, hashHex,
-	).Scan(&id, &storedHash, &expiresAt, &revokedAt)
+	).Scan(&id, &ownerID, &storedHash, &lastUsed, &expiresAt, &revokedAt)
 	// Compatibility for direct legacy rows and older database-level callers;
 	// startup migration converts persisted rows before requests are served.
 	if err == sql.ErrNoRows {
-		err = s.db.QueryRowContext(ctx, `SELECT id, token_hash, expires_at, revoked_at FROM api_tokens WHERE token_hash = ? AND owner_id = '' AND resource_type = ? AND resource_id = ?`, hashHex, resourceType, resourceID).Scan(&id, &storedHash, &expiresAt, &revokedAt)
+		err = s.readDB.QueryRowContext(ctx, `SELECT id, owner_id, token_hash, last_used_at, expires_at, revoked_at FROM api_tokens WHERE token_hash = ? AND owner_id = '' AND resource_type = ? AND resource_id = ?`, hashHex, resourceType, resourceID).Scan(&id, &ownerID, &storedHash, &lastUsed, &expiresAt, &revokedAt)
 	}
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("paste not found or invalid token")
@@ -1939,13 +2034,19 @@ func (s *SQLiteDB) VerifyAPIToken(tokenHash [32]byte, resourceType, resourceID s
 		return fmt.Errorf("paste not found or invalid token")
 	}
 
-	// last_used_at is best-effort metadata written after the token has already
-	// been validated; a write failure here must not fail an otherwise-valid auth,
-	// so the error is intentionally not propagated.
-	wCtx, wCancel := dbCtx(dbWriteTimeout)
-	defer wCancel()
-	_, _ = s.db.ExecContext(wCtx, `UPDATE api_tokens SET last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at <= ? THEN ? ELSE last_used_at END WHERE id = ?`, now-60, now, id)
-	_, _ = s.db.ExecContext(wCtx, `UPDATE owners SET last_seen_at = ? WHERE id = (SELECT owner_id FROM api_tokens WHERE id = ?)`, now, id)
+	updateLastUsed := !lastUsed.Valid || lastUsed.Int64 <= now-60
+	if s.driver == "sqlite" {
+		s.queueTokenActivity(id, ownerID, time.Unix(now, 0), updateLastUsed)
+	} else {
+		wCtx, wCancel := dbCtx(dbWriteTimeout)
+		defer wCancel()
+		if updateLastUsed {
+			_, _ = s.db.ExecContext(wCtx, `UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, id)
+		}
+		if ownerID != "" {
+			_, _ = s.db.ExecContext(wCtx, `UPDATE owners SET last_seen_at = ? WHERE id = ?`, now, ownerID)
+		}
+	}
 	return nil
 }
 
@@ -1962,7 +2063,7 @@ func (s *SQLiteDB) ValidateAPIToken(tokenHash [32]byte, resourceType string) err
 	defer cancel()
 	var stored string
 	var expires, revoked sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT token_hash, expires_at, revoked_at FROM api_tokens WHERE token_hash = ? AND owner_id = '' AND resource_type = ? LIMIT 1`, hashHex, resourceType).Scan(&stored, &expires, &revoked)
+	err := s.readDB.QueryRowContext(ctx, `SELECT token_hash, expires_at, revoked_at FROM api_tokens WHERE token_hash = ? AND owner_id = '' AND resource_type = ? LIMIT 1`, hashHex, resourceType).Scan(&stored, &expires, &revoked)
 	if err != nil {
 		return err
 	}
@@ -1988,7 +2089,7 @@ func (s *SQLiteDB) FindResourceIDByToken(tokenHash [32]byte, resourceType string
 	var resourceID string
 	var expiresAt sql.NullInt64
 	var revokedAt sql.NullInt64
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT p.id, t.expires_at, t.revoked_at FROM api_tokens t JOIN pastes p ON p.owner_id = t.owner_id
 		 WHERE t.token_hash = ? AND t.owner_id <> '' ORDER BY p.created_at DESC LIMIT 1`, hashHex,
 	).Scan(&resourceID, &expiresAt, &revokedAt)
@@ -2010,7 +2111,7 @@ func (s *SQLiteDB) RevokeAPIToken(prefix, reason string) error {
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
 	var ownerID, kind string
-	err := s.db.QueryRowContext(ctx, `SELECT owner_id, kind FROM api_tokens WHERE token_prefix = ? AND revoked_at IS NULL LIMIT 1`, prefix).Scan(&ownerID, &kind)
+	err := s.readDB.QueryRowContext(ctx, `SELECT owner_id, kind FROM api_tokens WHERE token_prefix = ? AND revoked_at IS NULL LIMIT 1`, prefix).Scan(&ownerID, &kind)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("token not found or already revoked")
 	}
@@ -2039,7 +2140,7 @@ func (s *SQLiteDB) RevokeAPIToken(prefix, reason string) error {
 func (s *SQLiteDB) ListAllAPITokens() ([]*APITokenRecord, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id, kind, COALESCE(name,''), token_prefix, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens ORDER BY created_at DESC`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT id, owner_id, kind, COALESCE(name,''), token_prefix, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -2080,23 +2181,19 @@ func (s *SQLiteDB) PurgeIdleOwners(days int) (int64, error) {
 	cutoff := now - int64(days)*24*60*60
 	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	var n int64
+	err := s.Write(ctx, func(tx WriteTx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE owner_id IN (SELECT o.id FROM owners o WHERE o.id <> 'system' AND o.last_seen_at <= ? AND NOT EXISTS (SELECT 1 FROM pastes p WHERE p.owner_id = o.id))`, cutoff); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM owners WHERE id <> 'system' AND last_seen_at <= ? AND NOT EXISTS (SELECT 1 FROM pastes p WHERE p.owner_id = owners.id)`, cutoff)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
 	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE owner_id IN (SELECT o.id FROM owners o WHERE o.id <> 'system' AND o.last_seen_at <= ? AND NOT EXISTS (SELECT 1 FROM pastes p WHERE p.owner_id = o.id))`, cutoff); err != nil {
-		return 0, err
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM owners WHERE id <> 'system' AND last_seen_at <= ? AND NOT EXISTS (SELECT 1 FROM pastes p WHERE p.owner_id = owners.id)`, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -2107,7 +2204,7 @@ func (s *SQLiteDB) PurgeIdleOwners(days int) (int64, error) {
 func (s *SQLiteDB) ListAPITokens() ([]*APITokenRecord, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB.QueryContext(ctx,
 		`SELECT id, token_prefix, resource_type, resource_id,
 		        created_at, expires_at, last_used_at
 		 FROM api_tokens
@@ -2151,7 +2248,7 @@ func (s *SQLiteDB) GetAPITokenByPrefix(prefix string) (*APITokenRecord, error) {
 	rec := &APITokenRecord{}
 	var createdAt int64
 	var expiresAt, lastUsedAt sql.NullInt64
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT id, token_prefix, resource_type, resource_id,
 		        created_at, expires_at, last_used_at
 		 FROM api_tokens

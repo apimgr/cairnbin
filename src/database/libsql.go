@@ -58,7 +58,8 @@ func newLibSQLDB(url, token string, pool PoolConfig) (*SQLiteDB, error) {
 	db.SetConnMaxLifetime(pool.MaxLifetime)
 	db.SetConnMaxIdleTime(pool.MaxIdleTime)
 
-	store := &SQLiteDB{db: &instrumentedSQLDB{DB: db, driver: "libsql"}, driver: "libsql"}
+	handle := &instrumentedSQLDB{DB: db, driver: "libsql"}
+	store := &SQLiteDB{db: handle, readDB: handle, driver: "libsql"}
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err = db.PingContext(checkCtx)
 	checkCancel()
@@ -88,5 +89,6 @@ func newLibSQLDBUninitialized(url, token string, pool PoolConfig) (*SQLiteDB, er
 	db.SetMaxIdleConns(pool.MaxIdle)
 	db.SetConnMaxLifetime(pool.MaxLifetime)
 	db.SetConnMaxIdleTime(pool.MaxIdleTime)
-	return &SQLiteDB{db: &instrumentedSQLDB{DB: db, driver: "libsql"}, driver: "libsql"}, nil
+	handle := &instrumentedSQLDB{DB: db, driver: "libsql"}
+	return &SQLiteDB{db: handle, readDB: handle, driver: "libsql"}, nil
 }

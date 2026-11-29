@@ -77,10 +77,12 @@ func TestSetSchedulerTaskEnabledPreservesInvalidConfig(t *testing.T) {
 
 func TestPrintSchedulerTasksSortsAndShowsFailures(t *testing.T) {
 	var output strings.Builder
-	maintenance.PrintSchedulerTasks(&output, []database.TaskState{
+	if err := maintenance.PrintSchedulerTasks(&output, []database.TaskState{
 		{TaskID: "zeta", LastStatus: "pending"},
 		{TaskID: "alpha", LastStatus: "failed", FailCount: 2},
-	})
+	}); err != nil {
+		t.Fatalf("print scheduler tasks: %v", err)
+	}
 	got := output.String()
 	if strings.Index(got, "alpha") > strings.Index(got, "zeta") || !strings.Contains(got, "failed") || !strings.Contains(got, "2") {
 		t.Fatalf("scheduler list is unsorted or omits failure state: %s", got)

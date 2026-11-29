@@ -25,7 +25,7 @@ func TestBineTorCloseShutsDownProcessAndControl(t *testing.T) {
 		}
 	})
 	clientConn, serverConn := net.Pipe()
-	defer serverConn.Close()
+	defer func() { _ = serverConn.Close() }()
 	ctrl := control.NewConn(textproto.NewConn(clientConn))
 	ctrl.Authenticated = true
 	go func() {

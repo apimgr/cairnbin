@@ -196,15 +196,6 @@ func (c *CachedDB) syncOnce() error {
 		return fmt.Errorf("begin remote snapshot: %w", err)
 	}
 	defer func() { _ = remoteTx.Rollback() }()
-	localTx, err := c.cache.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin local snapshot: %w", err)
-	}
-	defer func() { _ = localTx.Rollback() }()
-	if _, err := localTx.ExecContext(ctx, `PRAGMA defer_foreign_keys=ON`); err != nil {
-		return fmt.Errorf("defer local cache foreign keys: %w", err)
-	}
-
 	tables, err := remoteTx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
 	if err != nil {
 		return fmt.Errorf("list remote snapshot tables: %w", err)
@@ -221,6 +212,12 @@ func (c *CachedDB) syncOnce() error {
 	if err := tables.Close(); err != nil {
 		return fmt.Errorf("finish remote snapshot table list: %w", err)
 	}
+	type snapshotTable struct {
+		name    string
+		columns []string
+		rows    [][]any
+	}
+	snapshot := make([]snapshotTable, 0, len(tableNames))
 	for _, table := range tableNames {
 		quoted := quoteIdentifier(table)
 		rows, err := remoteTx.QueryContext(ctx, `SELECT * FROM `+quoted)
@@ -232,16 +229,7 @@ func (c *CachedDB) syncOnce() error {
 			_ = rows.Close()
 			return fmt.Errorf("read remote snapshot columns for %q: %w", table, err)
 		}
-		if _, err := localTx.ExecContext(ctx, `DELETE FROM `+quoted); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("clear local snapshot table %q: %w", table, err)
-		}
-		placeholders := strings.TrimRight(strings.Repeat("?,", len(columns)), ",")
-		columnList := make([]string, len(columns))
-		for i, column := range columns {
-			columnList[i] = quoteIdentifier(column)
-		}
-		insert := `INSERT OR REPLACE INTO ` + quoted + ` (` + strings.Join(columnList, ",") + `) VALUES (` + placeholders + `)`
+		tableSnapshot := snapshotTable{name: table, columns: columns}
 		for rows.Next() {
 			values := make([]any, len(columns))
 			destinations := make([]any, len(columns))
@@ -252,23 +240,42 @@ func (c *CachedDB) syncOnce() error {
 				_ = rows.Close()
 				return fmt.Errorf("scan remote snapshot row from %q: %w", table, err)
 			}
-			if _, err := localTx.ExecContext(ctx, insert, values...); err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("apply local snapshot row to %q: %w", table, err)
-			}
+			tableSnapshot.rows = append(tableSnapshot.rows, values)
 		}
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("finish remote snapshot table %q: %w", table, err)
 		}
+		snapshot = append(snapshot, tableSnapshot)
 	}
 	if err := remoteTx.Commit(); err != nil {
 		return fmt.Errorf("finish remote snapshot: %w", err)
 	}
-	if _, err := localTx.ExecContext(ctx, `INSERT INTO database_cache_state(key, value) VALUES('last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(time.Now().UnixNano())); err != nil {
-		return fmt.Errorf("record local snapshot freshness: %w", err)
-	}
-	if err := localTx.Commit(); err != nil {
-		c.dirty.Store(true)
+	if err := c.cache.Write(ctx, func(localTx WriteTx) error {
+		if _, err := localTx.ExecContext(ctx, `PRAGMA defer_foreign_keys=ON`); err != nil {
+			return fmt.Errorf("defer local cache foreign keys: %w", err)
+		}
+		for _, table := range snapshot {
+			quoted := quoteIdentifier(table.name)
+			if _, err := localTx.ExecContext(ctx, `DELETE FROM `+quoted); err != nil {
+				return fmt.Errorf("clear local snapshot table %q: %w", table.name, err)
+			}
+			placeholders := strings.TrimRight(strings.Repeat("?,", len(table.columns)), ",")
+			columnList := make([]string, len(table.columns))
+			for i, column := range table.columns {
+				columnList[i] = quoteIdentifier(column)
+			}
+			insert := `INSERT OR REPLACE INTO ` + quoted + ` (` + strings.Join(columnList, ",") + `) VALUES (` + placeholders + `)`
+			for _, values := range table.rows {
+				if _, err := localTx.ExecContext(ctx, insert, values...); err != nil {
+					return fmt.Errorf("apply local snapshot row to %q: %w", table.name, err)
+				}
+			}
+		}
+		if _, err := localTx.ExecContext(ctx, `INSERT INTO database_cache_state(key, value) VALUES('last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(time.Now().UnixNano())); err != nil {
+			return fmt.Errorf("record local snapshot freshness: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return fmt.Errorf("commit local snapshot: %w", err)
 	}
 	c.dirty.Store(false)

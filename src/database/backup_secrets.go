@@ -18,7 +18,7 @@ type AppSecretRecord struct {
 func (s *SQLiteDB) ExportAppSecrets() ([]AppSecretRecord, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value, created_at, updated_at FROM app_secrets ORDER BY key`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT key, value, created_at, updated_at FROM app_secrets ORDER BY key`)
 	if err != nil {
 		return nil, fmt.Errorf("export app secrets: %w", err)
 	}
@@ -45,21 +45,15 @@ func (s *SQLiteDB) ImportAppSecrets(records []AppSecretRecord) error {
 	}
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin app secret restore: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, record := range records {
-		if record.Key == "" {
-			return fmt.Errorf("restore app secret: key is empty")
+	return s.Write(ctx, func(tx WriteTx) error {
+		for _, record := range records {
+			if record.Key == "" {
+				return fmt.Errorf("restore app secret: key is empty")
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO app_secrets(key, value, created_at, updated_at) VALUES(?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at`, record.Key, record.Value, record.CreatedAt, record.UpdatedAt); err != nil {
+				return fmt.Errorf("restore app secret %q: %w", record.Key, err)
+			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO app_secrets(key, value, created_at, updated_at) VALUES(?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at`, record.Key, record.Value, record.CreatedAt, record.UpdatedAt); err != nil {
-			return fmt.Errorf("restore app secret %q: %w", record.Key, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit app secret restore: %w", err)
-	}
-	return nil
+		return nil
+	})
 }

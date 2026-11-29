@@ -738,7 +738,7 @@ func TestSetup(t *testing.T) {
 
 func TestPrintHelp(t *testing.T) {
 	// Should not panic.
-	maintenance.PrintHelp("cairnbin")
+	_ = maintenance.PrintHelp("cairnbin")
 }
 
 func TestPrintHelpUsesRequestedLanguage(t *testing.T) {
@@ -748,7 +748,7 @@ func TestPrintHelpUsesRequestedLanguage(t *testing.T) {
 	}
 	previous := os.Stdout
 	os.Stdout = writer
-	maintenance.PrintHelp("cairnbin", "es")
+	_ = maintenance.PrintHelp("cairnbin", "es")
 	_ = writer.Close()
 	os.Stdout = previous
 	output, err := io.ReadAll(reader)

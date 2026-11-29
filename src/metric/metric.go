@@ -114,6 +114,17 @@ var (
 		},
 		[]string{"operation", "error_type"},
 	)
+	DBBusyTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: ns,
+		Name:      "db_busy_total",
+		Help:      "SQLite writes that hit a busy or locked error and were retried.",
+	})
+	DBWriteWait = promauto.NewHistogram(prometheus.HistogramOpts{
+		Namespace: ns,
+		Name:      "db_write_wait_seconds",
+		Help:      "Time SQLite writes waited for the write handle and file lock.",
+		Buckets:   []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+	})
 
 	// Authentication metrics (REQUIRED per PART 20).
 	AuthAttemptsTotal = promauto.NewCounterVec(
@@ -452,6 +463,10 @@ func RecordDBOperation(query string, duration time.Duration, err error, open, in
 	DBConnectionsOpen.Set(float64(open))
 	DBConnectionsInUse.Set(float64(inUse))
 }
+
+func RecordDBBusy() { DBBusyTotal.Inc() }
+
+func RecordDBWriteWait(duration time.Duration) { DBWriteWait.Observe(duration.Seconds()) }
 
 func parseDBLabels(query string) (operation, table string) {
 	parts := strings.Fields(strings.ToUpper(strings.TrimSpace(query)))

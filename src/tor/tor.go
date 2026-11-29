@@ -242,19 +242,30 @@ func (t bineTor) Close() error {
 
 	processDone := make(chan error, 1)
 	go func() { processDone <- process.Wait() }()
+	// Shutdown exit status is expected to be nonzero after a forced stop.
 	select {
-	case <-processDone:
+	case waitErr := <-processDone:
+		if waitErr != nil {
+			log.Printf("Tor process wait during shutdown: %v", waitErr)
+		}
 	case <-time.After(10 * time.Second):
 		if process.Process != nil {
 			_ = terminateTorProcess(process.Cmd)
 		}
 		select {
-		case <-processDone:
+		case waitErr := <-processDone:
+			if waitErr != nil {
+				log.Printf("Tor process wait during forced shutdown: %v", waitErr)
+			}
 		case <-time.After(5 * time.Second):
 			if process.Process != nil {
 				_ = process.Process.Kill()
 			}
-			<-processDone
+			// Wait's exit error is expected after forced termination; receiving
+			// it synchronizes process cleanup before the manager drops its handle.
+			if waitErr := <-processDone; waitErr != nil {
+				log.Printf("Tor process wait after kill: %v", waitErr)
+			}
 		}
 	}
 	if t.tor.ProcessCancelFunc != nil {

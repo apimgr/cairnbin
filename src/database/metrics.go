@@ -3,6 +3,9 @@ package database
 import (
 	"context"
 	"database/sql"
+	"log"
+	"math/rand"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +18,8 @@ import (
 // labels; neither SQL text nor parameter values leave this package.
 type instrumentedSQLDB struct {
 	*sql.DB
-	driver string
+	driver      string
+	retryWrites bool
 }
 
 var databaseObjectNames = map[string]struct{}{
@@ -141,9 +145,104 @@ func (db *instrumentedSQLDB) record(query string, started time.Time, err error) 
 func (db *instrumentedSQLDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	started := time.Now()
 	query = rewriteDatabaseIdentifiers(query, db.driver)
-	result, err := db.DB.ExecContext(ctx, query, args...)
+	var result sql.Result
+	var err error
+	if db.retryWrites && isWriteStatement(query) {
+		err = db.Write(ctx, func(tx *instrumentedSQLTx) error {
+			var execErr error
+			result, execErr = tx.ExecContext(ctx, query, args...)
+			return execErr
+		})
+	} else {
+		result, err = db.DB.ExecContext(ctx, query, args...)
+	}
 	db.record(query, started, err)
 	return result, err
+}
+
+func isWriteStatement(query string) bool {
+	fields := strings.Fields(strings.ToUpper(strings.TrimSpace(query)))
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE":
+		return true
+	default:
+		return false
+	}
+}
+
+func (db *instrumentedSQLDB) Write(parent context.Context, fn func(*instrumentedSQLTx) error) error {
+	return db.WriteWithTimeout(parent, 10*time.Second, fn)
+}
+
+func (db *instrumentedSQLDB) WriteWithTimeout(parent context.Context, timeout time.Duration, fn func(*instrumentedSQLTx) error) error {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	var writeWait time.Duration
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		var tx *instrumentedSQLTx
+		beginStarted := time.Now()
+		tx, err = db.BeginTx(ctx, nil)
+		writeWait += time.Since(beginStarted)
+		if err == nil {
+			err = fn(tx)
+			if err != nil {
+				_ = tx.Rollback()
+			} else {
+				err = tx.Commit()
+			}
+		}
+		if !isSQLiteBusy(err) {
+			break
+		}
+		metric.RecordDBBusy()
+		if attempt == 4 {
+			break
+		}
+		wait := time.Duration(25<<attempt)*time.Millisecond + time.Duration(rand.Intn(25))*time.Millisecond
+		writeWait += wait
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			err = ctx.Err()
+			attempt = 5
+		}
+	}
+	metric.RecordDBWriteWait(writeWait)
+	if writeWait > time.Second {
+		log.Printf("WARN db.busy wait_ms=%d caller=%s", writeWait.Milliseconds(), callerName())
+	}
+	return err
+}
+
+func isSQLiteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToUpper(err.Error())
+	return strings.Contains(message, "SQLITE_BUSY") || strings.Contains(message, "SQLITE_LOCKED") || strings.Contains(message, "DATABASE IS LOCKED")
+}
+
+func callerName() string {
+	pcs := make([]uintptr, 16)
+	count := runtime.Callers(2, pcs)
+	frames := runtime.CallersFrames(pcs[:count])
+	for {
+		frame, more := frames.Next()
+		if !strings.HasPrefix(frame.Function, "github.com/apimgr/cairnbin/src/database.") {
+			return frame.Function
+		}
+		if !more {
+			break
+		}
+	}
+	return "database"
 }
 
 func (db *instrumentedSQLDB) QueryContext(ctx context.Context, query string, args ...any) (*instrumentedSQLRows, error) {

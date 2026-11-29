@@ -23,22 +23,17 @@ func (s *SQLiteDB) CheckConnection(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	if err := s.db.PingContext(ctx); err != nil {
-		return fmt.Errorf("ping: %w", err)
+		return fmt.Errorf("write ping: %w", err)
+	}
+	if err := s.readDB.PingContext(ctx); err != nil {
+		return fmt.Errorf("read ping: %w", err)
 	}
 	var one int
-	if err := s.db.QueryRowContext(ctx, "SELECT 1").Scan(&one); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, "SELECT 1").Scan(&one); err != nil {
 		return fmt.Errorf("read probe: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("write probe begin: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE pastes SET id = id WHERE 0"); err != nil {
-		_ = tx.Rollback()
+	if _, err := s.db.ExecContext(ctx, "UPDATE pastes SET id = id WHERE 0"); err != nil {
 		return fmt.Errorf("write probe: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("write probe commit: %w", err)
 	}
 	return nil
 }

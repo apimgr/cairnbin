@@ -289,7 +289,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 		switch maintenanceCmd {
 		case "--help", "help":
-			maintenance.PrintHelpTo(stdout, binaryName, earlyLang)
+			if err := maintenance.PrintHelpTo(stdout, binaryName, earlyLang); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "maintenance help", err)
+				return 1
+			}
 		case "backup":
 			// "backup test" verifies and dry-run restores an archive without
 			// touching the live config or data directories.
@@ -1647,7 +1650,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 		switch maintenanceArg {
 		case "list":
-			maintenance.PrintSchedulerTasks(stdout, sched.GetTasks())
+			if err := maintenance.PrintSchedulerTasks(stdout, sched.GetTasks()); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "scheduler list", err)
+				return 1
+			}
 		case "show":
 			if taskID == "" {
 				_, _ = fmt.Fprintln(stderr, "Usage: "+binaryName+" --maintenance scheduler show <id>")
@@ -1658,7 +1664,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				writeMaintenanceFailure(stderr, earlyLang, binaryName, "scheduler show", fmt.Errorf("task %q not found", taskID))
 				return 1
 			}
-			maintenance.PrintSchedulerTask(stdout, state)
+			if err := maintenance.PrintSchedulerTask(stdout, state); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "scheduler show", err)
+				return 1
+			}
 		case "history":
 			if taskID == "" {
 				_, _ = fmt.Fprintln(stderr, "Usage: "+binaryName+" --maintenance scheduler history <id>")
@@ -1669,7 +1678,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				writeMaintenanceFailure(stderr, earlyLang, binaryName, "scheduler history", err)
 				return 1
 			}
-			maintenance.PrintSchedulerHistory(stdout, history)
+			if err := maintenance.PrintSchedulerHistory(stdout, history); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "scheduler history", err)
+				return 1
+			}
 		case "run":
 			if taskID == "" {
 				_, _ = fmt.Fprintln(stderr, "Usage: "+binaryName+" --maintenance scheduler run <id>")

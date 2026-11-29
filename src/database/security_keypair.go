@@ -39,7 +39,7 @@ func (s *SQLiteDB) GetSecurityKeypair() (*SecurityKeypair, error) {
 	var revoked int
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT fingerprint, created_at, expires_at, last_rotated_at,
 			keyservers_published, revoked
 		 FROM security_keypair WHERE id = 1`,

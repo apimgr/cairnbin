@@ -71,132 +71,38 @@ func (s *SQLiteDB) CreateSecurityReport(r *SecurityReport) error {
 	}
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx,
-		`INSERT INTO security_reports
+	return s.Write(ctx, func(tx WriteTx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO security_reports
 			(tracking_id, id_window, status, severity, component, encrypted_body, enc_method,
 			 credit_preference, credit_name, token_hash, maintainer_comment,
 			 disclosure_days, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.TrackingID, r.IDWindow, r.Status, r.Severity, r.Component, r.EncryptedBody, r.EncMethod,
-		r.CreditPreference, r.CreditName, r.TokenHash, r.MaintainerComment,
-		r.DisclosureDays, r.CreatedAt, r.UpdatedAt,
-	)
-	if err != nil {
+			r.TrackingID, r.IDWindow, r.Status, r.Severity, r.Component, r.EncryptedBody, r.EncMethod,
+			r.CreditPreference, r.CreditName, r.TokenHash, r.MaintainerComment,
+			r.DisclosureDays, r.CreatedAt, r.UpdatedAt,
+		)
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // ReencryptPGPSecurityReports rewrites every PGP-encrypted report body in one
 // write transaction. Any failed conversion rolls back every earlier update.
 func (s *SQLiteDB) ReencryptPGPSecurityReports(fn func(old []byte) ([]byte, error)) (updated int, err error) {
-	ctx, cancel := dbCtx(dbBulkTimeout)
+	ctx, cancel := dbCtx(5 * time.Minute)
 	defer cancel()
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("security reports: begin PGP rotation: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-	// Acquire SQLite's writer reservation before reading, including when there
-	// are currently no PGP rows, so a concurrent submission cannot race rotation.
-	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
-		return 0, fmt.Errorf("security reports: lock PGP rotation: %w", err)
-	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), `ROLLBACK`) }()
-	rows, err := conn.QueryContext(ctx, `SELECT tracking_id, encrypted_body FROM security_reports WHERE enc_method = 'pgp'`)
-	if err != nil {
-		return 0, fmt.Errorf("security reports: read PGP bodies: %w", err)
-	}
-	type encryptedReport struct {
-		id   string
-		body []byte
-	}
-	var reports []encryptedReport
-	for rows.Next() {
-		var report encryptedReport
-		if err := rows.Scan(&report.id, &report.body); err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("security reports: read PGP row: %w", err)
-		}
-		reports = append(reports, report)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, fmt.Errorf("security reports: scan PGP rows: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, fmt.Errorf("security reports: close PGP rows: %w", err)
-	}
-	for _, report := range reports {
-		next, err := fn(report.body)
-		if err != nil {
-			return 0, fmt.Errorf("security report %s: re-encrypt PGP body: %w", report.id, err)
-		}
-		if _, err := conn.ExecContext(ctx,
-			`UPDATE security_reports SET encrypted_body = ? WHERE tracking_id = ? AND enc_method = 'pgp'`, next, report.id); err != nil {
-			return 0, fmt.Errorf("security report %s: update PGP body: %w", report.id, err)
-		}
-		updated++
-	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return 0, fmt.Errorf("security reports: commit PGP rotation: %w", err)
-	}
-	return updated, nil
+	err = s.WriteWithTimeout(ctx, 5*time.Minute, func(tx WriteTx) error {
+		updated = 0
+		count, err := reencryptPGPReports(ctx, tx, fn)
+		updated = count
+		return err
+	})
+	return updated, err
 }
 
 // RotatePGPSecurityKeypair commits report re-encryption and the new key
 // fingerprint marker in the same write transaction.
 func (s *SQLiteDB) RotatePGPSecurityKeypair(fn func(old []byte) ([]byte, error), keypair *SecurityKeypair) (updated int, err error) {
-	ctx, cancel := dbCtx(dbBulkTimeout)
-	defer cancel()
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("security reports: begin PGP rotation: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
-		return 0, fmt.Errorf("security reports: lock PGP rotation: %w", err)
-	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), `ROLLBACK`) }()
-	rows, err := conn.QueryContext(ctx, `SELECT tracking_id, encrypted_body FROM security_reports WHERE enc_method = 'pgp'`)
-	if err != nil {
-		return 0, fmt.Errorf("security reports: read PGP bodies: %w", err)
-	}
-	type encryptedReport struct {
-		id   string
-		body []byte
-	}
-	var reports []encryptedReport
-	for rows.Next() {
-		var report encryptedReport
-		if err := rows.Scan(&report.id, &report.body); err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("security reports: read PGP row: %w", err)
-		}
-		reports = append(reports, report)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, fmt.Errorf("security reports: scan PGP rows: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, fmt.Errorf("security reports: close PGP rows: %w", err)
-	}
-	for _, report := range reports {
-		next, err := fn(report.body)
-		if err != nil {
-			return 0, fmt.Errorf("security report %s: re-encrypt PGP body: %w", report.id, err)
-		}
-		if _, err := conn.ExecContext(ctx, `UPDATE security_reports SET encrypted_body = ? WHERE tracking_id = ? AND enc_method = 'pgp'`, next, report.id); err != nil {
-			return 0, fmt.Errorf("security report %s: update PGP body: %w", report.id, err)
-		}
-		updated++
-	}
 	if keypair == nil {
 		return 0, fmt.Errorf("security reports: missing PGP rotation metadata")
 	}
@@ -215,19 +121,65 @@ func (s *SQLiteDB) RotatePGPSecurityKeypair(fn func(old []byte) ([]byte, error),
 	if keypair.LastRotatedAt != nil {
 		lastRotatedAt = *keypair.LastRotatedAt
 	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO security_keypair
+	ctx, cancel := dbCtx(5 * time.Minute)
+	defer cancel()
+	err = s.WriteWithTimeout(ctx, 5*time.Minute, func(tx WriteTx) error {
+		updated = 0
+		count, err := reencryptPGPReports(ctx, tx, fn)
+		if err != nil {
+			return err
+		}
+		updated = count
+		if _, err := tx.ExecContext(ctx, `INSERT INTO security_keypair
 		(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
 		VALUES (1, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint,
 		created_at = excluded.created_at, expires_at = excluded.expires_at,
 		last_rotated_at = excluded.last_rotated_at, keyservers_published = excluded.keyservers_published,
-		revoked = 0`, keypair.Fingerprint, keypair.CreatedAt, expiresAt, lastRotatedAt, string(published)); err != nil {
-		return 0, fmt.Errorf("security reports: store PGP rotation marker: %w", err)
+			revoked = 0`, keypair.Fingerprint, keypair.CreatedAt, expiresAt, lastRotatedAt, string(published)); err != nil {
+			return fmt.Errorf("security reports: store PGP rotation marker: %w", err)
+		}
+		return nil
+	})
+	return updated, err
+}
+
+func reencryptPGPReports(ctx context.Context, tx WriteTx, fn func([]byte) ([]byte, error)) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT tracking_id, encrypted_body FROM security_reports WHERE enc_method = 'pgp'`)
+	if err != nil {
+		return 0, fmt.Errorf("security reports: read PGP bodies: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return 0, fmt.Errorf("security reports: commit PGP rotation: %w", err)
+	type encryptedReport struct {
+		id   string
+		body []byte
 	}
-	return updated, nil
+	var reports []encryptedReport
+	for rows.Next() {
+		var report encryptedReport
+		if err := rows.Scan(&report.id, &report.body); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("security reports: read PGP row: %w", err)
+		}
+		reports = append(reports, report)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("security reports: scan PGP rows: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("security reports: close PGP rows: %w", err)
+	}
+	for _, report := range reports {
+		next, err := fn(report.body)
+		if err != nil {
+			return 0, fmt.Errorf("security report %s: re-encrypt PGP body: %w", report.id, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE security_reports SET encrypted_body = ? WHERE tracking_id = ? AND enc_method = 'pgp'`, next, report.id); err != nil {
+			return 0, fmt.Errorf("security report %s: update PGP body: %w", report.id, err)
+		}
+	}
+	return len(reports), nil
 }
 
 // GetSecurityReport retrieves a report by tracking id. Returns (nil, nil) when
@@ -237,7 +189,7 @@ func (s *SQLiteDB) GetSecurityReport(trackingID string) (*SecurityReport, error)
 	var disclosedAt, closedAt, tokenLastUsed sql.NullTime
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	err := s.db.QueryRowContext(ctx,
+	err := s.readDB.QueryRowContext(ctx,
 		`SELECT tracking_id, id_window, status, severity, component, encrypted_body, enc_method,
 			credit_preference, credit_name, token_hash, maintainer_comment,
 			disclosure_days, created_at, updated_at, disclosed_at, closed_at, token_last_used
@@ -317,7 +269,7 @@ func (s *SQLiteDB) DeleteExpiredSecurityReports(cutoff time.Time) (int64, error)
 func (s *SQLiteDB) ListDisclosedSecurityReports() ([]*SecurityReport, error) {
 	ctx, cancel := dbCtx(dbComplexTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB.QueryContext(ctx,
 		`SELECT tracking_id, status, severity, component, credit_preference,
 			credit_name, disclosed_at
 		 FROM security_reports
