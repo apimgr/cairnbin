@@ -114,7 +114,10 @@ func newCachedDB(remote *SQLiteDB, cfg LocalCacheConfig, startBackgroundSync boo
 		_ = cache.Close()
 		return nil, fmt.Errorf("secure local database cache: %w", err)
 	}
-	if _, err := cache.db.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS database_cache_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+	if err := cache.Write(context.Background(), func(tx WriteTx) error {
+		_, err := tx.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS database_cache_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+		return err
+	}); err != nil {
 		_ = cache.Close()
 		return nil, fmt.Errorf("initialize local database cache state: %w", err)
 	}

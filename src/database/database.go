@@ -620,7 +620,7 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 			secondary = append(secondary, s)
 			continue
 		}
-		if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(s, driver)); err != nil {
+		if err := schemaExec(ctx, db, driver, s); err != nil {
 			return schemaStatementError(s, err)
 		}
 	}
@@ -640,18 +640,18 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	}
 	publicUUID := `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',(random() & 3) + 1,1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))`
 	statement := `UPDATE api_tokens SET public_id = ` + publicUUID + ` WHERE public_id = ''`
-	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return schemaStatementError(statement, err)
 	}
 	if err := migrateLegacyOwners(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table owners/api_tokens/pastes statement migrateLegacyOwners: %w", err)
 	}
 	statement = `INSERT OR IGNORE INTO owners(id) VALUES ('system')`
-	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return schemaStatementError(statement, err)
 	}
 	for _, statement := range append(secondary, `CREATE INDEX IF NOT EXISTS idx_sched_history_started ON scheduler_history(started_at)`, `CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id)`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id) WHERE public_id <> ''`, `CREATE TRIGGER IF NOT EXISTS trg_api_tokens_public_id AFTER INSERT ON api_tokens WHEN NEW.public_id = '' BEGIN UPDATE api_tokens SET public_id = `+publicUUID+` WHERE id = NEW.id; END`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_name ON api_tokens(owner_id, name) WHERE kind = 'linked' AND name IS NOT NULL`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND owner_id <> ''`) {
-		if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+		if err := schemaExec(ctx, db, driver, statement); err != nil {
 			return schemaStatementError(statement, err)
 		}
 	}
@@ -726,52 +726,49 @@ func applySchemaColumnAddition(ctx context.Context, db *sql.DB, statement, drive
 	if columns[column] {
 		return nil
 	}
-	if _, err := db.ExecContext(ctx, statement); err != nil && !isAlreadyExists(err) {
+	if err := schemaExec(ctx, db, driver, statement); err != nil && !isAlreadyExists(err) {
 		return schemaStatementError(statement, err)
 	}
 	return nil
 }
 
 func backfillSecurityReportWindows(ctx context.Context, db *sql.DB, driver string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, rewriteDatabaseIdentifiers(`SELECT tracking_id, created_at FROM security_reports WHERE id_window IS NULL`, driver))
-	if err != nil {
-		return err
-	}
-	type legacyReport struct {
-		id      string
-		created string
-	}
-	var reports []legacyReport
-	for rows.Next() {
-		var report legacyReport
-		if err := rows.Scan(&report.id, &report.created); err != nil {
+	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT tracking_id, created_at FROM security_reports WHERE id_window IS NULL`)
+		if err != nil {
+			return err
+		}
+		type legacyReport struct {
+			id      string
+			created string
+		}
+		var reports []legacyReport
+		for rows.Next() {
+			var report legacyReport
+			if err := rows.Scan(&report.id, &report.created); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			reports = append(reports, report)
+		}
+		if err := rows.Err(); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		reports = append(reports, report)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for _, report := range reports {
-		created, err := parseStoredTimestamp(report.created)
-		if err != nil {
-			return fmt.Errorf("report %s has unparseable created_at", report.id)
-		}
-		if _, err := tx.ExecContext(ctx, rewriteDatabaseIdentifiers(`UPDATE security_reports SET id_window=? WHERE tracking_id=? AND id_window IS NULL`, driver), created.Unix()/172800, report.id); err != nil {
+		if err := rows.Close(); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		for _, report := range reports {
+			created, err := parseStoredTimestamp(report.created)
+			if err != nil {
+				return fmt.Errorf("report %s has unparseable created_at", report.id)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE security_reports SET id_window=? WHERE tracking_id=? AND id_window IS NULL`, created.Unix()/172800, report.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func parseStoredTimestamp(value string) (time.Time, error) {
@@ -851,7 +848,7 @@ func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB, driver string
 		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
 	}
 	statement = `ALTER TABLE rate_limits ADD COLUMN prev_count INTEGER NOT NULL DEFAULT 0`
-	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
 	}
 	return nil
@@ -889,28 +886,22 @@ func migrateLegacyOwners(ctx context.Context, db *sql.DB, driver string) error {
 	}
 	for _, rec := range records {
 		ownerID := fmt.Sprintf("legacy-%d", rec.id)
-		tx, err := db.BeginTx(ctx, nil)
+		err := schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO owners(id) VALUES (?)`, ownerID); err != nil {
+				return schemaStatementError(`INSERT OR IGNORE INTO owners(id) VALUES (?)`, err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET owner_id = ?, kind = 'primary', resource_type = 'owner', resource_id = ? WHERE id = ?`, ownerID, ownerID, rec.id); err != nil {
+				return schemaStatementError(`UPDATE api_tokens SET owner_id = ?, kind = 'primary', resource_type = 'owner', resource_id = ? WHERE id = ?`, err)
+			}
+			if rec.resourceType == "paste" {
+				if _, err := tx.ExecContext(ctx, `UPDATE pastes SET owner_id = ? WHERE id = ? AND owner_id = ''`, ownerID, rec.resourceID); err != nil {
+					return schemaStatementError(`UPDATE pastes SET owner_id = ? WHERE id = ? AND owner_id = ''`, err)
+				}
+			}
+			return nil
+		})
 		if err != nil {
-			return fmt.Errorf("schema migration table owners statement BEGIN TRANSACTION: %w", err)
-		}
-		table := "owners"
-		statement = `INSERT OR IGNORE INTO owners(id) VALUES (?)`
-		if _, err = tx.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver), ownerID); err == nil {
-			table = "api_tokens"
-			statement = `UPDATE api_tokens SET owner_id = ?, kind = 'primary', resource_type = 'owner', resource_id = ? WHERE id = ?`
-			_, err = tx.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver), ownerID, ownerID, rec.id)
-		}
-		if err == nil && rec.resourceType == "paste" {
-			table = "pastes"
-			statement = `UPDATE pastes SET owner_id = ? WHERE id = ? AND owner_id = ''`
-			_, err = tx.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver), ownerID, rec.resourceID)
-		}
-		if err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("schema migration table api_tokens statement COMMIT TRANSACTION: %w", err)
+			return fmt.Errorf("schema migration table api_tokens statement migrateLegacyOwners: %w", err)
 		}
 	}
 	return nil

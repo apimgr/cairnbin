@@ -66,7 +66,7 @@ func migrateSchedulerSchema(ctx context.Context, db *sql.DB, driver string) erro
 	}
 	if historyColumns["error_msg"] && historyColumns["error"] {
 		statement := `UPDATE scheduler_history SET error = error_msg WHERE error IS NULL AND error_msg IS NOT NULL`
-		if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+		if err := schemaExec(ctx, db, driver, statement); err != nil {
 			return fmt.Errorf("schema migration table scheduler_history statement %q: %w", statement, err)
 		}
 	}
@@ -88,7 +88,7 @@ func ensureSchedulerColumn(ctx context.Context, db *sql.DB, table, column, decla
 		return nil
 	}
 	statement := `ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + declaration
-	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil
@@ -103,7 +103,7 @@ func migrateSchedulerTimestamp(ctx context.Context, db *sql.DB, table, column, d
 		return nil
 	}
 	statement := `UPDATE ` + table + ` SET ` + column + ` = CAST(strftime('%s', ` + column + `) AS INTEGER) WHERE typeof(` + column + `) = 'text' AND strftime('%s', ` + column + `) IS NOT NULL`
-	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil
@@ -145,7 +145,7 @@ func renameSQLiteColumn(ctx context.Context, db *sql.DB, table string, columns m
 		return fmt.Errorf("schema migration table %s statement %q: table has neither column", table, statement)
 	}
 	statement := `ALTER TABLE ` + table + ` RENAME COLUMN ` + legacy + ` TO ` + canonical
-	if _, err := db.ExecContext(ctx, rewriteDatabaseIdentifiers(statement, driver)); err != nil {
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil

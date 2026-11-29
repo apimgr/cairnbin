@@ -22,6 +22,18 @@ type instrumentedSQLDB struct {
 	retryWrites bool
 }
 
+func schemaWrite(ctx context.Context, db *sql.DB, driver string, fn func(*instrumentedSQLTx) error) error {
+	handle := &instrumentedSQLDB{DB: db, driver: driver}
+	return handle.WriteWithTimeout(ctx, dbMigrationTimeout, fn)
+}
+
+func schemaExec(ctx context.Context, db *sql.DB, driver, statement string, args ...any) error {
+	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
+		_, err := tx.ExecContext(ctx, statement, args...)
+		return err
+	})
+}
+
 var databaseObjectNames = map[string]struct{}{
 	"api_tokens": {}, "app_secrets": {}, "audit_log": {}, "backups": {}, "owners": {}, "pastes": {}, "rate_limits": {},
 	"scheduler_history": {}, "scheduler_tasks": {}, "security_keypair": {}, "security_reports": {}, "server_state": {},
