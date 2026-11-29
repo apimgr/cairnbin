@@ -21,6 +21,7 @@ concurrency:
 env:
   PROJECT_NAME: cairnbin
   INTERNAL_NAME: cairnbin
+  TMPDIR: /tmp
 
 jobs:
   lint:
@@ -33,12 +34,19 @@ jobs:
       CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set project temp paths
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
+          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
-            /go/pkg/mod
-            /root/.cache/go-build
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-lint
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-
@@ -53,26 +61,31 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /root/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set project temp paths
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
+          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
-            /go/pkg/mod
-            /root/.cache/go-build
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-test
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-
       - name: Run tests with coverage
         run: |
-          mkdir -p "/tmp/${{ github.repository_owner }}"
-          COVDIR=$(mktemp -d "/tmp/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}-XXXXXX")
+          COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
-          mkdir -p "$COVDIR/tmp"
-          TMPDIR="$COVDIR/tmp" go test -buildvcs=false -v -cover -timeout 30m -coverprofile="$COVDIR/coverage.out" ./...
+          mkdir -p "$COVDIR/data"
+          PROJECT_TMP_DIR="$PROJECT_TMP_DIR" TMPDIR="$COVDIR" go test -buildvcs=false -v -cover -timeout 30m ./... -args -test.gocoverdir="$COVDIR/data"
+          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
       - name: Enforce coverage threshold
         run: |
           THRESHOLD=60
@@ -83,6 +96,15 @@ jobs:
           fi
           echo "Coverage: $PCT%"
 
+      - name: Clean project temp run
+        if: always()
+        run: |
+          if [ -n "${COVDIR:-}" ] && [ -d "$COVDIR" ]; then
+            case "$COVDIR" in
+              "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-"*) rm -r -- "$COVDIR" ;;
+            esac
+          fi
+
   build:
     needs: [lint, test]
     runs-on: ubuntu-26.04
@@ -92,16 +114,21 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /root/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set project temp paths
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
+          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
-            /go/pkg/mod
-            /root/.cache/go-build
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-build
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-
@@ -114,16 +141,21 @@ jobs:
       options: "--user 0:0"
     env:
       GOFLAGS: -buildvcs=false
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /root/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set project temp paths
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
+          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
-            /go/pkg/mod
-            /root/.cache/go-build
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-vuln
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-
@@ -193,37 +225,51 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /root/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set project temp paths
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
+          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
-            /go/pkg/mod
-            /root/.cache/go-build
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-coverage
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-
       - name: Generate coverage report
         run: |
-          mkdir -p "/tmp/$GITHUB_REPOSITORY_OWNER"
-          COVDIR=$(mktemp -d "/tmp/$GITHUB_REPOSITORY_OWNER/${INTERNAL_NAME}-XXXXXX")
-          go test -buildvcs=false -v -cover -timeout 30m -coverprofile="$COVDIR/coverage.out" ./...
+          COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
+          echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
+          mkdir -p "$COVDIR/data"
+          PROJECT_TMP_DIR="$PROJECT_TMP_DIR" TMPDIR="$COVDIR" go test -buildvcs=false -v -cover -timeout 30m ./... -args -test.gocoverdir="$COVDIR/data"
+          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
           go tool cover -html="$COVDIR/coverage.out" -o "$COVDIR/coverage.html"
           PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
           echo "Total coverage: $PCT%"
-          cp "$COVDIR/coverage.out" coverage.out
-          cp "$COVDIR/coverage.html" coverage.html
       - name: Upload coverage report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: coverage-report
           path: |
-            coverage.out
-            coverage.html
+            ${{ env.COVDIR }}/coverage.out
+            ${{ env.COVDIR }}/coverage.html
           retention-days: 30
+
+      - name: Clean project temp run
+        if: always()
+        run: |
+          if [ -n "${COVDIR:-}" ] && [ -d "$COVDIR" ]; then
+            case "$COVDIR" in
+              "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-"*) rm -r -- "$COVDIR" ;;
+            esac
+          fi
 
   image-scan:
     runs-on: ubuntu-26.04
