@@ -2159,6 +2159,7 @@ func (s *Server) setupRoutes() {
 
 	r.Route("/api/"+s.apiVersion(), func(r chi.Router) {
 		r.Get("/", s.handleAPIInfo)
+		r.Get("/homepage", s.handleHomepageAPI)
 
 		// Native REST API (PART 14): plural resource routes only; no singular forms.
 		r.Route("/pastes", func(r chi.Router) {
@@ -4389,6 +4390,22 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleHomepageAPI(w http.ResponseWriter, r *http.Request) {
+	homepage, err := s.resolveHomepage(r)
+	if err != nil {
+		log.Printf("homepage: invalid content model: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
+			"ok":    false,
+			"error": "homepage data is unavailable",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ok":   true,
+		"data": homepage,
+	})
+}
+
 // handleAutodiscover serves /api/autodiscover — returns server info and CLI
 // update metadata (PART 32 / PART 14). Non-versioned by design: clients use it
 // before knowing which API version the server supports.
@@ -4426,24 +4443,21 @@ func (s *Server) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 // ─── Web page handlers ────────────────────────────────────────────────────────
 
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	pastes, _, err := s.db.GetPublicPastes(1, 5)
+	homepage, err := s.resolveHomepage(r)
 	if err != nil {
-		// Fail-open: the home page still renders (just without the recent
-		// list) so a transient DB error never takes the landing page down.
-		log.Printf("home: recent pastes query failed: %v", err)
+		log.Printf("home: invalid content model: %v", err)
+		s.renderErrorPage(w, r, http.StatusInternalServerError, "homepage data is unavailable")
+		return
 	}
-	if pastes == nil {
-		pastes = []model.PasteListItem{}
-	}
-	pastes = s.pasteHandler.FilterRestrictedPastes(r, pastes)
 	data := map[string]interface{}{
 		"SiteTitle": s.liveCfg().Web.SiteTitle,
 		"Theme":     s.liveCfg().Web.Theme,
 		"BaseURL":   s.baseURL(r),
-		"Recent":    pastes,
+		"APIBase":   "/api/" + s.apiVersion(),
+		"Homepage":  homepage,
 	}
 	if detectClientType(r) == "json" {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "data": pastes})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "data": homepage})
 		return
 	}
 
@@ -4453,9 +4467,12 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		html, err := s.renderTemplateToString(r, "home.html", data)
 		if err != nil {
 			// Fallback when templates are unavailable: minimal plain text.
-			_, _ = fmt.Fprintf(w, "%s\nPOST %s/api/%s/pastes to create a paste.\n", s.liveCfg().Web.SiteTitle, s.baseURL(r), s.apiVersion())
-			for _, p := range pastes {
-				_, _ = fmt.Fprintf(w, "%s/%s\t%s\n", s.baseURL(r), p.ID, p.Title)
+			_, _ = fmt.Fprintf(w, "%s\n%s\n", homepage.Title, homepage.Description)
+			for _, section := range homepage.Sections {
+				_, _ = fmt.Fprintf(w, "\n%s\n", section.Title)
+				for _, item := range section.Items {
+					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", item.Label, item.URL, item.Description)
+				}
 			}
 			return
 		}

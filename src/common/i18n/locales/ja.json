@@ -295,6 +295,7 @@
     "row_get_paste": "ペーストを取得",
     "row_get_raw": "生コンテンツを取得",
     "row_delete_paste": "ペーストを削除（所有者トークンが必要）",
+    "row_homepage": "ローカライズされたホームページの内容を取得",
     "row_health": "ヘルスステータス",
     "row_version": "サーバーバージョン",
     "row_contact_get": "連絡フォームの項目と CAPTCHA を表示",
@@ -795,6 +796,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "N 回表示後に削除（0 = 無効、最大 9999）",
     "pastes_68926cce": "貼り付け",
     "list_public_pastes_27ed3c14": "公開貼り付けを一覧表示",
+    "homepage_data_e256d020": "ホームページデータ",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "HTMLページに表示される検証済みのホームページコンテンツを返します。",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "最近の公開貼り付けをページ分割して返します。",
     "page_number_default_1_ef2fc03d": "ページ番号（既定値 1）",
     "items_per_page_1_100_default_20_9446be9e": "1 ページあたりの項目数（1～100、既定値 20）",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "プレーンテキスト"
+  },
+  "homepage": {
+    "title": "ペースト 共有",
+    "description": "コードスニペット、テキスト、ファイルを即座に共有。シンタックスハイライト、有効期限オプション、自動化向けの強力な API。",
+    "sections": {
+      "features": {
+        "title": "機能",
+        "description": "コード共有に必要なすべて",
+        "items": {
+          "create": {
+            "label": "ペースト作成",
+            "description": "15以上の言語のシンタックスハイライト付きでコードやテキストを即座に共有。"
+          },
+          "recent": {
+            "label": "最近のペースト",
+            "description": "コミュニティが共有した最近の公開ペーストを閲覧。"
+          },
+          "api": {
+            "label": "REST API",
+            "description": "自動化とツール連携のためのフル機能REST API。"
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - ペースト共有サービス",

@@ -439,6 +439,7 @@
     "row_get_paste": "prendi una pasta",
     "row_get_raw": "ottieni contenuti grezzi",
     "row_delete_paste": "elimina un incolla (token del proprietario richiesto)",
+    "row_homepage": "Recupera i contenuti localizzati della homepage",
     "row_health": "stato di integrità",
     "row_version": "versione server",
     "row_contact_get": "Descrive i campi di contatto e il CAPTCHA",
@@ -939,6 +940,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "Elimina dopo N visualizzazioni (0 = disabilitato; massimo 9999)",
     "pastes_68926cce": "paste",
     "list_public_pastes_27ed3c14": "elenca gli incollamenti pubblici",
+    "homepage_data_e256d020": "Dati della homepage",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "Restituisce i contenuti convalidati della homepage visualizzati dalla pagina HTML.",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "restituisce un elenco impaginato degli incollamenti pubblici recenti.",
     "page_number_default_1_ef2fc03d": "numero di pagina (predefinito 1)",
     "items_per_page_1_100_default_20_9446be9e": "elementi per pagina (1–100, predefinito 20)",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "testo normale"
+  },
+  "homepage": {
+    "title": "Condivisione di paste",
+    "description": "condividi istantaneamente frammenti di codice, testo e file. Evidenziazione della sintassi, opzioni di scadenza e potente API per l'automazione.",
+    "sections": {
+      "features": {
+        "title": "Caratteristiche",
+        "description": "Tutto ciò di cui hai bisogno per la condivisione del codice",
+        "items": {
+          "create": {
+            "label": "Crea Incolla",
+            "description": "condividi istantaneamente frammenti di codice e testo con l'evidenziazione della sintassi per oltre 15 lingue."
+          },
+          "recent": {
+            "label": "Incolla recenti",
+            "description": "sfoglia i recenti incollamenti pubblici condivisi dalla community."
+          },
+          "api": {
+            "label": "API REST",
+            "description": "API REST completa per l'automazione e l'integrazione con i tuoi strumenti."
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - Servizio di condivisione incolla",

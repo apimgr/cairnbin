@@ -295,6 +295,7 @@
     "row_get_paste": "Paste abrufen",
     "row_get_raw": "Rohinhalt abrufen",
     "row_delete_paste": "Paste löschen (Besitzer-Token erforderlich)",
+    "row_homepage": "Lokalisierte Startseiteninhalte abrufen",
     "row_health": "Gesundheitsstatus",
     "row_version": "Serverversion",
     "row_contact_get": "Kontaktfelder und CAPTCHA anzeigen",
@@ -795,6 +796,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "Nach N Aufrufen löschen (0 = deaktiviert; maximal 9999)",
     "pastes_68926cce": "Pastes",
     "list_public_pastes_27ed3c14": "Öffentliche Pastes auflisten",
+    "homepage_data_e256d020": "Startseitendaten",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "Gibt den validierten Startseiteninhalt zurück, den die HTML-Seite darstellt.",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "Gibt eine paginierte Liste aktueller öffentlicher Pastes zurück.",
     "page_number_default_1_ef2fc03d": "Seitennummer (Standard: 1)",
     "items_per_page_1_100_default_20_9446be9e": "Einträge pro Seite (1–100, Standard: 20)",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "Klartext"
+  },
+  "homepage": {
+    "title": "Pastes teilen",
+    "description": "Teilen Sie Code-Snippets, Text und Dateien sofort. Syntaxhervorhebung, Ablaufoptionen und eine leistungsstarke API für die Automatisierung.",
+    "sections": {
+      "features": {
+        "title": "Funktionen",
+        "description": "Alles, was Sie zum Teilen von Code brauchen",
+        "items": {
+          "create": {
+            "label": "Paste erstellen",
+            "description": "Code-Schnipsel und Text sofort mit Syntax-Hervorhebung für 15+ Sprachen teilen."
+          },
+          "recent": {
+            "label": "Neueste Pastes",
+            "description": "Aktuelle öffentliche Pastes der Community durchsuchen."
+          },
+          "api": {
+            "label": "REST-API",
+            "description": "Vollwertige REST-API für Automatisierung und Tool-Integration."
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - Paste-Dienst",

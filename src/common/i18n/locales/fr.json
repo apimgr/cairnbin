@@ -295,6 +295,7 @@
     "row_get_paste": "Obtenir un paste",
     "row_get_raw": "Obtenir le contenu brut",
     "row_delete_paste": "Supprimer un paste (jeton du propriétaire requis)",
+    "row_homepage": "Obtenir le contenu localisé de la page d’accueil",
     "row_health": "État de santé",
     "row_version": "Version du serveur",
     "row_contact_get": "Décrire les champs de contact et le CAPTCHA",
@@ -795,6 +796,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "Supprimer après N consultations (0 = désactivé ; maximum 9999)",
     "pastes_68926cce": "Dépôts",
     "list_public_pastes_27ed3c14": "Lister les dépôts publics",
+    "homepage_data_e256d020": "Données de la page d’accueil",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "Renvoie le contenu validé de la page d’accueil affiché par la page HTML.",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "Renvoie une liste paginée des dépôts publics récents.",
     "page_number_default_1_ef2fc03d": "Numéro de page (par défaut : 1)",
     "items_per_page_1_100_default_20_9446be9e": "Éléments par page (1–100, par défaut : 20)",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "Texte brut"
+  },
+  "homepage": {
+    "title": "Partage de Pastes",
+    "description": "Partagez instantanément des extraits de code, du texte et des fichiers. Coloration syntaxique, options d'expiration et API puissante pour l'automatisation.",
+    "sections": {
+      "features": {
+        "title": "Fonctionnalités",
+        "description": "Tout ce dont vous avez besoin pour partager du code",
+        "items": {
+          "create": {
+            "label": "Créer un paste",
+            "description": "Partagez instantanément des extraits de code et du texte avec coloration pour 15+ langages."
+          },
+          "recent": {
+            "label": "Pastes récents",
+            "description": "Parcourez les pastes publics récents partagés par la communauté."
+          },
+          "api": {
+            "label": "API REST",
+            "description": "API REST complète pour l'automatisation et l'intégration de vos outils."
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - Service de partage de texte",

@@ -295,6 +295,7 @@
     "row_get_paste": "Obtener un paste",
     "row_get_raw": "Obtener el contenido sin formato",
     "row_delete_paste": "Eliminar un paste (requiere el token del propietario)",
+    "row_homepage": "Obtener el contenido localizado de la página de inicio",
     "row_health": "Estado de salud",
     "row_version": "Versión del servidor",
     "row_contact_get": "Describir los campos de contacto y el CAPTCHA",
@@ -795,6 +796,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "Eliminar después de N visitas (0 = desactivado; máximo 9999)",
     "pastes_68926cce": "Publicaciones",
     "list_public_pastes_27ed3c14": "Listar publicaciones públicas",
+    "homepage_data_e256d020": "Datos de la página de inicio",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "Devuelve el contenido validado de la página de inicio que muestra la página HTML.",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "Devuelve una lista paginada de publicaciones públicas recientes.",
     "page_number_default_1_ef2fc03d": "Número de página (predeterminado: 1)",
     "items_per_page_1_100_default_20_9446be9e": "Elementos por página (1–100, predeterminado: 20)",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "Texto sin formato"
+  },
+  "homepage": {
+    "title": "Compartir Pastes",
+    "description": "Comparta fragmentos de código, texto y archivos al instante. Resaltado de sintaxis, opciones de caducidad y una potente API para automatizar.",
+    "sections": {
+      "features": {
+        "title": "Características",
+        "description": "Todo lo que necesitas para compartir código",
+        "items": {
+          "create": {
+            "label": "Crear paste",
+            "description": "Comparte fragmentos de código y texto al instante con resaltado para más de 15 lenguajes."
+          },
+          "recent": {
+            "label": "Pastes recientes",
+            "description": "Explora los pastes públicos recientes compartidos por la comunidad."
+          },
+          "api": {
+            "label": "API REST",
+            "description": "API REST completa para automatización e integración con tus herramientas."
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - Servicio para compartir texto",

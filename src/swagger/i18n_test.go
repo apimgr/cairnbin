@@ -14,21 +14,38 @@ func TestLocalizedSpecUsesRequestLanguageAndKeepsOperationIDs(t *testing.T) {
 	h := New("Cairnbin", "1.0.0", "https://example.test", "v1")
 	routes := Routes("v1")
 	translated := localizeRoutes(routes, "es")
-	if translated[0].Summary != i18n.Translate("es", annotationKey(routes[0].Summary)) {
-		t.Fatalf("localized summary = %q", translated[0].Summary)
+	var pasteRoute, homepageRoute, translatedPasteRoute, translatedHomepageRoute *Route
+	for idx := range routes {
+		switch {
+		case routes[idx].Method == http.MethodGet && routes[idx].Path == "/api/v1/pastes":
+			pasteRoute = &routes[idx]
+			translatedPasteRoute = &translated[idx]
+		case routes[idx].Method == http.MethodGet && routes[idx].Path == "/api/v1/homepage":
+			homepageRoute = &routes[idx]
+			translatedHomepageRoute = &translated[idx]
+		}
 	}
-	if translated[0].Summary == routes[0].Summary {
+	if pasteRoute == nil || homepageRoute == nil || translatedPasteRoute == nil || translatedHomepageRoute == nil {
+		t.Fatal("expected paste and homepage operations in the route annotations")
+	}
+	if translatedPasteRoute.Summary != i18n.Translate("es", annotationKey(pasteRoute.Summary)) {
+		t.Fatalf("localized paste summary = %q", translatedPasteRoute.Summary)
+	}
+	if translatedPasteRoute.Summary == pasteRoute.Summary {
 		t.Fatal("Spanish OpenAPI summary remained in English")
 	}
-	if operationID(translated[0].Method, translated[0].Path) != operationID(routes[0].Method, routes[0].Path) {
+	if translatedHomepageRoute.Summary == homepageRoute.Summary {
+		t.Fatal("Spanish homepage summary remained in English")
+	}
+	if operationID(translatedPasteRoute.Method, translatedPasteRoute.Path) != operationID(pasteRoute.Method, pasteRoute.Path) {
 		t.Fatal("localized annotations changed the stable operation ID")
 	}
 
 	spec := h.buildSpec("https://example.test", "es")
 	paths := spec["paths"].(map[string]interface{})
 	get := paths["/api/v1/pastes"].(map[string]interface{})["get"].(map[string]interface{})
-	if get["summary"] != translated[0].Summary {
-		t.Errorf("spec summary = %v, want %q", get["summary"], translated[0].Summary)
+	if get["summary"] != translatedPasteRoute.Summary {
+		t.Errorf("spec summary = %v, want %q", get["summary"], translatedPasteRoute.Summary)
 	}
 }
 

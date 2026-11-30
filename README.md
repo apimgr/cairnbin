@@ -238,6 +238,7 @@ API documentation available at `https://pste.us/api/v1/server/swagger` when runn
 | Endpoint | Description |
 |----------|-------------|
 | `GET https://pste.us/server/healthz` | Health check |
+| `GET https://pste.us/api/v1/homepage` | Localized homepage content also rendered at `/` |
 | `POST https://pste.us/api/v1/pastes` | Create a paste |
 | `GET https://pste.us/api/v1/pastes/{id}` | Get a paste |
 | `DELETE https://pste.us/api/v1/pastes/{id}` | Delete a paste |

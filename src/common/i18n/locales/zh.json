@@ -295,6 +295,7 @@
     "row_get_paste": "获取粘贴",
     "row_get_raw": "获取原始内容",
     "row_delete_paste": "删除粘贴（需要所有者令牌）",
+    "row_homepage": "获取本地化首页内容",
     "row_health": "健康状态",
     "row_version": "服务器版本",
     "row_contact_get": "描述联系表单字段和验证码",
@@ -795,6 +796,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "浏览 N 次后删除（0 = 禁用；最大 9999）",
     "pastes_68926cce": "粘贴",
     "list_public_pastes_27ed3c14": "列出公开粘贴",
+    "homepage_data_e256d020": "首页数据",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "返回 HTML 首页呈现的已验证首页内容。",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "返回最近公开粘贴的分页列表。",
     "page_number_default_1_ef2fc03d": "页码（默认 1）",
     "items_per_page_1_100_default_20_9446be9e": "每页项目数（1–100，默认 20）",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "纯文本"
+  },
+  "homepage": {
+    "title": "粘贴 分享",
+    "description": "即时分享代码片段、文本和文件。语法高亮、过期选项和用于自动化的强大 API。",
+    "sections": {
+      "features": {
+        "title": "功能",
+        "description": "代码共享所需的一切",
+        "items": {
+          "create": {
+            "label": "创建粘贴",
+            "description": "即时共享代码片段和文本,支持15+种语言的语法高亮。"
+          },
+          "recent": {
+            "label": "最新粘贴",
+            "description": "浏览社区共享的最新公开粘贴。"
+          },
+          "api": {
+            "label": "REST API",
+            "description": "功能齐全的 REST API,用于自动化和工具集成。"
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - 文本分享服务",

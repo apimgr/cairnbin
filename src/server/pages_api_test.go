@@ -403,7 +403,7 @@ func TestHelpPageAPIFirstThenCompat(t *testing.T) {
 	if api < 0 || compat < 0 || api > compat {
 		t.Fatalf("REST API section must precede Compatibility (api=%d compat=%d)", api, compat)
 	}
-	for _, want := range []string{"/api/v1/pastes", `id="compat-subdomains"`, `id="compat-hastebin"`} {
+	for _, want := range []string{"/api/v1/pastes", "/api/v1/homepage", "Get localized homepage content", `id="compat-subdomains"`, `id="compat-hastebin"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("help page missing %q", want)
 		}

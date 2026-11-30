@@ -440,6 +440,7 @@
     "row_get_paste": "Get a paste",
     "row_get_raw": "Get raw content",
     "row_delete_paste": "Delete a paste (owner token required)",
+    "row_homepage": "Get localized homepage content",
     "row_health": "Health status",
     "row_version": "Server version",
     "row_contact_get": "Describe contact fields and captcha",
@@ -939,6 +940,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "Delete after N views (0 = disabled; max 9999)",
     "pastes_68926cce": "pastes",
     "list_public_pastes_27ed3c14": "List public pastes",
+    "homepage_data_e256d020": "Homepage data",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "Returns the validated homepage content rendered by the HTML homepage.",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "Returns a paginated list of recent public pastes.",
     "page_number_default_1_ef2fc03d": "Page number (default 1)",
     "items_per_page_1_100_default_20_9446be9e": "Items per page (1–100, default 20)",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "Plain Text"
+  },
+  "homepage": {
+    "title": "Paste Sharing",
+    "description": "Share code snippets, text, and files instantly. Syntax highlighting, expiration options, and powerful API for automation.",
+    "sections": {
+      "features": {
+        "title": "Features",
+        "description": "Everything you need for code sharing",
+        "items": {
+          "create": {
+            "label": "Create Paste",
+            "description": "Share code snippets and text instantly with syntax highlighting for 15+ languages."
+          },
+          "recent": {
+            "label": "Recent Pastes",
+            "description": "Browse recent public pastes shared by the community."
+          },
+          "api": {
+            "label": "REST API",
+            "description": "Full-featured REST API for automation and integration with your tools."
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - Paste Sharing Service",

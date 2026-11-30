@@ -439,6 +439,7 @@
     "row_get_paste": "جلب لصقة",
     "row_get_raw": "جلب المحتوى الخام",
     "row_delete_paste": "حذف لصقة (يتطلب رمز المالك)",
+    "row_homepage": "جلب محتوى الصفحة الرئيسية المترجم",
     "row_health": "حالة الصحة",
     "row_version": "إصدار الخادم",
     "row_contact_get": "عرض حقول الاتصال واختبار CAPTCHA",
@@ -939,6 +940,8 @@
     "delete_after_n_views_0_disabled_max_9999_f779b065": "الحذف بعد N مشاهدات (0 = معطل؛ الحد الأقصى 9999)",
     "pastes_68926cce": "اللصقات",
     "list_public_pastes_27ed3c14": "عرض اللصقات العامة",
+    "homepage_data_e256d020": "بيانات الصفحة الرئيسية",
+    "returns_the_validated_homepage_content_rendered_f3f50f6d": "يعيد محتوى الصفحة الرئيسية الذي تم التحقق منه وتعرضه صفحة HTML.",
     "returns_a_paginated_list_of_recent_public_pastes_920d2795": "يعيد قائمة مرقمة باللصقات العامة الحديثة.",
     "page_number_default_1_ef2fc03d": "رقم الصفحة (الافتراضي 1)",
     "items_per_page_1_100_default_20_9446be9e": "العناصر في الصفحة (1–100، الافتراضي 20)",
@@ -1747,6 +1750,30 @@
   },
   "create": {
     "plain_text": "نص عادي"
+  },
+  "homepage": {
+    "title": "مشاركة اللصقات",
+    "description": "شارك مقتطفات الشيفرة والنصوص والملفات فورًا. تمييز الصياغة وخيارات انتهاء الصلاحية وواجهة برمجة قوية للأتمتة.",
+    "sections": {
+      "features": {
+        "title": "المميزات",
+        "description": "كل ما تحتاجه لمشاركة الأكواد",
+        "items": {
+          "create": {
+            "label": "إنشاء لصقة",
+            "description": "شارك مقتطفات الأكواد والنصوص فورًا مع تمييز بناء الجملة لأكثر من 15 لغة."
+          },
+          "recent": {
+            "label": "اللصقات الأخيرة",
+            "description": "تصفح اللصقات العامة الأخيرة التي شاركها المجتمع."
+          },
+          "api": {
+            "label": "REST API",
+            "description": "REST API كامل المميزات للأتمتة والتكامل مع أدواتك."
+          }
+        }
+      }
+    }
   },
   "pagemeta": {
     "home_title": "{site} - خدمة مشاركة النصوص",

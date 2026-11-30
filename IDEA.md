@@ -112,6 +112,17 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - **Self-update** — checksum-verified binary swap from GitHub Releases
 - **Service lifecycle management** — install/uninstall/start/stop/restart across systemd, launchd, and Windows SCM
 
+### Homepage Content
+
+- Title: `Paste Sharing`
+- Description: `Share code snippets, text, and files instantly. Syntax highlighting, expiration options, and powerful API for automation.`
+- Section `features` — title `Features`, description `Everything you need for code sharing`
+  - Item `create` — label `Create Paste`, URL `/create`, description `Share code snippets and text instantly with syntax highlighting for 15+ languages.`
+  - Item `recent` — label `Recent Pastes`, URL `/recent`, description `Browse recent public pastes shared by the community.`
+  - Item `api` — label `REST API`, URL `/server/help`, description `Full-featured REST API for automation and integration with your tools.`
+
+Section and item IDs are stable lowercase slugs. English strings are source values; every shipped locale resolves them through the corresponding `homepage.*` translation keys.
+
 ### Compat targets
 
 The server must be 100% wire-compatible with the following services — existing scripts, CLIs, and API integrations targeting these services must work without modification:

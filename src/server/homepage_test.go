@@ -1,0 +1,160 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+
+	"github.com/apimgr/cairnbin/src/common/i18n"
+	"github.com/apimgr/cairnbin/src/config"
+)
+
+func TestHomepageEndpointsShareLocalizedModel(t *testing.T) {
+	s := newMinimalServer(&config.Config{})
+	apiRequest := httptest.NewRequest(http.MethodGet, "/api/v1/homepage?lang=es", nil)
+	apiResponse := httptest.NewRecorder()
+	s.handleHomepageAPI(apiResponse, apiRequest)
+	if apiResponse.Code != http.StatusOK {
+		t.Fatalf("homepage API status = %d, want %d", apiResponse.Code, http.StatusOK)
+	}
+
+	rootRequest := httptest.NewRequest(http.MethodGet, "/?lang=es", nil)
+	rootRequest.Header.Set("Accept", "application/json")
+	rootResponse := httptest.NewRecorder()
+	s.handleHome(rootResponse, rootRequest)
+	if rootResponse.Code != http.StatusOK {
+		t.Fatalf("homepage root status = %d, want %d", rootResponse.Code, http.StatusOK)
+	}
+
+	var apiBody, rootBody map[string]interface{}
+	if err := json.Unmarshal(apiResponse.Body.Bytes(), &apiBody); err != nil {
+		t.Fatalf("decode homepage API response: %v", err)
+	}
+	if err := json.Unmarshal(rootResponse.Body.Bytes(), &rootBody); err != nil {
+		t.Fatalf("decode homepage root response: %v", err)
+	}
+	if !reflect.DeepEqual(apiBody, rootBody) {
+		t.Fatalf("homepage models differ: API=%#v root=%#v", apiBody, rootBody)
+	}
+	data, ok := apiBody["data"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("homepage data = %#v, want an object", apiBody["data"])
+	}
+	if data["title"] == "Paste Sharing" {
+		t.Fatal("Spanish homepage title remained English")
+	}
+}
+
+func TestHomepageTranslationsExistForEveryLocale(t *testing.T) {
+	for _, lang := range i18n.SupportedCodes() {
+		t.Run(lang, func(t *testing.T) {
+			s := newMinimalServer(&config.Config{})
+			r := httptest.NewRequest(http.MethodGet, "/?lang="+lang, nil)
+			data, err := s.resolveHomepage(r)
+			if err != nil {
+				t.Fatalf("resolve homepage: %v", err)
+			}
+			if data.Title == "homepage.title" || data.Description == "homepage.description" {
+				t.Fatalf("homepage translation key leaked for locale %q: %#v", lang, data)
+			}
+			for _, section := range data.Sections {
+				if section.Title == "homepage.sections."+section.ID+".title" || section.Description == "homepage.sections."+section.ID+".description" {
+					t.Fatalf("section translation key leaked for locale %q: %#v", lang, section)
+				}
+				for _, item := range section.Items {
+					if item.Label == "homepage.sections."+section.ID+".items."+item.ID+".label" || item.Description == "homepage.sections."+section.ID+".items."+item.ID+".description" {
+						t.Fatalf("item translation key leaked for locale %q: %#v", lang, item)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestResolveHomepagePrefixesLocalURLs(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.BaseURL = "/mount"
+	s := newMinimalServer(cfg)
+	r := httptest.NewRequest(http.MethodGet, "/mount/?lang=en", nil)
+	data, err := s.resolveHomepage(r)
+	if err != nil {
+		t.Fatalf("resolve homepage: %v", err)
+	}
+	wantURLs := map[string]string{
+		"create": "/mount/create",
+		"recent": "/mount/recent",
+		"api":    "/mount/server/help",
+	}
+	for _, section := range data.Sections {
+		for _, item := range section.Items {
+			want, ok := wantURLs[item.ID]
+			if !ok {
+				t.Errorf("unexpected homepage item %q", item.ID)
+				continue
+			}
+			if item.URL != want {
+				t.Errorf("item %q URL = %q, want %q", item.ID, item.URL, want)
+			}
+			delete(wantURLs, item.ID)
+		}
+	}
+	if len(wantURLs) != 0 {
+		t.Errorf("homepage is missing items with URLs: %#v", wantURLs)
+	}
+}
+
+func TestValidateHomepage(t *testing.T) {
+	valid := homepageData{Sections: []homepageSection{{
+		ID: "features",
+		Items: []homepageItem{
+			{ID: "local", URL: "/create"},
+			{ID: "external", URL: "https://example.com/docs"},
+		},
+	}}}
+	if err := validateHomepage(valid); err != nil {
+		t.Fatalf("valid homepage rejected: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		data homepageData
+	}{
+		{
+			name: "duplicate sections",
+			data: homepageData{Sections: []homepageSection{{ID: "features"}, {ID: "features"}}},
+		},
+		{
+			name: "invalid section slug",
+			data: homepageData{Sections: []homepageSection{{ID: "Features"}}},
+		},
+		{
+			name: "duplicate item IDs",
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "/"}, {ID: "api", URL: "/help"}}}}},
+		},
+		{
+			name: "invalid item slug",
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "API", URL: "/"}}}}},
+		},
+		{
+			name: "non-HTTPS external URL",
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "http://example.com"}}}}},
+		},
+		{
+			name: "protocol-relative URL",
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "//example.com"}}}}},
+		},
+		{
+			name: "relative URL",
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "docs"}}}}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := validateHomepage(test.data); err == nil {
+				t.Fatal("invalid homepage accepted")
+			}
+		})
+	}
+}

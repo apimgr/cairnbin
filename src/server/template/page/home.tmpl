@@ -1,6 +1,6 @@
 {{define "meta" -}}
-<title>{{tf .Lang "pagemeta.home_title" "site" .SiteTitle}}</title>
-<meta name="description" content="{{t .Lang "pagemeta.home_description"}}">
+<title>{{.Homepage.Title}}{{.TitleSeparator}}{{.SiteTitle}}</title>
+<meta name="description" content="{{.Homepage.Description}}">
 {{end}}
 
 {{define "content"}}
@@ -12,12 +12,8 @@
             <span class="hero-badge-dot"></span>
             <span>{{t .Lang "home.hero_badge"}}</span>
           </div>
-          <h1 class="hero-title">
-            {{t .Lang "home.hero_title_1"}} <span class="hero-title-gradient">{{t .Lang "home.hero_title_2"}}</span>
-          </h1>
-          <p class="hero-description">
-            {{t .Lang "home.hero_description"}}
-          </p>
+          <h1 class="hero-title">{{.Homepage.Title}}</h1>
+          <p class="hero-description">{{.Homepage.Description}}</p>
           <div class="hero-actions">
             <a href="{{.AssetPrefix}}/create" class="btn btn-primary btn-lg">
               {{t .Lang "home.create_paste"}}
@@ -44,32 +40,34 @@
       </div>
     </section>
 
-    <!-- Features Section -->
-    <section class="features">
+    {{range .Homepage.Sections}}
+    <section class="features" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
       <div class="container">
         <div class="section-header">
-          <h2 class="section-title">{{t .Lang "home.features_title"}}</h2>
-          <p class="section-description">{{t .Lang "home.features_desc"}}</p>
+          <h2 class="section-title" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+          {{if .Description}}<p class="section-description">{{.Description}}</p>{{end}}
         </div>
+        {{if .Items}}
         <div class="features-grid">
-          <a href="{{.AssetPrefix}}/create" class="feature-card">
-            <div class="feature-icon" aria-hidden="true">📝</div>
-            <h3 class="feature-title">{{t .Lang "home.feature_create_title"}}</h3>
-            <p class="feature-description">{{t .Lang "home.feature_create_desc"}}</p>
+          {{$section := .}}
+          {{range .Items}}
+          {{if .URL}}
+          <a href="{{.URL}}" class="feature-card" id="homepage-item-{{$section.ID}}-{{.ID}}">
+            <h3 class="feature-title">{{.Label}}</h3>
+            {{if .Description}}<p class="feature-description">{{.Description}}</p>{{end}}
           </a>
-          <a href="{{.AssetPrefix}}/recent" class="feature-card">
-            <div class="feature-icon" aria-hidden="true">📋</div>
-            <h3 class="feature-title">{{t .Lang "home.feature_recent_title"}}</h3>
-            <p class="feature-description">{{t .Lang "home.feature_recent_desc"}}</p>
-          </a>
-          <a href="{{.AssetPrefix}}/server/help" class="feature-card">
-            <div class="feature-icon" aria-hidden="true">⚡</div>
-            <h3 class="feature-title">{{t .Lang "home.feature_api_title"}}</h3>
-            <p class="feature-description">{{t .Lang "home.feature_api_desc"}}</p>
-          </a>
+          {{else}}
+          <article class="feature-card" id="homepage-item-{{$section.ID}}-{{.ID}}">
+            <h3 class="feature-title">{{.Label}}</h3>
+            {{if .Description}}<p class="feature-description">{{.Description}}</p>{{end}}
+          </article>
+          {{end}}
+          {{end}}
         </div>
+        {{end}}
       </div>
     </section>
+    {{end}}
 
     <!-- Quick Start Section -->
     <section class="search-section">
@@ -86,7 +84,7 @@
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
           </div>
-          <pre><code id="quickstart-upload-file">curl -q -LSsf -X POST --data-binary @file.txt {{.BaseURL}}/api/v1/pastes</code></pre>
+          <pre><code id="quickstart-upload-file">curl -q -LSsf -X POST --data-binary @file.txt {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
 
         <div class="code-block-multi">
@@ -96,7 +94,7 @@
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
           </div>
-          <pre><code id="quickstart-upload-form">curl -q -LSsf -X POST -F "files=@code.py" {{.BaseURL}}/api/v1/pastes</code></pre>
+          <pre><code id="quickstart-upload-form">curl -q -LSsf -X POST -F "files=@code.py" {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
 
         <div class="code-block-multi">
@@ -109,7 +107,7 @@
           <pre><code id="quickstart-json-api">curl -q -LSsf -H "Content-Type: application/json" \
      -H "Accept: application/json" \
      -d '{"content":"Hello World","language":"text"}' \
-  {{.BaseURL}}/api/v1/pastes</code></pre>
+  {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
 
         <div class="code-block-multi">
@@ -119,7 +117,7 @@
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
           </div>
-          <pre><code id="quickstart-pipe">echo "Hello World" | curl -q -LSsf -X POST --data-binary @- {{.BaseURL}}/api/v1/pastes</code></pre>
+          <pre><code id="quickstart-pipe">echo "Hello World" | curl -q -LSsf -X POST --data-binary @- {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
       </div>
     </section>

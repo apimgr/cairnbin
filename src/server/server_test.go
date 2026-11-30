@@ -1667,6 +1667,30 @@ func TestHandleVersion(t *testing.T) {
 
 // ─── Server.handleAPIInfo ────────────────────────────────────────────────────
 
+func TestHandleHomepageAPI(t *testing.T) {
+	s := newMinimalServer(&config.Config{})
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/homepage", nil)
+	w := httptest.NewRecorder()
+	s.handleHomepageAPI(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("homepage status = %d, want %d", w.Code, http.StatusOK)
+	}
+	var body struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Title       string        `json:"title"`
+			Description string        `json:"description"`
+			Sections    []interface{} `json:"sections"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+		t.Fatalf("decode homepage response: %v", err)
+	}
+	if !body.OK || body.Data.Title != "Paste Sharing" || body.Data.Description == "" || len(body.Data.Sections) != 1 {
+		t.Fatalf("homepage response = %#v, want the declared localized homepage model", body)
+	}
+}
+
 func TestHandleAPIInfo(t *testing.T) {
 	s := &Server{version: "1.0", cfg: &config.Config{}}
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/server/info", nil)
@@ -3274,7 +3298,7 @@ func TestHandleOfflineNilTemplates(t *testing.T) {
 // ─── Handlers using db + nil templates ───────────────────────────────────────
 
 func TestHandleHomeNilTemplates(t *testing.T) {
-	t.Run("JSON accept returns recent paste data", func(t *testing.T) {
+	t.Run("JSON accept returns homepage data", func(t *testing.T) {
 		db := &stubDB{}
 		s := newServerWithDB(&config.Config{}, db)
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -3291,8 +3315,15 @@ func TestHandleHomeNilTemplates(t *testing.T) {
 		if response["ok"] != true {
 			t.Errorf("home JSON response missing data: %#v", response)
 		}
-		if _, ok := response["data"].([]interface{}); !ok {
-			t.Errorf("home JSON data is not an array: %#v", response["data"])
+		data, ok := response["data"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("home JSON data is not an object: %#v", response["data"])
+		}
+		if data["title"] != "Paste Sharing" {
+			t.Errorf("home JSON title = %v, want %q", data["title"], "Paste Sharing")
+		}
+		if sections, ok := data["sections"].([]interface{}); !ok || len(sections) != 1 {
+			t.Errorf("home JSON sections = %#v, want the declared section", data["sections"])
 		}
 	})
 

@@ -64,7 +64,7 @@ Frontend resource routes use the same client detection as the API. Browsers rece
 
 | Frontend route | JSON response |
 |---------------|---------------|
-| `GET /` | `{ "ok": true, "data": [...] }` with recent public pastes |
+| `GET /` with `Accept: application/json` | `{ "ok": true, "data": { "title": "...", "description": "...", "sections": [...] } }` with the localized homepage content model |
 | `GET /pastes` | `{ "ok": true, "data": [...], "pagination": {...} }` with the requested list and pagination |
 | `GET /{id}` | The same paste object envelope as `GET /api/v1/pastes/{id}`; link pastes redirect to their target |
 | `POST /pastes` | JSON create response when `Accept: application/json` is sent |
@@ -180,6 +180,17 @@ GET https://pste.us/api/healthz
 ```
 
 `/server/healthz` and the optional `/healthz` root alias use the same content negotiation: `Accept: application/json` returns the health JSON (and takes precedence when the header also lists HTML or plain text), `Accept: text/html` returns HTML, and `Accept: text/plain` or a CLI user agent returns plain text. The API routes return JSON by default; `Accept: application/json` takes precedence over `Accept: text/plain`, while `.txt`, `Accept: text/plain`, or a curl-style client requests plain text. `/api/healthz` is a direct alias of `/api/v1/server/healthz` with no redirect.
+
+## Homepage Data
+
+`GET /api/v1/homepage` returns the localized content model used to render `/`:
+
+```bash
+curl -q -LSsf -H 'Accept: application/json' \
+  'https://pste.us/api/v1/homepage?lang=es'
+```
+
+The success envelope contains `data.title`, `data.description`, and `data.sections`. Sections and their items have stable lowercase-slug IDs; each item includes a label, URL, and description. Human-readable fields use the request's resolved locale, following the same query, cookie, and `Accept-Language` rules as the HTML homepage.
 
 ### Server pages
 

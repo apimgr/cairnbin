@@ -96,7 +96,58 @@ func Routes(apiVersion string) []Route {
 		},
 	}
 
+	homepageSchema := map[string]interface{}{
+		"type":     "object",
+		"required": []string{"ok", "data"},
+		"properties": map[string]interface{}{
+			"ok": map[string]interface{}{"type": "boolean", "enum": []bool{true}},
+			"data": map[string]interface{}{
+				"type":     "object",
+				"required": []string{"title", "description", "sections"},
+				"properties": map[string]interface{}{
+					"title":       map[string]interface{}{"type": "string"},
+					"description": map[string]interface{}{"type": "string"},
+					"sections": map[string]interface{}{
+						"type": "array",
+						"items": map[string]interface{}{
+							"type":     "object",
+							"required": []string{"id", "title", "description", "items"},
+							"properties": map[string]interface{}{
+								"id":          map[string]interface{}{"type": "string"},
+								"title":       map[string]interface{}{"type": "string"},
+								"description": map[string]interface{}{"type": "string"},
+								"items": map[string]interface{}{
+									"type": "array",
+									"items": map[string]interface{}{
+										"type":     "object",
+										"required": []string{"id", "label", "url", "description"},
+										"properties": map[string]interface{}{
+											"id":          map[string]interface{}{"type": "string"},
+											"label":       map[string]interface{}{"type": "string"},
+											"url":         map[string]interface{}{"type": "string", "format": "uri-reference"},
+											"description": map[string]interface{}{"type": "string"},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
 	routes := []Route{
+		{
+			Method:      "GET",
+			Path:        apiBase + "/homepage",
+			Tag:         "server",
+			Summary:     "Homepage data",
+			Description: "Returns the validated homepage content rendered by the HTML homepage.",
+			Responses: map[int]ResponseSpec{
+				200: {Description: "Homepage data", ContentType: "application/json", Schema: homepageSchema},
+			},
+		},
 		{
 			Method:      "GET",
 			Path:        apiBase + "/pastes",
