@@ -96,6 +96,7 @@ func TestOk_NoColor(t *testing.T) {
 }
 
 func TestOk_Color(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
 	_ = os.Unsetenv("NO_COLOR")
 	got := ok()
 	if got == "[ok] " {
@@ -103,6 +104,15 @@ func TestOk_Color(t *testing.T) {
 	}
 	if got == "" {
 		t.Error("ok() should not return empty string")
+	}
+}
+
+func TestOk_DumbTerminal(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	_ = os.Unsetenv("NO_COLOR")
+	t.Setenv("TERM", "dumb")
+	if got := ok(); got != "[ok] " {
+		t.Errorf("ok() with TERM=dumb = %q; want '[ok] '", got)
 	}
 }
 

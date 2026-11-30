@@ -53,11 +53,29 @@ type Snapshot struct {
 	Reason             string
 	Message            string
 	Since              time.Time
+	Duration           time.Duration
 	SelfHealingEnabled bool
 	Attempts           int
 	LastAttempt        time.Time
 	NextAttempt        time.Time
 	RetryInterval      time.Duration
+}
+
+// RestoreMaintenance marks startup as recovering a maintenance state left by
+// a prior process. The retry count intentionally resets for this process.
+func (m *Monitor) RestoreMaintenance(reason, message string, since time.Time) {
+	if since.IsZero() {
+		since = time.Now()
+	}
+	m.mu.Lock()
+	m.state = StateMaintenance
+	m.reason = reason
+	m.message = message
+	m.since = since
+	m.attempts = 0
+	m.lastAttempt = time.Time{}
+	m.nextAttempt = time.Now().Add(m.retryInterval)
+	m.mu.Unlock()
 }
 
 // RetrySeconds returns the Retry-After header value in whole seconds (minimum 1).
@@ -221,7 +239,8 @@ func (m *Monitor) Exit() {
 		m.mu.Unlock()
 		return
 	}
-	dur := time.Since(m.since).Round(time.Second)
+	since := m.since
+	dur := time.Since(since).Round(time.Second)
 	reason := m.reason
 	m.state = StateNormal
 	m.reason = ""
@@ -232,6 +251,9 @@ func (m *Monitor) Exit() {
 	fire := m.notifyOnExit
 	hook := m.onTransition
 	snap := m.snapshotLocked()
+	snap.Reason = reason
+	snap.Since = since
+	snap.Duration = dur
 	m.mu.Unlock()
 
 	if hook != nil {
@@ -287,6 +309,10 @@ func (m *Monitor) tick() {
 		if !selfHealing {
 			return
 		}
+		if ok {
+			m.Exit()
+			return
+		}
 		m.mu.Lock()
 		capped := m.maxAttempts > 0 && m.attempts >= m.maxAttempts
 		if !capped {
@@ -295,9 +321,6 @@ func (m *Monitor) tick() {
 			m.nextAttempt = m.lastAttempt.Add(m.retryInterval)
 		}
 		m.mu.Unlock()
-		if ok {
-			m.Exit()
-		}
 	default:
 		// Starting or Normal.
 		if ok {

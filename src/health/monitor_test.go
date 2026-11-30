@@ -185,3 +185,44 @@ func TestStartStopsOnContextCancel(t *testing.T) {
 		t.Fatal("Start did not return after context cancel")
 	}
 }
+
+func TestRestoreMaintenanceChecksRecoveryAndPreservesCause(t *testing.T) {
+	m := newTestMonitor(true, 3)
+	since := time.Now().Add(-2 * time.Minute).Round(time.Second)
+	m.RestoreMaintenance(ReasonFileWrite, "disk full", since)
+	var notified Snapshot
+	m.SetNotifier(func(event string, snapshot Snapshot) {
+		if event != "exit" {
+			t.Fatalf("notification event = %q, want exit", event)
+		}
+		notified = snapshot
+	})
+	m.SetChecker(func() (bool, string, string) { return true, "", "" })
+	m.tick()
+	if m.InMaintenance() {
+		t.Fatal("restored maintenance state did not exit after a successful probe")
+	}
+	if notified.Reason != ReasonFileWrite || !notified.Since.Equal(since) || notified.Duration < time.Minute {
+		t.Fatalf("recovery snapshot lost persisted cause or duration: %+v", notified)
+	}
+	if notified.Attempts != 0 {
+		t.Fatalf("restart should reset attempts, got %d", notified.Attempts)
+	}
+}
+
+func TestSuccessfulRecoveryDoesNotCountAsFailedAttempt(t *testing.T) {
+	m := newTestMonitor(true, 3)
+	fail := true
+	m.SetChecker(func() (bool, string, string) {
+		if fail {
+			return false, ReasonDatabaseConnection, "db down"
+		}
+		return true, "", ""
+	})
+	m.tick()
+	fail = false
+	m.tick()
+	if got := m.Snapshot().Attempts; got != 0 {
+		t.Fatalf("successful recovery counted as a failed attempt: %d", got)
+	}
+}

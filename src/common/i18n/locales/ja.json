@@ -1318,7 +1318,7 @@
     "server_title": "高速な公開 Cairnbin サービス",
     "show_help_extended": "ヘルプを表示（各コマンドでも --help を使用できます）",
     "subcommand_details": "詳細は {command} --help を実行してください。",
-    "maintenance_help": "メンテナンスコマンド:\n\nbackup [file] - サービスデータのアーカイブを作成して検証\n  既定: {backup_dir}/{project_name}_backup_YYYY-MM-DD_HHMMSS.tar.gz\n  --include-ssl は ssl/ を含め、--include-data はデータディレクトリを含めます\nbackup test [file] - バックアップを検証して一時領域へ復元テスト（省略時は最新の完全バックアップ）\nrestore [file] - アーカイブを復元（省略時は最新の完全バックアップ。サーバーを停止して再起動）\nupdate [cmd] - 更新を管理: check、yes（インストール）、branch <stable|beta|devel>\nmode <mode> - production または development モードを設定\nsetup - サーバー設定をリセット（初回起動または root のみ）\npgp <action> - セキュリティ鍵ペアを管理\n  generate | rotate | publish | export public [path] | export private <path> | import <file> | delete\ntoken <action> - list | revoke <prefix>\ndata <action> <prefix> - 所有者トークンのプレフィックスでデータをエクスポートまたは削除\nsecret rotate <name> - installation_secret または encryption_key をローテーション\ncompliance report - コンプライアンス状態の概要を表示\nemail test [--to ADDRESS] [--dry-run] - SMTP 送信テストまたはテンプレート検証（root または運用者トークンが必要）\n\n例:\n  {project_name} --maintenance backup\n  {project_name} --maintenance restore backup.tar.gz\n  {project_name} --maintenance mode development\n  {project_name} --maintenance pgp generate\n  {project_name} --maintenance token list\n  {project_name} --maintenance data export own_abc123\n  {project_name} --maintenance compliance report",
+    "maintenance_help": "メンテナンスコマンド:\n\nbackup [file] - サービスデータのアーカイブを作成して検証\n  既定: {backup_dir}/{project_name}_backup_YYYY-MM-DD_HHMMSS.tar.gz\n  --include-ssl は ssl/ を含め、--include-data はデータディレクトリを含めます\nbackup test [file] - バックアップを検証して一時領域へ復元テスト（省略時は最新の完全バックアップ）\nrestore [file] - アーカイブを復元（省略時は最新の完全バックアップ。サーバーを停止して再起動）\nupdate [cmd] - 更新を管理: check、yes（インストール）、branch <stable|beta|devel>\nmode <mode> - production または development モードを設定\nsetup - 初回起動を初期化、または root 専用の読み取り専用復旧案内を表示\npgp <action> - セキュリティ鍵ペアを管理\n  generate | rotate | publish | export public [path] | export private <path> | import <file> | delete\ntoken <action> - list | revoke <prefix>\ndata <action> <prefix> - 所有者トークンのプレフィックスでデータをエクスポートまたは削除\nsecret rotate <name> - installation_secret または encryption_key をローテーション\ncompliance report - コンプライアンス状態の概要を表示\nemail test [--to ADDRESS] [--dry-run] - SMTP 送信テストまたはテンプレート検証（root または運用者トークンが必要）\n\n例:\n  {project_name} --maintenance backup\n  {project_name} --maintenance restore backup.tar.gz\n  {project_name} --maintenance mode development\n  {project_name} --maintenance pgp generate\n  {project_name} --maintenance token list\n  {project_name} --maintenance data export own_abc123\n  {project_name} --maintenance compliance report",
     "update_help": "更新管理:\n\ncheck - 利用可能な更新を確認し、インストール済みバージョンと最新リリースを比較\nyes - 最新版をダウンロードしてインストールし、バイナリを置き換えて再起動\nbranch <name> - stable（既定）、beta、devel のリリースチャネルを選択\n\n例:\n  {binary} --update check\n  {binary} --update yes\n  {binary} --update branch beta",
     "update_current": "現在:\n  バージョン: {version}\n  チャネル:   {branch}",
     "update_latest": "  最新: {latest}",
@@ -1826,6 +1826,10 @@
       "update_installed": {
         "subject": "アップデートをインストールしました - {app_name}",
         "body": "アップデートをインストールしました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\n{app_name} は更新され、再起動しています。\n以前のバージョン: {current_version}\n新しいバージョン: {new_version}\nブランチ: {branch}\n\n対応は不要です。\n{app_url}"
+      },
+      "maintenance_recovered": {
+        "subject": "メンテナンス復旧 - {app_name}",
+        "body": "オペレーターによる再起動後、サーバーはメンテナンスモードから復旧しました。\n原因: {cause}\n期間: {duration}\n復旧時刻: {recovered_at}\n状態: {status}\n\n{app_url}"
       }
     }
   }

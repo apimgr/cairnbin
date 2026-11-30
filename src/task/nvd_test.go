@@ -128,3 +128,66 @@ func TestNVDIncrementalDateRangeIsSplitAt120Days(t *testing.T) {
 		}
 	}
 }
+
+func TestNVDPageTimeoutIncludesResponseBodyAndIgnoresClientTimeout(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(100 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"totalResults":1,"resultsPerPage":2000,"startIndex":0,"vulnerabilities":[{"cve":{"id":"CVE-2026-1"}}]}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	client := srv.Client()
+	client.Timeout = 10 * time.Millisecond
+	if err := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, client)(context.Background()); err != nil {
+		t.Fatalf("NVD update with a slow response body: %v", err)
+	}
+}
+
+func TestNVDPageBodyReadUsesSchedulerTaskDeadline(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cveDir := filepath.Join(dir, "security", "cve")
+	if err := os.MkdirAll(cveDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldRecords := []byte(`[{"id":"CVE-2026-1","description":"last good"}]`)
+	if err := os.WriteFile(filepath.Join(cveDir, "nvd.json"), oldRecords, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	oldStamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) + "\n"
+	stampPath := filepath.Join(cveDir, ".last_updated")
+	if err := os.WriteFile(stampPath, []byte(oldStamp), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, srv.Client())(ctx)
+	if err == nil {
+		t.Fatal("NVD update succeeded after the scheduler task deadline")
+	}
+	gotRecords, err := os.ReadFile(filepath.Join(cveDir, "nvd.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotRecords) != string(oldRecords) {
+		t.Fatalf("task timeout changed last good data: %s", gotRecords)
+	}
+	gotStamp, err := os.ReadFile(stampPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotStamp) != oldStamp {
+		t.Fatalf("task timeout changed successful-update timestamp: %s", gotStamp)
+	}
+}

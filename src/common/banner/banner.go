@@ -34,7 +34,9 @@ type BannerConfig struct {
 	// TorURL is the hidden-service URL (http://{onion}); empty when Tor is off.
 	TorURL string
 	// FirstRun is true when server.yml was generated this startup (micro shows [SETUP]).
-	FirstRun bool
+	FirstRun               bool
+	OperatorToken          string
+	OperatorTokenGenerated bool
 	// StartedAt is the startup timestamp; zero value means time.Now().
 	StartedAt time.Time
 }
@@ -77,6 +79,15 @@ func writeStartupBanner(w io.Writer, cfg BannerConfig) {
 		default:
 			printStartupBannerMicro(&output, cfg, size.Cols)
 		}
+	}
+	if cfg.OperatorTokenGenerated && cfg.OperatorToken != "" {
+		fmt.Fprintf(&output, "Admin token (shown once): %s\n", cfg.OperatorToken)
+	} else if cfg.OperatorToken != "" {
+		token := cfg.OperatorToken
+		if len(token) > 4 {
+			token = "adm_..." + token[len(token)-4:]
+		}
+		fmt.Fprintf(&output, "Admin token: %s\n", token)
 	}
 	_, _ = w.Write(output.Bytes())
 }

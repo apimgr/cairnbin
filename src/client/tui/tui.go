@@ -91,7 +91,7 @@ func newModel(cfg ClientConfig) Model {
 	// Resolve dark/light/auto per AI.md "CLI Theme Configuration" —
 	// GetTerminalPalette handles the "auto" -> system-detect branch.
 	CurrentTheme = theme.GetTerminalPalette(cfg.Theme)
-	useUnicode = cfg.Unicode
+	useUnicode = currentDisplayEnv(cfg.Unicode).SupportsUnicode()
 	styles := StylesFromTerminalPalette(CurrentTheme)
 	ts := terminal.GetTerminalSize()
 

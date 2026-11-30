@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/model"
@@ -15,8 +16,22 @@ type largeSitemapDB struct {
 	total int
 }
 
+type sitemapItemsDB struct {
+	*stubDB
+	items []model.PasteListItem
+	paste *model.Paste
+}
+
 func (d *largeSitemapDB) GetPublicPastes(page, limit int) ([]model.PasteListItem, int, error) {
 	return nil, d.total, nil
+}
+
+func (d *sitemapItemsDB) GetPublicPastes(page, limit int) ([]model.PasteListItem, int, error) {
+	return d.items, len(d.items), nil
+}
+
+func (d *sitemapItemsDB) GetPasteByID(id string) (*model.Paste, error) {
+	return d.paste, nil
 }
 
 func TestHandleSitemap_XML(t *testing.T) {
@@ -50,6 +65,32 @@ func TestHandleSitemap_XML(t *testing.T) {
 	// Never expose /api/* endpoints.
 	if strings.Contains(body, "/api/") {
 		t.Errorf("sitemap must not include /api/ endpoints: %s", body)
+	}
+	if strings.Contains(body, "<lastmod>") {
+		t.Errorf("static sitemap pages must omit lastmod without a source timestamp: %s", body)
+	}
+}
+
+func TestHandleSitemapUsesStoredPasteModificationTime(t *testing.T) {
+	createdAt := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.FixedZone("test", -5*60*60))
+	updatedAt := time.Date(2025, time.February, 3, 4, 5, 6, 0, time.FixedZone("test", -5*60*60))
+	db := &sitemapItemsDB{
+		stubDB: &stubDB{},
+		items:  []model.PasteListItem{{ID: "public01"}},
+		paste:  &model.Paste{ID: "public01", Visibility: model.VisibilityPublic, CreatedAt: createdAt, UpdatedAt: updatedAt},
+	}
+	s := New(db, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("/sitemap.xml status = %d, want 200", w.Code)
+	}
+	if got := strings.Count(w.Body.String(), "<lastmod>"); got != 1 {
+		t.Fatalf("lastmod count = %d, want one paste timestamp: %s", got, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "<lastmod>2025-02-03</lastmod>") {
+		t.Fatalf("sitemap missing stored updated_at in UTC: %s", w.Body.String())
 	}
 }
 

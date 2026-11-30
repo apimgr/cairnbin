@@ -31,6 +31,12 @@ func (res *Resolver) Resolve(query string, vars map[string]interface{}) (interfa
 
 // ResolveLocalized uses the request language for human-readable schema descriptions.
 func (res *Resolver) ResolveLocalized(query string, vars map[string]interface{}, lang string) (interface{}, []map[string]interface{}) {
+	return res.ResolveLocalizedWithContentRestriction(query, vars, lang, nil)
+}
+
+// ResolveLocalizedWithContentRestriction applies the request's operator
+// content policy to every paste result before returning it.
+func (res *Resolver) ResolveLocalizedWithContentRestriction(query string, vars map[string]interface{}, lang string, restricted func(string) bool) (interface{}, []map[string]interface{}) {
 	q := strings.TrimSpace(query)
 
 	// __schema introspection
@@ -54,17 +60,20 @@ func (res *Resolver) ResolveLocalized(query string, vars map[string]interface{},
 		if id == "" {
 			return nil, errList("id is required for paste query")
 		}
-		return res.resolvePaste(id)
+		return res.resolvePaste(id, restricted)
 	}
 
 	// pastes(page: N, limit: N) { … }
 	page := intVar(vars, "page", 1)
 	limit := intVar(vars, "limit", 20)
-	return res.resolvePastes(page, limit)
+	return res.resolvePastes(page, limit, restricted)
 }
 
 // resolvePaste returns a single paste by ID.
-func (res *Resolver) resolvePaste(id string) (interface{}, []map[string]interface{}) {
+func (res *Resolver) resolvePaste(id string, restricted func(string) bool) (interface{}, []map[string]interface{}) {
+	if restricted != nil && restricted(id) {
+		return nil, errList("paste not found")
+	}
 	paste, err := res.db.GetPasteByID(id)
 	if err != nil || paste == nil {
 		return nil, errList("paste not found")
@@ -76,7 +85,7 @@ func (res *Resolver) resolvePaste(id string) (interface{}, []map[string]interfac
 }
 
 // resolvePastes returns a paginated list of public pastes.
-func (res *Resolver) resolvePastes(page, limit int) (interface{}, []map[string]interface{}) {
+func (res *Resolver) resolvePastes(page, limit int, restricted func(string) bool) (interface{}, []map[string]interface{}) {
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
@@ -86,6 +95,15 @@ func (res *Resolver) resolvePastes(page, limit int) (interface{}, []map[string]i
 	pastes, total, err := res.db.GetPublicPastes(page, limit)
 	if err != nil {
 		return nil, errList("database error")
+	}
+	if restricted != nil {
+		filtered := pastes[:0]
+		for _, paste := range pastes {
+			if !restricted(paste.ID) {
+				filtered = append(filtered, paste)
+			}
+		}
+		pastes = filtered
 	}
 	// PasteListItem has no sensitive fields — safe to return directly.
 	return map[string]interface{}{

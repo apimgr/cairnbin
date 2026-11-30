@@ -873,18 +873,46 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 		probeURL := "http://" + address + ":" + port + "/api/" + apiVersion + "/server/healthz"
 		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Get(probeURL)
-		if err != nil || resp.StatusCode >= 500 {
-			detail := "server returned an error status"
-			if err != nil {
-				detail = err.Error()
+		request, err := http.NewRequest(http.MethodGet, probeURL, nil)
+		if err != nil {
+			_, _ = fmt.Fprintf(stdout, "%s: status unavailable\n", binaryName)
+			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", err.Error()))
+			return 1
+		}
+		request.Header.Set("Accept", "application/json")
+		resp, err := client.Do(request)
+		if err != nil {
+			_, _ = fmt.Fprintf(stdout, "%s: status unavailable\n", binaryName)
+			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", err.Error()))
+			return 1
+		}
+		var health struct {
+			Status string `json:"status"`
+		}
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&health)
+		closeErr := resp.Body.Close()
+		if decodeErr != nil || closeErr != nil || health.Status == "" {
+			detail := "health response was invalid"
+			if decodeErr != nil {
+				detail = decodeErr.Error()
+			} else if closeErr != nil {
+				detail = closeErr.Error()
 			}
+			_, _ = fmt.Fprintf(stdout, "%s: status unavailable\n", binaryName)
 			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", detail))
 			return 1
 		}
-		_ = resp.Body.Close()
-		_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "status_healthy", "project_name", binaryName, "port", port))
-		return 0
+		if health.Status == "healthy" && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+			_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "status_healthy", "project_name", binaryName, "port", port))
+			return 0
+		}
+		detail := health.Status
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			detail = fmt.Sprintf("%s (HTTP %d)", detail, resp.StatusCode)
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s (port %s)\n", binaryName, health.Status, port)
+		_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", detail))
+		return 1
 	}
 
 	for _, dir := range []string{configDir, dataDir, logsDir, cacheDir, backupDir} {
@@ -1121,17 +1149,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	if cfg.Server.DataDir == "" {
 		cfg.Server.DataDir = dataDir
-	}
-
-	// ── GeoIP directory ───────────────────────────────────────────────────────
-
-	if cfg.Server.GeoIP.Dir == "" {
-		cfg.Server.GeoIP.Dir = filepath.Join(dataDir, "security", "geoip")
-	}
-	if cfg.Server.GeoIP.Enabled {
-		if err := paths.EnsureDir(cfg.Server.GeoIP.Dir); err != nil {
-			log.Printf("warning: geoip dir: %v", err)
-		}
 	}
 
 	// ── Database ──────────────────────────────────────────────────────────────
@@ -1552,13 +1569,13 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// Temporary IP blocks auto-release when their duration expires (PART 11):
 	// checked every minute by the scheduler.
-	logSchedErr(sched.Register("ip_block_release", "IP Block Release", "@every 1m", true, func(ctx context.Context) error {
+	logSchedErr(sched.Register("ip_block_cleanup", "IP Block Cleanup", "@every 1m", true, func(ctx context.Context) error {
 		srv.SweepIPBlocks()
 		return nil
 	}))
 
 	// Weekly GeoIP database refresh (Sunday 03:00).
-	logSchedErr(sched.Register("geoip_update", "GeoIP Update", "0 3 * * 0", srv.GeoIPEnabled(), func(ctx context.Context) error {
+	logSchedErr(sched.Register("geoip_update", "GeoIP Update", "0 3 * * 0", true, func(ctx context.Context) error {
 		if err := srv.UpdateGeoIP(); err != nil {
 			return err
 		}
@@ -1593,7 +1610,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 	for id, tc := range cfg.Server.Scheduler.Tasks {
 		if tc.Schedule != "" {
-			if err := sched.SetSchedule(id, tc.Schedule); err != nil {
+			if !schedulerTaskScheduleOverridable(id) {
+				log.Printf("scheduler: ignoring configured schedule for %s; the schedule is fixed", id)
+			} else if err := sched.SetSchedule(id, tc.Schedule); err != nil {
 				log.Printf("scheduler: invalid configured schedule for %s: %v", id, err)
 			}
 		}
@@ -1608,18 +1627,23 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				sched.DisableTask(id)
 			}
 		}
-		if tc.RetryOnFail != nil || tc.RetryDelay != "" || tc.MaxRetries > 0 {
-			retryEnabled := id == "blocklist_update" || id == "cve_update"
-			if tc.RetryOnFail != nil {
-				retryEnabled = *tc.RetryOnFail
+		retryEnabled := id == "blocklist_update" || id == "cve_update"
+		if tc.RetryOnFail != nil {
+			retryEnabled = *tc.RetryOnFail
+		}
+		delay := time.Duration(0)
+		if tc.RetryDelay != "" {
+			if parsed, err := time.ParseDuration(tc.RetryDelay); err == nil {
+				delay = parsed
 			}
-			var delay time.Duration
-			if tc.RetryDelay != "" {
-				if d, err := time.ParseDuration(tc.RetryDelay); err == nil {
-					delay = d
-				}
-			}
-			sched.SetRetry(id, retryEnabled, delay, tc.MaxRetries)
+		}
+		sched.SetRetry(id, retryEnabled, delay, 0)
+		timeout := time.Hour
+		if tc.Timeout != "" {
+			timeout, _ = time.ParseDuration(tc.Timeout)
+		}
+		if err := sched.SetTimeout(id, timeout); err != nil {
+			log.Printf("scheduler: invalid configured timeout for %s: %v", id, err)
 		}
 	}
 
@@ -1783,7 +1807,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		cfgMgr.Start(stopCfgMgr, srv.OnConfigChange, func(next *config.Config) {
 			for id, taskConfig := range next.Server.Scheduler.Tasks {
 				if taskConfig.Schedule != "" {
-					if err := sched.SetSchedule(id, taskConfig.Schedule); err != nil {
+					if !schedulerTaskScheduleOverridable(id) {
+						log.Printf("scheduler: ignoring reloaded schedule for %s; the schedule is fixed", id)
+					} else if err := sched.SetSchedule(id, taskConfig.Schedule); err != nil {
 						log.Printf("scheduler: invalid reloaded schedule for %s: %v", id, err)
 					}
 				}
@@ -1794,16 +1820,21 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 						sched.DisableTask(id)
 					}
 				}
-				if taskConfig.RetryOnFail != nil || taskConfig.RetryDelay != "" || taskConfig.MaxRetries > 0 {
-					retryEnabled := id == "blocklist_update" || id == "cve_update"
-					if taskConfig.RetryOnFail != nil {
-						retryEnabled = *taskConfig.RetryOnFail
-					}
-					delay := time.Duration(0)
-					if taskConfig.RetryDelay != "" {
-						delay, _ = time.ParseDuration(taskConfig.RetryDelay)
-					}
-					sched.SetRetry(id, retryEnabled, delay, taskConfig.MaxRetries)
+				retryEnabled := id == "blocklist_update" || id == "cve_update"
+				if taskConfig.RetryOnFail != nil {
+					retryEnabled = *taskConfig.RetryOnFail
+				}
+				delay := time.Duration(0)
+				if taskConfig.RetryDelay != "" {
+					delay, _ = time.ParseDuration(taskConfig.RetryDelay)
+				}
+				sched.SetRetry(id, retryEnabled, delay, 0)
+				timeout := time.Hour
+				if taskConfig.Timeout != "" {
+					timeout, _ = time.ParseDuration(taskConfig.Timeout)
+				}
+				if err := sched.SetTimeout(id, timeout); err != nil {
+					log.Printf("scheduler: invalid reloaded timeout for %s: %v", id, err)
 				}
 			}
 		})
@@ -1875,16 +1906,18 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				overlayURLs = append(overlayURLs, overlayProto+"://"+address)
 			}
 			emitStartupOutput(os.Stdout, banner.BannerConfig{
-				AppName:   appName,
-				Version:   Version,
-				AppMode:   string(mode.Get()),
-				Debug:     mode.IsDebugEnabled(),
-				Lang:      activeLang,
-				PublicURL: publicURL,
-				ListenURL: listenURL,
-				TorURL:    torURL,
-				URLs:      overlayURLs,
-				FirstRun:  cfg.FirstRun,
+				AppName:                appName,
+				Version:                Version,
+				AppMode:                string(mode.Get()),
+				Debug:                  mode.IsDebugEnabled(),
+				Lang:                   activeLang,
+				PublicURL:              publicURL,
+				ListenURL:              listenURL,
+				TorURL:                 torURL,
+				URLs:                   overlayURLs,
+				FirstRun:               cfg.FirstRun,
+				OperatorToken:          cfg.Server.Token,
+				OperatorTokenGenerated: cfg.ServerTokenGenerated,
 			}, addr, cfgFile)
 		})
 		if err := srv.Run(ctx, addr); err != nil {
@@ -2739,6 +2772,10 @@ func logSchedErr(err error) {
 	if err != nil {
 		log.Printf("warning: scheduler registration: %v", err)
 	}
+}
+
+func schedulerTaskScheduleOverridable(id string) bool {
+	return id != "public_ip_refresh"
 }
 
 // schedulerNotifier returns a scheduler notifier that audits every task run and

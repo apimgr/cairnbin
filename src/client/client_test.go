@@ -239,6 +239,61 @@ func TestSaveIfEmptyOrInvalid_CurrentInvalidFlagValid(t *testing.T) {
 	}
 }
 
+func TestValidAPITokenSyntax(t *testing.T) {
+	valid := "own_abcdefghijklmnopqrstuvwxyzABCDEF"
+	if !validAPITokenSyntax(valid) {
+		t.Fatalf("expected documented token format to be valid")
+	}
+	for _, token := range []string{"", "bad_abcdefghijklmnopqrstuvwxyzABCDEF", "own_too-short", "own_abcdefghijklmnopqrstuvwxyzABCDEF!"} {
+		if validAPITokenSyntax(token) {
+			t.Errorf("accepted invalid token syntax %q", token)
+		}
+	}
+}
+
+func TestCheckAPITokenOnlyTreats200And401AsDefinitive(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusServiceUnavailable} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/server/auth/check" || r.Header.Get("Authorization") == "" {
+				t.Errorf("unexpected token check request: %s", r.URL.Path)
+			}
+			w.WriteHeader(status)
+		}))
+		valid, determinate := checkAPIToken(server.URL, "own_abcdefghijklmnopqrstuvwxyzABCDEF", "v1")
+		server.Close()
+		switch status {
+		case http.StatusOK:
+			if !valid || !determinate {
+				t.Errorf("HTTP 200 result = (%t, %t), want (true, true)", valid, determinate)
+			}
+		case http.StatusUnauthorized:
+			if valid || !determinate {
+				t.Errorf("HTTP 401 result = (%t, %t), want (false, true)", valid, determinate)
+			}
+		default:
+			if valid || determinate {
+				t.Errorf("HTTP %d result = (%t, %t), want (false, false)", status, valid, determinate)
+			}
+		}
+	}
+}
+
+func TestCheckAPITokenDoesNotFollowRedirects(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/server/auth/check" {
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	valid, determinate := checkAPIToken(server.URL, "own_abcdefghijklmnopqrstuvwxyzABCDEF", "v1")
+	if valid || determinate {
+		t.Fatalf("redirect result = (%t, %t), want (false, false)", valid, determinate)
+	}
+}
+
 // ─── detectMode ───────────────────────────────────────────────────────────────
 
 func TestDetectMode_HelpFlag(t *testing.T) {

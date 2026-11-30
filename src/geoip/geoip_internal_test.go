@@ -2,9 +2,7 @@ package geoip
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -72,12 +70,7 @@ func TestEnsureFile_AlreadyPresent(t *testing.T) {
 
 func TestEnsureFile_Downloads(t *testing.T) {
 	payload := []byte("fake mmdb binary content")
-	digest := sha256.Sum256(payload)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			_, _ = fmt.Fprintf(w, "%x  asn.mmdb\n", digest)
-			return
-		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(payload)
 	}))
@@ -99,23 +92,72 @@ func TestEnsureFile_Downloads(t *testing.T) {
 	}
 }
 
-func TestEnsureFile_RejectsChecksumMismatch(t *testing.T) {
+func TestEnsureFileDoesNotRequestUpstreamChecksum(t *testing.T) {
 	payload := []byte("tampered mmdb data")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			_, _ = fmt.Fprintln(w, strings.Repeat("0", sha256.Size*2)+"  data.mmdb")
-			return
+			t.Errorf("unexpected checksum request: %s", r.URL.Path)
 		}
 		_, _ = w.Write(payload)
 	}))
 	defer srv.Close()
 
 	dst := filepath.Join(t.TempDir(), "data.mmdb")
-	if err := ensureFile(dst, srv.URL+"/data.mmdb"); err == nil {
-		t.Fatal("ensureFile accepted a download whose checksum did not match")
+	if err := ensureFile(dst, srv.URL+"/data.mmdb"); err != nil {
+		t.Fatalf("ensureFile failed despite a successful data download: %v", err)
+	}
+	if _, err := os.Stat(dst); err != nil {
+		t.Fatalf("downloaded data is missing: %v", err)
+	}
+}
+
+func TestEnsureFileMarkerFailureDoesNotLeaveInstalledDatabase(t *testing.T) {
+	body := buildMinimalMMDBType("asn ipv4", 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "iptoasn-asn.mmdb")
+	if err := os.Mkdir(dst+".last_updated", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureFile(dst, srv.URL); err == nil {
+		t.Fatal("ensureFile succeeded despite marker installation failure")
 	}
 	if _, err := os.Stat(dst); !os.IsNotExist(err) {
-		t.Fatalf("destination exists after checksum failure: stat error = %v", err)
+		t.Fatalf("database remains installed after marker failure: %v", err)
+	}
+}
+
+func TestRefreshMMDBMarkerFailurePreservesPreviousDatabase(t *testing.T) {
+	body := buildMinimalMMDBType("asn ipv4", 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "iptoasn-asn.mmdb")
+	previous := buildMinimalMMDBType("asn ipv4", 4)
+	if err := os.WriteFile(path, previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".last_updated", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := refreshMMDBWithClient(path, srv.URL, srv.Client())
+	if err == nil {
+		_ = reader.Close()
+		t.Fatal("refresh succeeded despite marker installation failure")
+	}
+	after, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatalf("previous database was not restored: %v", readErr)
+	}
+	if !bytes.Equal(after, previous) {
+		t.Fatal("previous database changed after failed refresh")
 	}
 }
 
@@ -163,9 +205,9 @@ func TestOpen_NoDBsEnabled(t *testing.T) {
 func TestOpen_InvalidMmdbFile_ASN(t *testing.T) {
 	// Pre-create a non-empty fake file so ensureFile is a no-op;
 	// maxminddb.Open will fail with an invalid file format error,
-	// covering the "geoip: warning: open asn.mmdb" log path.
+	// covering the GeoIP database open-error path.
 	tmp := t.TempDir()
-	asnPath := filepath.Join(tmp, "asn.mmdb")
+	asnPath := filepath.Join(tmp, "iptoasn-asn.mmdb")
 	if err := os.WriteFile(asnPath, []byte("not a real mmdb file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +226,7 @@ func TestOpen_InvalidMmdbFile_ASN(t *testing.T) {
 
 func TestOpen_InvalidMmdbFile_Country(t *testing.T) {
 	tmp := t.TempDir()
-	countryPath := filepath.Join(tmp, "country.mmdb")
+	countryPath := filepath.Join(tmp, "iptoasn-country.mmdb")
 	if err := os.WriteFile(countryPath, []byte("not a real mmdb file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -515,6 +557,32 @@ func TestIsBlocked_AllowCountries_FailOpenUnknownCountry(t *testing.T) {
 	}
 }
 
+func TestUnknownBehaviorDenyAppliesOnlyToSuccessfulUnknownLookup(t *testing.T) {
+	ip := net.ParseIP("8.8.8.8")
+	knownUnknown := &DB{cfg: Config{UnknownBehavior: "deny"}, countryOverride: func(net.IP) string { return "" }}
+	if !knownUnknown.IsBlocked(ip) {
+		t.Fatal("successful lookup without a country was not denied")
+	}
+	unavailable := &DB{cfg: Config{UnknownBehavior: "deny"}}
+	if unavailable.IsBlocked(ip) {
+		t.Fatal("missing country database was not fail-open")
+	}
+}
+
+func TestMiddlewareTorBehaviorDeny(t *testing.T) {
+	db := &DB{cfg: Config{TorBehavior: "deny", IsTorRequest: func(*http.Request) bool { return true }}}
+	handler := db.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req.RemoteAddr = "8.8.8.8:1234"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Tor request status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
 func TestIsBlocked_DenyCountries_NoMatch_NotBlocked(t *testing.T) {
 	tmp := t.TempDir()
 	db, _ := Open(Config{Dir: tmp, DenyCountries: []string{"CN"}})
@@ -600,7 +668,7 @@ func TestUpdate_PreservesExistingDatabasesWhenReplacementDownloadFails(t *testin
 	}
 	defer db.Close()
 
-	paths := []string{"asn.mmdb", "country.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"}
+	paths := []string{"iptoasn-asn.mmdb", "iptoasn-country.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"}
 	before := make(map[string][]byte, len(paths))
 	for _, name := range paths {
 		before[name], err = os.ReadFile(filepath.Join(tmp, name))
@@ -706,5 +774,44 @@ func TestCountryMode_AllowWins(t *testing.T) {
 	// is blocked.
 	if !db.IsBlocked(net.ParseIP("8.8.8.8")) {
 		t.Error("allow_countries must take precedence when both lists are set")
+	}
+}
+
+func TestContentRestrictedUsesCountryUnknownAndTorSelectors(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/paste-id", nil)
+	request.RemoteAddr = "8.8.8.8:12345"
+	db := &DB{
+		cfg: Config{ContentRestrictions: map[string][]string{
+			"US":      {"paste:abc"},
+			"UNKNOWN": {"paste:unknown"},
+			"TOR":     {"paste:onion"},
+		}},
+		countryOverride: func(net.IP) string { return "us" },
+	}
+	if !db.ContentRestricted(request, "paste", "abc") {
+		t.Fatal("country selector did not restrict matching paste")
+	}
+	if db.ContentRestricted(request, "paste", "other") {
+		t.Fatal("country selector restricted a different paste")
+	}
+	db.countryOverride = func(net.IP) string { return "" }
+	if !db.ContentRestricted(request, "paste", "unknown") {
+		t.Fatal("successful unknown-country lookup did not use UNKNOWN selector")
+	}
+	db.cfg.IsTorRequest = func(*http.Request) bool { return true }
+	if !db.ContentRestricted(request, "paste", "onion") {
+		t.Fatal("Tor request did not use TOR selector")
+	}
+}
+
+func TestContentRestrictedFailsOpenWithoutCountryDatabase(t *testing.T) {
+	db := &DB{cfg: Config{
+		ContentRestrictions: map[string][]string{"UNKNOWN": {"paste:abc"}, "TOR": {"paste:abc"}},
+		IsTorRequest:        func(*http.Request) bool { return true },
+	}}
+	request := httptest.NewRequest(http.MethodGet, "/paste-id", nil)
+	request.RemoteAddr = "8.8.8.8:12345"
+	if db.ContentRestricted(request, "paste", "abc") {
+		t.Fatal("content restriction applied while the country database was unavailable")
 	}
 }

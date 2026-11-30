@@ -464,3 +464,22 @@ func TestHandler_POST_PasteNotFound(t *testing.T) {
 		t.Error("expected errors key in response for not-found paste")
 	}
 }
+
+func TestResolverContentRestrictionsFilterSingleAndListQueries(t *testing.T) {
+	db := &mockDB{paste: samplePaste(), pastes: sampleItems(), total: 2}
+	resolver := NewResolver(db)
+	restricted := func(id string) bool { return id == "abc12345" || id == "aaa" }
+	data, errs := resolver.ResolveLocalizedWithContentRestriction(`{ paste(id: "abc12345") { id } }`, nil, "en", restricted)
+	if data != nil || len(errs) == 0 {
+		t.Fatalf("restricted single-paste result = %v, errors = %v", data, errs)
+	}
+	data, errs = resolver.ResolveLocalizedWithContentRestriction("{ pastes { pastes { id } } }", nil, "en", restricted)
+	if len(errs) != 0 {
+		t.Fatalf("list query errors = %v", errs)
+	}
+	root := data.(map[string]interface{})["pastes"].(map[string]interface{})
+	items := root["pastes"].([]model.PasteListItem)
+	if len(items) != 1 || items[0].ID != "bbb" {
+		t.Fatalf("filtered GraphQL list = %+v", items)
+	}
+}

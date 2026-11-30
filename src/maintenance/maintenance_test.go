@@ -732,6 +732,26 @@ func TestSetup(t *testing.T) {
 	if err := maintenance.Setup(dir); err != nil {
 		t.Fatalf("Setup error: %v", err)
 	}
+	configPath := filepath.Join(dir, "server.yml")
+	if info, err := os.Stat(configPath); err != nil {
+		t.Fatalf("server.yml was not created: %v", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("server.yml permissions = %#o, want 0600", info.Mode().Perm())
+	}
+	original, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := maintenance.Setup(dir); err != nil {
+		t.Fatalf("second Setup error: %v", err)
+	}
+	current, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(current, original) {
+		t.Error("second Setup changed existing server.yml")
+	}
 }
 
 // ─── PrintHelp ───────────────────────────────────────────────────────────────

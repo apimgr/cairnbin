@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -33,7 +34,7 @@ var serverNodeKeys = map[string]bool{
 	"cache": true, "ssl": true, "trusted_proxies": true, "cluster": true,
 }
 
-const serverYAMLHeader = "# Settings of this node only (listen, identity, database, cache, ssl). Everything else lives in yaml.d/: branding.yml, web.yml, pages.yml, contact.yml, privacy.yml, security.yml, logs.yml, metrics.yml, notifications.yml, tor.yml, i2p.yml, maintenance.yml, accounts.yml, app.yml. Credentials live in secrets.yml.\n"
+const serverYAMLHeader = "# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.\n"
 
 // migrateAreaFiles moves the sections of a legacy monolithic server.yml into
 // their assigned yaml.d area files while preserving the merged configuration.
@@ -66,20 +67,24 @@ func migrateAreaFilesWithPrecedence(configPath string, rootLast bool) error {
 	root := document.Content[0]
 	areas := make(map[string]*yaml.Node)
 	rootChanged := false
-	if !rootLast {
-		rootChanged = moveAreaSections(root, areas, "")
-	}
 	yamlSources, err := readYAMLDropIns(configPath)
 	if err != nil {
 		return err
 	}
+	dropInOverrides := make(map[string]map[string]bool)
+	blockedAreas := make(map[string]bool)
 	updatedDropIns := make(map[string][]byte)
 	for _, source := range yamlSources {
+		migrated := migrateLegacyKeys(source.data)
 		var dropDocument yaml.Node
-		if err := yaml.Unmarshal(migrateLegacyKeys(source.data), &dropDocument); err != nil || len(dropDocument.Content) == 0 || dropDocument.Content[0].Kind != yaml.MappingNode {
+		if err := yaml.Unmarshal(migrated, &dropDocument); err != nil || len(dropDocument.Content) == 0 || dropDocument.Content[0].Kind != yaml.MappingNode {
 			continue
 		}
-		if moveAreaSections(dropDocument.Content[0], areas, areaForFilename(filepath.Base(source.path))) {
+		collectAreaDropInOverrides(dropDocument.Content[0], dropInOverrides)
+		if areaForFilename(filepath.Base(source.path)) != "" {
+			blockedAreas[filepath.Base(source.path)] = true
+		}
+		if !bytes.Equal(migrated, source.data) {
 			encoded, err := marshalYAML2(&dropDocument)
 			if err != nil {
 				return err
@@ -88,13 +93,27 @@ func migrateAreaFilesWithPrecedence(configPath string, rootLast bool) error {
 		}
 	}
 	if rootLast {
-		rootChanged = moveAreaSections(root, areas, "")
+		dropInOverrides = make(map[string]map[string]bool)
+		blockedAreas = make(map[string]bool)
 	}
+	rootChanged = moveAreaSections(root, areas, "", dropInOverrides, blockedAreas)
 	rootChanged = !bytes.Equal(data, originalData) || rootChanged
 	if !rootChanged && len(updatedDropIns) == 0 {
 		return nil
 	}
 	if len(areas) == 0 {
+		for path, updated := range updatedDropIns {
+			original, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if err := writePrivateYAML(path+".bak", original, ".dropin.yml.bak-*"); err != nil {
+				return fmt.Errorf("backup before legacy migration of %s: %w", path, err)
+			}
+			if err := writePrivateYAML(path, updated, ".dropin-*.tmp"); err != nil {
+				return err
+			}
+		}
 		if !bytes.Equal(data, originalData) {
 			if err := writePrivateYAML(configPath+".bak", originalData, ".server.yml.bak-*"); err != nil {
 				return fmt.Errorf("backup before legacy migration: %w", err)
@@ -116,6 +135,9 @@ func migrateAreaFilesWithPrecedence(configPath string, rootLast bool) error {
 		return err
 	}
 	for name, moved := range areas {
+		if blockedAreas[name] {
+			continue
+		}
 		areaPath := filepath.Join(yamlDir, name)
 		encoded, err := marshalYAML2(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{moved}})
 		if err != nil {
@@ -126,9 +148,6 @@ func migrateAreaFilesWithPrecedence(configPath string, rootLast bool) error {
 		}
 	}
 	for path, updated := range updatedDropIns {
-		if areas[filepath.Base(path)] != nil {
-			updated = nil
-		}
 		if updated != nil {
 			original, err := os.ReadFile(path)
 			if err != nil {
@@ -155,8 +174,9 @@ func migrateAreaFilesWithPrecedence(configPath string, rootLast bool) error {
 	return nil
 }
 
-func moveAreaSections(root *yaml.Node, areas map[string]*yaml.Node, currentArea string) bool {
+func moveAreaSections(root *yaml.Node, areas map[string]*yaml.Node, currentArea string, dropInOverrides map[string]map[string]bool, blockedAreas map[string]bool) bool {
 	changed := false
+	preservedServerKeys := make(map[string]bool)
 	serverIndex := mappingValueIndex(root, "server")
 	if serverIndex >= 0 {
 		serverNode := root.Content[serverIndex]
@@ -169,14 +189,17 @@ func moveAreaSections(root *yaml.Node, areas map[string]*yaml.Node, currentArea 
 			if area == "" {
 				continue
 			}
-			if area == currentArea {
-				setYAMLSubtree(areaMapping(areas, area), []string{"server", key}, cloneYAMLNode(serverNode.Content[i+1]))
+			if blockedAreas[area] {
+				preservedServerKeys[key] = true
 				continue
 			}
-			setYAMLSubtree(areaMapping(areas, area), []string{"server", key}, cloneYAMLNode(serverNode.Content[i+1]))
+			value, keep := withoutDropInOverrides(serverNode.Content[i+1], []string{"server", key}, dropInOverrides[area])
+			if keep {
+				setYAMLSubtree(areaMapping(areas, area), []string{"server", key}, value)
+			}
 		}
 		for i := len(serverNode.Content) - 2; i >= 0; i -= 2 {
-			if !serverNodeKeys[serverNode.Content[i].Value] {
+			if !serverNodeKeys[serverNode.Content[i].Value] && !preservedServerKeys[serverNode.Content[i].Value] {
 				serverNode.Content = append(serverNode.Content[:i], serverNode.Content[i+2:]...)
 				changed = true
 			}
@@ -190,22 +213,102 @@ func moveAreaSections(root *yaml.Node, areas map[string]*yaml.Node, currentArea 
 		if key == "server" || key == "database" {
 			continue
 		}
-		area := "app.yml"
-		switch key {
-		case "tor":
-			area = "tor.yml"
-		case "data":
-			area = "security.yml"
-		}
-		if area == currentArea {
-			setYAMLSubtree(areaMapping(areas, area), []string{key}, cloneYAMLNode(root.Content[i+1]))
+		area := areaForTopLevelKey(key)
+		if blockedAreas[area] {
 			continue
 		}
-		setYAMLSubtree(areaMapping(areas, area), []string{key}, cloneYAMLNode(root.Content[i+1]))
+		value, keep := withoutDropInOverrides(root.Content[i+1], []string{key}, dropInOverrides[area])
+		if keep {
+			setYAMLSubtree(areaMapping(areas, area), []string{key}, value)
+		}
 		root.Content = append(root.Content[:i], root.Content[i+2:]...)
 		changed = true
 	}
 	return changed
+}
+
+func collectAreaDropInOverrides(root *yaml.Node, overrides map[string]map[string]bool) {
+	serverIndex := mappingValueIndex(root, "server")
+	if serverIndex >= 0 {
+		server := root.Content[serverIndex]
+		for i := 0; i+1 < len(server.Content); i += 2 {
+			key := server.Content[i].Value
+			if serverNodeKeys[key] {
+				continue
+			}
+			area := serverAreaFiles[key]
+			if area == "" {
+				continue
+			}
+			if overrides[area] == nil {
+				overrides[area] = make(map[string]bool)
+			}
+			collectYAMLLeafPaths(server.Content[i+1], []string{"server", key}, overrides[area])
+		}
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		if key == "server" || key == "database" {
+			continue
+		}
+		area := areaForTopLevelKey(key)
+		if overrides[area] == nil {
+			overrides[area] = make(map[string]bool)
+		}
+		collectYAMLLeafPaths(root.Content[i+1], []string{key}, overrides[area])
+	}
+}
+
+func areaForTopLevelKey(key string) string {
+	switch key {
+	case "web":
+		return "web.yml"
+	case "tor":
+		return "tor.yml"
+	case "data":
+		return "security.yml"
+	case "cli":
+		return "maintenance.yml"
+	default:
+		return "app.yml"
+	}
+}
+
+func collectYAMLLeafPaths(node *yaml.Node, path []string, paths map[string]bool) {
+	if node.Kind != yaml.MappingNode || len(node.Content) == 0 {
+		paths[yamlPathKey(path)] = true
+		return
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		collectYAMLLeafPaths(node.Content[i+1], append(append([]string(nil), path...), node.Content[i].Value), paths)
+	}
+}
+
+func withoutDropInOverrides(node *yaml.Node, path []string, overrides map[string]bool) (*yaml.Node, bool) {
+	if overrides[yamlPathKey(path)] {
+		return nil, false
+	}
+	copy := cloneYAMLNode(node)
+	if copy.Kind != yaml.MappingNode {
+		return copy, true
+	}
+	if len(copy.Content) == 0 {
+		return copy, true
+	}
+	for i := len(copy.Content) - 2; i >= 0; i -= 2 {
+		childPath := append(append([]string(nil), path...), copy.Content[i].Value)
+		child, keep := withoutDropInOverrides(copy.Content[i+1], childPath, overrides)
+		if keep {
+			copy.Content[i+1] = child
+		} else {
+			copy.Content = append(copy.Content[:i], copy.Content[i+2:]...)
+		}
+	}
+	return copy, len(copy.Content) > 0
+}
+
+func yamlPathKey(path []string) string {
+	return strings.Join(path, ".")
 }
 
 func areaForFilename(name string) string {

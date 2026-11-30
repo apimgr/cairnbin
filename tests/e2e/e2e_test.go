@@ -32,7 +32,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-const e2eOperatorToken = "e2e-operator-token-only"
+const e2eOperatorToken = "adm_e2eabcdefghijklmnopqrstuvwxyzABC"
 
 var (
 	e2eDoubleHits   sync.Map
@@ -540,14 +540,14 @@ func TestTier1OptionalTorUnavailable(t *testing.T) {
 				Enabled bool   `json:"enabled"`
 				Status  string `json:"status"`
 			} `json:"tor"`
-			GeoIP bool `json:"geoip"`
+			GeoIP string `json:"geoip"`
 		} `json:"features"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
 		t.Fatalf("decode health JSON: %v", err)
 	}
-	if resp.StatusCode != http.StatusOK || (health.Status != "healthy" && health.Status != "degraded") || health.Features.Tor.Enabled || health.Features.Tor.Status != "disabled" || !health.Features.GeoIP {
-		t.Fatalf("optional network features did not fail open: HTTP %d, status=%q, tor=%+v, geoip=%t", resp.StatusCode, health.Status, health.Features.Tor, health.Features.GeoIP)
+	if resp.StatusCode != http.StatusOK || (health.Status != "healthy" && health.Status != "degraded") || health.Features.Tor.Enabled || health.Features.Tor.Status != "disabled" || health.Features.GeoIP != "active" {
+		t.Fatalf("optional network features did not fail open: HTTP %d, status=%q, tor=%+v, geoip=%q", resp.StatusCode, health.Status, health.Features.Tor, health.Features.GeoIP)
 	}
 }
 
@@ -1609,6 +1609,20 @@ func browserContext(t *testing.T) (context.Context, context.CancelFunc) {
 	return browserCtx, cleanup
 }
 
+func dismissCookieConsent(ctx context.Context) error {
+	var present bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.querySelector('#cookie-consent')`, &present)); err != nil {
+		return err
+	}
+	if !present {
+		return nil
+	}
+	return chromedp.Run(ctx,
+		chromedp.Click(`#cookie-consent .btn-decline`, chromedp.ByQuery),
+		chromedp.WaitNotPresent(`#cookie-consent`, chromedp.ByQuery),
+	)
+}
+
 func captureFailureArtifacts(t *testing.T, ctx context.Context) {
 	t.Helper()
 	dir := os.Getenv("E2E_ARTIFACT_DIR")
@@ -1681,6 +1695,9 @@ func TestTier2NoJS(t *testing.T) {
 	if !strings.Contains(html, `id="paste-form"`) || !strings.Contains(html, `name="content"`) {
 		t.Fatalf("no-JS page is missing the server-rendered paste form")
 	}
+	if err := dismissCookieConsent(ctx); err != nil {
+		t.Fatalf("decline cookie consent without JavaScript: %v", err)
+	}
 	content := "e2e browser no javascript paste"
 	title := "e2e-nojs-unlisted"
 	var viewLink string
@@ -1692,7 +1709,7 @@ func TestTier2NoJS(t *testing.T) {
 		chromedp.SetValue(`#visibility`, "1", chromedp.ByQuery),
 		chromedp.SetValue(`#burn_after`, "2", chromedp.ByQuery),
 		chromedp.SendKeys(`#content`, content),
-		chromedp.Click(`#paste-form button[type="submit"]`),
+		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
 	)
 	if err != nil {
 		t.Fatalf("submit create form without JavaScript: %v", err)
@@ -1756,8 +1773,19 @@ func TestTier2NoJS(t *testing.T) {
 		emulation.SetScriptExecutionDisabled(true),
 		chromedp.Navigate(base+"/create"),
 		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
+	); err != nil {
+		_ = chromedp.Run(linkCtx, chromedp.OuterHTML("html", &html))
+		currentURL := ""
+		_ = chromedp.Run(linkCtx, chromedp.Location(&currentURL))
+		t.Fatalf("load link form without JavaScript: %v; url=%s; page=%s", err, currentURL, html)
+	}
+	if err := dismissCookieConsent(linkWaitCtx); err != nil {
+		t.Fatalf("decline cookie consent on link form without JavaScript: %v", err)
+	}
+	if err := chromedp.Run(linkWaitCtx,
+		chromedp.SendKeys(`#owner_token`, ownerToken),
 		chromedp.SendKeys(`#content`, linkTarget),
-		chromedp.Click(`#paste-form button[type="submit"]`),
+		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
 		chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery),
 		chromedp.AttributeValue(`.result a.long-string`, "href", &viewLink, nil, chromedp.ByQuery),
 	); err != nil {
@@ -2204,6 +2232,9 @@ func TestTier3FullBrowser(t *testing.T) {
 	if !strings.Contains(html, `href="/create"`) {
 		t.Fatal("home page is missing the server-rendered create link")
 	}
+	if err := dismissCookieConsent(ctx); err != nil {
+		t.Fatalf("decline cookie consent in browser: %v", err)
+	}
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(base+"/create"),
 		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
@@ -2220,7 +2251,7 @@ func TestTier3FullBrowser(t *testing.T) {
 		chromedp.Navigate(base+"/create"),
 		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
 		chromedp.SendKeys(`#content`, linkTarget),
-		chromedp.Click(`#paste-form button[type="submit"]`),
+		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
 		chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery),
 		chromedp.AttributeValue(`.result a.long-string`, "href", &linkPasteURL, nil, chromedp.ByQuery),
 	); err != nil {
@@ -2306,7 +2337,7 @@ func TestTier3FullBrowser(t *testing.T) {
 		chromedp.Navigate(base+"/create"),
 		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
 		chromedp.SendKeys(`#content`, browserFormContent),
-		chromedp.Click(`#paste-form button[type="submit"]`),
+		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
 		chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery),
 		chromedp.AttributeValue(`.result a.long-string`, "href", &formPasteLink, nil, chromedp.ByQuery),
 	); err != nil {

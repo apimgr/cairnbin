@@ -147,7 +147,7 @@ func microbinError(w http.ResponseWriter, status int, message string, r *http.Re
 func (c *Handler) MicrobinGet(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	paste, err := c.db.GetPasteByID(id)
-	if err != nil || paste == nil || (paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now())) {
+	if err != nil || paste == nil || c.ph.ContentRestricted(r, id) || (paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now())) {
 		microbinError(w, http.StatusNotFound, "paste not found", r)
 		return
 	}
@@ -259,6 +259,7 @@ func (c *Handler) MicrobinList(w http.ResponseWriter, r *http.Request) {
 		microbinError(w, http.StatusInternalServerError, "could not list pastes", r)
 		return
 	}
+	pastes = c.ph.FilterRestrictedPastes(r, pastes)
 	if wantsMicrobinJSON(r) {
 		items := make([]map[string]interface{}, 0, len(pastes))
 		for _, paste := range pastes {

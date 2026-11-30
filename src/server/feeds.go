@@ -80,6 +80,9 @@ func (s *Server) publicFeedItems(r *http.Request) ([]atomEntry, time.Time, strin
 	entries := make([]atomEntry, 0, limit)
 	latest := time.Time{}
 	for _, item := range items {
+		if s.pasteHandler.ContentRestricted(r, item.ID) {
+			continue
+		}
 		if item.BurnAfter > 0 || (item.ExpiresAt != nil && !item.ExpiresAt.After(time.Now())) {
 			continue
 		}

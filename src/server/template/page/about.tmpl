@@ -31,9 +31,7 @@
           <p>{{t .Lang "about.license_note"}}</p>
 
           <h3>{{t .Lang "about.attribution"}}</h3>
-          {{if .GeoIPEnabled}}
           <p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p>
-          {{end}}
           <p>{{t .Lang "about.attribution_chroma"}} <a href="https://github.com/apimgr/cairnbin/blob/main/LICENSE.md">LICENSE.md</a></p>
           {{if .OperatorAboutHTML}}<div class="markdown-content">{{.OperatorAboutHTML}}</div>{{end}}
         </section>

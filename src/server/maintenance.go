@@ -161,8 +161,11 @@ func (s *Server) trimOldLogs(dir string, maxAge time.Duration) {
 // transitions (PART 20). It is a no-op when email is not configured or no
 // operator contact address is set.
 func (s *Server) maintenanceNotify(event string, snap health.Snapshot) {
+	if event == "exit" {
+		defer s.clearMaintenanceState()
+	}
 	cfg := s.liveCfg()
-	if !cfg.Server.Notifications.Email.Events.SecurityAlert {
+	if event == "enter" && !cfg.Server.Maintenance.Notify.OnEnter || event == "exit" && !cfg.Server.Maintenance.Notify.OnExit {
 		return
 	}
 	baseURL := cfg.StartupBaseURL()
@@ -172,6 +175,23 @@ func (s *Server) maintenanceNotify(event string, snap health.Snapshot) {
 	}
 	to := strings.TrimSpace(cfg.AdminEmail())
 	if to == "" {
+		return
+	}
+	if event == "exit" {
+		if previous := s.restartMaintenanceSnapshot(); previous != nil {
+			duration := time.Since(previous.Since).Round(time.Second).String()
+			if err := m.Send(to, "maintenance_recovered", map[string]string{
+				"cause":        previous.Reason,
+				"duration":     duration,
+				"recovered_at": time.Now().UTC().Format(time.RFC3339),
+				"status":       "healthy",
+			}); err != nil {
+				log.Printf("maintenance: recovery notification send failed: %v", err)
+			}
+			return
+		}
+	}
+	if !cfg.Server.Notifications.Email.Events.SecurityAlert {
 		return
 	}
 

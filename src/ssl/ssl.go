@@ -25,9 +25,9 @@ import (
 	"github.com/go-acme/lego/v4/certificate"
 	"github.com/go-acme/lego/v4/challenge"
 	"github.com/go-acme/lego/v4/lego"
-	legodns "github.com/go-acme/lego/v4/providers/dns"
 	"github.com/go-acme/lego/v4/registration"
 
+	"github.com/apimgr/cairnbin/src/common/dnsprovider"
 	"github.com/apimgr/cairnbin/src/config"
 )
 
@@ -248,62 +248,12 @@ func (m *Manager) getLetsEncryptTLSConfig(domains []string) (*tls.Config, error)
 	return acmeMgr.TLSConfig(), nil
 }
 
-// dnsProviderEnvMu serializes the temporary environment setup around lego's
-// provider constructor, which reads credentials from process variables.
-var dnsProviderEnvMu sync.Mutex
-
 // buildDNSProvider constructs a lego DNS-01 challenge.Provider for
 // providerName using lego's exact environment variable names. Credentials are
 // restored immediately after construction so they are not retained in the
 // process environment.
 func buildDNSProvider(providerName string, credentials map[string]string) (challenge.Provider, error) {
-	providerName = strings.ToLower(strings.TrimSpace(providerName))
-	if providerName == "" {
-		return nil, fmt.Errorf("ssl: dns-01 requires server.tls.dns_provider to be set")
-	}
-	if len(credentials) == 0 {
-		return nil, fmt.Errorf("ssl: dns-01 provider %q has no credentials configured", providerName)
-	}
-
-	dnsProviderEnvMu.Lock()
-	defer dnsProviderEnvMu.Unlock()
-	previous := make(map[string]*string, len(credentials))
-	for envName, value := range credentials {
-		old, exists := os.LookupEnv(envName)
-		if exists {
-			previous[envName] = &old
-		} else {
-			previous[envName] = nil
-		}
-		if err := os.Setenv(envName, value); err != nil {
-			for key, prior := range previous {
-				restoreDNSProviderEnv(key, prior)
-			}
-			return nil, fmt.Errorf("ssl: dns-01 provider %q: invalid environment variable name %q", providerName, envName)
-		}
-	}
-	provider, err := legodns.NewDNSChallengeProviderByName(providerName)
-	for envName, prior := range previous {
-		restoreDNSProviderEnv(envName, prior)
-	}
-	if err != nil {
-		// lego errors can include provider configuration values. Expose only
-		// the configured variable names to avoid credential disclosure.
-		names := make([]string, 0, len(credentials))
-		for envName := range credentials {
-			names = append(names, envName)
-		}
-		return nil, fmt.Errorf("ssl: dns-01 provider %q rejected credential variables %s", providerName, strings.Join(names, ", "))
-	}
-	return provider, nil
-}
-
-func restoreDNSProviderEnv(name string, value *string) {
-	if value == nil {
-		_ = os.Unsetenv(name)
-		return
-	}
-	_ = os.Setenv(name, *value)
+	return dnsprovider.New(providerName, credentials)
 }
 
 // ValidateDNSProvider attempts to construct the DNS-01 challenge provider

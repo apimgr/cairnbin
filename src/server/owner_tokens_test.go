@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/common/browsercookie"
+	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/secretbox"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
@@ -190,6 +191,54 @@ func TestOwnerTokenRevealUsesOneUseViewCookie(t *testing.T) {
 	s.consumeTokenView(reload, reloadRequest, reloadData)
 	if _, ok := reloadData["RevealedOwnerToken"]; ok {
 		t.Fatal("token page reload disclosed the primary token without a view cookie")
+	}
+}
+
+func TestHeadDoesNotConsumeOwnerTokenRevealCookie(t *testing.T) {
+	s, primary := ownerTokenTestServer(t)
+	req := httptest.NewRequest(http.MethodHead, "/server/preferences/tokens", nil)
+	req = req.WithContext(httputil.WithHeadRequest(req.Context()))
+	req.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	req.AddCookie(&http.Cookie{Name: tokenViewCookieName, Value: "primary"})
+	rec := httptest.NewRecorder()
+	data := map[string]interface{}{}
+	s.consumeTokenView(rec, req, data)
+	if _, revealed := data["RevealedOwnerToken"]; revealed {
+		t.Fatal("HEAD revealed the owner token")
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("HEAD consumed a one-use cookie: %#v", rec.Result().Cookies())
+	}
+}
+
+func TestForgetOwnerTokenClearsBrowserCredentials(t *testing.T) {
+	s, _ := ownerTokenTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/server/preferences/token/forget", strings.NewReader("return_to=%2Fserver%2Fpreferences%2Ftokens"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	s.handleOwnerTokenForget(rec, req)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/server/preferences/tokens" {
+		t.Fatalf("forget response=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := rec.Header().Get("Clear-Site-Data"); got != `"storage"` {
+		t.Fatalf("Clear-Site-Data = %q, want %q", got, `"storage"`)
+	}
+	cleared := map[string]string{}
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.MaxAge < 0 {
+			cleared[cookie.Name] = cookie.Path
+		}
+	}
+	if cleared[ownerCookieName] != "/" || cleared[browsercookie.LegacyOwnerTokenName] != "/" || cleared[tokenViewCookieName] != "/server/preferences/tokens" {
+		t.Fatalf("forget response did not clear all owner credentials: %#v", rec.Result().Cookies())
+	}
+
+	rootReturn := httptest.NewRequest(http.MethodPost, "/server/preferences/token/forget", strings.NewReader("return_to=%2F"))
+	rootReturn.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rootResponse := httptest.NewRecorder()
+	s.handleOwnerTokenForget(rootResponse, rootReturn)
+	if got := rootResponse.Header().Get("Location"); got != "/server/preferences/tokens" {
+		t.Fatalf("forget redirect with return_to=/ = %q, want /server/preferences/tokens", got)
 	}
 }
 

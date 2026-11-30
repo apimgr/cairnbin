@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/config"
+	"github.com/apimgr/cairnbin/src/service"
 )
 
 func TestRunStartsServesAndShutsDown(t *testing.T) {
@@ -59,12 +61,37 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	if err := os.Chmod(root, 0o711); err != nil {
 		t.Fatalf("allow the service identity to traverse the test root: %v", err)
 	}
+	if err := service.EnsureServiceAccount(""); err != nil {
+		t.Fatalf("ensure service account for privilege-drop test: %v", err)
+	}
+	serviceUser, err := user.Lookup("cairnbin")
+	if err != nil {
+		t.Fatalf("look up service user: %v", err)
+	}
+	serviceUID, err := strconv.Atoi(serviceUser.Uid)
+	if err != nil {
+		t.Fatalf("parse service user ID: %v", err)
+	}
+	serviceGID, err := strconv.Atoi(serviceUser.Gid)
+	if err != nil {
+		t.Fatalf("parse service group ID: %v", err)
+	}
+	if err := os.Chown(root, serviceUID, serviceGID); err != nil {
+		t.Fatalf("assign test root to service user: %v", err)
+	}
 	configDir := filepath.Join(root, "config")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		t.Fatalf("create test config directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\n"), 0o600); err != nil {
+	if err := os.Chown(configDir, serviceUID, serviceGID); err != nil {
+		t.Fatalf("assign config directory to service user: %v", err)
+	}
+	serverConfig := filepath.Join(configDir, "server.yml")
+	if err := os.WriteFile(serverConfig, []byte("server:\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\n"), 0o600); err != nil {
 		t.Fatalf("write test server config: %v", err)
+	}
+	if err := os.Chown(serverConfig, serviceUID, serviceGID); err != nil {
+		t.Fatalf("assign server config to service user: %v", err)
 	}
 
 	args := []string{
@@ -179,5 +206,14 @@ func TestRunAppHelperProcess(t *testing.T) {
 	}()
 	if err := Run(ctx, *cfg); err != nil {
 		t.Fatalf("app.Run: %v", err)
+	}
+}
+
+func TestPublicIPRefreshScheduleIsFixed(t *testing.T) {
+	if schedulerTaskScheduleOverridable("public_ip_refresh") {
+		t.Fatal("public_ip_refresh schedule must remain fixed")
+	}
+	if !schedulerTaskScheduleOverridable("ssl_renewal") {
+		t.Fatal("built-in configurable task schedule must remain overridable")
 	}
 }

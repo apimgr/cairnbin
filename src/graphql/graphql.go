@@ -24,8 +24,9 @@ type Handler struct {
 	themeFn func(*http.Request) string
 	// csrfTokenFn resolves the CSRF token bound to the request's csrf_token
 	// cookie, used by the no-JS theme-toggle POST form; returns "" when unset.
-	csrfTokenFn  func(*http.Request) string
-	pageRenderer func(http.ResponseWriter, *http.Request, string, string, string, string)
+	csrfTokenFn        func(*http.Request) string
+	pageRenderer       func(http.ResponseWriter, *http.Request, string, string, string, string)
+	contentRestriction func(*http.Request, string) bool
 }
 
 // New creates a Handler using the given database and site title.
@@ -82,6 +83,11 @@ func (h *Handler) SetPageRenderer(fn func(http.ResponseWriter, *http.Request, st
 	h.pageRenderer = fn
 }
 
+// SetContentRestriction injects the request's GeoIP content policy.
+func (h *Handler) SetContentRestriction(fn func(*http.Request, string) bool) {
+	h.contentRestriction = fn
+}
+
 // csrfToken returns the resolved CSRF token, or "" when unset.
 func (h *Handler) csrfToken(r *http.Request) string {
 	if h.csrfTokenFn == nil {
@@ -127,7 +133,11 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 
 // serveQuery executes a query and writes the GraphQL response.
 func (h *Handler) serveQuery(w http.ResponseWriter, r *http.Request, query string, vars map[string]interface{}) {
-	data, errs := h.resolver.ResolveLocalized(query, vars, i18n.LangFromRequest(r))
+	var restricted func(string) bool
+	if h.contentRestriction != nil {
+		restricted = func(id string) bool { return h.contentRestriction(r, id) }
+	}
+	data, errs := h.resolver.ResolveLocalizedWithContentRestriction(query, vars, i18n.LangFromRequest(r), restricted)
 	resp := map[string]interface{}{"data": data}
 	if len(errs) > 0 {
 		resp["errors"] = errs

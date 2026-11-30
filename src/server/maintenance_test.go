@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -350,4 +351,119 @@ func TestMaintenanceNotifyEmailEnabledBothBranches(t *testing.T) {
 		Reason:   health.ReasonFileWrite,
 		Attempts: 3,
 	})
+}
+
+func TestPersistedMaintenanceStateRestoresAndClears(t *testing.T) {
+	dir := t.TempDir()
+	s := &Server{dataDir: dir}
+	s.persistMaintenanceState(health.ReasonDatabaseConnection, "database unavailable")
+	state := s.loadMaintenanceState()
+	if state == nil || state.Reason != health.ReasonDatabaseConnection || state.Message != "database unavailable" || state.Since.IsZero() {
+		t.Fatalf("persisted maintenance state = %+v", state)
+	}
+	info, err := os.Stat(s.maintenanceStatePath())
+	if err != nil {
+		t.Fatalf("stat maintenance state: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("maintenance state mode = %o, want 600", info.Mode().Perm())
+	}
+	s.restartMaintenance = state
+	s.maintenance = health.New(health.Config{SelfHealingEnabled: true})
+	s.restoreMaintenanceState()
+	if !s.maintenance.InMaintenance() || s.restartMaintenanceSnapshot() == nil {
+		t.Fatal("persisted maintenance state was not restored")
+	}
+	s.clearMaintenanceState()
+	if s.restartMaintenanceSnapshot() != nil {
+		t.Fatal("restart recovery state was not cleared")
+	}
+	if _, err := os.Stat(s.maintenanceStatePath()); !os.IsNotExist(err) {
+		t.Fatalf("maintenance state still exists after clear: %v", err)
+	}
+}
+
+func TestMaintenanceRecoveryDoesNotRestoreInProcessTransition(t *testing.T) {
+	s := &Server{cfg: &config.Config{}, dataDir: t.TempDir()}
+	s.maintenance = health.New(health.Config{NotifyOnExit: true})
+	s.maintenance.SetTransitionHook(s.maintenanceTransition)
+	exits := 0
+	s.maintenance.SetNotifier(func(event string, snap health.Snapshot) {
+		if event != "exit" {
+			return
+		}
+		exits++
+		if s.restartMaintenanceSnapshot() != nil {
+			t.Error("in-process recovery was classified as an operator restart")
+		}
+		s.maintenanceNotify(event, snap)
+	})
+
+	s.maintenance.Enter(health.ReasonDatabaseConnection, "database unavailable")
+	if s.restartMaintenanceSnapshot() != nil {
+		t.Fatal("normal maintenance entry was classified as an operator restart")
+	}
+	s.maintenance.Exit()
+
+	if s.maintenance.InMaintenance() || exits != 1 {
+		t.Fatalf("normal recovery state=%v exit notifications=%d; want normal and one exit", s.maintenance.State(), exits)
+	}
+	if _, err := os.Stat(s.maintenanceStatePath()); !os.IsNotExist(err) {
+		t.Fatalf("maintenance state remains after recovery: %v", err)
+	}
+}
+
+func TestMaintenanceRestartRecoveryExitsOnce(t *testing.T) {
+	dataDir := t.TempDir()
+	prior := &Server{dataDir: dataDir}
+	prior.persistMaintenanceState(health.ReasonFileWrite, "disk full")
+
+	s := &Server{cfg: &config.Config{}, dataDir: dataDir}
+	s.maintenance = health.New(health.Config{SelfHealingEnabled: true, RetryInterval: 50 * time.Millisecond, NotifyOnExit: true})
+	s.maintenance.SetChecker(func() (bool, string, string) { return true, "", "" })
+	s.maintenance.SetTransitionHook(s.maintenanceTransition)
+	exitRestart := make(chan bool, 1)
+	s.maintenance.SetNotifier(func(event string, snap health.Snapshot) {
+		if event == "exit" {
+			exitRestart <- s.restartMaintenanceSnapshot() != nil
+			s.maintenanceNotify(event, snap)
+		}
+	})
+	s.restoreMaintenanceState()
+	if !s.maintenance.InMaintenance() || s.restartMaintenanceSnapshot() == nil {
+		t.Fatal("startup did not restore persisted maintenance state")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.maintenance.Start(ctx)
+		close(done)
+	}()
+
+	select {
+	case recoveredAfterRestart := <-exitRestart:
+		if !recoveredAfterRestart {
+			t.Fatal("operator restart recovery was not identified")
+		}
+	case <-time.After(time.Second):
+		cancel()
+		<-done
+		t.Fatal("startup recovery did not exit maintenance")
+	}
+	select {
+	case <-exitRestart:
+		cancel()
+		<-done
+		t.Fatal("startup recovery emitted a duplicate exit notification")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	<-done
+	if s.maintenance.InMaintenance() || s.restartMaintenanceSnapshot() != nil {
+		t.Fatal("restart recovery did not finish in normal state")
+	}
+	if _, err := os.Stat(s.maintenanceStatePath()); !os.IsNotExist(err) {
+		t.Fatalf("maintenance state remains after restart recovery: %v", err)
+	}
 }

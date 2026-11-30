@@ -300,6 +300,9 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) consumeTokenView(w http.ResponseWriter, r *http.Request, data map[string]interface{}) {
+	if httputil.IsHeadRequest(r) {
+		return
+	}
 	cookie, err := r.Cookie(tokenViewCookieName)
 	if err != nil {
 		return

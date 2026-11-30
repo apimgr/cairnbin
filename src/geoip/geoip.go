@@ -7,8 +7,6 @@ package geoip
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
@@ -24,8 +22,8 @@ import (
 	maxminddb "github.com/oschwald/maxminddb-golang"
 )
 
-// Database URLs from sapics/ip-location-db GitHub Releases. Every release
-// asset has a matching SHA-256 checksum asset that is verified before use.
+// Database URLs from sapics/ip-location-db GitHub Releases. Files are
+// validated using MMDB metadata and known public IP lookups.
 // PART 19 requires separate IPv4 and IPv6 city databases (dbip-city-ipv4.mmdb,
 // dbip-city-ipv6.mmdb) — a single combined city.mmdb is not sufficient.
 //
@@ -96,10 +94,16 @@ type Config struct {
 	// DenyCountries blocks the listed codes; AllowCountries allows ONLY the
 	// listed ones. When both are set, AllowCountries wins; when both are empty
 	// no country blocking happens.
-	DenyCountries  []string
-	AllowCountries []string
+	DenyCountries   []string
+	AllowCountries  []string
+	UnknownBehavior string
+	TorBehavior     string
+	IsTorRequest    func(*http.Request) bool
 	// IPs that always bypass country blocking
 	Allowlist []string
+	// ContentRestrictions maps country/UNKNOWN/TOR selectors to stable
+	// resource_type:canonical_id values denied to matching requests.
+	ContentRestrictions map[string][]string
 }
 
 // DB holds open MMDB handles and the blocking configuration.
@@ -137,28 +141,33 @@ func (d *DB) DatasetStatuses() []DatasetStatus {
 			return
 		}
 		status := DatasetStatus{ID: id, Loaded: loaded}
-		if info, err := os.Stat(filepath.Join(d.cfg.Dir, filename)); err == nil && !info.IsDir() && info.Size() > 0 {
-			status.UpdatedAt = info.ModTime()
+		if _, err := os.Stat(filepath.Join(d.cfg.Dir, filename)); err == nil && loaded {
+			if stamp, err := os.ReadFile(filepath.Join(d.cfg.Dir, filename+".last_updated")); err == nil {
+				status.UpdatedAt, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(stamp)))
+			}
+			if status.UpdatedAt.IsZero() {
+				status.Loaded = false
+			}
 		} else {
 			status.Loaded = false
 		}
 		out = append(out, status)
 	}
-	add("asn", "asn.mmdb", d.cfg.EnableASN, d.asnDB != nil)
-	add("country", "country.mmdb", d.cfg.EnableCountry, d.countDB != nil)
-	cityLoaded := d.cityDB != nil && d.cityDBv6 != nil
-	cityTime := time.Time{}
-	if info, err := os.Stat(filepath.Join(d.cfg.Dir, "dbip-city-ipv4.mmdb")); err == nil {
-		cityTime = info.ModTime()
-	}
-	if info, err := os.Stat(filepath.Join(d.cfg.Dir, "dbip-city-ipv6.mmdb")); err == nil && (cityTime.IsZero() || info.ModTime().Before(cityTime)) {
-		cityTime = info.ModTime()
-	}
-	if d.cfg.EnableCity {
-		loaded := cityLoaded && !cityTime.IsZero()
-		out = append(out, DatasetStatus{ID: "city", Loaded: loaded, UpdatedAt: cityTime})
-	}
+	add("asn", "iptoasn-asn.mmdb", d.cfg.EnableASN, d.asnDB != nil)
+	add("country", "iptoasn-country.mmdb", d.cfg.EnableCountry, d.countDB != nil)
+	add("city_ipv4", "dbip-city-ipv4.mmdb", d.cfg.EnableCity, d.cityDB != nil)
+	add("city_ipv6", "dbip-city-ipv6.mmdb", d.cfg.EnableCity, d.cityDBv6 != nil)
 	return out
+}
+
+// SetContentRestrictions replaces the live content policy after config reload.
+func (d *DB) SetContentRestrictions(restrictions map[string][]string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.cfg.ContentRestrictions = restrictions
+	d.mu.Unlock()
 }
 
 // Open downloads any missing MMDB files and opens the configured databases.
@@ -173,28 +182,34 @@ func Open(cfg Config) (*DB, error) {
 		return d, nil
 	}
 
-	if cfg.EnableASN && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "asn.mmdb"))) {
-		path := filepath.Join(cfg.Dir, "asn.mmdb")
+	if cfg.EnableASN && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "iptoasn-asn.mmdb"))) {
+		path := filepath.Join(cfg.Dir, "iptoasn-asn.mmdb")
 		if err := ensureFileWithClient(path, urlASN, cfg.HTTPClient); err != nil {
 			log.Printf("geoip: warning: ASN database unavailable: %v", err)
 		} else {
 			r, err := maxminddb.Open(path)
 			if err != nil {
-				log.Printf("geoip: warning: open asn.mmdb: %v", err)
+				log.Printf("geoip: warning: open iptoasn-asn.mmdb: %v", err)
+			} else if err := validateReader(r, filepath.Base(path)); err != nil {
+				_ = r.Close()
+				log.Printf("geoip: warning: validate ASN database: %v", err)
 			} else {
 				d.asnDB = r
 			}
 		}
 	}
 
-	if cfg.EnableCountry && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "country.mmdb"))) {
-		path := filepath.Join(cfg.Dir, "country.mmdb")
+	if cfg.EnableCountry && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "iptoasn-country.mmdb"))) {
+		path := filepath.Join(cfg.Dir, "iptoasn-country.mmdb")
 		if err := ensureFileWithClient(path, urlCountry, cfg.HTTPClient); err != nil {
 			log.Printf("geoip: warning: country database unavailable: %v", err)
 		} else {
 			r, err := maxminddb.Open(path)
 			if err != nil {
-				log.Printf("geoip: warning: open country.mmdb: %v", err)
+				log.Printf("geoip: warning: open iptoasn-country.mmdb: %v", err)
+			} else if err := validateReader(r, filepath.Base(path)); err != nil {
+				_ = r.Close()
+				log.Printf("geoip: warning: validate country database: %v", err)
 			} else {
 				d.countDB = r
 			}
@@ -211,6 +226,9 @@ func Open(cfg Config) (*DB, error) {
 			r, err := maxminddb.Open(path)
 			if err != nil {
 				log.Printf("geoip: warning: open dbip-city-ipv4.mmdb: %v", err)
+			} else if err := validateReader(r, filepath.Base(path)); err != nil {
+				_ = r.Close()
+				log.Printf("geoip: warning: validate city IPv4 database: %v", err)
 			} else {
 				d.cityDB = r
 			}
@@ -225,6 +243,9 @@ func Open(cfg Config) (*DB, error) {
 			r, err := maxminddb.Open(pathV6)
 			if err != nil {
 				log.Printf("geoip: warning: open dbip-city-ipv6.mmdb: %v", err)
+			} else if err := validateReader(r, filepath.Base(pathV6)); err != nil {
+				_ = r.Close()
+				log.Printf("geoip: warning: validate city IPv6 database: %v", err)
 			} else {
 				d.cityDBv6 = r
 			}
@@ -248,7 +269,7 @@ func (d *DB) Update() error {
 	var errs []string
 
 	if d.cfg.EnableASN {
-		path := filepath.Join(d.cfg.Dir, "asn.mmdb")
+		path := filepath.Join(d.cfg.Dir, "iptoasn-asn.mmdb")
 		reader, err := refreshMMDBWithClient(path, urlASN, d.cfg.HTTPClient)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("asn: %v", err))
@@ -261,7 +282,7 @@ func (d *DB) Update() error {
 	}
 
 	if d.cfg.EnableCountry {
-		path := filepath.Join(d.cfg.Dir, "country.mmdb")
+		path := filepath.Join(d.cfg.Dir, "iptoasn-country.mmdb")
 		reader, err := refreshMMDBWithClient(path, urlCountry, d.cfg.HTTPClient)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("country: %v", err))
@@ -305,7 +326,11 @@ func (d *DB) Update() error {
 
 func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Reader, error) {
 	tmp := path + ".update"
+	marker := path + ".last_updated"
+	markerTmp := marker + ".update"
+	backup := path + ".previous"
 	_ = os.Remove(tmp)
+	_ = os.Remove(markerTmp)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
@@ -317,12 +342,117 @@ func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Re
 		_ = os.Remove(tmp)
 		return nil, fmt.Errorf("open replacement: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := validateReader(reader, filepath.Base(path)); err != nil {
 		_ = reader.Close()
 		_ = os.Remove(tmp)
+		return nil, err
+	}
+	if err := os.WriteFile(markerTmp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+		_ = reader.Close()
+		_ = os.Remove(tmp)
+		return nil, fmt.Errorf("stage update marker: %w", err)
+	}
+	if _, err := os.Lstat(backup); err == nil {
+		_ = reader.Close()
+		_ = os.Remove(tmp)
+		_ = os.Remove(markerTmp)
+		return nil, fmt.Errorf("previous database backup already exists: %s", backup)
+	} else if !os.IsNotExist(err) {
+		_ = reader.Close()
+		_ = os.Remove(tmp)
+		_ = os.Remove(markerTmp)
+		return nil, fmt.Errorf("inspect previous database backup: %w", err)
+	}
+	if err := os.Rename(path, backup); err != nil {
+		_ = reader.Close()
+		_ = os.Remove(tmp)
+		_ = os.Remove(markerTmp)
+		return nil, fmt.Errorf("preserve previous database: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Rename(backup, path)
+		_ = reader.Close()
+		_ = os.Remove(tmp)
+		_ = os.Remove(markerTmp)
 		return nil, fmt.Errorf("replace database: %w", err)
 	}
+	if err := installUpdateMarker(markerTmp, marker); err != nil {
+		_ = os.Remove(path)
+		_ = os.Rename(backup, path)
+		_ = reader.Close()
+		_ = os.Remove(markerTmp)
+		return nil, fmt.Errorf("install update marker: %w", err)
+	}
+	_ = os.Remove(backup)
 	return reader, nil
+}
+
+func installUpdateMarker(staged, marker string) error {
+	backup := marker + ".previous"
+	if _, err := os.Lstat(backup); err == nil {
+		return fmt.Errorf("previous marker backup already exists: %s", backup)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect previous marker backup: %w", err)
+	}
+	hadMarker := false
+	if info, err := os.Lstat(marker); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("existing marker is not a regular file: %s", marker)
+		}
+		if err := os.Rename(marker, backup); err != nil {
+			return fmt.Errorf("preserve previous marker: %w", err)
+		}
+		hadMarker = true
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect existing marker: %w", err)
+	}
+	if err := os.Rename(staged, marker); err != nil {
+		if hadMarker {
+			_ = os.Rename(backup, marker)
+		}
+		return err
+	}
+	if hadMarker {
+		_ = os.Remove(backup)
+	}
+	return nil
+}
+
+func validateReader(reader *maxminddb.Reader, filename string) error {
+	m := reader.Metadata
+	want, recognized := expectedDatabaseType(filename)
+	if !recognized {
+		return nil
+	}
+	typeMatches := false
+	for _, expected := range want {
+		if m.DatabaseType == expected {
+			typeMatches = true
+			break
+		}
+	}
+	if !typeMatches || m.BuildEpoch == 0 || m.BuildEpoch > uint(time.Now().Add(24*time.Hour).Unix()) || m.NodeCount == 0 || (m.RecordSize != 24 && m.RecordSize != 28 && m.RecordSize != 32) {
+		return fmt.Errorf("invalid MMDB metadata for %s", filename)
+	}
+	known := net.ParseIP("8.8.8.8")
+	if m.IPVersion == 6 {
+		known = net.ParseIP("2001:4860:4860::8888")
+	}
+	var record map[string]interface{}
+	if err := reader.Lookup(known, &record); err != nil {
+		return fmt.Errorf("known-address lookup failed for %s: %w", filename, err)
+	}
+	return nil
+}
+
+func expectedDatabaseType(filename string) ([]string, bool) {
+	want, ok := map[string][]string{
+		"iptoasn-asn.mmdb":     {"asn ipv4", "ASN (compat=GeoLite2-ASN)"},
+		"iptoasn-country.mmdb": {"country ipvAll", "Country (compat=GeoLite2-Country)"},
+		"dbip-city-ipv4.mmdb":  {"city ipv4"},
+		"dbip-city-ipv6.mmdb":  {"city ipv6"},
+	}[filename]
+	return want, ok
 }
 
 // Close releases all open database handles.
@@ -435,35 +565,44 @@ var OnBlocked func(r *http.Request, country string)
 //   - Mode "deny": block if country is in DenyCountries
 //   - Mode "none": never block
 func (d *DB) IsBlocked(ip net.IP) bool {
+	blocked, _ := d.isBlocked(ip, false)
+	return blocked
+}
+
+func (d *DB) isBlocked(ip net.IP, tor bool) (bool, string) {
 	if d == nil || ip == nil {
-		return false
+		return false, ""
 	}
 
 	// Never block private/loopback/link-local addresses.
 	if isPrivate(ip) {
-		return false
+		return false, ""
 	}
 
 	// Allowlist bypass.
 	ipStr := ip.String()
 	for _, a := range d.cfg.Allowlist {
 		if a == ipStr {
-			return false
+			return false, ""
 		}
 		if _, net, err := net.ParseCIDR(a); err == nil && net.Contains(ip) {
-			return false
+			return false, ""
 		}
 	}
 
+	if tor && strings.EqualFold(d.cfg.TorBehavior, "deny") {
+		return true, "TOR"
+	}
+	cc, available := d.lookupCountry(ip)
+	if !available {
+		return false, ""
+	}
+	if cc == "" {
+		return strings.EqualFold(d.cfg.UnknownBehavior, "deny"), "UNKNOWN"
+	}
 	mode := d.countryMode()
 	if mode == "none" {
-		return false
-	}
-
-	info := d.Lookup(ip)
-	cc := ""
-	if info != nil {
-		cc = strings.ToUpper(info.CountryCode)
+		return false, cc
 	}
 
 	if mode == "allow" {
@@ -471,22 +610,87 @@ func (d *DB) IsBlocked(ip net.IP) bool {
 		// lookup failed) never block — GeoIP is a risk signal, not an auth gate
 		// (PART 19, AI.md:27279).
 		if cc == "" {
-			return false
+			return false, cc
 		}
 		for _, c := range d.cfg.AllowCountries {
 			if strings.ToUpper(c) == cc {
-				return false
+				return false, cc
 			}
 		}
-		return true
+		return true, cc
 	}
 
 	for _, c := range d.cfg.DenyCountries {
 		if strings.ToUpper(c) == cc {
-			return true
+			return true, cc
 		}
 	}
 
+	return false, cc
+}
+
+func (d *DB) lookupCountry(ip net.IP) (string, bool) {
+	if d == nil || ip == nil || isPrivate(ip) {
+		return "", false
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.countryOverride != nil {
+		return strings.ToUpper(d.countryOverride(ip)), true
+	}
+	if d.countDB == nil {
+		return "", false
+	}
+	var rec CountryRecord
+	if err := d.countDB.Lookup(ip, &rec); err != nil {
+		return "", false
+	}
+	code := rec.Country.ISOCode
+	if code == "" {
+		code = rec.CountryCode
+	}
+	return strings.ToUpper(code), true
+}
+
+// ContentRestricted reports whether the request's resolved location denies
+// the requested declared resource ID. Lookup failures use the UNKNOWN selector.
+func (d *DB) ContentRestricted(r *http.Request, resourceType, canonicalID string) bool {
+	if d == nil || r == nil || resourceType == "" || canonicalID == "" {
+		return false
+	}
+	d.mu.RLock()
+	countryDBLoaded := d.countDB != nil || d.countryOverride != nil
+	restrictions := d.cfg.ContentRestrictions
+	d.mu.RUnlock()
+	if !countryDBLoaded {
+		return false
+	}
+	id := resourceType + ":" + canonicalID
+	selectors := make(map[string]struct{}, 2)
+	if d.cfg.IsTorRequest != nil && d.cfg.IsTorRequest(r) {
+		selectors["TOR"] = struct{}{}
+	} else {
+		ip := realIP(r)
+		if ip == nil {
+			return false
+		}
+		country, ok := d.lookupCountry(ip)
+		if !ok {
+			return false
+		}
+		if country == "" {
+			selectors["UNKNOWN"] = struct{}{}
+		} else {
+			selectors[strings.ToUpper(country)] = struct{}{}
+		}
+	}
+	for selector := range selectors {
+		for _, denied := range restrictions[selector] {
+			if denied == id {
+				return true
+			}
+		}
+	}
 	return false
 }
 
@@ -497,19 +701,18 @@ func (d *DB) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := realIP(r)
-			if ip != nil && d.IsBlocked(ip) {
-				// Log the block without retaining the exact IP (redact last octet).
-				info := d.Lookup(ip)
-				cc := ""
-				if info != nil {
-					cc = info.CountryCode
+			tor := d != nil && d.cfg.IsTorRequest != nil && d.cfg.IsTorRequest(r)
+			if ip != nil {
+				blocked, class := d.isBlocked(ip, tor)
+				if blocked {
+					// Log the block without retaining the exact IP (redact last octet).
+					log.Printf("geoip_block: ip=[redacted], class=%s", class)
+					if OnBlocked != nil {
+						OnBlocked(r, class)
+					}
+					http.Error(w, "access denied: your region is not permitted", http.StatusForbidden)
+					return
 				}
-				log.Printf("geoip_block: ip=[redacted], country=%s", cc)
-				if OnBlocked != nil {
-					OnBlocked(r, cc)
-				}
-				http.Error(w, "access denied: your region is not permitted", http.StatusForbidden)
-				return
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -576,11 +779,47 @@ func ensureFileWithClient(dst, src string, client *http.Client) error {
 	}
 
 	log.Printf("geoip: downloading %s → %s", src, dst)
+	tmp := dst + ".install"
+	marker := dst + ".last_updated"
+	markerTmp := marker + ".install"
+	_ = os.Remove(tmp)
+	_ = os.Remove(markerTmp)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	return retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, dst, src, client) })
+	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, recognized := expectedDatabaseType(filepath.Base(dst)); recognized {
+		reader, err := maxminddb.Open(tmp)
+		if err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("open initial database: %w", err)
+		}
+		if err := validateReader(reader, filepath.Base(dst)); err != nil {
+			_ = reader.Close()
+			_ = os.Remove(tmp)
+			return err
+		}
+		_ = reader.Close()
+	}
+	if err := os.WriteFile(markerTmp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("stage update marker: %w", err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		_ = os.Remove(markerTmp)
+		return fmt.Errorf("install database: %w", err)
+	}
+	if err := installUpdateMarker(markerTmp, marker); err != nil {
+		_ = os.Remove(dst)
+		_ = os.Remove(markerTmp)
+		return fmt.Errorf("install update marker: %w", err)
+	}
+	return nil
 }
 
 func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.Client) error {
@@ -616,9 +855,8 @@ func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.C
 	}
 
 	// Cap download at 512 MiB to guard against runaway responses.
-	digest := sha256.New()
 	lr := io.LimitReader(resp.Body, 512<<20)
-	if _, err := io.Copy(io.MultiWriter(f, digest), lr); err != nil {
+	if _, err := io.Copy(f, lr); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write: %w", err)
@@ -627,16 +865,22 @@ func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.C
 		_ = os.Remove(tmp)
 		return fmt.Errorf("close: %w", err)
 	}
+	dbName := strings.TrimSuffix(filepath.Base(dst), ".tmp")
+	dbName = strings.TrimSuffix(dbName, ".update")
+	if _, recognized := expectedDatabaseType(dbName); recognized {
+		reader, err := maxminddb.Open(tmp)
+		if err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("open downloaded MMDB: %w", err)
+		}
+		validateErr := validateReader(reader, dbName)
+		_ = reader.Close()
+		if validateErr != nil {
+			_ = os.Remove(tmp)
+			return validateErr
+		}
+	}
 
-	checksum, err := fetchChecksum(ctx, src, client)
-	if err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("checksum: %w", err)
-	}
-	if hex.EncodeToString(digest.Sum(nil)) != checksum {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("checksum mismatch for %s", filepath.Base(dst))
-	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("rename: %w", err)
@@ -644,47 +888,6 @@ func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.C
 
 	log.Printf("geoip: downloaded %s (%.1f MiB)", filepath.Base(dst), float64(mustStat(dst))/float64(1<<20))
 	return nil
-}
-
-func fetchChecksum(ctx context.Context, src string, client *http.Client) (string, error) {
-	checksumURL := src + ".sha256"
-	if strings.Contains(src, "/download/latest/") {
-		checksumURL = strings.Replace(src, "/download/latest/", "/download/checksum/", 1) + ".sha256"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checksumURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("build request: %w", err)
-	}
-	req.Header.Set("User-Agent", "cairnbin-geoip/1.0")
-	if client == nil {
-		client = http.DefaultClient
-	} else {
-		clientCopy := *client
-		if clientCopy.Timeout == 0 || clientCopy.Timeout < 5*time.Minute {
-			clientCopy.Timeout = 5 * time.Minute
-		}
-		client = &clientCopy
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("download checksum: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", &retry.StatusError{Code: resp.StatusCode, URL: checksumURL}
-	}
-	content, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		return "", fmt.Errorf("read checksum: %w", err)
-	}
-	fields := strings.Fields(string(content))
-	if len(fields) == 0 || len(fields[0]) != sha256.Size*2 {
-		return "", fmt.Errorf("invalid SHA-256 checksum response")
-	}
-	if _, err := hex.DecodeString(fields[0]); err != nil {
-		return "", fmt.Errorf("invalid SHA-256 checksum: %w", err)
-	}
-	return strings.ToLower(fields[0]), nil
 }
 
 func mustStat(path string) int64 {

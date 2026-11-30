@@ -623,10 +623,15 @@ printf '%s' "${DOCKER_HEADERS}" | grep -- "x-frame-options\|content-security-pol
 __pass "Framing protection header present"
 
 # ── --status flag ─────────────────────────────────────────────────────────────
-docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
-  --config "/config/${DOCKER_INTERNAL_NAME}" --status >/dev/null ||
-  __fail "--status exited non-zero"
-__pass "--status flag: ok"
+DOCKER_STATUS_OUTPUT="$(docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
+  --config "/config/${DOCKER_INTERNAL_NAME}" --status 2>&1)" && DOCKER_STATUS_EXIT=0 || DOCKER_STATUS_EXIT=$?
+if [[ "${DOCKER_STATUS_EXIT}" -eq 0 && "${DOCKER_STATUS_OUTPUT}" == *healthy* ]]; then
+  __pass "--status reports healthy with exit 0"
+elif [[ "${DOCKER_STATUS_EXIT}" -eq 1 && "${DOCKER_STATUS_OUTPUT}" == *degraded* ]]; then
+  __pass "--status reports degraded with exit 1"
+else
+  __fail "--status returned exit ${DOCKER_STATUS_EXIT} with an unexpected status"
+fi
 
 # ── Tor key-format migration (NO REGRESSIONS) ─────────────────────────────────
 # Proves the compiled binary migrates a legacy key without changing its address.
@@ -669,6 +674,7 @@ docker exec --detach "${DOCKER_TORMIG_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
 
 if __tormig_wait_hostname 200; then
   DOCKER_TORMIG_ONION_1=$(docker exec "${DOCKER_TORMIG_NAME}" cat "/data/${DOCKER_INTERNAL_NAME}/tor/site/hostname")
+  DOCKER_TORMIG_KEY_HASH_1=$(docker exec "${DOCKER_TORMIG_NAME}" sha256sum "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key" | cut -d' ' -f1)
   DOCKER_TORMIG_KEYSIZE_1=$(docker exec "${DOCKER_TORMIG_NAME}" \
     stat -c%s "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key")
   if [[ "${DOCKER_TORMIG_KEYSIZE_1}" -eq 96 ]]; then
@@ -707,8 +713,12 @@ if __tormig_wait_hostname 200; then
     DOCKER_TORMIG_ONION_2=$(docker exec "${DOCKER_TORMIG_NAME}" cat /data/cairnbin/tor/site/hostname)
     DOCKER_TORMIG_KEYSIZE_2=$(docker exec "${DOCKER_TORMIG_NAME}" \
       stat -c%s /data/cairnbin/tor/site/hs_ed25519_secret_key)
+    DOCKER_TORMIG_KEY_HASH_2=$(docker exec "${DOCKER_TORMIG_NAME}" sha256sum \
+      /data/cairnbin/tor/site/hs_ed25519_secret_key | cut -d' ' -f1)
     [[ "${DOCKER_TORMIG_KEYSIZE_2}" -eq 96 ]] ||
       __fail "Legacy key was not migrated to native 96-byte format (size=${DOCKER_TORMIG_KEYSIZE_2})"
+    [[ "${DOCKER_TORMIG_KEY_HASH_1}" == "${DOCKER_TORMIG_KEY_HASH_2}" ]] ||
+      __fail "Legacy key material changed during migration"
     if [[ "${DOCKER_TORMIG_ONION_1}" == "${DOCKER_TORMIG_ONION_2}" ]]; then
       __pass "Legacy-format key migrated, .onion address preserved: ${DOCKER_TORMIG_ONION_2}"
     else

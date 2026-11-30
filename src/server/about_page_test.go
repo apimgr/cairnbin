@@ -61,7 +61,6 @@ func TestAboutPageLocalizesShippedBrandingDefaultsAndPreservesOverrides(t *testi
 
 func TestAboutPageShowsExactDBIPAttributionWhenGeoIPIsEnabled(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.Server.GeoIP.Enabled = true
 	s := newMinimalServer(cfg)
 	s.geoipDB = &geoip.DB{}
 	s.templates, _ = s.buildTemplates()

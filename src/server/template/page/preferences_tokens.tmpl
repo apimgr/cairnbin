@@ -60,7 +60,10 @@
           <section class="section-card" aria-labelledby="owner-token-heading-3">
             <h2 id="owner-token-heading-3">{{t .Lang "preferences.token_title"}}</h2>
             <p>{{t .Lang "preferences.token_desc"}}</p>
-            <button type="button" class="btn btn-secondary" data-action="forget-token">{{t .Lang "paste.forget_token"}}</button>
+            <form method="post" action="{{.AssetPrefix}}/server/preferences/token/forget">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <button type="submit" class="btn btn-secondary">{{t .Lang "paste.forget_token"}}</button>
+            </form>
           </section>
         </div>
         <section class="section-card" aria-labelledby="owner-token-heading-4">

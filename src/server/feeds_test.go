@@ -37,6 +37,14 @@ func TestFeedRoutesServeValidEmptyFeedsAndValidators(t *testing.T) {
 		if hw.Code != 200 || hw.Body.Len() != 0 {
 			t.Errorf("%s HEAD response=%d body=%q", path, hw.Code, hw.Body.String())
 		}
+		for _, header := range []string{"Content-Type", "Cache-Control", "ETag", "Last-Modified"} {
+			if got, want := hw.Header().Get(header), w.Header().Get(header); got != want {
+				t.Errorf("%s HEAD %s=%q, GET has %q", path, header, got, want)
+			}
+		}
+		if len(hw.Result().Cookies()) != 0 {
+			t.Errorf("%s HEAD set cookies: %#v", path, hw.Result().Cookies())
+		}
 	}
 }
 

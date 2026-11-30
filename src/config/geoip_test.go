@@ -92,7 +92,26 @@ func TestGeoIPDefaults_CountryListsEmpty(t *testing.T) {
 	if len(p.AllowCountries) != 0 {
 		t.Errorf("AllowCountries: got %v, want empty on a fresh install", p.AllowCountries)
 	}
-	if !p.Enabled {
-		t.Error("GeoIP.Enabled: got false, want true (PART 19: enabled by default)")
+	if p.UnknownBehavior != "allow" || p.TorBehavior != "allow" {
+		t.Errorf("unknown/tor defaults = %q/%q, want allow/allow", p.UnknownBehavior, p.TorBehavior)
+	}
+}
+
+func TestValidateGeoIPContentRestrictionsKeepsOnlyDeclaredCanonicalIDs(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.GeoIP.ContentRestrictions = map[string][]string{
+		"US":      {"paste:Abc_09-~.", "paste:bad/id", "user:abc"},
+		"us":      {"paste:wrong-case-selector"},
+		"UNKNOWN": {"paste:abc"},
+	}
+	config.Validate(cfg)
+	if got := cfg.Server.GeoIP.ContentRestrictions["US"]; len(got) != 1 || got[0] != "paste:Abc_09-~." {
+		t.Fatalf("US restrictions = %v, want only valid canonical paste ID", got)
+	}
+	if _, exists := cfg.Server.GeoIP.ContentRestrictions["us"]; exists {
+		t.Fatal("lowercase country selector was retained")
+	}
+	if got := cfg.Server.GeoIP.ContentRestrictions["UNKNOWN"]; len(got) != 1 || got[0] != "paste:abc" {
+		t.Fatalf("UNKNOWN restrictions = %v, want [paste:abc]", got)
 	}
 }

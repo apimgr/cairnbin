@@ -40,7 +40,7 @@ type sitemapIndex struct {
 }
 type sitemapFile struct {
 	Loc     string `xml:"loc"`
-	Lastmod string `xml:"lastmod"`
+	Lastmod string `xml:"lastmod,omitempty"`
 }
 
 // handleSitemap serves a dynamically generated /sitemap.xml (PART 16). Only
@@ -63,24 +63,26 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 		page = parsed
 	}
 	base := strings.TrimRight(s.baseURL(r), "/")
-	lastmod := time.Now().UTC().Format("2006-01-02")
 
-	add := func(set *sitemapURLSet, path, freq, priority string) {
+	add := func(set *sitemapURLSet, path, freq, priority string, modifiedAt time.Time) {
 		if !robotsAllows(s.liveCfg().Web.Robots.Allow, s.liveCfg().Web.Robots.Deny, path) {
 			return
 		}
-		set.URLs = append(set.URLs, sitemapURL{
+		entry := sitemapURL{
 			Loc:        base + path,
-			Lastmod:    lastmod,
 			Changefreq: freq,
 			Priority:   priority,
-		})
+		}
+		if !modifiedAt.IsZero() {
+			entry.Lastmod = modifiedAt.UTC().Format("2006-01-02")
+		}
+		set.URLs = append(set.URLs, entry)
 	}
 
 	static := make([]sitemapURL, 0, 11)
 	appendStatic := func(path, freq, priority string) {
 		set := sitemapURLSet{}
-		add(&set, path, freq, priority)
+		add(&set, path, freq, priority, time.Time{})
 		if len(set.URLs) != 0 {
 			static = append(static, set.URLs[0])
 		}
@@ -118,7 +120,7 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	if page == 0 && totalURLs > sm.MaxURLs {
 		index := sitemapIndex{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
 		for n := 1; n <= pageCount; n++ {
-			index.Sitemaps = append(index.Sitemaps, sitemapFile{Loc: base + "/sitemap-" + strconv.Itoa(n) + ".xml", Lastmod: lastmod})
+			index.Sitemaps = append(index.Sitemaps, sitemapFile{Loc: base + "/sitemap-" + strconv.Itoa(n) + ".xml"})
 		}
 		body, err := xml.MarshalIndent(index, "", "  ")
 		if err != nil {
@@ -161,6 +163,9 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 				available = needed
 			}
 			for _, item := range items[within : within+available] {
+				if s.pasteHandler.ContentRestricted(r, item.ID) {
+					continue
+				}
 				if item.BurnAfter > 0 || (item.ExpiresAt != nil && !item.ExpiresAt.After(time.Now())) {
 					continue
 				}
@@ -168,7 +173,11 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 				if err != nil || p == nil || p.Visibility != 0 || p.BurnAfter > 0 || (p.ExpiresAt != nil && !p.ExpiresAt.After(time.Now())) {
 					continue
 				}
-				add(&set, "/"+p.ID, "weekly", "0.6")
+				modifiedAt := p.UpdatedAt
+				if modifiedAt.IsZero() {
+					modifiedAt = p.CreatedAt
+				}
+				add(&set, "/"+p.ID, "weekly", "0.6", modifiedAt)
 			}
 			offset += available
 		}

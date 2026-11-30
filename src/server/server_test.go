@@ -3572,12 +3572,9 @@ func TestHandleRemoveSubmitBadForm(t *testing.T) {
 }
 
 // TestHandleRemoveSubmitInvalidTokenSetsDataTokenError verifies that an
-// invalid/stale owner token submitted to the remove form (e.g. a localStorage
-// copy left over after the database was wiped) renders remove.html with
-// data-token-error="true" on the token field — the signal app.js relies on
-// to proactively clear the stale localStorage copy (AI.md "API Token Storage
-// in PWA": localStorage is never load-bearing and must be cleared on
-// revocation/invalidation).
+// invalid/stale owner token submitted to the remove form (e.g. a stale browser
+// cookie left after the database was wiped) renders remove.html with
+// data-token-error="true" on the token field.
 func TestHandleRemoveSubmitInvalidTokenSetsDataTokenError(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Web.SiteTitle = "Test Paste"

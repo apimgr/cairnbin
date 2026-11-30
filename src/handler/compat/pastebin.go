@@ -104,6 +104,7 @@ func (c *Handler) pastebinList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	pastes = c.ph.FilterRestrictedPastes(r, pastes)
 
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = fmt.Fprint(w, "<pastes>")
@@ -184,7 +185,7 @@ func (c *Handler) PastebinRaw(w http.ResponseWriter, r *http.Request) {
 	}
 
 	paste, err := c.db.GetPasteByID(id)
-	if err != nil || paste == nil {
+	if err != nil || paste == nil || c.ph.ContentRestricted(r, id) {
 		http.Error(w, "Bad API request, invalid paste ID", http.StatusNotFound)
 		return
 	}

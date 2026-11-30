@@ -21,6 +21,7 @@ const (
 	nvdPageSize      = 2000
 	nvdWindowLimit   = 120 * 24 * time.Hour
 	nvdResponseLimit = 256 << 20
+	nvdPageTimeout   = 5 * time.Minute
 )
 
 // NVDConfig describes the NVD source and API key used by the cve_update task.
@@ -66,7 +67,7 @@ func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.
 		return fmt.Errorf("cve_update: invalid NVD API source")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 2 * time.Minute}
+		client = &http.Client{}
 	}
 	path := filepath.Join(dir, "nvd.json")
 	lastUpdatedPath := filepath.Join(dir, ".last_updated")
@@ -140,23 +141,29 @@ func fetchNVDRange(ctx context.Context, client *http.Client, source, apiKey stri
 			query.Set("lastModEndDate", nvdTime(to))
 		}
 		requestURL.RawQuery = query.Encode()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+		if err := waitNVDRateLimit(ctx, requestURL.Hostname(), apiKey); err != nil {
+			return err
+		}
+		pageCtx, cancelPage := context.WithTimeout(ctx, nvdPageTimeout)
+		req, err := http.NewRequestWithContext(pageCtx, http.MethodGet, requestURL.String(), nil)
 		if err != nil {
+			cancelPage()
 			return fmt.Errorf("cve_update: create NVD request: %w", err)
 		}
 		req.Header.Set("Accept", "application/json")
 		if strings.TrimSpace(apiKey) != "" {
 			req.Header.Set("apiKey", strings.TrimSpace(apiKey))
 		}
-		if err := waitNVDRateLimit(ctx, requestURL.Hostname(), apiKey); err != nil {
-			return err
-		}
-		response, err := client.Do(req)
+		pageClient := *client
+		pageClient.Timeout = 0
+		response, err := pageClient.Do(req)
 		if err != nil {
+			cancelPage()
 			return fmt.Errorf("cve_update: request NVD page at startIndex %d: %w", startIndex, err)
 		}
 		body, readErr := io.ReadAll(io.LimitReader(response.Body, nvdResponseLimit+1))
 		closeErr := response.Body.Close()
+		cancelPage()
 		if readErr != nil {
 			return fmt.Errorf("cve_update: read NVD response: %w", readErr)
 		}

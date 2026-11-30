@@ -126,7 +126,7 @@ server:
       requests: 1000
       window: 60
     global_burst: 20000
-  token: e2e-operator-token-only
+  token: adm_e2eabcdefghijklmnopqrstuvwxyzABC
   geoip:
     enabled: true
     databases:

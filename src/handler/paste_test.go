@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/cache"
+	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/handler"
 	"github.com/go-chi/chi/v5"
@@ -237,7 +238,7 @@ func TestCreatePaste_Form(t *testing.T) {
 }
 
 // TestCreatePaste_InvalidOwnerTokenIsIgnored verifies that a stale/unknown
-// owner token submitted at create time (e.g. a localStorage copy left over
+// owner token submitted at create time (e.g. a stale browser credential left
 // after the database was wiped) is silently discarded rather than trusted:
 // the create still succeeds and a brand-new, different, valid token is
 // generated and returned instead of the bogus one supplied.
@@ -329,6 +330,33 @@ func TestGetPaste(t *testing.T) {
 	}
 	if resp["ok"] != true {
 		t.Errorf("ok: got %v", resp["ok"])
+	}
+}
+
+func TestHeadGetPasteDoesNotIncrementOrBurn(t *testing.T) {
+	h, db := newTestHandler(t)
+	created := createViaAPI(t, h, `{"content":"head-safe","burn_after":1}`)
+	id := created["data"].(map[string]interface{})["id"].(string)
+	before, err := db.GetPasteByID(id)
+	if err != nil || before == nil {
+		t.Fatalf("created paste lookup = %#v, %v", before, err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/pastes/"+id, nil)
+	req = withID(req, id)
+	req = req.WithContext(httputil.WithHeadRequest(req.Context()))
+	rec := httptest.NewRecorder()
+	h.GetPaste(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+		t.Fatalf("head-mode representation status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	after, err := db.GetPasteByID(id)
+	if err != nil || after == nil {
+		t.Fatalf("HEAD consumed the burn-after-read paste: %#v, %v", after, err)
+	}
+	if after.Views != before.Views {
+		t.Fatalf("HEAD changed view count from %d to %d", before.Views, after.Views)
 	}
 }
 

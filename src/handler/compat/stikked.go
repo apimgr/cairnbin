@@ -70,7 +70,7 @@ func (c *Handler) StikkedCreate(w http.ResponseWriter, r *http.Request) {
 func (c *Handler) StikkedJSON(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	paste, err := c.db.GetPasteByID(id)
-	if err != nil || paste == nil {
+	if err != nil || paste == nil || c.ph.ContentRestricted(r, id) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "paste not found"})
 		return
 	}

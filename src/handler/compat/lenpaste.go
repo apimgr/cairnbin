@@ -86,7 +86,7 @@ func (c *Handler) LenGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	paste, err := c.db.GetPasteByID(id)
-	if err != nil || paste == nil {
+	if err != nil || paste == nil || c.ph.ContentRestricted(r, id) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "paste not found"})
 		return
 	}
@@ -165,6 +165,7 @@ func (c *Handler) LenList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to fetch"})
 		return
 	}
+	pastes = c.ph.FilterRestrictedPastes(r, pastes)
 
 	type lenItem struct {
 		ID         string `json:"id"`

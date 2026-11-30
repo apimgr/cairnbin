@@ -1065,11 +1065,46 @@ func replaceYAMLField(lines []string, key, value string) []string {
 	return out
 }
 
-// Setup prints guidance for resetting admin credentials.
+// Setup initializes a missing server.yml or prints read-only operator
+// recovery guidance without modifying existing configuration or runtime data.
 func Setup(configDir string) error {
-	fmt.Println("To reset admin credentials, edit the database directly or restart")
-	fmt.Println("the server with the CAIRNBIN_RESET_ADMIN=1 environment variable.")
-	fmt.Printf("Config directory: %s\n", configDir)
+	configPath := filepath.Join(configDir, "server.yml")
+	if _, err := os.Stat(configPath); err == nil {
+		fmt.Println("Setup is complete. Existing configuration and credentials were not changed.")
+		fmt.Println("Review server.yml and yaml.d/ manually, then restart the server.")
+		fmt.Println("The operator token and encryption key are preserved.")
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect server.yml: %w", err)
+	}
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		return fmt.Errorf("create configuration directory: %w", err)
+	}
+	data, err := yaml.Marshal(config.DefaultConfig())
+	if err != nil {
+		return fmt.Errorf("encode default configuration: %w", err)
+	}
+	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			fmt.Println("Setup is complete. Existing configuration and credentials were not changed.")
+			return nil
+		}
+		return fmt.Errorf("create server.yml: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("write server.yml: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("sync server.yml: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close server.yml: %w", err)
+	}
+	fmt.Printf("Created default configuration: %s\n", configPath)
+	fmt.Println("Review server.yml, then restart the server to complete setup.")
 	return nil
 }
 

@@ -75,6 +75,7 @@ type PasteHandler struct {
 	// "operator configured unlimited (0)" from "never configured".
 	maxSizeSet         bool
 	tokenEncryptionKey []byte
+	contentRestriction func(*http.Request, string) bool
 }
 
 // defaultMaxSizeBytes mirrors config.go's Paste.MaxSizeBytes default so
@@ -123,6 +124,30 @@ func (h *PasteHandler) SetBaseURLResolver(fn func(*http.Request) string) {
 // SetTokenEncryptionKey supplies the configured at-rest key for recoverable owner credentials.
 func (h *PasteHandler) SetTokenEncryptionKey(key []byte) {
 	h.tokenEncryptionKey = append([]byte(nil), key...)
+}
+
+// SetContentRestriction injects the GeoIP policy for declared paste IDs.
+func (h *PasteHandler) SetContentRestriction(fn func(*http.Request, string) bool) {
+	h.contentRestriction = fn
+}
+
+// ContentRestricted reports whether operator policy denies this paste to r.
+func (h *PasteHandler) ContentRestricted(r *http.Request, id string) bool {
+	return h != nil && h.contentRestriction != nil && h.contentRestriction(r, id)
+}
+
+// FilterRestrictedPastes removes operator-restricted paste IDs from a result.
+func (h *PasteHandler) FilterRestrictedPastes(r *http.Request, pastes []model.PasteListItem) []model.PasteListItem {
+	if h == nil || h.contentRestriction == nil {
+		return pastes
+	}
+	filtered := pastes[:0]
+	for _, paste := range pastes {
+		if !h.ContentRestricted(r, paste.ID) {
+			filtered = append(filtered, paste)
+		}
+	}
+	return filtered
 }
 
 // SetCache injects the server's shared cache driver (PART 9/12) so paste reads
@@ -695,18 +720,26 @@ func (h *PasteHandler) GetPaste(w http.ResponseWriter, r *http.Request) {
 	if paste == nil || err != nil {
 		return
 	}
+	if h.ContentRestricted(r, id) {
+		sendAPIError(w, r, "NOT_FOUND", "paste not found")
+		return
+	}
 
-	views, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
-	if verr == nil {
-		paste.Views = views
+	if !httputil.IsHeadRequest(r) {
+		views, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
+		if verr == nil {
+			paste.Views = views
+		} else {
+			paste.Views++
+		}
+		metric.PastesViewedTotal.Inc()
+
+		if burned {
+			h.InvalidatePasteCache(id)
+			metric.PastesDeletedTotal.Inc()
+		}
 	} else {
 		paste.Views++
-	}
-	metric.PastesViewedTotal.Inc()
-
-	if burned {
-		h.InvalidatePasteCache(id)
-		metric.PastesDeletedTotal.Inc()
 	}
 
 	// Never return delete token hash.
@@ -756,13 +789,19 @@ func (h *PasteHandler) GetRawPaste(w http.ResponseWriter, r *http.Request) {
 	if paste == nil || err != nil {
 		return
 	}
+	if h.ContentRestricted(r, id) {
+		sendAPIError(w, r, "NOT_FOUND", "paste not found")
+		return
+	}
 
-	_, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
-	metric.PastesViewedTotal.Inc()
+	if !httputil.IsHeadRequest(r) {
+		_, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
+		metric.PastesViewedTotal.Inc()
 
-	if verr == nil && burned {
-		h.InvalidatePasteCache(id)
-		metric.PastesDeletedTotal.Inc()
+		if verr == nil && burned {
+			h.InvalidatePasteCache(id)
+			metric.PastesDeletedTotal.Inc()
+		}
 	}
 
 	// Binary pastes are stored as base64 to survive the TEXT DB column; decode
@@ -921,6 +960,7 @@ func (h *PasteHandler) ListPastes(w http.ResponseWriter, r *http.Request) {
 		sendAPIError(w, r, "SERVER_ERROR", "failed to fetch pastes")
 		return
 	}
+	pastes = h.FilterRestrictedPastes(r, pastes)
 
 	// Content negotiation: text format returns a tab-separated list (PART 14).
 	if httputil.GetAPIResponseFormat(r) == "text" {
@@ -1028,6 +1068,17 @@ func extractOwnerToken(r *http.Request) string {
 // GetPasteForWeb returns the paste struct for server-side template rendering.
 // Increments views and handles burn logic. Returns nil if paste is unavailable.
 func (h *PasteHandler) GetPasteForWeb(id string) (*model.Paste, error) {
+	return h.getPasteForWeb(id, false)
+}
+
+func (h *PasteHandler) GetPasteForWebRequest(id string, r *http.Request) (*model.Paste, error) {
+	if h.ContentRestricted(r, id) {
+		return nil, nil
+	}
+	return h.getPasteForWeb(id, httputil.IsHeadRequest(r))
+}
+
+func (h *PasteHandler) getPasteForWeb(id string, readOnly bool) (*model.Paste, error) {
 	paste, hit := h.getCachedPaste(id)
 	if !hit {
 		var err error
@@ -1041,9 +1092,16 @@ func (h *PasteHandler) GetPasteForWeb(id string) (*model.Paste, error) {
 		h.cachePaste(paste)
 	}
 	if paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now()) {
-		_ = h.db.DeletePaste(id)
-		h.InvalidatePasteCache(id)
+		if !readOnly {
+			_ = h.db.DeletePaste(id)
+			h.InvalidatePasteCache(id)
+		}
 		return nil, nil
+	}
+	if readOnly {
+		paste.Views++
+		paste.DeleteTokenHash = ""
+		return paste, nil
 	}
 
 	views, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
@@ -1131,8 +1189,10 @@ func (h *PasteHandler) loadLivePaste(w http.ResponseWriter, r *http.Request, id 
 		h.cachePaste(paste)
 	}
 	if paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now()) {
-		_ = h.db.DeletePaste(id)
-		h.InvalidatePasteCache(id)
+		if !httputil.IsHeadRequest(r) {
+			_ = h.db.DeletePaste(id)
+			h.InvalidatePasteCache(id)
+		}
 		sendAPIError(w, r, "GONE", "paste has expired")
 		return nil, nil
 	}

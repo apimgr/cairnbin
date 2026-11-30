@@ -29,6 +29,32 @@ func TestTick_NoTasksDue(t *testing.T) {
 	s.tick()
 }
 
+func TestExecuteAppliesTaskTimeout(t *testing.T) {
+	s := New(nil)
+	if err := s.Register("deadline", "Deadline", "@every 1h", true, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := s.SetTimeout("deadline", 20*time.Millisecond); err != nil {
+		t.Fatalf("SetTimeout: %v", err)
+	}
+	started := time.Now()
+	if err := s.execute(s.tasks["deadline"]); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("execute error = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("task deadline took %s, want under 1s", elapsed)
+	}
+	if got, want := schedulerTaskLockLease(20*time.Millisecond), minimumSchedulerLockLease; got != want {
+		t.Fatalf("short task lock lease = %s, want minimum %s", got, want)
+	}
+	if got, want := schedulerTaskLockLease(time.Hour), 2*time.Hour; got != want {
+		t.Fatalf("default task lock lease = %s, want %s", got, want)
+	}
+}
+
 // TestTick_SkipsNotYetDueTasks verifies that tick() does not execute a task
 // whose nextRun is in the future.
 func TestTick_SkipsNotYetDueTasks(t *testing.T) {

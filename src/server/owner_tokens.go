@@ -17,6 +17,7 @@ import (
 
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/browsercookie"
+	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/secretbox"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
@@ -29,10 +30,16 @@ const (
 )
 
 func (s *Server) setTokenViewCookie(w http.ResponseWriter, r *http.Request, target string) {
+	if httputil.IsHeadRequest(r) {
+		return
+	}
 	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: target, Path: "/server/preferences/tokens", MaxAge: 60, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (s *Server) clearTokenViewCookie(w http.ResponseWriter, r *http.Request) {
+	if httputil.IsHeadRequest(r) {
+		return
+	}
 	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: "/server/preferences/tokens", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
@@ -65,7 +72,7 @@ func (s *Server) ownerCredential(r *http.Request) (*database.APITokenRecord, err
 		}
 	} else {
 		for _, cookie := range s.ownerTokenCookies(r) {
-			rec, err := db.GetOwnerTokenByHash(sha256.Sum256([]byte(cookie.Value)))
+			rec, err := ownerTokenByHash(db, sha256.Sum256([]byte(cookie.Value)), httputil.IsHeadRequest(r))
 			if err == nil {
 				return rec, nil
 			}
@@ -74,11 +81,18 @@ func (s *Server) ownerCredential(r *http.Request) (*database.APITokenRecord, err
 	if raw == "" {
 		return nil, fmt.Errorf("unauthorized")
 	}
-	rec, err := db.GetOwnerTokenByHash(sha256.Sum256([]byte(raw)))
+	rec, err := ownerTokenByHash(db, sha256.Sum256([]byte(raw)), httputil.IsHeadRequest(r))
 	if err != nil {
 		return nil, fmt.Errorf("unauthorized")
 	}
 	return rec, nil
+}
+
+func ownerTokenByHash(db database.OwnerDB, hash [32]byte, readOnly bool) (*database.APITokenRecord, error) {
+	if readOnly {
+		return db.GetOwnerTokenByHashReadOnly(hash)
+	}
+	return db.GetOwnerTokenByHash(hash)
 }
 
 func (s *Server) requireOwnerForPage(r *http.Request) (*database.APITokenRecord, database.OwnerDB, bool) {
@@ -87,7 +101,7 @@ func (s *Server) requireOwnerForPage(r *http.Request) (*database.APITokenRecord,
 		return nil, nil, false
 	}
 	for _, c := range s.ownerTokenCookies(r) {
-		rec, err := db.GetOwnerTokenByHash(sha256.Sum256([]byte(c.Value)))
+		rec, err := ownerTokenByHash(db, sha256.Sum256([]byte(c.Value)), httputil.IsHeadRequest(r))
 		if err == nil && rec.Kind == "primary" {
 			return rec, db, true
 		}
@@ -198,6 +212,10 @@ func (s *Server) handleOwnerTokenRevealAPI(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleOwnerTokenRevealWeb(w http.ResponseWriter, r *http.Request) {
+	if httputil.IsHeadRequest(r) {
+		http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+		return
+	}
 	_, _, ok := s.requirePrimaryOwner(w, r)
 	if !ok {
 		return
@@ -271,6 +289,9 @@ func (s *Server) handleOwnerTokenRotateWeb(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) setOwnerCookie(w http.ResponseWriter, r *http.Request, token string) {
+	if httputil.IsHeadRequest(r) {
+		return
+	}
 	maxAge := 365 * 24 * 60 * 60
 	if age := s.liveCfg().Server.Tokens.CookieMaxAge; age != "" {
 		if d, err := parseOwnerCookieAge(age); err == nil {
@@ -409,6 +430,18 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 	s.setOwnerCookie(w, r, value)
 	w.Header().Set("Cache-Control", "no-store")
 	s.tokenAuditOwner(r, rec.OwnerID, "token.restored", "primary", rec.TokenPrefix)
+	http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+}
+
+func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Clear-Site-Data", `"storage"`)
+	for _, name := range []string{ownerCookieName, browsercookie.LegacyOwnerTokenName} {
+		if name == "" {
+			continue
+		}
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
+	}
+	s.clearTokenViewCookie(w, r)
 	http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
 }
 
@@ -788,7 +821,7 @@ func (s *Server) tokenActionSuccess(w http.ResponseWriter, r *http.Request, data
 // revoked values. API routes deliberately ignore cookie credentials.
 func (s *Server) ownerCookieMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if !httputil.IsHeadRequest(r) && !strings.HasPrefix(r.URL.Path, "/api/") {
 			cookies := s.ownerTokenCookies(r)
 			if !s.ownerCookieMigrationActive() {
 				if legacy, err := r.Cookie(browsercookie.LegacyOwnerTokenName); err == nil && legacy.Value != "" {
@@ -812,7 +845,7 @@ func (s *Server) ownerCookieMiddleware(next http.Handler) http.Handler {
 				valid := false
 				if db, ok := s.ownerDB(); ok {
 					for _, c := range cookies {
-						rec, lookupErr := db.GetOwnerTokenByHash(sha256.Sum256([]byte(c.Value)))
+						rec, lookupErr := ownerTokenByHash(db, sha256.Sum256([]byte(c.Value)), httputil.IsHeadRequest(r))
 						if lookupErr == nil && rec.Kind == "primary" {
 							s.setOwnerCookie(w, r, c.Value)
 							valid = true

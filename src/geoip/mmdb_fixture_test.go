@@ -1,13 +1,13 @@
 package geoip
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oschwald/maxminddb-golang"
 )
@@ -21,9 +21,8 @@ import (
 //	[search tree][16-byte data section separator][data section]
 //	[14-byte metadata marker][metadata map]
 //
-// The tests that use this only need Open() to succeed so the readers are
-// non-nil — they never perform a lookup against the contents. So the search
-// tree is a single all-zero node and the data section is empty.
+// The fixture supports metadata validation and successful known-IP lookups;
+// both branches of its one-node search tree point to an empty map record.
 
 // mmdbMetadataMarker must match the marker maxminddb scans for. Its length
 // (14) is also used to compute the data section end offset.
@@ -48,7 +47,20 @@ func mmdbControl(typ byte, size int) byte {
 
 // mmdbString encodes a UTF-8 string (type 2).
 func mmdbString(s string) []byte {
-	out := []byte{mmdbControl(2, len(s))}
+	length := len(s)
+	var out []byte
+	switch {
+	case length < 29:
+		out = []byte{mmdbControl(2, length)}
+	case length <= 284:
+		out = []byte{mmdbControl(2, 29), byte(length - 29)}
+	case length <= 65820:
+		extra := length - 285
+		out = []byte{mmdbControl(2, 30), byte(extra >> 8), byte(extra)}
+	default:
+		extra := length - 65821
+		out = []byte{mmdbControl(2, 31), byte(extra >> 16), byte(extra >> 8), byte(extra)}
+	}
 	return append(out, s...)
 }
 
@@ -107,11 +119,11 @@ func mmdbSlice(items []string) []byte {
 	return out
 }
 
-// buildMinimalMMDB returns a byte slice that maxminddb.Open accepts. The
-// database type is "stub" — geoip uses the reader directly via
-// maxminddb-golang rather than geoip2-golang precisely because it never
-// validates database_type, so no real database name is needed.
-func buildMinimalMMDB() []byte {
+// buildMinimalMMDB returns a byte slice that maxminddb.Open accepts with the
+// metadata needed to exercise database validation and public-address lookups.
+func buildMinimalMMDB() []byte { return buildMinimalMMDBType("city ipv6", 6) }
+
+func buildMinimalMMDBType(databaseType string, ipVersion uint64) []byte {
 	// node_count 1 with record_size 24 gives a 6-byte search tree, which is
 	// the smallest non-empty tree the reader will accept.
 	const nodeCount = 1
@@ -135,13 +147,13 @@ func buildMinimalMMDB() []byte {
 		// binary_format_minor_version
 		mmdbUint(0),
 		// build_epoch
-		mmdbUint(0),
+		mmdbUint(uint64(time.Now().Unix())),
 		// database_type
-		mmdbString("stub"),
+		mmdbString(databaseType),
 		// description
 		mmdbMap([]string{"en"}, [][]byte{mmdbString("geoip test stub")}),
 		// ip_version
-		mmdbUint(6),
+		mmdbUint(ipVersion),
 		// languages
 		mmdbSlice([]string{"en"}),
 		// node_count
@@ -151,12 +163,12 @@ func buildMinimalMMDB() []byte {
 	}
 
 	out := make([]byte, 0, searchTreeSize+16+len(mmdbMetadataMarker)+64)
-	// empty search tree
-	out = append(out, make([]byte, searchTreeSize)...)
+	// Both root branches point to the empty map in the data section.
+	out = append(out, []byte{0, 0, 17, 0, 0, 17}[:searchTreeSize]...)
 	// data section separator
 	out = append(out, make([]byte, 16)...)
-	// empty data section
-	out = append(out, make([]byte, 0)...)
+	// A single empty map is sufficient for a successful known-address lookup.
+	out = append(out, mmdbMap(nil, nil)...)
 	out = append(out, mmdbMetadataMarker...)
 	out = append(out, mmdbMap(keys, values)...)
 	return out
@@ -172,18 +184,19 @@ func buildMinimalMMDB() []byte {
 // run blocks until the Go test timeout fires.
 func serveMinimalMMDB(t *testing.T) {
 	t.Helper()
-	body := buildMinimalMMDB()
-	digest := sha256.Sum256(body)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			_, _ = fmt.Fprintf(w, "%x  db.mmdb\n", digest)
-			return
+		filename := strings.TrimSuffix(filepath.Base(r.URL.Path), ".update")
+		typeByFile := map[string]string{"iptoasn-asn.mmdb": "asn ipv4", "iptoasn-country.mmdb": "country ipvAll", "dbip-city-ipv4.mmdb": "city ipv4", "dbip-city-ipv6.mmdb": "city ipv6"}
+		version := uint64(4)
+		if filename == "dbip-city-ipv6.mmdb" {
+			version = 6
 		}
+		body := buildMinimalMMDBType(typeByFile[filename], version)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
-	t.Cleanup(pointURLsAt(srv.URL, "/db.mmdb"))
+	t.Cleanup(pointURLsAt(srv.URL, ""))
 }
 
 // serveDownloadFailure points the database URLs at a local server that always
@@ -218,5 +231,36 @@ func TestBuildMinimalMMDB_OpensInReader(t *testing.T) {
 	}
 	if r.Metadata.IPVersion != 6 {
 		t.Errorf("IPVersion = %d; want 6", r.Metadata.IPVersion)
+	}
+}
+
+func TestValidateReaderAcceptsDocumentedAndCurrentDatabaseTypes(t *testing.T) {
+	tests := []struct {
+		name         string
+		filename     string
+		databaseType string
+		ipVersion    uint64
+	}{
+		{"legacy ASN", "iptoasn-asn.mmdb", "asn ipv4", 4},
+		{"current ASN", "iptoasn-asn.mmdb", "ASN (compat=GeoLite2-ASN)", 6},
+		{"legacy country", "iptoasn-country.mmdb", "country ipvAll", 4},
+		{"current country", "iptoasn-country.mmdb", "Country (compat=GeoLite2-Country)", 6},
+		{"IPv4 city", "dbip-city-ipv4.mmdb", "city ipv4", 4},
+		{"IPv6 city", "dbip-city-ipv6.mmdb", "city ipv6", 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader, err := maxminddb.FromBytes(buildMinimalMMDBType(tt.databaseType, tt.ipVersion))
+			if err != nil {
+				t.Fatalf("open test database: %v", err)
+			}
+			validationErr := validateReader(reader, tt.filename)
+			if err := reader.Close(); err != nil {
+				t.Fatalf("close test database: %v", err)
+			}
+			if validationErr != nil {
+				t.Fatalf("validateReader rejected expected metadata: %v", validationErr)
+			}
+		})
 	}
 }

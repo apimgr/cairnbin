@@ -72,9 +72,9 @@ func newAuthorizer(opts AuthOptions) *authorizer {
 	}
 }
 
-// AuthorizeSetup enforces the setup gate (AI.md sensitive-operation flow):
-// allowed on first-run (empty database) or as root (with confirmation);
-// everyone else is rejected with reconfiguration guidance.
+// AuthorizeSetup permits incomplete first-run initialization or root-only
+// read-only recovery guidance. Root confirmation is needed only to create a
+// missing server.yml.
 func AuthorizeSetup(opts AuthOptions) error {
 	return newAuthorizer(opts).authorizeSetup()
 }
@@ -115,19 +115,25 @@ func AuthorizeScheduler(opts AuthOptions) error {
 }
 
 func (a *authorizer) authorizeSetup() error {
-	// First-run: an empty database means there is nothing to protect.
-	if empty, err := a.dbEmptyFn(a.dbPath()); err == nil && empty {
-		return nil
+	configPath := filepath.Join(a.opts.ConfigDir, "server.yml")
+	_, statErr := os.Stat(configPath)
+	configMissing := errors.Is(statErr, os.ErrNotExist)
+	if statErr != nil && !configMissing {
+		return fmt.Errorf("inspect server.yml: %w", statErr)
 	}
-	if a.isRootFn() {
-		if a.confirm("This will reset the server configuration to defaults. Continue? [y/N]: ") {
+	if configMissing {
+		if empty, err := a.dbEmptyFn(a.dbPath()); err == nil && empty {
 			return nil
 		}
-		return errors.New("setup cancelled")
 	}
-	return fmt.Errorf("setup already completed. To reconfigure:\n"+
-		"  1. Edit server.yml directly and restart the server\n"+
-		"  2. Run as root: sudo %s --maintenance setup", projectName)
+	if a.isRootFn() {
+		if !configMissing || a.confirm("Create the missing server.yml from defaults? [y/N]: ") {
+			return nil
+		}
+		return errors.New("server.yml creation cancelled")
+	}
+	return fmt.Errorf("setup is complete or recovery requires root. Edit server.yml directly and restart the server.\n"+
+		"For root-only operator-recovery or missing-configuration guidance, run: sudo %s --maintenance setup", projectName)
 }
 
 func (a *authorizer) authorizeRestore() error {

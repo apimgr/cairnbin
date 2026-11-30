@@ -163,7 +163,7 @@ type BuildInfo struct {
 type FeaturesInfo struct {
 	Tor   TorInfo `json:"tor"`
 	I2P   I2PInfo `json:"i2p"`
-	GeoIP bool    `json:"geoip"`
+	GeoIP string  `json:"geoip"`
 }
 
 // TorInfo reports Tor hidden service status.
@@ -335,6 +335,8 @@ type Server struct {
 	logManager *logging.Manager
 	// maintenance is the runtime self-healing maintenance-mode monitor (PART 20).
 	maintenance            *health.Monitor
+	maintenanceStateMu     sync.Mutex
+	restartMaintenance     *persistedMaintenanceState
 	startTime              time.Time
 	ownerCookieLegacyUntil time.Time
 	ownerCookieStateMu     sync.Mutex
@@ -826,6 +828,9 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	}
 
 	s.pasteHandler = handler.NewPasteHandler(db, cfg.Server.BaseURL, s.operatorTokenHash)
+	s.pasteHandler.SetContentRestriction(func(r *http.Request, id string) bool {
+		return s.geoipDB != nil && s.geoipDB.ContentRestricted(r, "paste", id)
+	})
 	if key, err := cfg.EncryptionKey(); err == nil {
 		s.pasteHandler.SetTokenEncryptionKey(key)
 	}
@@ -851,6 +856,9 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		OriginAllowed: s.mcpOriginAllowed,
 	})
 	s.graphqlHandler = graphql.New(db, cfg.Web.SiteTitle)
+	s.graphqlHandler.SetContentRestriction(func(r *http.Request, id string) bool {
+		return s.geoipDB != nil && s.geoipDB.ContentRestricted(r, "paste", id)
+	})
 	s.graphqlHandler.SetAssetPrefixResolver(s.assetPrefix)
 	s.graphqlHandler.SetThemeResolver(s.themeFromRequest)
 	s.graphqlHandler.SetCSRFTokenResolver(s.csrfTokenFromRequest)
@@ -904,16 +912,18 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	s.torManager = tor.NewManager(context.Background(), serverPort, torCfg, s.router)
 	s.outboundHTTPClient.Store(s.torManager.GetHTTPClient(cfg.Server.Tor.UseNetwork))
 
-	if cfg.Server.GeoIP.Enabled {
+	{
 		gcfg := geoip.Config{
-			Dir:            cfg.Server.GeoIP.Dir,
+			Dir:            filepath.Join(dataDir, "security", "geoip"),
 			HTTPClient:     s.OutboundHTTPClient(),
 			DeferDownloads: cfg.Server.Tor.UseNetwork,
-			EnableASN:      cfg.Server.GeoIP.Databases.ASN,
-			EnableCountry:  cfg.Server.GeoIP.Databases.Country,
-			EnableCity:     cfg.Server.GeoIP.Databases.City,
-			DenyCountries:  cfg.Server.GeoIP.DenyCountries,
-			AllowCountries: cfg.Server.GeoIP.AllowCountries,
+			EnableASN:      true, EnableCountry: true, EnableCity: true,
+			DenyCountries:       cfg.Server.GeoIP.DenyCountries,
+			AllowCountries:      cfg.Server.GeoIP.AllowCountries,
+			ContentRestrictions: cfg.Server.GeoIP.ContentRestrictions,
+			UnknownBehavior:     cfg.Server.GeoIP.UnknownBehavior,
+			TorBehavior:         cfg.Server.GeoIP.TorBehavior,
+			IsTorRequest:        func(r *http.Request) bool { return s.torRequestOnion(r) != "" },
 			// Wire server-wide security allowlist into geoip so GeoIP also
 			// bypasses country-blocking for explicitly allowlisted IPs.
 			Allowlist: cfg.Server.Security.AllowlistCIDRs(),
@@ -1094,24 +1104,14 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		SelfHealingEnabled: mc.SelfHealing.Enabled,
 		RetryInterval:      retryInterval,
 		MaxAttempts:        mc.SelfHealing.MaxAttempts,
-		NotifyOnEnter:      mc.Notify.OnEnter,
-		NotifyOnExit:       mc.Notify.OnExit,
+		NotifyOnEnter:      true,
+		NotifyOnExit:       true,
 	})
 	s.maintenance.SetChecker(s.criticalCheck)
 	s.maintenance.SetCleaner(s.maintenanceCleanup)
 	s.maintenance.SetNotifier(s.maintenanceNotify)
-	s.maintenance.SetTransitionHook(func(entered bool, reason string) {
-		event := "server.maintenance_exited"
-		if entered {
-			event = "server.maintenance_entered"
-		}
-		s.auditLog(nil, audit.Entry{
-			Event:    event,
-			Severity: audit.SeverityWarn,
-			Result:   audit.ResultSuccess,
-			Reason:   reason,
-		})
-	})
+	s.maintenance.SetTransitionHook(s.maintenanceTransition)
+	s.restoreMaintenanceState()
 	onRateLimited = func(r *http.Request, class string) {
 		s.auditLog(r, audit.Entry{
 			Event:    "security.rate_limit_exceeded",
@@ -1281,9 +1281,8 @@ const userTimeLayout = "January 2, 2006 at 15:04:05 MST"
 // wall-clock time (e.g. a compact "recent pastes" list).
 const userDateLayout = "January 2, 2006"
 
-// ownerTokenCookieName is the project-unique browser storage name for the
-// resource-owner token cookie (and, in app.js, the matching localStorage key).
-// Per AI.md PART 11 "Naming": both MUST share the project-unique name recorded in IDEA.md.
+// ownerTokenCookieName is the project-unique browser cookie name for the
+// resource-owner token, recorded in IDEA.md per AI.md PART 11 "Naming".
 const ownerTokenCookieName = ownerCookieName
 
 // fmtUserTime renders t in the canonical user-facing timestamp format in the
@@ -1308,6 +1307,9 @@ func fmtUserDate(t time.Time) string {
 // It updates rate limiter thresholds and tracks restart-required key changes.
 func (s *Server) OnConfigChange(next *config.Config) {
 	if next != nil {
+		if s.geoipDB != nil {
+			s.geoipDB.SetContentRestrictions(next.Server.GeoIP.ContentRestrictions)
+		}
 		// paste.max_size is hot-reloadable. Keep request enforcement in sync
 		// with liveCfg so a page's displayed limit and create paths cannot drift.
 		if s.pasteHandler != nil {
@@ -1810,6 +1812,7 @@ func (s *Server) rateLimitMiddleware(rl *rateLimiter, class string) func(http.Ha
 
 func (s *Server) setupRoutes() {
 	r := s.router
+	r.Use(headRequestMiddleware)
 
 	// Themed 404 / 405 handlers (PART 16) — never emit chi's plain text responses.
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
@@ -1820,6 +1823,9 @@ func (s *Server) setupRoutes() {
 		s.renderErrorPage(w, req, http.StatusNotFound, "The requested resource was not found.")
 	})
 	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		if allowed := s.allowedMethods(req.URL.Path); len(allowed) > 0 {
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+		}
 		if strings.HasPrefix(req.URL.Path, "/api/") {
 			writeAPIError(w, req, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "errors.method_not_allowed")
 			return
@@ -1876,6 +1882,8 @@ func (s *Server) setupRoutes() {
 	}
 	if s.geoipDB != nil {
 		r.Use(s.geoipDB.Middleware())
+	} else {
+		r.Use((&geoip.DB{}).Middleware())
 	}
 	// Step 9 — authentication: resolve any presented token into the request
 	// context. Per-route handlers perform authorization against that result.
@@ -1923,9 +1931,7 @@ func (s *Server) setupRoutes() {
 	r.Get("/sitemap.xml", s.handleSitemap)
 	r.Get("/sitemap-{page}.xml", s.handleSitemap)
 	r.Get("/feed.xml", s.maybeReadRateLimit(s.handleAtomFeed))
-	r.Head("/feed.xml", s.maybeReadRateLimit(s.handleAtomFeed))
 	r.Get("/rss.xml", s.maybeReadRateLimit(s.handleRSSFeed))
-	r.Head("/rss.xml", s.maybeReadRateLimit(s.handleRSSFeed))
 	// AI-agent discovery file (PART 13/14) — canonical well-known path plus the
 	// bare /llms.txt alias; both serve the same generated document.
 	r.Get("/.well-known/llms.txt", s.handleLLMs)
@@ -2026,6 +2032,7 @@ func (s *Server) setupRoutes() {
 	// Structure example, line 22641) — not a standalone /theme path.
 	r.Post("/server/preferences", s.handlePreferencesSet)
 	r.Post("/server/preferences/token/restore", s.maybeStrictRateLimit(s.handleOwnerTokenRestore))
+	r.Post("/server/preferences/token/forget", s.handleOwnerTokenForget)
 	r.Post("/server/preferences/token/reveal", s.maybeStrictRateLimit(s.handleOwnerTokenRevealWeb))
 	r.Post("/server/preferences/token/rotate", s.maybeStrictRateLimit(s.handleOwnerTokenRotateWeb))
 	r.Post("/server/preferences/tokens", s.maybeRateLimit(s.handleLinkedTokenCreate))
@@ -2412,7 +2419,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		origin, allowCredentials, disabled := s.resolveCORSOrigin(r)
 		if !disabled {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
 			// Credentials are only ever advertised for a specific resolved
 			// origin — never alongside "*" (PART 16 CORS behavior table).
@@ -3953,6 +3960,9 @@ func (s *Server) buildHealthResponse() HealthResponse {
 		Scheduler: "ok",
 		Datasets:  s.datasetChecks.Snapshot(),
 	}
+	if s.liveCfg().ConfigDegraded {
+		checks.Config = "degraded"
+	}
 
 	var databaseErr error
 	if probe, ok := s.db.(database.ConnectionProbe); ok {
@@ -4006,7 +4016,7 @@ func (s *Server) buildHealthResponse() HealthResponse {
 	status := "healthy"
 	if checks.Database == "error" || checks.Disk == "error" {
 		status = "unhealthy"
-	} else if checks.Cache == "error" || checks.Cache == "degraded" || checks.Scheduler == "error" || checks.Tor == "error" || checks.I2P == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" {
+	} else if checks.Config == "degraded" || checks.Cache == "error" || checks.Cache == "degraded" || checks.Scheduler == "error" || checks.Tor == "error" || checks.I2P == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" {
 		status = "degraded"
 	}
 	for _, check := range checks.Datasets {
@@ -4094,7 +4104,7 @@ func (s *Server) buildHealthResponse() HealthResponse {
 		Features: FeaturesInfo{
 			Tor:   torInfo,
 			I2P:   i2pInfo,
-			GeoIP: s.geoipDB != nil,
+			GeoIP: "active",
 		},
 		Checks: checks,
 		Stats: StatsInfo{
@@ -4251,7 +4261,7 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 	_, _ = fmt.Fprintf(w, "features.i2p.status: %s\n", hr.Features.I2P.Status)
 	_, _ = fmt.Fprintf(w, "features.i2p.hostname: %s\n", hr.Features.I2P.Hostname)
 	_, _ = fmt.Fprintf(w, "features.i2p.provider: %s\n", hr.Features.I2P.Provider)
-	_, _ = fmt.Fprintf(w, "features.geoip: %t\n", hr.Features.GeoIP)
+	_, _ = fmt.Fprintf(w, "features.geoip: %s\n", hr.Features.GeoIP)
 	_, _ = fmt.Fprintf(w, "checks.database: %s\n", hr.Checks.Database)
 	_, _ = fmt.Fprintf(w, "checks.cache: %s\n", hr.Checks.Cache)
 	_, _ = fmt.Fprintf(w, "checks.disk: %s\n", hr.Checks.Disk)
@@ -4425,6 +4435,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	if pastes == nil {
 		pastes = []model.PasteListItem{}
 	}
+	pastes = s.pasteHandler.FilterRestrictedPastes(r, pastes)
 	data := map[string]interface{}{
 		"SiteTitle": s.liveCfg().Web.SiteTitle,
 		"Theme":     s.liveCfg().Web.Theme,
@@ -4587,6 +4598,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	if pastes == nil {
 		pastes = []model.PasteListItem{}
 	}
+	pastes = s.pasteHandler.FilterRestrictedPastes(r, pastes)
 	pages := (total + limit - 1) / limit
 	if pages < 1 {
 		pages = 1
@@ -4702,7 +4714,7 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		return
 	}
 
-	paste, err := s.pasteHandler.GetPasteForWeb(id)
+	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil {
 		switch detectClientType(r) {
 		case "json":
@@ -4910,7 +4922,7 @@ func isEmbedPath(path string) bool {
 func (s *Server) handleEmbed(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	paste, err := s.pasteHandler.GetPasteForWeb(id)
+	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil || paste == nil {
 		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
 		return
@@ -5080,7 +5092,7 @@ func (s *Server) handleRemoveSubmit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	paste, err := s.pasteHandler.GetPasteForWeb(id)
+	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil || paste == nil {
 		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
 		return
@@ -5139,7 +5151,7 @@ func sanitizeAttachmentFilename(name, id string) string {
 // shows the paste view. Used for microbin /url/{id} and /u/{id}.
 func (s *Server) handleURLRedirect(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	paste, err := s.pasteHandler.GetPasteForWeb(id)
+	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil || paste == nil {
 		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
 		return
@@ -5212,7 +5224,7 @@ func (s *Server) aboutPageData(r *http.Request) map[string]interface{} {
 	data["Description"] = description
 	data["Features"] = features
 	data["Links"] = b.EffectiveLinks()
-	data["GeoIPEnabled"] = s.liveCfg().Server.GeoIP.Enabled
+	data["GeoIPEnabled"] = true
 	return data
 }
 
@@ -6358,7 +6370,6 @@ const PRECACHE_ASSETS = [
   appPath('/static/js/app.js?v=' + CACHE_VERSION),
   appPath('/static/icons/icon-192.png?v=' + CACHE_VERSION),
   appPath('/static/icons/icon-512.png?v=' + CACHE_VERSION),
-  appPath('/offline.html'),
 ];
 
 // INSTALL — pre-cache safe responses. An updated worker waits for the user;
@@ -6438,6 +6449,26 @@ async function cacheResponse(request, response) {
   }
 }
 
+async function deleteCachedURL(request) {
+  try {
+    const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
+    const keys = await withTimeout(cache.keys(), CACHE_OPERATION_TIMEOUT_MS);
+    await Promise.all(keys.filter(key => key.url === request.url)
+      .map(key => withTimeout(cache.delete(key), CACHE_OPERATION_TIMEOUT_MS).catch(() => false)));
+  } catch (_) {
+    // Cache cleanup must never prevent the network response from reaching the page.
+  }
+}
+
+async function cacheNavigationResponse(request, response) {
+  if (response.ok && !response.redirected
+      && response.headers.get('X-Offline-Cache') === 'public') {
+    await cacheResponse(request, response);
+    return;
+  }
+  await deleteCachedURL(request);
+}
+
 // FETCH — every response path MUST resolve to a real Response. A promise that
 // resolves to undefined — or rejects — makes the browser render net::ERR_FAILED
 // instead of a page. Every branch below therefore ends in a guaranteed Response.
@@ -6459,8 +6490,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       withTimeout(fetch(request), NAV_TIMEOUT_MS)
         .then(response => {
-          if (response.redirected) throw new Error('redirected navigation');
-          event.waitUntil(cacheResponse(request, response));
+          event.waitUntil(cacheNavigationResponse(request, response));
           return response;
         })
         .catch(async () =>
@@ -6671,6 +6701,38 @@ func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, r, "offline.html", d)
 }
 
+func (s *Server) offlineCacheEligible(r *http.Request, templateName string) bool {
+	if r.Method != http.MethodGet || r.Header.Get("Sec-Fetch-Dest") != "document" {
+		return false
+	}
+	switch templateName {
+	case "about.html", "help.html", "dpo.html", "terms.html", "security_policy.html", "security_thanks.html":
+	default:
+		return false
+	}
+	if len(s.ownerTokenCookies(r)) != 0 {
+		return false
+	}
+	if _, err := r.Cookie(flashCookieName); err == nil {
+		return false
+	}
+	return true
+}
+
+func addVaryHeader(header http.Header, name string) {
+	values := header.Values("Vary")
+	for _, value := range values {
+		for _, field := range strings.Split(value, ",") {
+			field = strings.TrimSpace(field)
+			if field == "*" || strings.EqualFold(field, name) {
+				return
+			}
+		}
+	}
+	values = append(values, name)
+	header.Set("Vary", strings.Join(values, ", "))
+}
+
 // maxPasteSizeDisplay renders the operator-configured paste.max_size as a
 // human-readable string for templates. Zero or negative (server.yml
 // paste.max_size <= 0) means the operator configured an unlimited paste size,
@@ -6778,7 +6840,11 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	data["Announcements"] = s.activeAnnouncements(r)
 	// Inject the one-shot flash message set by a no-JS form POST redirect
 	// (PART 16 Toast Notifications, "No-JS fallback"); consumed exactly once.
-	data["Flash"] = takeFlash(w, r, lang, s.cookieSecure(r))
+	if httputil.IsHeadRequest(r) {
+		data["Flash"] = nil
+	} else {
+		data["Flash"] = takeFlash(w, r, lang, s.cookieSecure(r))
+	}
 	// Render into a buffer first so a mid-template failure never leaks a
 	// partially-written, corrupted response — headers/status are only sent
 	// once rendering has fully succeeded. On failure, fall back through
@@ -6792,6 +6858,11 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if s.offlineCacheEligible(r, name) {
+		w.Header().Set("X-Offline-Cache", "public")
+		addVaryHeader(w.Header(), "Cookie")
+		addVaryHeader(w.Header(), "Accept-Language")
+	}
 	// Every HTML document is uncacheable and carries the build-stamp ETag, and
 	// every HTML response refreshes the build cookie so a browser holding caches
 	// from an older build is purged exactly once (AI.md PART 9, 13287 and
@@ -7627,28 +7698,18 @@ func (s *Server) registerBlocklistHealthChecks(cfg *config.Config) {
 			return state.loadedAt, state.loaded
 		})
 	}
-	if cfg.Server.GeoIP.Enabled {
-		geoipIDs := []struct {
-			id      string
-			enabled bool
-		}{{"asn", cfg.Server.GeoIP.Databases.ASN}, {"country", cfg.Server.GeoIP.Databases.Country}, {"city", cfg.Server.GeoIP.Databases.City}}
-		for _, dataset := range geoipIDs {
-			if !dataset.enabled {
-				continue
-			}
-			id := dataset.id
-			_ = s.datasetChecks.Register("geoip_"+id, false, 7*24*time.Hour, func() (time.Time, bool) {
-				if s.geoipDB == nil {
-					return time.Time{}, false
-				}
-				for _, status := range s.geoipDB.DatasetStatuses() {
-					if status.ID == id {
-						return status.UpdatedAt, status.Loaded
-					}
-				}
+	for _, id := range []string{"asn", "country", "city_ipv4", "city_ipv6"} {
+		_ = s.datasetChecks.Register("geoip_"+id, false, 21*24*time.Hour, func() (time.Time, bool) {
+			if s.geoipDB == nil {
 				return time.Time{}, false
-			})
-		}
+			}
+			for _, status := range s.geoipDB.DatasetStatuses() {
+				if status.ID == id {
+					return status.UpdatedAt, status.Loaded
+				}
+			}
+			return time.Time{}, false
+		})
 	}
 }
 
@@ -7955,8 +8016,10 @@ func applyI18nConfig(cfg *config.Config) {
 // i18n.LangFromRequest to silently fall back to "en" — never written here.
 func (s *Server) langCookieMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if lang := r.URL.Query().Get("lang"); lang != "" && i18n.IsAvailable(lang) {
-			s.setPreferenceCookie(w, r, "lang", strings.ToLower(lang))
+		if !httputil.IsHeadRequest(r) {
+			if lang := r.URL.Query().Get("lang"); lang != "" && i18n.IsAvailable(lang) {
+				s.setPreferenceCookie(w, r, "lang", strings.ToLower(lang))
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

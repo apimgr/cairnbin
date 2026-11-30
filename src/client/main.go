@@ -297,6 +297,80 @@ func saveIfUnset(current, flagValue string, validate func(string) bool) (resolve
 	return flagValue, false
 }
 
+// validAPITokenSyntax checks the documented token prefix and base62 payload
+// shape before a token can be considered invalid without contacting a server.
+func validAPITokenSyntax(token string) bool {
+	prefix, payload, ok := strings.Cut(token, "_")
+	if !ok || (prefix != "adm" && prefix != "own") || len(payload) != 32 {
+		return false
+	}
+	for _, char := range payload {
+		switch {
+		case char >= 'a' && char <= 'z':
+		case char >= 'A' && char <= 'Z':
+		case char >= '0' && char <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// checkAPIToken reports validity and whether the endpoint returned a
+// definitive result. Only HTTP 200 and 401 are definitive; all other outcomes
+// preserve a configured token.
+func checkAPIToken(serverURL, token, version string) (valid, determinate bool) {
+	if !validAPITokenSyntax(token) {
+		return false, true
+	}
+	parsed, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return false, false
+	}
+	if version == "" {
+		version = apiVersion
+	}
+	request, err := http.NewRequest(http.MethodGet, strings.TrimRight(parsed.String(), "/")+"/api/"+url.PathEscape(version)+"/server/auth/check", nil)
+	if err != nil {
+		return false, false
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("User-Agent", binName()+"/cli")
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return false, false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	_ = response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusOK:
+		return true, true
+	case http.StatusUnauthorized:
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func configureColorEnvironment(color, term string) {
+	switch color {
+	case "never", "no":
+		_ = os.Setenv("NO_COLOR", "1")
+	case "always", "yes":
+		_ = os.Unsetenv("NO_COLOR")
+	}
+	if term == "dumb" && color != "yes" && color != "always" {
+		_ = os.Setenv("NO_COLOR", "1")
+	}
+}
+
 // isValidURL is the validate function for server URLs.
 func isValidURL(s string) bool {
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
@@ -726,20 +800,9 @@ func main() {
 		os.Exit(exitUsage)
 	}
 
-	// Honour NO_COLOR env var (https://no-color.org/) and --color flag.
-	// Spec canonical values: auto, yes, no (AI.md PART 8).
-	// always/never are accepted as backward-compatible aliases.
-	switch *colorFlag {
-	case "never", "no":
-		_ = os.Setenv("NO_COLOR", "1")
-	case "always", "yes":
-		_ = os.Unsetenv("NO_COLOR")
-	}
-
-	// PART 8: TERM=dumb forces plain output — no colors, no emoji, no ANSI.
-	if os.Getenv("TERM") == "dumb" {
-		_ = os.Setenv("NO_COLOR", "1")
-	}
+	// TERM=dumb suppresses control codes by default; --color=yes is the sole
+	// override and Unicode output remains independently disabled by display checks.
+	configureColorEnvironment(*colorFlag, os.Getenv("TERM"))
 
 	// PART 30 CLI detection chain: --lang flag > cli.yml > LANG/LC_ALL > en.
 	// Resolved before --help/--version/--shell so every branch below is
@@ -876,8 +939,14 @@ func main() {
 		token = t
 	}
 	if *tokenFlag != "" {
-		if resolvedTok, persist := saveIfUnset(fileCfg.Auth.Token, *tokenFlag, func(s string) bool { return s != "" }); persist && resolvedTok != "" {
-			fileCfg.Auth.Token = resolvedTok
+		currentInvalid := fileCfg.Auth.Token != "" && !validAPITokenSyntax(fileCfg.Auth.Token)
+		if fileCfg.Auth.Token != "" && !currentInvalid {
+			valid, determinate := checkAPIToken(*server, fileCfg.Auth.Token, apiVersion)
+			currentInvalid = determinate && !valid
+		}
+		suppliedValid, suppliedDeterminate := checkAPIToken(*server, *tokenFlag, apiVersion)
+		if suppliedDeterminate && suppliedValid && (fileCfg.Auth.Token == "" || currentInvalid) {
+			fileCfg.Auth.Token = *tokenFlag
 			if err := saveCLIConfig(fileCfg); err != nil {
 				log.Println("warning: " + tf("warn_save_config", "error", err))
 			}

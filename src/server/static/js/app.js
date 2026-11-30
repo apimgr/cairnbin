@@ -1096,32 +1096,6 @@ async function fetchAPI(endpoint, options) {
 // Progressive enhancement only — the form works as a plain POST without any
 // of this. These handlers add convenience for JS-capable browsers.
 (function () {
-    // Canonical browser-storage name shared with the owner_token cookie
-    // (AI.md PART 11 "Naming"; suffix recorded in IDEA.md).
-    const TOKEN_KEY = 'cairnbin_owner_token_karmassz';
-    const LEGACY_TOKEN_KEY = 'cairnbin_owner_token_rU3uW5Ze';
-    if (!localStorage.getItem(TOKEN_KEY)) {
-        const legacyToken = localStorage.getItem(LEGACY_TOKEN_KEY);
-        if (legacyToken) localStorage.setItem(TOKEN_KEY, legacyToken);
-    }
-    localStorage.removeItem(LEGACY_TOKEN_KEY);
-
-    // Persist a freshly issued owner token (rendered server-side after a
-    // successful create) so the next paste can reuse it.
-    const createdToken = document.getElementById('created-token');
-    if (createdToken && createdToken.textContent.trim()) {
-        localStorage.setItem(TOKEN_KEY, createdToken.textContent.trim());
-    }
-
-    // Pre-fill the token field from a previously saved token.
-    const tokenField = document.getElementById('owner_token');
-    if (tokenField && !tokenField.value) {
-        const saved = localStorage.getItem(TOKEN_KEY) || '';
-        if (saved) {
-            tokenField.value = saved;
-        }
-    }
-
     // Copy-target buttons (server-rendered result block on create.tmpl, and
     // the multi-line code-block-multi quick-start buttons on home.tmpl).
     // querySelectorAll so every button on the page is bound, not just the
@@ -1175,30 +1149,6 @@ async function fetchAPI(endpoint, options) {
         content.focus();
     }
 
-    // Clear local token copies — keeps UI preferences (theme, lang) intact.
-    // Per AI.md "API Token Storage in PWA": the owner_token cookie is
-    // HttpOnly and expires via its own Max-Age; this only clears the
-    // optional localStorage convenience copy and any cached
-    // private/token-scoped IndexedDB data.
-    async function revokeLocalToken() {
-        localStorage.removeItem(TOKEN_KEY);
-
-        if (window.indexedDB && indexedDB.databases) {
-            const databases = await indexedDB.databases();
-            for (const db of databases) {
-                if (db.name && (db.name.includes('private') || db.name.includes('token'))) {
-                    indexedDB.deleteDatabase(db.name);
-                }
-            }
-        }
-
-        window.location.reload();
-    }
-
-    const forgetTokenBtn = document.querySelector('[data-action="forget-token"]');
-    if (forgetTokenBtn) {
-        forgetTokenBtn.addEventListener('click', revokeLocalToken);
-    }
 })();
 
 // ─── Create form: link-mode content hint (progressive enhancement) ────────────
@@ -1233,40 +1183,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ─── Remove page enhancements (merged from remove.js) ─────────────────────────
-
-// Cairnbin — Remove page enhancements
-// Progressive enhancement only — the form works as a plain POST without
-// this. Pre-fill the delete-token field from the owner token saved at
-// creation time (canonical localStorage key: cairnbin_owner_token_karmassz,
-// shared with the owner_token cookie name, per IDEA.md and AI.md:11801).
-// If the page is showing an error, the saved token was invalid — clear it
-// so the user is not silently retrying with a bad token on the next attempt.
-// The error state is passed via the data-token-error attribute (server-
-// rendered, no inline JS needed to read it).
-(function () {
-    const TOKEN_KEY = 'cairnbin_owner_token_karmassz';
-    const LEGACY_TOKEN_KEY = 'cairnbin_owner_token_rU3uW5Ze';
-    if (!localStorage.getItem(TOKEN_KEY)) {
-        const legacyToken = localStorage.getItem(LEGACY_TOKEN_KEY);
-        if (legacyToken) localStorage.setItem(TOKEN_KEY, legacyToken);
-    }
-    localStorage.removeItem(LEGACY_TOKEN_KEY);
-    const tokenField = document.getElementById('token');
-    if (!tokenField) return;
-
-    if (tokenField.dataset.tokenError === 'true') {
-        // Server returned an error: the stored token was rejected. Rotate it.
-        localStorage.removeItem(TOKEN_KEY);
-        return;
-    }
-
-    if (!tokenField.value) {
-        const saved = localStorage.getItem(TOKEN_KEY) || '';
-        if (saved) {
-            tokenField.value = saved;
-        }
-    }
-})();
 
 // ─── Offline page reload button ───────────────────────────────────────────────
 // Progressive enhancement only. Replaces the inline onclick handler on the

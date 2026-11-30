@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/apimgr/cairnbin/src/common/buildinfo"
+	"github.com/apimgr/cairnbin/src/common/httputil"
 )
 
 // buildCookieName carries the running build stamp to the browser so the next
@@ -62,6 +63,9 @@ func setHTMLCacheHeaders(w http.ResponseWriter) {
 // naturally one-shot and a first-ever visit (no cookie) never purges. Called
 // only from the HTML render path — never for static, API, or /sw.js responses.
 func (s *Server) versionPurge(w http.ResponseWriter, r *http.Request, statusCode int) {
+	if httputil.IsHeadRequest(r) {
+		return
+	}
 	stamp := buildinfo.AssetStamp()
 	if shouldPurgeVersionState(r, statusCode) {
 		if c, err := r.Cookie(buildCookieName); err == nil && c.Value != stamp {

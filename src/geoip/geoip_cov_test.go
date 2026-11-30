@@ -222,17 +222,17 @@ func TestEnsureFile_NonOKStatus_500(t *testing.T) {
 // ─── Open: unparseable database files ────────────────────────────────────────
 
 // TestOpen_InvalidDatabaseFiles verifies Open tolerates a database file that
-// exists but cannot be parsed.  ensureFile short-circuits on the size check, so
+// exists but cannot be parsed. ensureFile short-circuits on the size check, so
 // the "stub" content reaches maxminddb.Open, which fails and only logs a
 // warning — Open must still return a usable DB rather than an error.
 func TestOpen_InvalidDatabaseFiles(t *testing.T) {
 	dir := t.TempDir()
 	// Pre-create stub files so ensureFile short-circuits on size check
-	// and maxminddb.Open logs a warning (covers the "open asn/country" log path).
-	if err := os.WriteFile(filepath.Join(dir, "asn.mmdb"), []byte("stub"), 0o644); err != nil {
+	// and maxminddb.Open logs a warning (covers the open-error paths).
+	if err := os.WriteFile(filepath.Join(dir, "iptoasn-asn.mmdb"), []byte("stub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "country.mmdb"), []byte("stub"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "iptoasn-country.mmdb"), []byte("stub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	db, err := Open(Config{Dir: dir, EnableASN: true, EnableCountry: true})
@@ -300,10 +300,15 @@ func TestUpdate_ErrorAggregation(t *testing.T) {
 func pointURLsAt(base, path string) func() {
 	origASN, origCountry := urlASN, urlCountry
 	origCityV4, origCityV6 := urlCityV4, urlCityV6
-	urlASN = base + path
-	urlCountry = base + path
-	urlCityV4 = base + path
-	urlCityV6 = base + path
+	if path == "" {
+		urlASN = base + "/iptoasn-asn.mmdb"
+		urlCountry = base + "/iptoasn-country.mmdb"
+		urlCityV4 = base + "/dbip-city-ipv4.mmdb"
+		urlCityV6 = base + "/dbip-city-ipv6.mmdb"
+	} else {
+		urlASN, urlCountry = base+path, base+path
+		urlCityV4, urlCityV6 = base+path, base+path
+	}
 	return func() {
 		urlASN, urlCountry = origASN, origCountry
 		urlCityV4, urlCityV6 = origCityV4, origCityV6

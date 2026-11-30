@@ -77,9 +77,9 @@ func findAvailableSystemID() (int, error) {
 	return 0, fmt.Errorf("no available system UID/GID in range 200-899")
 }
 
-// ok returns "✅ " when color/emoji output is enabled, or "[ok] " when NO_COLOR is set.
+// ok returns an emoji only when the terminal supports it and NO_COLOR is unset.
 func ok() string {
-	if os.Getenv("NO_COLOR") != "" {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return "[ok] "
 	}
 	return "✅ "

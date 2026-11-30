@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,15 +64,33 @@ func TestStartupOutputContract(t *testing.T) {
 
 	logOutput.Reset()
 	var firstRunConsole startupOutputBuffer
+	oneTimeToken := "adm_12345678901234567890123456789012"
 	emitStartupOutput(&firstRunConsole, banner.BannerConfig{
-		AppName:   "cairnbin",
-		Version:   "devel",
-		AppMode:   "production",
-		PublicURL: "http://pste.us",
-		FirstRun:  true,
+		AppName:                "cairnbin",
+		Version:                "devel",
+		AppMode:                "production",
+		PublicURL:              "http://pste.us",
+		FirstRun:               true,
+		OperatorToken:          oneTimeToken,
+		OperatorTokenGenerated: true,
 	}, "0.0.0.0:64080", "server.yml")
+	if !strings.Contains(firstRunConsole.String(), "Admin token (shown once): "+oneTimeToken+"\n") {
+		t.Errorf("first-run banner omitted the one-time token disclosure: %q", firstRunConsole.String())
+	}
+	if !strings.HasSuffix(firstRunConsole.String(), "Admin token (shown once): "+oneTimeToken+"\n") {
+		t.Errorf("first-run token line was not printed after the banner: %q", firstRunConsole.String())
+	}
 	if got, want := logOutput.String(), "listening on 0.0.0.0:64080\nfirst run: generated config at server.yml\n"; got != want {
 		t.Errorf("first-run startup logs = %q, want each event once: %q", got, want)
+	}
+
+	var restartConsole startupOutputBuffer
+	emitStartupOutput(&restartConsole, banner.BannerConfig{
+		AppName: "cairnbin", Version: "devel", AppMode: "production", PublicURL: "http://pste.us",
+		OperatorToken: oneTimeToken,
+	}, "0.0.0.0:64080", "server.yml")
+	if !strings.Contains(restartConsole.String(), "Admin token: adm_..."+oneTimeToken[len(oneTimeToken)-4:]+"\n") || strings.Contains(restartConsole.String(), oneTimeToken) {
+		t.Errorf("restart banner did not mask the operator token: %q", restartConsole.String())
 	}
 }
 
@@ -821,6 +841,47 @@ func TestRunStatusDoesNotMigrateConfig(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "yaml.d")); !os.IsNotExist(err) {
 		t.Errorf("--status created yaml.d: stat error = %v", err)
+	}
+}
+
+func TestRunStatusUsesHealthResponseStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status   string
+		wantCode int
+	}{
+		{status: "healthy", wantCode: 0},
+		{status: "degraded", wantCode: 1},
+		{status: "unhealthy", wantCode: 1},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/server/healthz" || r.Header.Get("Accept") != "application/json" {
+					t.Errorf("unexpected status request: %s accept=%q", r.URL.Path, r.Header.Get("Accept"))
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"` + tc.status + `"}`))
+			}))
+			defer server.Close()
+			parts := strings.Split(server.Listener.Addr().String(), ":")
+			port := parts[len(parts)-1]
+			tmp := t.TempDir()
+			contents := []byte("server:\n  address: 127.0.0.1\n  port: '" + port + "'\n  api_version: v1\n")
+			if err := os.WriteFile(filepath.Join(tmp, "server.yml"), contents, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PORT", "")
+			t.Setenv("LISTEN", "")
+			code, stdout, stderr := runCapture("--config", tmp, "--status")
+			if code != tc.wantCode {
+				t.Errorf("exit code = %d, want %d; stdout=%q stderr=%q", code, tc.wantCode, stdout, stderr)
+			}
+			if !strings.Contains(stdout, tc.status) {
+				t.Errorf("stdout %q does not report %q", stdout, tc.status)
+			}
+			if tc.status != "healthy" && !strings.Contains(stderr, tc.status) {
+				t.Errorf("stderr %q does not explain %q", stderr, tc.status)
+			}
+		})
 	}
 }
 

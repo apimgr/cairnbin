@@ -150,8 +150,8 @@
             <small class="form-hint">{{t .Lang "paste.owner_token_hint"}}</small>
             <span id="owner_token-error" class="field-error" role="alert" hidden></span>
             <button
-              type="button"
-              data-action="forget-token"
+              type="submit"
+              form="forget-owner-token-form"
               class="btn btn-secondary mt-2"
             >{{t .Lang "paste.forget_token"}}</button>
           </div>
@@ -188,6 +188,9 @@
               {{t .Lang "paste.create_btn"}}
             </button>
           </div>
+        </form>
+        <form id="forget-owner-token-form" method="post" action="{{.AssetPrefix}}/server/preferences/token/forget">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         </form>
       </div>
     </section>

@@ -19,14 +19,15 @@ var ErrTaskAlreadyRunning = errors.New("scheduler task is already running")
 
 const (
 	defaultCatchUpWindow = time.Hour
+	defaultTaskTimeout   = time.Hour
 	// Retry policy defaults (PART 18): 3 attempts, 5m base delay, exponential
 	// backoff (5m, 10m, 20m).
 	defaultRetryDelay = 5 * time.Minute
 	defaultMaxRetries = 3
 	// shutdownDrainTimeout bounds how long Stop waits for in-flight task
 	// goroutines to finish before marking them interrupted (PART 18 shutdown).
-	shutdownDrainTimeout = 30 * time.Second
-	schedulerLockLease   = 10 * time.Minute
+	shutdownDrainTimeout      = 30 * time.Second
+	minimumSchedulerLockLease = 10 * time.Minute
 )
 
 // TaskFunc is the function executed by a scheduled task. ctx is cancelled when
@@ -61,6 +62,7 @@ type taskEntry struct {
 	fn       TaskFunc
 	enabled  bool
 	location *time.Location
+	timeout  time.Duration
 
 	// retry policy (PART 18) — configured via SetRetry.
 	retryOnFail bool
@@ -227,10 +229,38 @@ func (s *Scheduler) RegisterInLocation(id, name, schedExpr string, enabled bool,
 		fn:         fn,
 		enabled:    enabled,
 		location:   loc,
+		timeout:    defaultTaskTimeout,
 		lastStatus: "pending",
 	}
 	s.tasks[id] = e
 	return nil
+}
+
+// SetTimeout configures a task deadline. The persisted lock lease is twice the
+// timeout, with a ten-minute minimum so short tasks tolerate scheduling jitter.
+func (s *Scheduler) SetTimeout(id string, timeout time.Duration) error {
+	if timeout <= 0 {
+		return fmt.Errorf("scheduler: task %s timeout must be positive", id)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.tasks[id]
+	if !ok {
+		return fmt.Errorf("scheduler: task %s is not registered", id)
+	}
+	e.timeout = timeout
+	return nil
+}
+
+func schedulerTaskLockLease(timeout time.Duration) time.Duration {
+	if timeout > time.Duration(1<<62) {
+		return time.Duration(1<<63 - 1)
+	}
+	lease := 2 * timeout
+	if lease < minimumSchedulerLockLease {
+		return minimumSchedulerLockLease
+	}
+	return lease
 }
 
 // Start loads persistent state from DB, runs any missed tasks within the
@@ -538,8 +568,9 @@ func (s *Scheduler) execute(e *taskEntry) error {
 		}); ok {
 			s.mu.Lock()
 			lockOwner := s.lockOwner
+			lease := schedulerTaskLockLease(e.timeout)
 			s.mu.Unlock()
-			acquired, err := locker.TryAcquireSchedulerTaskLock(e.id, lockOwner, time.Now(), schedulerLockLease)
+			acquired, err := locker.TryAcquireSchedulerTaskLock(e.id, lockOwner, time.Now(), lease)
 			if err != nil {
 				return fmt.Errorf("acquire scheduler task lock for %s: %w", e.id, err)
 			}
@@ -557,13 +588,19 @@ func (s *Scheduler) execute(e *taskEntry) error {
 
 	s.mu.Lock()
 	ctx := s.ctx
+	timeout := e.timeout
 	s.mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if timeout <= 0 {
+		timeout = defaultTaskTimeout
+	}
+	taskCtx, cancel := context.WithTimeout(ctx, timeout)
 
 	metric.SchedulerTasksRunning.WithLabelValues(e.id).Inc()
-	taskErr := runIsolated(ctx, e.id, e.fn)
+	taskErr := runIsolated(taskCtx, e.id, e.fn)
+	cancel()
 	metric.SchedulerTasksRunning.WithLabelValues(e.id).Dec()
 
 	finished := time.Now()
@@ -706,7 +743,7 @@ func (s *Scheduler) loadState() {
 			e.lastError = st.LastError
 			e.runCount = st.RunCount
 			e.failCount = st.FailCount
-			liveLease = st.LastStatus == "running" && st.LockedBy != "" && !st.LockedAt.IsZero() && now.Sub(st.LockedAt) < schedulerLockLease
+			liveLease = st.LastStatus == "running" && st.LockedBy != "" && !st.LockedAt.IsZero() && now.Sub(st.LockedAt) < schedulerTaskLockLease(e.timeout)
 			interrupted = st.LastStatus == "running" && !liveLease
 			staleOwner = st.LockedBy
 			if interrupted {
