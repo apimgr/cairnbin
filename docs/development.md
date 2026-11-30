@@ -122,7 +122,7 @@ The built-in scheduler runs the following tasks automatically:
 | `geoip_update` | Sunday 03:00 | Update each GeoIP database independently |
 | `log_rotation` | Daily 00:00 | Rotate and compress logs |
 | `public_ip_refresh` | Every 12 hours | Refresh the cached public IP (also runs at startup) |
-| `ip_block_release` | Every minute | Release expired temporary IP blocks |
+| `ip_block_cleanup` | Every minute | Release expired temporary IP blocks |
 | `token_cleanup` | Every 15 min | Expire CAPTCHA challenges and apply owner-token idle-purge policy |
 | `keyserver_retry` | Every 15 min | Retry due PGP public-key submissions |
 | `disk_check` | Every 5 min | Check available disk space and report low-space conditions |
@@ -132,10 +132,12 @@ The built-in scheduler runs the following tasks automatically:
 | `tor_health` | Every 10 min | Tor connectivity check |
 | `i2p_health` | Every 10 min when I2P is enabled | I2P connectivity check; startup is asynchronous and failure degrades health without stopping the HTTP listener |
 
-Schedules use `server.scheduler.timezone` (default `America/New_York`) and can be
-overridden under `server.scheduler.tasks` in `yaml.d/maintenance.yml`. Task
-state and execution history persist in the configured database; inspect or run
-tasks with the server binary's `--maintenance scheduler` commands.
+Configurable cron schedules use `server.scheduler.timezone` (default
+`America/New_York`) and can be overridden under `server.scheduler.tasks` in
+`yaml.d/maintenance.yml`. `log_rotation` always uses UTC, and
+`public_ip_refresh` is fixed at startup and every 12 hours. Task state and
+execution history persist in the configured database; inspect or run tasks
+with the server binary's `--maintenance scheduler` commands.
 
 Remote branding images refresh lazily when a cached image is requested after
 24 hours. This fixed interval is part of the branding cache and is not a

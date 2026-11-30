@@ -293,6 +293,10 @@ No user roles exist. All native API endpoints are public. The only privilege dis
 
 ### Data model & sensitivity
 
+The project declares one GeoIP-restrictable public content resource type:
+`paste`. Its canonical ID is the immutable `pastes.id` primary key, using the
+stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
+
 **Paste record** (no PII stored):
 
 | Field | Sensitivity |
