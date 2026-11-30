@@ -56,6 +56,14 @@ The CLI reads these environment variables; explicit flags override their matchin
 
 Response caching and rotating logs can also be configured in `cli.yml` under `cache.*` and `logging.*`.
 
+`--token` is used for the current invocation. The CLI saves it only after the
+selected server confirms it with HTTP 200 and the saved token is empty or
+confirmed invalid by token syntax or HTTP 401. Timeouts, network failures,
+server errors, and other responses never replace a configured token. Set
+`tui.unicode` to allow Unicode symbols; the TUI also requires a TTY, a
+non-`dumb` terminal, and a detected UTF-8 locale on Unix or output code page
+65001 on Windows. `NO_COLOR` changes colors only.
+
 ## First-run connection setup
 
 When no server is configured, an interactive launch opens the setup flow for

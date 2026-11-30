@@ -119,7 +119,7 @@ The built-in scheduler runs the following tasks automatically:
 | `update_check` | Daily 06:00 | Check the configured release channel; notify only unless automatic installation is enabled |
 | `backup_daily` | Daily 02:00 | Full backup and daily incremental backup |
 | `backup_hourly` | Hourly (disabled) | Hourly incremental backup |
-| `geoip_update` | Sunday 03:00 | Update GeoIP databases (only when GeoIP is enabled) |
+| `geoip_update` | Sunday 03:00 | Update each GeoIP database independently |
 | `log_rotation` | Daily 00:00 | Rotate and compress logs |
 | `public_ip_refresh` | Every 12 hours | Refresh the cached public IP (also runs at startup) |
 | `ip_block_release` | Every minute | Release expired temporary IP blocks |

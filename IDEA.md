@@ -60,7 +60,7 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - i18n: 8 supported locales (en, es, fr, de, it, zh, ar, ja); automatic language selection via `Accept-Language` header; RTL layout for Arabic (`dir="rtl"` on `<html>`); fallback to English when locale unknown
 - Tor hidden service: auto-enabled when the `tor` binary is present; the site is reachable at a persistent v3 `.onion` address; non-fatal when Tor is absent — see PART 31.1 for HOW
 - I2P eepsite: enabled by the computed default in containers and disabled elsewhere; `server.i2p.enabled`, `I2P_ENABLED`, or `--i2p` explicitly overrides that default. When active and a provider is available the site is reachable at a persistent `.b32.i2p` address; startup is asynchronous and provider failure never stops clearnet — see PART 31.2 for HOW
-- GeoIP: country-based access control (allowlist or denylist) applied per request, with a fail-open when the country database is unavailable — see PART 19 for HOW
+- GeoIP: always-on local ASN, country, and city classification with optional request-country and operator-authored content restrictions; missing data fails open — see PART 19 for HOW
 - Prometheus metrics (`cairnbin_` namespace); internal-only, never exposed publicly — see PART 20 for HOW
 - Built-in task scheduler (no external cron): the PART 18 mandated task set plus a project-specific `expire-pastes` task that removes expired and burned pastes
 - Backup and restore: encrypted when a backup password is set, integrity-verified before any restore, scheduled hourly and daily, CLI-triggerable — see PART 21 for HOW
@@ -104,8 +104,8 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - **Drop-in compatibility layer** for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and termbin/fiche (raw-TCP, enabled by default) — see Compat targets below
 - **i18n** — 8 locales (en, es, fr, de, it, zh, ar, ja), automatic selection via `Accept-Language`, RTL layout for Arabic, fallback to English
 - **Tor hidden service** — auto-enabled when the `tor` binary is present; persistent v3 `.onion` address via torrc `HiddenServiceDir`
-- **I2P eepsite** — optional, opt-in; persistent `.b32.i2p` address via dedicated i2pd process or SAM bridge
-- **GeoIP country blocking** — allowlist or denylist, fail-open when the database is unavailable
+- **I2P eepsite** — computed container default with explicit configuration override; persistent `.b32.i2p` address via dedicated i2pd process or SAM bridge
+- **Always-on GeoIP classification** — local ASN, country, and city data; optional country and Tor request denial; missing or failed data does not deny requests
 - **Prometheus metrics** — internal-only, never exposed publicly (see PART 20)
 - **Built-in task scheduler** — no external cron; expiry/burn cleanup, backups, SSL renewal, GeoIP/blocklist/CVE updates, health checks
 - **Encrypted backup and restore** — AES-256-GCM + Argon2id, manifest-verified before extraction
@@ -338,7 +338,7 @@ No user roles exist. All native API endpoints are public. The only privilege dis
 | Tor binary (host-installed) | Trusted — operator-controlled binary | Forked as subprocess via `github.com/cretz/bine`; hidden service declared via torrc `HiddenServiceDir`; non-fatal when absent |
 | I2P provider (i2pd binary or local SAM bridge) | Trusted — operator-controlled binary/service, enabled by default in containers and opt-in elsewhere | i2pd forked as subprocess, or raw SAMv3 session against `sam_address`; non-fatal when neither is available |
 | SMTP server (operator-configured) | Semi-trusted — operator-controlled | Used for email notifications; credentials in `server.yml`; silently disabled when unconfigured |
-| GeoIP CDN (jsDelivr) | Semi-trusted network source | GeoLite2-Country database downloaded by `geoip_update` scheduled task over HTTPS; no separate checksum beyond HTTPS; fail-open on download error |
+| GeoIP data (ip-location-db GitHub Releases) | Semi-trusted network source | PDDL ASN/Country and CC BY 4.0 DB-IP City databases, independently validated as MMDB files and refreshed weekly; failed downloads preserve the installed file |
 | `forksmgr/lcomrade-lenpaste` (protocol reference) | **Untrusted source** — wire protocol spec consulted at development time; no code imported at runtime | Failure mode: compat layer continues to function even if the upstream fork is deleted or unmaintained; the protocol is implemented independently from the published spec |
 
 ### Threat model & abuse cases
@@ -395,7 +395,7 @@ No user roles exist. All native API endpoints are public. The only privilege dis
 
 - **User-submitted content** — every paste originates from an anonymous request; there is no seeded, curated, or imported paste corpus
 - **SQLite or libSQL/Turso database** — stores pastes, owner tokens, and server state; SQLite is local and created on first run, while libSQL/Turso is an optional remote database — see PART 10
-- **GeoLite2-Country database** — downloaded over HTTPS from a public CDN by the `geoip_update` scheduled task, refreshed weekly, fail-open when unavailable — see PART 19
+- **ip-location-db ASN, Country, and DB-IP City databases** — downloaded from GitHub Release assets by `geoip_update`, refreshed weekly, and fail-open when unavailable — see PART 19
 - **IP/CIDR/domain/country blocklists** — operator-managed IP and domain sources are loaded from an operator-configured URL or local file and refreshed daily by `blocklist_update`; domain matches use the request Origin or Referer, submitted email domains, and URL fields, never the request Host or reverse DNS
 - **CVE feed** — refreshed by the `cve_update` scheduled task — see PART 19
 - **GitHub Releases** — polled for self-update version checks — see PART 22

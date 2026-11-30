@@ -77,14 +77,22 @@ Database connection and schema migration failures keep the HTTP listener and hea
 
 The browser owner token is carried by an `HttpOnly`, `SameSite=Strict` cookie. Its `Secure` attribute is omitted only when the request Host matches the configured `.b32.i2p` address, because I2P sites use plain HTTP; other requests keep the secure cookie behavior.
 
-Enabled GeoIP databases, blocklist sources, and configured NVD/Trivy data sets also appear as ordered `checks.geoip_*`, `checks.blocklist_*`, and `checks.data_*` fields. Their cached status is `ok`, `degraded`, or `error`; the health request itself does not scan or parse data files. The `dataset_health` scheduler refreshes these results every 60 seconds, and data update tasks refresh them after reloads.
+Each GeoIP MMDB file, blocklist source, and configured NVD/Trivy data set appears as an ordered `checks.geoip_*`, `checks.blocklist_*`, or `checks.data_*` field. Their cached status is `ok`, `degraded`, or `error`; the health request itself does not scan or parse data files. GeoIP checks degrade independently when a file is missing or its own update marker is older than 21 days.
 
 GeoIP uses the `iptoasn-asn` and `iptoasn-country` PDDL databases plus the
 DB-IP Lite IPv4 and IPv6 city databases from the `latest` release at
-`sapics/ip-location-db`. Downloads use the GitHub Release assets and verify
-the matching published SHA-256 checksum before installing a replacement.
-DB-IP attribution is shown on `/server/about`; license and source details are
+`sapics/ip-location-db`. Downloads use the GitHub Release assets; replacement
+files must pass MMDB metadata checks and a known public-IP lookup before atomic
+installation. Upstream checksum files are intentionally not used.
+DB-IP attribution is always shown on `/server/about`; license and source details are
 in `LICENSE.md`.
+
+GeoIP only denies requests when the configured country, successful-unknown
+lookup, or runtime Tor-host policy explicitly matches. Missing databases and
+lookup errors fail open, and private, internal, and loopback addresses are
+never looked up or country-blocked. GeoIP runs after the blocklist and rate
+limiter; every request that passes it still requires normal authentication and
+authorization.
 
 Each blocklist source has a separate `{id}.last_updated` UTC timestamp beside
 its list file. A successful update refreshes only that source's timestamp; a

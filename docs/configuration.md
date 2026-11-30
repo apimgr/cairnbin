@@ -38,7 +38,7 @@ Override the directory with: `--config /path/to/config-dir` (the file inside is 
 --update [CMD]            Check/perform updates
 ```
 
-`--status` only reads the configured bind address, port, and API version before probing the health endpoint. It does not create, migrate, or rewrite configuration files, so it is safe for container health checks.
+`--status` reads the configured bind address, port, and API version, then reports the health response to stdout. It exits `0` only for `healthy`; `degraded`, `unhealthy`, invalid responses, and failed probes exit nonzero and include a concise reason on stderr. It does not create, migrate, or rewrite configuration files, so it is safe for container health checks.
 
 ## server.yml Reference
 
@@ -138,7 +138,7 @@ The following settings use these dotted paths in the merged configuration. The a
 | `paste` | `max_size`, `default_expiry`, `default_language`, `max_burn_after`, `allow_unlisted` | Paste size, expiry, language, burn-after-read, and whether unlisted visibility is allowed. Per-owner default visibility is managed in Preferences. `max_size` defaults to `10mb`, hot-reloads from config files, and accepts `0` for unlimited native pastes. |
 | `server.cache` | `type`, `url`, `host`, `port`, `username`, `password`, `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl` | In-memory or remote Redis/Valkey cache. `url` takes precedence over individual connection fields. TLS file paths are resolved inside `{config_dir}/ssl/`; referenced CA and client-certificate files are included in backups automatically, even without `--include-ssl`. |
 | `server.metrics` | `enabled`, `include_system`, `include_runtime`, `token` (legacy Prometheus token), `auth.allow_unauthenticated`, `auth.tokens.{prometheus,grafana,loki}`, `root.enabled`, `loki.{max_entries,max_age}`, `duration_buckets`, `size_buckets` | Internal metrics services, their credentials, optional `/metrics` alias, and bounded Loki output. Empty per-service tokens are generated at startup and saved in owner-only `secrets.yml`. |
-| `server.geoip` | `enabled`, `dir`, `deny_countries`, `allow_countries`, `presets`, `databases.{asn,country,city}` | Local GeoIP databases and country filtering. `allow_countries` takes precedence when both country lists are set. |
+| `server.geoip` | `deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, `presets`, `content_restrictions` | Always-on GeoIP request classification and country blocking. Database paths and selection are fixed by the application. `content_restrictions` is accepted for forward compatibility but is not enforced yet. |
 | `server.i2p` | `enabled`, `expose`, `binary`, `sam_address`, `virtual_port`, `inbound_length`, `outbound_length`, `inbound_quantity`, `outbound_quantity`, `signature_type`, `bootstrap_timeout`, `b32_address` | Optional I2P eepsite; enabled by the computed default in containers and disabled elsewhere. `expose` defaults false and controls whether the live address appears in `/api/autodiscover`. An explicit config value, `I2P_ENABLED`, or `--i2p` overrides the enabled default. Overlay startup is asynchronous and does not delay the HTTP listener. |
 | `server.tor` | `binary`, `expose`, `use_network`, `max_circuits`, `circuit_timeout`, `bootstrap_timeout`, `safe_logging`, `max_streams_per_circuit`, `close_circuit_on_stream_limit`, `bandwidth_rate`, `bandwidth_burst`, `max_monthly_bandwidth`, `num_intro_points`, `virtual_port`, `contact_email` | Tor hidden-service settings; the service is auto-enabled when a Tor binary is found. A changed `server.tor.*` setting hot-reloads by restarting only the Tor child process while the HTTP server keeps serving. `expose` defaults false and controls whether the live onion address appears in `/api/autodiscover`. Overlay startup is asynchronous and does not delay the HTTP listener. When `use_network: true`, app-owned downloads and configured keyserver requests use Tor and fail closed until Tor is ready. Caller-supplied webhook/report destinations stay direct; branding URLs keep their SSRF-safe fetch path. The onion hostname is runtime state read from the Tor HiddenServiceDir `hostname` file, not a configuration setting. |
 | `server.ssl` | `enabled`, `cert`, `key`, `min_version`, `letsencrypt.{enabled,email,challenge,staging,dns_provider,dns_credentials}` | HTTPS certificates and ACME. `cert` and `key` may name manually supplied files outside `{config_dir}/ssl/`; referenced external files are included in backups and restored under `{config_dir}/ssl/external/`, with the backed-up configuration paths rewritten accordingly. DNS credentials use a flat map of lego environment-variable names; plaintext values are atomically rewritten as `enc:v1:` ciphertext under `server.security.encryption_key`. |
@@ -417,9 +417,11 @@ changes and deletions. Backup testing performs the restore in an isolated
 temporary directory and checks the security keypair using that archive's own
 installation secret.
 
-The `--maintenance setup`, `restore`, and `mode` subcommands require
-authorization: allowed on first run (empty database), as root (with
-confirmation), or as the service user with the operator password.
+`--maintenance setup` initializes an incomplete first run or gives root-only,
+read-only recovery guidance. It creates `server.yml` only when missing and
+never resets existing configuration, credentials, database contents, or
+runtime data. Root confirms before a missing configuration file is created.
+The `restore` and `mode` subcommands have separate authorization requirements.
 
 ## Languages and Accessibility
 
