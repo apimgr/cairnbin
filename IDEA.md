@@ -46,7 +46,7 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - Burn after N reads: paste is permanently deleted once its view count reaches a user-set threshold (1–9999); `0` = disabled
 - Visibility: public (listed in recent pastes) or unlisted (URL-only, not listed)
 - Owner token: an `own_`-prefixed cryptographically random token issued on first resource creation or explicit request and returned as `owner_token`; reusable across pastes created by the same caller; stored as a SHA-256 hash with an encrypted recoverable copy; required to delete the paste before natural expiry and viewable, masked by default, in `/server/preferences/tokens`
-- Token reuse: callers may supply an existing owner token on paste creation to link the new paste to that token; the web UI saves the token to the `cairnbin_owner_token_karmassz` cookie (HttpOnly, primary) and, as a JS convenience copy, to `localStorage` under the same key; the create form is pre-filled by JS only, never load-bearing
+- Token reuse: callers may supply an existing owner token on paste creation to link the new paste to that token; the web UI reuses the primary token from the `cairnbin_owner_token_karmassz` HttpOnly cookie and offers manual token entry when restoring access; raw tokens are never stored in JavaScript-readable browser storage
 - Raw paste view, file download, iframe-embeddable view with copy-ready HTML and Markdown embed snippets offered on the paste view page, and a QR code available as both a page and a PNG image
 - View count tracking; automatic background cleanup of expired and burned pastes
 - Full web frontend (server-side Go templates, dark/light/auto theme, installable PWA with offline recovery at the root or under a mounted base path, mobile-first)
@@ -56,7 +56,7 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - GraphQL read-only query interface (create and delete are REST-only)
 - MCP (Model Context Protocol) endpoint so AI clients can use the paste API as tools: Streamable HTTP JSON-RPC at `/api/v1/server/mcp` (aliases `/api/mcp`, `/mcp`), always enabled with no configuration toggle; every request requires an API Bearer token (no MCP-specific token); tools are generated from the API routes (create/get/list/delete paste, health, version); list pastes defaults to public and supports `scope=owned` with a valid owner or linked Bearer token to retrieve that owner's non-expired public and unlisted pastes; owner-token issuance is only available through the REST API or web token page and is never a tool; token management is never exposed as a tool
 - Drop-in compat layer for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and termbin/fiche (raw-TCP listener, enabled by default; disable via `server.termbin.enabled: false` or `TERMBIN_ENABLED=false`) — compat routes use their own delete-token mechanism (stored in paste row) separate from the owner token system
-- Two-tier operator token: server operator may set a `server.token` in `server.yml`; this operator token allows deleting any paste unconditionally
+- Two-tier operator token: the server operator token allows deleting any paste unconditionally and is stored in `secrets.yml`
 - i18n: 8 supported locales (en, es, fr, de, it, zh, ar, ja); automatic language selection via `Accept-Language` header; RTL layout for Arabic (`dir="rtl"` on `<html>`); fallback to English when locale unknown
 - Tor hidden service: auto-enabled when the `tor` binary is present; the site is reachable at a persistent v3 `.onion` address; non-fatal when Tor is absent — see PART 31.1 for HOW
 - I2P eepsite: enabled by the computed default in containers and disabled elsewhere; `server.i2p.enabled`, `I2P_ENABLED`, or `--i2p` explicitly overrides that default. When active and a provider is available the site is reachable at a persistent `.b32.i2p` address; startup is asynchronous and provider failure never stops clearnet — see PART 31.2 for HOW
@@ -289,7 +289,7 @@ No user roles exist. All native API endpoints are public. The only privilege dis
 | **Anonymous visitor (browser)** | Create pastes; view any public or unlisted paste by URL; browse recent public pastes; delete own paste with owner token |
 | **Anonymous API client (curl / CLI)** | Create pastes; retrieve public paste content; delete paste with owner token; list recent public pastes |
 | **Owner or linked token holder (API / MCP)** | Read and delete that owner's pastes, including unlisted pastes; create additional pastes under the same owner; list only owned pastes when `scope=owned` is selected; linked tokens cannot manage tokens |
-| **Server operator** | Configures server via `server.yml`; holds operator token that can delete any paste unconditionally |
+| **Server operator** | Configures the server; holds the operator token from `secrets.yml`, which can delete any paste unconditionally |
 
 ### Data model & sensitivity
 
@@ -319,7 +319,7 @@ No user roles exist. All native API endpoints are public. The only privilege dis
 | `resource_id` | Internal |
 | `created_at`, `expires_at`, `last_used_at`, `revoked_at` | Internal |
 
-**Owner token delivery** — returned in `owner_token` field of every native API create response; shown at creation and remains viewable, masked by default, on `/server/preferences/tokens`; saved to `localStorage` as a convenience; never logged.
+**Owner token delivery** — returned in the `owner_token` field only when a native API create response issues a new owner; shown at creation and remains viewable, masked by default, on `/server/preferences/tokens`; browser access uses the HttpOnly cookie and raw tokens are never stored in JavaScript-readable browser storage.
 
 **Owner default visibility** — stored with the anonymous owner identity; the value is `public` or `unlisted`, defaults to `public`, and is not exposed on public paste records. It is shared by the owner's primary and linked tokens and removed when the owner is revoked.
 

@@ -15,6 +15,15 @@
 - Native API credentials use `Authorization: Bearer {token}` only; alternate headers and query tokens are ignored
 - Comparisons use constant-time checks; web management forms can use the HttpOnly owner cookie with CSRF protection
 
+## Operator Token
+
+The server operator token (`server.token`) is stored in `secrets.yml` with
+owner-only permissions. If it is absent or blank, the server generates and
+persists a stable token before serving requests. The startup banner prints a
+new token once as `Admin token (shown once): ...`; later starts show only
+`adm_...` and its final four characters. To recover a lost token, read it from
+`secrets.yml` or blank the setting and restart to generate a replacement.
+
 ## Paste Content
 
 - HTML-escaped in all web views
