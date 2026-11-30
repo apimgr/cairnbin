@@ -1,5 +1,5 @@
 // Package geoip provides GeoIP lookup and country-blocking middleware using
-// ip-location-db MMDB files (CC BY 4.0 licensed, attribution required, no API key required).
+// ip-location-db MMDB files. City data is CC BY 4.0 licensed and requires attribution.
 // Databases are downloaded on first use and stored in a configurable directory.
 // The package uses maxminddb-golang directly because ip-location-db uses
 // non-MaxMind database_type strings that geoip2-golang rejects.
@@ -27,22 +27,20 @@ import (
 // PART 19 requires separate IPv4 and IPv6 city databases (dbip-city-ipv4.mmdb,
 // dbip-city-ipv6.mmdb) — a single combined city.mmdb is not sufficient.
 //
-// PART 19 is explicit that there is no separate "WHOIS" database: the
-// geo-whois-asn-country package name is misleading and exposes only
-// country_code. Organization-name data comes solely from the ASN database's
-// autonomous_system_organization field — there is no urlWHOIS constant.
+// Organization-name data comes from the ASN database's
+// autonomous_system_organization field and identifies an AS holder.
 //
 // These are vars, not consts, so tests can point them at an httptest server.
-// Update() deletes the destination before calling ensureFile, so every download
-// URL is always hit on the Update path — without this override, any test that
-// exercises Update talks to the real CDN and blocks for the 5-minute
-// ensureFile context timeout, per database.
+// Update() refreshes every configured destination, so tests must override the
+// URLs to avoid waiting for the database download timeout on the real CDN.
 var (
-	urlASN     = "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-asn.mmdb"
-	urlCountry = "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-country.mmdb"
+	urlASN     = "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb"
+	urlCountry = "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb"
 	urlCityV4  = "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv4.mmdb"
 	urlCityV6  = "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv6.mmdb"
 )
+
+const databaseDownloadTimeout = 20 * time.Minute
 
 // ASNRecord holds ASN lookup fields from the asn.mmdb database.
 type ASNRecord struct {
@@ -55,7 +53,6 @@ type CountryRecord struct {
 	Country struct {
 		ISOCode string `maxminddb:"iso_code"`
 	} `maxminddb:"country"`
-	CountryCode string `maxminddb:"country_code"`
 }
 
 // CityRecord holds city lookup fields from the city database.
@@ -114,8 +111,9 @@ type DB struct {
 	// cityDB is the IPv4 city database (dbip-city-ipv4.mmdb).
 	cityDB *maxminddb.Reader
 	// cityDBv6 is the IPv6 city database (dbip-city-ipv6.mmdb).
-	cityDBv6 *maxminddb.Reader
-	cfg      Config
+	cityDBv6     *maxminddb.Reader
+	cfg          Config
+	updateFailed map[string]bool
 	// countryOverride, when non-nil, supplies the country code for an IP in
 	// place of the MMDB lookup. It lets tests exercise the country-policy paths
 	// without a committed binary database fixture; it is always nil in production.
@@ -125,9 +123,10 @@ type DB struct {
 // DatasetStatus reports whether one configured GeoIP data set is available and
 // when its current file was last modified. It contains no filesystem paths.
 type DatasetStatus struct {
-	ID        string
-	Loaded    bool
-	UpdatedAt time.Time
+	ID           string
+	Loaded       bool
+	UpdateFailed bool
+	UpdatedAt    time.Time
 }
 
 // DatasetStatuses returns the configured databases' cached open state and
@@ -140,7 +139,7 @@ func (d *DB) DatasetStatuses() []DatasetStatus {
 		if !enabled {
 			return
 		}
-		status := DatasetStatus{ID: id, Loaded: loaded}
+		status := DatasetStatus{ID: id, Loaded: loaded, UpdateFailed: d.updateFailed[id]}
 		if _, err := os.Stat(filepath.Join(d.cfg.Dir, filename)); err == nil && loaded {
 			if stamp, err := os.ReadFile(filepath.Join(d.cfg.Dir, filename+".last_updated")); err == nil {
 				status.UpdatedAt, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(stamp)))
@@ -153,8 +152,8 @@ func (d *DB) DatasetStatuses() []DatasetStatus {
 		}
 		out = append(out, status)
 	}
-	add("asn", "iptoasn-asn.mmdb", d.cfg.EnableASN, d.asnDB != nil)
-	add("country", "iptoasn-country.mmdb", d.cfg.EnableCountry, d.countDB != nil)
+	add("asn", "origin-asn.mmdb", d.cfg.EnableASN, d.asnDB != nil)
+	add("country", "user-country.mmdb", d.cfg.EnableCountry, d.countDB != nil)
 	add("city_ipv4", "dbip-city-ipv4.mmdb", d.cfg.EnableCity, d.cityDB != nil)
 	add("city_ipv6", "dbip-city-ipv6.mmdb", d.cfg.EnableCity, d.cityDBv6 != nil)
 	return out
@@ -182,14 +181,14 @@ func Open(cfg Config) (*DB, error) {
 		return d, nil
 	}
 
-	if cfg.EnableASN && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "iptoasn-asn.mmdb"))) {
-		path := filepath.Join(cfg.Dir, "iptoasn-asn.mmdb")
+	if cfg.EnableASN && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "origin-asn.mmdb"))) {
+		path := filepath.Join(cfg.Dir, "origin-asn.mmdb")
 		if err := ensureFileWithClient(path, urlASN, cfg.HTTPClient); err != nil {
 			log.Printf("geoip: warning: ASN database unavailable: %v", err)
 		} else {
 			r, err := maxminddb.Open(path)
 			if err != nil {
-				log.Printf("geoip: warning: open iptoasn-asn.mmdb: %v", err)
+				log.Printf("geoip: warning: open origin-asn.mmdb: %v", err)
 			} else if err := validateReader(r, filepath.Base(path)); err != nil {
 				_ = r.Close()
 				log.Printf("geoip: warning: validate ASN database: %v", err)
@@ -199,14 +198,14 @@ func Open(cfg Config) (*DB, error) {
 		}
 	}
 
-	if cfg.EnableCountry && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "iptoasn-country.mmdb"))) {
-		path := filepath.Join(cfg.Dir, "iptoasn-country.mmdb")
+	if cfg.EnableCountry && (!cfg.DeferDownloads || hasMMDBFile(filepath.Join(cfg.Dir, "user-country.mmdb"))) {
+		path := filepath.Join(cfg.Dir, "user-country.mmdb")
 		if err := ensureFileWithClient(path, urlCountry, cfg.HTTPClient); err != nil {
 			log.Printf("geoip: warning: country database unavailable: %v", err)
 		} else {
 			r, err := maxminddb.Open(path)
 			if err != nil {
-				log.Printf("geoip: warning: open iptoasn-country.mmdb: %v", err)
+				log.Printf("geoip: warning: open user-country.mmdb: %v", err)
 			} else if err := validateReader(r, filepath.Base(path)); err != nil {
 				_ = r.Close()
 				log.Printf("geoip: warning: validate country database: %v", err)
@@ -265,15 +264,20 @@ func hasMMDBFile(path string) bool {
 func (d *DB) Update() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.updateFailed == nil {
+		d.updateFailed = make(map[string]bool)
+	}
 
 	var errs []string
 
 	if d.cfg.EnableASN {
-		path := filepath.Join(d.cfg.Dir, "iptoasn-asn.mmdb")
+		path := filepath.Join(d.cfg.Dir, "origin-asn.mmdb")
 		reader, err := refreshMMDBWithClient(path, urlASN, d.cfg.HTTPClient)
 		if err != nil {
+			d.updateFailed["asn"] = true
 			errs = append(errs, fmt.Sprintf("asn: %v", err))
 		} else {
+			d.updateFailed["asn"] = false
 			if d.asnDB != nil {
 				_ = d.asnDB.Close()
 			}
@@ -282,11 +286,13 @@ func (d *DB) Update() error {
 	}
 
 	if d.cfg.EnableCountry {
-		path := filepath.Join(d.cfg.Dir, "iptoasn-country.mmdb")
+		path := filepath.Join(d.cfg.Dir, "user-country.mmdb")
 		reader, err := refreshMMDBWithClient(path, urlCountry, d.cfg.HTTPClient)
 		if err != nil {
+			d.updateFailed["country"] = true
 			errs = append(errs, fmt.Sprintf("country: %v", err))
 		} else {
+			d.updateFailed["country"] = false
 			if d.countDB != nil {
 				_ = d.countDB.Close()
 			}
@@ -298,8 +304,10 @@ func (d *DB) Update() error {
 		path := filepath.Join(d.cfg.Dir, "dbip-city-ipv4.mmdb")
 		reader, err := refreshMMDBWithClient(path, urlCityV4, d.cfg.HTTPClient)
 		if err != nil {
+			d.updateFailed["city_ipv4"] = true
 			errs = append(errs, fmt.Sprintf("city ipv4: %v", err))
 		} else {
+			d.updateFailed["city_ipv4"] = false
 			if d.cityDB != nil {
 				_ = d.cityDB.Close()
 			}
@@ -309,8 +317,10 @@ func (d *DB) Update() error {
 		pathV6 := filepath.Join(d.cfg.Dir, "dbip-city-ipv6.mmdb")
 		reader, err = refreshMMDBWithClient(pathV6, urlCityV6, d.cfg.HTTPClient)
 		if err != nil {
+			d.updateFailed["city_ipv6"] = true
 			errs = append(errs, fmt.Sprintf("city ipv6: %v", err))
 		} else {
+			d.updateFailed["city_ipv6"] = false
 			if d.cityDBv6 != nil {
 				_ = d.cityDBv6.Close()
 			}
@@ -331,7 +341,7 @@ func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Re
 	backup := path + ".previous"
 	_ = os.Remove(tmp)
 	_ = os.Remove(markerTmp)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), databaseDownloadTimeout)
 	defer cancel()
 	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
 		_ = os.Remove(tmp)
@@ -447,10 +457,10 @@ func validateReader(reader *maxminddb.Reader, filename string) error {
 
 func expectedDatabaseType(filename string) ([]string, bool) {
 	want, ok := map[string][]string{
-		"iptoasn-asn.mmdb":     {"asn ipv4", "ASN (compat=GeoLite2-ASN)"},
-		"iptoasn-country.mmdb": {"country ipvAll", "Country (compat=GeoLite2-Country)"},
-		"dbip-city-ipv4.mmdb":  {"city ipv4"},
-		"dbip-city-ipv6.mmdb":  {"city ipv6"},
+		"origin-asn.mmdb":     {"ASN (compat=GeoLite2-ASN)"},
+		"user-country.mmdb":   {"Country (compat=GeoLite2-Country)"},
+		"dbip-city-ipv4.mmdb": {"city ipv4"},
+		"dbip-city-ipv6.mmdb": {"city ipv6"},
 	}[filename]
 	return want, ok
 }
@@ -495,9 +505,6 @@ func (d *DB) Lookup(ip net.IP) *Info {
 		var rec CountryRecord
 		if err := d.countDB.Lookup(ip, &rec); err == nil {
 			info.CountryCode = rec.Country.ISOCode
-			if info.CountryCode == "" {
-				info.CountryCode = rec.CountryCode
-			}
 		}
 	}
 
@@ -645,11 +652,7 @@ func (d *DB) lookupCountry(ip net.IP) (string, bool) {
 	if err := d.countDB.Lookup(ip, &rec); err != nil {
 		return "", false
 	}
-	code := rec.Country.ISOCode
-	if code == "" {
-		code = rec.CountryCode
-	}
-	return strings.ToUpper(code), true
+	return strings.ToUpper(rec.Country.ISOCode), true
 }
 
 // ContentRestricted reports whether the request's resolved location denies
@@ -785,7 +788,7 @@ func ensureFileWithClient(dst, src string, client *http.Client) error {
 	_ = os.Remove(tmp)
 	_ = os.Remove(markerTmp)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), databaseDownloadTimeout)
 	defer cancel()
 
 	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
@@ -833,8 +836,8 @@ func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.C
 		client = http.DefaultClient
 	} else {
 		clientCopy := *client
-		if clientCopy.Timeout == 0 || clientCopy.Timeout < 5*time.Minute {
-			clientCopy.Timeout = 5 * time.Minute
+		if clientCopy.Timeout == 0 || clientCopy.Timeout < databaseDownloadTimeout {
+			clientCopy.Timeout = databaseDownloadTimeout
 		}
 		client = &clientCopy
 	}

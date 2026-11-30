@@ -91,8 +91,8 @@ func TestBlocklistHealthUsesCachedResultsUntilSchedulerRefresh(t *testing.T) {
 	s.resolvedProxyIPs = make(map[string][]net.IP)
 	s.registerBlocklistHealthChecks(cfg)
 	s.ReloadBlocklists()
-	if got := s.datasetChecks.Snapshot()[1].Status; got != "error" {
-		t.Fatalf("missing configured list status = %q, want error", got)
+	if got := s.datasetChecks.Snapshot()[1].Status; got != "degraded" {
+		t.Fatalf("missing configured list status = %q, want degraded", got)
 	}
 	path := filepath.Join(dataDir, "security", "blocklists", "ads.txt")
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -104,8 +104,8 @@ func TestBlocklistHealthUsesCachedResultsUntilSchedulerRefresh(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "ads.last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.datasetChecks.Snapshot()[1].Status; got != "error" {
-		t.Fatalf("snapshot re-read files without refresh: got %q, want cached error", got)
+	if got := s.datasetChecks.Snapshot()[1].Status; got != "degraded" {
+		t.Fatalf("snapshot re-read files without refresh: got %q, want cached degraded", got)
 	}
 	s.RefreshDatasetChecks()
 	if got := s.datasetChecks.Snapshot()[1].Status; got != "ok" {

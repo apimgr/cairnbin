@@ -180,13 +180,13 @@ func buildMinimalMMDBType(databaseType string, ipVersion uint64) []byte {
 // the caller needs no defer of its own.
 //
 // This keeps the tests hermetic: without it, Open() and Update() contact the
-// real CDN, and ensureFile carries a 5-minute context timeout, so a sandboxed
+// real CDN, and ensureFile carries a bounded context timeout, so a sandboxed
 // run blocks until the Go test timeout fires.
 func serveMinimalMMDB(t *testing.T) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		filename := strings.TrimSuffix(filepath.Base(r.URL.Path), ".update")
-		typeByFile := map[string]string{"iptoasn-asn.mmdb": "asn ipv4", "iptoasn-country.mmdb": "country ipvAll", "dbip-city-ipv4.mmdb": "city ipv4", "dbip-city-ipv6.mmdb": "city ipv6"}
+		typeByFile := map[string]string{"origin-asn.mmdb": "ASN (compat=GeoLite2-ASN)", "user-country.mmdb": "Country (compat=GeoLite2-Country)", "dbip-city-ipv4.mmdb": "city ipv4", "dbip-city-ipv6.mmdb": "city ipv6"}
 		version := uint64(4)
 		if filename == "dbip-city-ipv6.mmdb" {
 			version = 6
@@ -241,10 +241,8 @@ func TestValidateReaderAcceptsDocumentedAndCurrentDatabaseTypes(t *testing.T) {
 		databaseType string
 		ipVersion    uint64
 	}{
-		{"legacy ASN", "iptoasn-asn.mmdb", "asn ipv4", 4},
-		{"current ASN", "iptoasn-asn.mmdb", "ASN (compat=GeoLite2-ASN)", 6},
-		{"legacy country", "iptoasn-country.mmdb", "country ipvAll", 4},
-		{"current country", "iptoasn-country.mmdb", "Country (compat=GeoLite2-Country)", 6},
+		{"ASN", "origin-asn.mmdb", "ASN (compat=GeoLite2-ASN)", 6},
+		{"country", "user-country.mmdb", "Country (compat=GeoLite2-Country)", 6},
 		{"IPv4 city", "dbip-city-ipv4.mmdb", "city ipv4", 4},
 		{"IPv6 city", "dbip-city-ipv6.mmdb", "city ipv6", 6},
 	}

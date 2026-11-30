@@ -1439,6 +1439,9 @@ func TestHandleManifest(t *testing.T) {
 	if got, want := w.Header().Get("ETag"), `"`+buildinfo.AssetStamp()+`"`; got != want {
 		t.Errorf("manifest ETag = %q, want build stamp %q", got, want)
 	}
+	if got := w.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("manifest Cache-Control = %q, want no-cache", got)
+	}
 	var body map[string]interface{}
 	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
 		t.Fatalf("manifest body is not valid JSON: %v", err)
@@ -1509,6 +1512,9 @@ func TestHandleServiceWorker(t *testing.T) {
 			}
 			if got, want := w.Header().Get("ETag"), `"`+tc.wantStamp+`"`; got != want {
 				t.Errorf("service worker ETag = %q, want build stamp %q", got, want)
+			}
+			if got := w.Header().Get("Cache-Control"); got != "no-cache" {
+				t.Errorf("service worker Cache-Control = %q, want no-cache", got)
 			}
 			body := w.Body.String()
 			if !strings.Contains(body, `const CACHE_VERSION = "`+tc.wantStamp+`";`) {

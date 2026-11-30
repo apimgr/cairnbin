@@ -56,3 +56,16 @@ func TestCheckRegistryRejectsInvalidOrDuplicateKeys(t *testing.T) {
 		t.Fatal("duplicate registration succeeded")
 	}
 }
+
+func TestCheckRegistryOptionalMissingDataIsDegraded(t *testing.T) {
+	var registry CheckRegistry
+	if err := registry.RegisterOptional("geoip_city_ipv4", 21*24*time.Hour, func() (time.Time, bool) {
+		return time.Time{}, false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := registry.Refresh(time.Now())
+	if len(got) != 1 || got[0].Status != "degraded" || got[0].Critical {
+		t.Fatalf("Refresh() = %+v; want one non-critical degraded check", got)
+	}
+}

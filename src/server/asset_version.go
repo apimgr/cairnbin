@@ -59,18 +59,16 @@ func setHTMLCacheHeaders(w http.ResponseWriter) {
 // 13323-13351). `"cookies"` is deliberately absent — it would destroy the
 // owner_token cookie and every cookie-stored preference (AI.md 13334).
 //
-// The same response re-sets the cookie to the current stamp, so the purge is
-// naturally one-shot and a first-ever visit (no cookie) never purges. Called
-// only from the HTML render path — never for static, API, or /sw.js responses.
+// The same eligible response re-sets the cookie to the current stamp, so the
+// purge is naturally one-shot and a first-ever visit never purges. Only
+// successful top-level HTML navigations update the cookie.
 func (s *Server) versionPurge(w http.ResponseWriter, r *http.Request, statusCode int) {
-	if httputil.IsHeadRequest(r) {
+	if httputil.IsHeadRequest(r) || !shouldPurgeVersionState(r, statusCode) {
 		return
 	}
 	stamp := buildinfo.AssetStamp()
-	if shouldPurgeVersionState(r, statusCode) {
-		if c, err := r.Cookie(buildCookieName); err == nil && c.Value != stamp {
-			w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
-		}
+	if c, err := r.Cookie(buildCookieName); err == nil && c.Value != stamp {
+		w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     buildCookieName,

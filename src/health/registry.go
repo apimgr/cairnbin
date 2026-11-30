@@ -17,10 +17,11 @@ type DatasetCheck struct {
 }
 
 type datasetCheckEntry struct {
-	key      string
-	critical bool
-	maxAge   time.Duration
-	probe    func() (time.Time, bool)
+	key               string
+	critical          bool
+	maxAge            time.Duration
+	unavailableStatus string
+	probe             func() (time.Time, bool)
 }
 
 // CheckRegistry stores dynamically registered dataset checks and their last
@@ -35,6 +36,16 @@ type CheckRegistry struct {
 // Register adds a dataset check in stable registration order. probe returns the
 // last successful load time and whether a usable dataset is currently loaded.
 func (r *CheckRegistry) Register(key string, critical bool, maxAge time.Duration, probe func() (time.Time, bool)) error {
+	return r.register(key, critical, maxAge, "error", probe)
+}
+
+// RegisterOptional marks a fail-open data source as degraded when no usable
+// copy is available. Stale loaded copies are also degraded.
+func (r *CheckRegistry) RegisterOptional(key string, maxAge time.Duration, probe func() (time.Time, bool)) error {
+	return r.register(key, false, maxAge, "degraded", probe)
+}
+
+func (r *CheckRegistry) register(key string, critical bool, maxAge time.Duration, unavailableStatus string, probe func() (time.Time, bool)) error {
 	if !checkKeyPattern.MatchString(key) || probe == nil || maxAge < 0 {
 		return fmt.Errorf("invalid health check registration")
 	}
@@ -45,7 +56,7 @@ func (r *CheckRegistry) Register(key string, critical bool, maxAge time.Duration
 			return fmt.Errorf("health check %q already registered", key)
 		}
 	}
-	r.entries = append(r.entries, datasetCheckEntry{key: key, critical: critical, maxAge: maxAge, probe: probe})
+	r.entries = append(r.entries, datasetCheckEntry{key: key, critical: critical, maxAge: maxAge, unavailableStatus: unavailableStatus, probe: probe})
 	return nil
 }
 
@@ -73,7 +84,7 @@ func (r *CheckRegistry) Refresh(now time.Time) []DatasetCheck {
 		loadedAt, loaded := entry.probe()
 		status := "ok"
 		if !loaded || loadedAt.IsZero() {
-			status = "error"
+			status = entry.unavailableStatus
 		} else if entry.maxAge > 0 && now.Sub(loadedAt) > entry.maxAge {
 			status = "degraded"
 		}

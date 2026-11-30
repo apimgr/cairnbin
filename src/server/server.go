@@ -6361,7 +6361,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript")
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	w.Header().Set("Cache-Control", "no-cache")
 	stamp := buildinfo.AssetStamp()
 	basePath := s.assetPrefix(r)
 	// The full build stamp changes for every build, including builds in the
@@ -7705,7 +7705,7 @@ func (s *Server) registerBlocklistHealthChecks(cfg *config.Config) {
 	}
 	for _, id := range ids {
 		sourceID := id
-		_ = s.datasetChecks.Register("blocklist_"+sourceID, false, 72*time.Hour, func() (time.Time, bool) {
+		_ = s.datasetChecks.RegisterOptional("blocklist_"+sourceID, 72*time.Hour, func() (time.Time, bool) {
 			s.blocklistCacheMu.RLock()
 			defer s.blocklistCacheMu.RUnlock()
 			if s.blocklistCache == nil {
@@ -7716,13 +7716,13 @@ func (s *Server) registerBlocklistHealthChecks(cfg *config.Config) {
 		})
 	}
 	for _, id := range []string{"asn", "country", "city_ipv4", "city_ipv6"} {
-		_ = s.datasetChecks.Register("geoip_"+id, false, 21*24*time.Hour, func() (time.Time, bool) {
+		_ = s.datasetChecks.RegisterOptional("geoip_"+id, 21*24*time.Hour, func() (time.Time, bool) {
 			if s.geoipDB == nil {
 				return time.Time{}, false
 			}
 			for _, status := range s.geoipDB.DatasetStatuses() {
 				if status.ID == id {
-					return status.UpdatedAt, status.Loaded
+					return status.UpdatedAt, status.Loaded && !status.UpdateFailed
 				}
 			}
 			return time.Time{}, false

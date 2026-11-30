@@ -229,10 +229,10 @@ func TestOpen_InvalidDatabaseFiles(t *testing.T) {
 	dir := t.TempDir()
 	// Pre-create stub files so ensureFile short-circuits on size check
 	// and maxminddb.Open logs a warning (covers the open-error paths).
-	if err := os.WriteFile(filepath.Join(dir, "iptoasn-asn.mmdb"), []byte("stub"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "origin-asn.mmdb"), []byte("stub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "iptoasn-country.mmdb"), []byte("stub"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "user-country.mmdb"), []byte("stub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	db, err := Open(Config{Dir: dir, EnableASN: true, EnableCountry: true})
@@ -254,7 +254,7 @@ func TestOpen_InvalidDatabaseFiles(t *testing.T) {
 func TestUpdate_ErrorAggregation(t *testing.T) {
 	// Point every database URL at a local server that always fails, so the
 	// error-aggregation path is exercised deterministically and offline.
-	// The real CDN must not be contacted here: ensureFile carries a 5-minute
+	// The real CDN must not be contacted here: ensureFile carries a bounded
 	// context timeout, and Update downloads four databases, so a test that
 	// reaches the network blocks for minutes and trips the Go test timeout.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -301,8 +301,8 @@ func pointURLsAt(base, path string) func() {
 	origASN, origCountry := urlASN, urlCountry
 	origCityV4, origCityV6 := urlCityV4, urlCityV6
 	if path == "" {
-		urlASN = base + "/iptoasn-asn.mmdb"
-		urlCountry = base + "/iptoasn-country.mmdb"
+		urlASN = base + "/origin-asn.mmdb"
+		urlCountry = base + "/user-country.mmdb"
 		urlCityV4 = base + "/dbip-city-ipv4.mmdb"
 		urlCityV6 = base + "/dbip-city-ipv6.mmdb"
 	} else {

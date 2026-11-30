@@ -88,8 +88,8 @@ The browser owner token is carried by an `HttpOnly`, `SameSite=Strict` cookie. I
 
 Each GeoIP MMDB file, blocklist source, and configured NVD/Trivy data set appears as an ordered `checks.geoip_*`, `checks.blocklist_*`, or `checks.data_*` field. Their cached status is `ok`, `degraded`, or `error`; the health request itself does not scan or parse data files. GeoIP checks degrade independently when a file is missing or its own update marker is older than 21 days.
 
-GeoIP uses the `iptoasn-asn` and `iptoasn-country` PDDL databases plus the
-DB-IP Lite IPv4 and IPv6 city databases from the `latest` release at
+GeoIP uses the `origin-asn` and `user-country` PDDL databases plus the DB-IP
+Lite IPv4 and IPv6 city databases from the `latest` release at
 `sapics/ip-location-db`. Downloads use the GitHub Release assets; replacement
 files must pass MMDB metadata checks and a known public-IP lookup before atomic
 installation. Upstream checksum files are intentionally not used.

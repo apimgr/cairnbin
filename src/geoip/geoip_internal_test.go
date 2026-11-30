@@ -112,14 +112,14 @@ func TestEnsureFileDoesNotRequestUpstreamChecksum(t *testing.T) {
 }
 
 func TestEnsureFileMarkerFailureDoesNotLeaveInstalledDatabase(t *testing.T) {
-	body := buildMinimalMMDBType("asn ipv4", 4)
+	body := buildMinimalMMDBType("ASN (compat=GeoLite2-ASN)", 6)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 
 	dir := t.TempDir()
-	dst := filepath.Join(dir, "iptoasn-asn.mmdb")
+	dst := filepath.Join(dir, "origin-asn.mmdb")
 	if err := os.Mkdir(dst+".last_updated", 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -132,15 +132,15 @@ func TestEnsureFileMarkerFailureDoesNotLeaveInstalledDatabase(t *testing.T) {
 }
 
 func TestRefreshMMDBMarkerFailurePreservesPreviousDatabase(t *testing.T) {
-	body := buildMinimalMMDBType("asn ipv4", 4)
+	body := buildMinimalMMDBType("ASN (compat=GeoLite2-ASN)", 6)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, "iptoasn-asn.mmdb")
-	previous := buildMinimalMMDBType("asn ipv4", 4)
+	path := filepath.Join(dir, "origin-asn.mmdb")
+	previous := buildMinimalMMDBType("ASN (compat=GeoLite2-ASN)", 6)
 	if err := os.WriteFile(path, previous, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestOpen_InvalidMmdbFile_ASN(t *testing.T) {
 	// maxminddb.Open will fail with an invalid file format error,
 	// covering the GeoIP database open-error path.
 	tmp := t.TempDir()
-	asnPath := filepath.Join(tmp, "iptoasn-asn.mmdb")
+	asnPath := filepath.Join(tmp, "origin-asn.mmdb")
 	if err := os.WriteFile(asnPath, []byte("not a real mmdb file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestOpen_InvalidMmdbFile_ASN(t *testing.T) {
 
 func TestOpen_InvalidMmdbFile_Country(t *testing.T) {
 	tmp := t.TempDir()
-	countryPath := filepath.Join(tmp, "iptoasn-country.mmdb")
+	countryPath := filepath.Join(tmp, "user-country.mmdb")
 	if err := os.WriteFile(countryPath, []byte("not a real mmdb file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestOpen_InvalidMmdbFile_Country(t *testing.T) {
 func TestOpen_InvalidMmdbFile_City(t *testing.T) {
 	// Guard against a download: Open looks for the two PART 19 city files by
 	// their exact names, so a stub written under any other name would send
-	// ensureFile to the real CDN and block on its 5-minute context timeout.
+	// ensureFile to the real CDN and block on its database download timeout.
 	serveDownloadFailure(t)
 
 	tmp := t.TempDir()
@@ -635,7 +635,7 @@ func TestIsPrivate_ULAIPv6(t *testing.T) {
 // returns a non-nil error when every database download fails. The URLs point at
 // a local server that always answers 500, so the failure is immediate and
 // deterministic — without this the test would contact the real CDN and block on
-// refreshMMDB's 5-minute context timeout, per database.
+// refreshMMDB's bounded database download timeout.
 func TestUpdate_WithEnabledDBs_ReturnsOnDownloadError(t *testing.T) {
 	serveDownloadFailure(t)
 
@@ -668,7 +668,7 @@ func TestUpdate_PreservesExistingDatabasesWhenReplacementDownloadFails(t *testin
 	}
 	defer db.Close()
 
-	paths := []string{"iptoasn-asn.mmdb", "iptoasn-country.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"}
+	paths := []string{"origin-asn.mmdb", "user-country.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"}
 	before := make(map[string][]byte, len(paths))
 	for _, name := range paths {
 		before[name], err = os.ReadFile(filepath.Join(tmp, name))
@@ -691,6 +691,21 @@ func TestUpdate_PreservesExistingDatabasesWhenReplacementDownloadFails(t *testin
 	}
 	if db.asnDB == nil || db.countDB == nil || db.cityDB == nil || db.cityDBv6 == nil {
 		t.Fatal("failed update discarded an active database reader")
+	}
+	for _, status := range db.DatasetStatuses() {
+		if !status.Loaded || !status.UpdateFailed {
+			t.Errorf("failed update status = %+v; want a usable last-good copy marked degraded", status)
+		}
+	}
+
+	serveMinimalMMDB(t)
+	if err := db.Update(); err != nil {
+		t.Fatalf("successful retry: %v", err)
+	}
+	for _, status := range db.DatasetStatuses() {
+		if !status.Loaded || status.UpdateFailed {
+			t.Errorf("successful retry status = %+v; want loaded and healthy", status)
+		}
 	}
 }
 

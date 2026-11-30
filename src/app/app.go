@@ -1582,6 +1582,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		log.Printf("scheduler: geoip databases updated")
 		return nil
 	}))
+	logSchedErr(sched.SetTimeout("geoip_update", 90*time.Minute))
 
 	// Tor health check — registered after srv so it can query srv.TorRunning().
 	logSchedErr(sched.Register("tor_health", "Tor Health", "@every 10m", srv.TorEnabled(),

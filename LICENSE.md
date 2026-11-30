@@ -563,9 +563,10 @@ module and its notice is listed above.
 
 GeoIP files are downloaded at runtime from the `latest` GitHub Release assets
 of [sapics/ip-location-db](https://github.com/sapics/ip-location-db/releases),
-retrieved on 2026-11-26. The updater verifies each corresponding SHA-256
-checksum before installing the file. ASN (`iptoasn-asn.mmdb`) and country
-(`iptoasn-country.mmdb`) data are PDDL, sourced from iptoasn.com / RIR data.
+retrieved on 2026-11-26. ASN (`origin-asn.mmdb`) and country
+(`user-country.mmdb`) data are PDDL, sourced from public routing and network
+data. Files are validated as MMDB databases before installation; upstream
+checksum sidecars are not used.
 The IPv4 and IPv6 city files (`dbip-city-ipv4.mmdb` and
 `dbip-city-ipv6.mmdb`) are DB-IP Lite data under CC BY 4.0.
 

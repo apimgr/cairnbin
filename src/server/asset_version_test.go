@@ -145,8 +145,13 @@ func TestVersionPurgeOnlyClearsOnTopLevelSuccessfulNavigation(t *testing.T) {
 			if got := rec.Header().Get("Clear-Site-Data") != ""; got != tc.wantPurge {
 				t.Errorf("purge header present = %t, want %t", got, tc.wantPurge)
 			}
-			if got, want := buildCookie(t, rec).Value, buildinfo.AssetStamp(); got != want {
-				t.Errorf("build cookie = %q, want %q", got, want)
+			cookies := rec.Result().Cookies()
+			if tc.wantPurge {
+				if got, want := buildCookie(t, rec).Value, buildinfo.AssetStamp(); got != want {
+					t.Errorf("build cookie = %q, want %q", got, want)
+				}
+			} else if len(cookies) != 0 {
+				t.Errorf("cookies = %v, want none for an ineligible response", cookies)
 			}
 		})
 	}
