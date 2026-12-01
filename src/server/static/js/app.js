@@ -318,6 +318,13 @@ if ('serviceWorker' in navigator) {
                 });
             });
 
+            // Registration can resolve after updatefound has already fired.
+            // Check the settled state too so an existing profile cannot miss
+            // the prompt for a worker that is already waiting.
+            if (registration.waiting && navigator.serviceWorker.controller) {
+                showUpdateBanner(registration);
+            }
+
             // Check for SW updates hourly when the app is active.
             setInterval(() => { registration.update(); }, 60 * 60 * 1000);
         } catch (_) {

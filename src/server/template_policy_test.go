@@ -111,6 +111,7 @@ func TestServiceWorkerUpdateRecoveryContract(t *testing.T) {
 	for _, required := range []string{
 		"if (serviceWorkerUpdateAccepted) reloadForServiceWorkerUpdate();",
 		"serviceWorkerUpdateAccepted = true;",
+		"if (registration.waiting && navigator.serviceWorker.controller) {",
 		"window.setTimeout(reloadForServiceWorkerUpdate, 5000);",
 		"} else {\n        reloadForServiceWorkerUpdate();",
 		"if (serviceWorkerReloading) return;",
