@@ -45,6 +45,10 @@ func (s *Server) securityLog(event string, fields ...string) {
 	defer func() { _ = f.Close() }()
 	if _, err := f.WriteString(b.String()); err != nil {
 		log.Printf("security.log: write failed: %v", err)
+		return
+	}
+	if s.logManager != nil {
+		s.logManager.RemoteEvent("security", "info", strings.TrimSuffix(b.String(), "\n"))
 	}
 }
 

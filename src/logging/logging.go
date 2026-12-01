@@ -60,6 +60,7 @@ type Options struct {
 	// audit and server packages, but this manager owns their rotate/keep.
 	Audit    LogFileSet
 	Security LogFileSet
+	Remote   RemoteOptions
 }
 
 // LogFileSet is an alias kept distinct for docs clarity; identical to FileOptions.
@@ -90,6 +91,7 @@ type Manager struct {
 	debug    *fileWriter
 	audit    *fileWriter
 	security *fileWriter
+	remote   *remoteDispatcher
 }
 
 var standardLogOutputMu sync.Mutex
@@ -182,6 +184,7 @@ func New(opts Options) *Manager {
 		m.audit = writer(opts.Dir, "audit.log", opts.Audit, 0o640, false)
 	}
 	m.security = writer(opts.Dir, "security.log", opts.Security, 0o600, false)
+	m.remote = newRemoteDispatcher(opts.Remote)
 	return m
 }
 
@@ -197,7 +200,7 @@ func (m *Manager) write(w *fileWriter, line string) {
 
 // Access records one HTTP request in access.log using the configured format.
 func (m *Manager) Access(e AccessEntry) {
-	if m == nil || m.access == nil {
+	if m == nil {
 		return
 	}
 	var line string
@@ -212,34 +215,43 @@ func (m *Manager) Access(e AccessEntry) {
 		line = FormatAccessApache(e)
 	}
 	m.write(m.access, line)
+	m.RemoteEvent("access", "info", line)
 }
 
 // Server records a lifecycle event (startup, shutdown, config warnings) in
 // server.log, honoring the global log level.
 func (m *Manager) Server(level, msg string, fields ...string) {
-	if m == nil || m.server == nil || levelRank(level) < m.level {
+	if m == nil || levelRank(level) < m.level {
 		return
 	}
 	now := time.Now()
 	if m.serverJSON {
-		m.write(m.server, FormatJSONLine(now, level, msg, fields...))
+		line := FormatJSONLine(now, level, msg, fields...)
+		m.write(m.server, line)
+		m.RemoteEvent("server", level, line)
 		return
 	}
-	m.write(m.server, FormatText(now, level, msg, fields...))
+	line := FormatText(now, level, msg, fields...)
+	m.write(m.server, line)
+	m.RemoteEvent("server", level, line)
 }
 
 // Error records an error (5xx, panic, internal failure) in error.log.
 // Errors always write regardless of the global level.
 func (m *Manager) Error(msg string, fields ...string) {
-	if m == nil || m.errorW == nil {
+	if m == nil {
 		return
 	}
 	now := time.Now()
 	if m.errorJSON {
-		m.write(m.errorW, FormatJSONLine(now, "error", msg, fields...))
+		line := FormatJSONLine(now, "error", msg, fields...)
+		m.write(m.errorW, line)
+		m.RemoteEvent("error", "error", line)
 		return
 	}
-	m.write(m.errorW, FormatText(now, "error", msg, fields...))
+	line := FormatText(now, "error", msg, fields...)
+	m.write(m.errorW, line)
+	m.RemoteEvent("error", "error", line)
 }
 
 // App records a general application event in app.log (logfmt by default),
@@ -261,7 +273,7 @@ func (m *Manager) App(level, msg string, fields ...string) {
 // ("operator", "owner") — raw tokens must never be passed here. result is
 // "success" or "fail"; reason is a stable machine code (empty for successes).
 func (m *Manager) Auth(tokenID, ip, result, reason string) {
-	if m == nil || m.auth == nil {
+	if m == nil {
 		return
 	}
 	now := time.Now()
@@ -270,10 +282,22 @@ func (m *Manager) Auth(tokenID, ip, result, reason string) {
 		if reason != "" {
 			fields = append(fields, "reason", reason)
 		}
-		m.write(m.auth, FormatJSONLine(now, "info", "auth", fields...))
+		line := FormatJSONLine(now, "info", "auth", fields...)
+		m.write(m.auth, line)
+		m.RemoteEvent("security", "info", line)
 		return
 	}
-	m.write(m.auth, FormatSyslog(now, m.hostname, m.tag, m.pid, AuthMessage(tokenID, ip, result, reason)))
+	line := FormatSyslog(now, m.hostname, m.tag, m.pid, AuthMessage(tokenID, ip, result, reason))
+	m.write(m.auth, line)
+	m.RemoteEvent("security", "info", line)
+}
+
+// RemoteEvent forwards an already formatted local log line to enabled remote
+// sinks without waiting for network work. Audit and security writers use it.
+func (m *Manager) RemoteEvent(category, level, line string) {
+	if m != nil && m.remote != nil {
+		m.remote.emit(category, level, line)
+	}
 }
 
 // StandardLogWriter adapts Go's standard logger to the application log file.
@@ -308,7 +332,7 @@ func (w standardLogWriter) Write(p []byte) (int, error) {
 // Debug records a diagnostic line in debug.log. Lines are written only when
 // the debug file is enabled and the runtime debug gate is on.
 func (m *Manager) Debug(msg string, fields ...string) {
-	if m == nil || m.debug == nil || !m.debugEnabled {
+	if m == nil || (!m.debugEnabled && (m.remote == nil || !m.remote.options.IncludeDebug)) {
 		return
 	}
 	if m.debugGate != nil && !m.debugGate() {
@@ -316,10 +340,14 @@ func (m *Manager) Debug(msg string, fields ...string) {
 	}
 	now := time.Now()
 	if m.debugJSON {
-		m.write(m.debug, FormatJSONLine(now, "debug", msg, fields...))
+		line := FormatJSONLine(now, "debug", msg, fields...)
+		m.write(m.debug, line)
+		m.RemoteEvent("debug", "debug", line)
 		return
 	}
-	m.write(m.debug, FormatText(now, "debug", msg, fields...))
+	line := FormatText(now, "debug", msg, fields...)
+	m.write(m.debug, line)
+	m.RemoteEvent("debug", "debug", line)
 }
 
 // RotateCheck runs the time/size rotation check and retention pruning for
@@ -379,6 +407,7 @@ func (m *Manager) Close() {
 	if m == nil {
 		return
 	}
+	m.remote.close()
 	for _, w := range []*fileWriter{m.access, m.server, m.errorW, m.app, m.auth, m.debug, m.audit, m.security} {
 		if w != nil {
 			w.close()

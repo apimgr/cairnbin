@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,11 +28,10 @@ const ns = "cairnbin"
 const (
 	ServicePrometheus = "prometheus"
 	ServiceGrafana    = "grafana"
-	ServiceLoki       = "loki"
 )
 
 // metricServices is the canonical service order, used for startup logging.
-var metricServices = []string{ServicePrometheus, ServiceGrafana, ServiceLoki}
+var metricServices = []string{ServicePrometheus, ServiceGrafana}
 
 // Default histogram buckets, used when the config supplies no override.
 var (
@@ -355,13 +353,20 @@ var (
 		Name:      "tor_requests_total",
 		Help:      "Total requests received over the Tor hidden service (.onion Host).",
 	})
+	RemoteLogDroppedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: ns,
+		Name:      "remote_log_dropped_events_total",
+		Help:      "Remote log events dropped because a bounded sink queue was full.",
+	})
 )
+
+func RecordRemoteLogDropped() { RemoteLogDroppedTotal.Inc() }
 
 // Collector bundles scrape-time collection dependencies.
 type Collector struct {
 	startTime time.Time
-	// serviceTokens maps a metrics service name ("prometheus", "grafana",
-	// "loki") to its bearer token. An empty token disables that service: its
+	// serviceTokens maps a metrics service name ("prometheus" or "grafana")
+	// to its bearer token. An empty token disables that service: its
 	// endpoints answer 403 with an empty body. PART 20 forbids an
 	// unauthenticated default, so every service requires a token unless
 	// allowUnauthenticated is explicitly set.
@@ -375,13 +380,6 @@ type Collector struct {
 	includeSystem  bool
 	includeRuntime bool
 	dataDir        string
-
-	// lokiMaxEntries and lokiMaxAge bound what the loki service returns.
-	lokiMaxEntries int
-	lokiMaxAge     time.Duration
-	// logProvider supplies recent structured log lines for the loki service.
-	// Nil means the loki service serves an empty stream rather than failing.
-	logProvider func() []LokiEntry
 
 	// Per-collector HTTP histograms, built from configured buckets.
 	httpReqDuration *prometheus.HistogramVec
@@ -418,23 +416,6 @@ type Options struct {
 	DurationBuckets      []float64
 	SizeBuckets          []float64
 	DataDir              string
-	// LokiMaxEntries and LokiMaxAge bound what the loki service returns
-	// (AI.md PART 20). MaxAge is a Go duration string; an unparsable value
-	// falls back to one hour and an entry count of zero falls back to 1000.
-	LokiMaxEntries int
-	LokiMaxAge     string
-	// LogProvider supplies recent structured log lines for the loki service.
-	// It returns entries already ordered oldest-first and already sanitized.
-	// Nil means the loki service serves an empty stream rather than failing.
-	LogProvider func() []LokiEntry
-}
-
-// LokiEntry is one log line in the shape the loki service serves (AI.md
-// PART 20): a label set plus a timestamped line.
-type LokiEntry struct {
-	Labels map[string]string
-	Time   time.Time
-	Line   string
 }
 
 // New creates a Collector with the default metric set (runtime metrics on,
@@ -539,22 +520,6 @@ func NewWithOptions(o Options) *Collector {
 		tokens[ServicePrometheus] = o.Token
 	}
 
-	// Bound the loki service. A bad max_age warns and falls back rather than
-	// failing startup; the same lenient posture config validation takes.
-	lokiMaxEntries := o.LokiMaxEntries
-	if lokiMaxEntries <= 0 {
-		lokiMaxEntries = 1000
-	}
-	lokiMaxAge := time.Hour
-	if o.LokiMaxAge != "" {
-		d, err := time.ParseDuration(o.LokiMaxAge)
-		if err != nil || d <= 0 {
-			log.Printf("metric: loki.max_age %q invalid, using 1h", o.LokiMaxAge)
-		} else {
-			lokiMaxAge = d
-		}
-	}
-
 	c := &Collector{
 		startTime:            o.StartTime,
 		serviceTokens:        tokens,
@@ -562,9 +527,6 @@ func NewWithOptions(o Options) *Collector {
 		includeSystem:        o.IncludeSystem && systemStatsSupported(),
 		includeRuntime:       o.IncludeRuntime,
 		dataDir:              o.DataDir,
-		lokiMaxEntries:       lokiMaxEntries,
-		lokiMaxAge:           lokiMaxAge,
-		logProvider:          o.LogProvider,
 	}
 
 	c.httpReqDuration = registerHistogramVec(prometheus.NewHistogramVec(
@@ -733,15 +695,10 @@ func (c *Collector) ServiceHandler(service string) http.Handler {
 			return
 		}
 
-		// PART 20: only the prometheus service speaks Prometheus text
-		// exposition. grafana serves a dashboard definition and loki serves a
-		// stream; both are JSON, so they must not reach the promhttp handler.
+		// Grafana serves its dashboard JSON; Prometheus serves the exposition.
 		switch service {
 		case ServiceGrafana:
 			c.serveGrafana(w, r)
-			return
-		case ServiceLoki:
-			c.serveLoki(w, r)
 			return
 		}
 
@@ -763,101 +720,6 @@ func (c *Collector) serveGrafana(w http.ResponseWriter, r *http.Request) {
 	if err := enc.Encode(Dashboard()); err != nil {
 		log.Printf("metric: encode grafana dashboard: %v", err)
 	}
-}
-
-// serveLoki writes recent structured log entries in the Loki push-API stream
-// format: {"streams":[{"stream":{labels},"values":[["<ns-ts>","<line>"]]}]}.
-// Entries are bounded by loki.max_entries and loki.max_age and arrive already
-// sanitized from the provider.
-func (c *Collector) serveLoki(w http.ResponseWriter, r *http.Request) {
-	// An absent provider is not an error: it just means no log source is wired
-	// yet, so the stream is empty rather than the scrape failing.
-	var entries []LokiEntry
-	if c.logProvider != nil {
-		entries = c.logProvider()
-	}
-
-	now := time.Now()
-	cutoff := now.Add(-c.lokiMaxAge)
-	kept := entries[:0:0]
-	for _, e := range entries {
-		if e.Time.IsZero() {
-			e.Time = now
-		}
-		if !e.Time.IsZero() && e.Time.Before(cutoff) {
-			continue
-		}
-		kept = append(kept, e)
-	}
-	// Providers may group entries by file rather than global timestamp, so sort
-	// before retaining the newest bounded set.
-	sort.SliceStable(kept, func(i, j int) bool { return kept[i].Time.Before(kept[j].Time) })
-	if len(kept) > c.lokiMaxEntries {
-		kept = kept[len(kept)-c.lokiMaxEntries:]
-	}
-
-	// Group by label set so Loki sees one entry per stream. Label keys are
-	// sorted by encoding/json for map[string]string, so grouping is stable.
-	type stream struct {
-		labels map[string]string
-		values []any
-	}
-	var order []string
-	streams := make(map[string]*stream)
-	for _, e := range kept {
-		key := labelsKey(e.Labels)
-		st, ok := streams[key]
-		if !ok {
-			st = &stream{labels: e.Labels}
-			streams[key] = st
-			order = append(order, key)
-		}
-		ts := e.Time
-		if ts.IsZero() {
-			ts = time.Now()
-		}
-		st.values = append(st.values, []any{strconv.FormatInt(ts.UnixNano(), 10), e.Line})
-	}
-
-	out := make([]any, 0, len(order))
-	for _, key := range order {
-		out = append(out, map[string]any{
-			"stream": streams[key].labels,
-			"values": streams[key].values,
-		})
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(map[string]any{"streams": out}); err != nil {
-		log.Printf("metric: encode loki streams: %v", err)
-	}
-}
-
-// labelsKey renders a label set as a stable, unambiguous string for stream
-// grouping. Keys and values are length-prefixed rather than joined with bare
-// separators: a comma-joined form collides, so {"a":"b,c=d"} and
-// {"a":"b","c":"d"} would hash to the same key and merge two distinct label
-// sets into one Loki stream, mislabelling every line in it.
-func labelsKey(labels map[string]string) string {
-	if len(labels) == 0 {
-		return ""
-	}
-	keys := make([]string, 0, len(labels))
-	for k := range labels {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		b.WriteString(strconv.Itoa(len(k)))
-		b.WriteByte(':')
-		b.WriteString(k)
-		b.WriteString(strconv.Itoa(len(labels[k])))
-		b.WriteByte(':')
-		b.WriteString(labels[k])
-	}
-	return b.String()
 }
 
 // collectRuntime updates runtime-derived gauges immediately before each scrape.

@@ -183,7 +183,6 @@ func TestEnsureMetricsTokensPersistsGeneratedSecrets(t *testing.T) {
 	tokens := []string{
 		cfg.Server.Metrics.Auth.Tokens.Prometheus,
 		cfg.Server.Metrics.Auth.Tokens.Grafana,
-		cfg.Server.Metrics.Auth.Tokens.Loki,
 	}
 	for i, token := range tokens {
 		if !strings.HasPrefix(token, "mtr_") || len(token) != len("mtr_")+32 {
@@ -223,7 +222,7 @@ func TestEnsureMetricsTokensPersistsGeneratedSecrets(t *testing.T) {
 	if err := config.EnsureMetricsTokens(path, cfg); err != nil {
 		t.Fatalf("EnsureMetricsTokens second call: %v", err)
 	}
-	if got := []string{cfg.Server.Metrics.Auth.Tokens.Prometheus, cfg.Server.Metrics.Auth.Tokens.Grafana, cfg.Server.Metrics.Auth.Tokens.Loki}; strings.Join(got, ",") != strings.Join(tokens, ",") {
+	if got := []string{cfg.Server.Metrics.Auth.Tokens.Prometheus, cfg.Server.Metrics.Auth.Tokens.Grafana}; strings.Join(got, ",") != strings.Join(tokens, ",") {
 		t.Errorf("second call changed metrics tokens: got %q, want original values", got)
 	}
 }
@@ -237,6 +236,66 @@ func TestWebUIToastConfigDefaultsAndValidation(t *testing.T) {
 	config.Validate(cfg)
 	if got := cfg.Server.Notifications.WebUI; got.Position != "top-right" || got.Duration != 3 || got.WarningDuration != 5 {
 		t.Errorf("invalid toast config = %+v, want defaults top-right/3/5", got)
+	}
+}
+
+func TestRemoteLoggingDefaultsAndValidation(t *testing.T) {
+	cfg := config.DefaultConfig()
+	if cfg.Server.Logging.Remote.Loki.Enabled || cfg.Server.Logging.Remote.Syslog.Enabled {
+		t.Fatal("remote sinks must be disabled by default")
+	}
+	if cfg.Server.Logging.Remote.Loki.QueueCapacity != 10000 || cfg.Server.Logging.Remote.Loki.BatchSize != 1000 {
+		t.Errorf("Loki defaults = %+v", cfg.Server.Logging.Remote.Loki)
+	}
+	cfg.Server.Logging.Remote.Loki.Enabled = true
+	cfg.Server.Logging.Remote.Loki.PushURL = "https://user:password@example.test/loki/api/v1/push"
+	cfg.Server.Logging.Remote.Syslog.Enabled = true
+	cfg.Server.Logging.Remote.Syslog.Address = "collector.example.test:6514"
+	cfg.Server.Logging.Remote.Syslog.Transport = "tls"
+	cfg.Server.Logging.Remote.Syslog.TLS.CAFile = "../../outside.pem"
+	config.Validate(cfg)
+	if cfg.Server.Logging.Remote.Loki.Enabled {
+		t.Error("Loki with URL credentials should be disabled")
+	}
+	if cfg.Server.Logging.Remote.Syslog.Enabled {
+		t.Error("syslog with an escaping TLS path should be disabled")
+	}
+}
+
+func TestRemoteLokiCredentialsMoveToSecretsFile(t *testing.T) {
+	path := tempConfigPath(t)
+	secret := "loki-bearer-secret-value"
+	contents := "server:\n  logs:\n    remote:\n      loki:\n        auth:\n          bearer_token: " + secret + "\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Logging.Remote.Loki.Auth.BearerToken != secret {
+		t.Fatal("loaded remote Loki bearer token was not retained")
+	}
+	serverConfig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serverConfig), secret) {
+		t.Fatal("remote Loki bearer token remained in server.yml")
+	}
+	secrets, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read secrets.yml: %v", err)
+	}
+	if !strings.Contains(string(secrets), secret) {
+		t.Fatal("remote Loki bearer token was not moved to secrets.yml")
+	}
+	info, err := os.Stat(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("secrets.yml permissions = %04o, want 0600", info.Mode().Perm())
 	}
 }
 

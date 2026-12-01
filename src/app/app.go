@@ -34,6 +34,7 @@ import (
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/logging"
 	"github.com/apimgr/cairnbin/src/maintenance"
+	"github.com/apimgr/cairnbin/src/metric"
 	"github.com/apimgr/cairnbin/src/mode"
 	"github.com/apimgr/cairnbin/src/paths"
 	"github.com/apimgr/cairnbin/src/pid"
@@ -1285,7 +1286,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		"server.security.encryption_key",
 		"server.metrics.auth.tokens.prometheus",
 		"server.metrics.auth.tokens.grafana",
-		"server.metrics.auth.tokens.loki",
 	} {
 		if cfg.SourceFile(key) == "generated" {
 			auditW.Log(audit.Entry{
@@ -1311,6 +1311,37 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		Level:     logCfg.Level,
 		Tag:       appName,
 		DebugGate: mode.IsDebugEnabled,
+		Remote: logging.RemoteOptions{
+			IncludeDebug: logCfg.Remote.IncludeDebug,
+			Secrets:      configuredLogSecrets(cfg),
+			OnDrop:       metric.RecordRemoteLogDropped,
+			Loki: logging.RemoteLokiOptions{
+				Enabled:       logCfg.Remote.Loki.Enabled,
+				PushURL:       logCfg.Remote.Loki.PushURL,
+				TenantID:      logCfg.Remote.Loki.TenantID,
+				AuthType:      logCfg.Remote.Loki.Auth.Type,
+				BearerToken:   logCfg.Remote.Loki.Auth.BearerToken,
+				Username:      logCfg.Remote.Loki.Auth.Username,
+				Password:      logCfg.Remote.Loki.Auth.Password,
+				Service:       logCfg.Remote.Loki.Labels.Service,
+				Environment:   logCfg.Remote.Loki.Labels.Environment,
+				BatchSize:     logCfg.Remote.Loki.BatchSize,
+				FlushInterval: logCfg.Remote.Loki.FlushInterval,
+				QueueCapacity: logCfg.Remote.Loki.QueueCapacity,
+			},
+			Syslog: logging.RemoteSyslogOptions{
+				Enabled:        logCfg.Remote.Syslog.Enabled,
+				Address:        logCfg.Remote.Syslog.Address,
+				Transport:      logCfg.Remote.Syslog.Transport,
+				AppName:        logCfg.Remote.Syslog.AppName,
+				Facility:       logCfg.Remote.Syslog.Facility,
+				ConfigDir:      configDir,
+				VerifyPeer:     logCfg.Remote.Syslog.TLS.VerifyPeer == nil || *logCfg.Remote.Syslog.TLS.VerifyPeer,
+				CAFile:         logCfg.Remote.Syslog.TLS.CAFile,
+				ClientCertFile: logCfg.Remote.Syslog.TLS.ClientCertFile,
+				ClientKeyFile:  logCfg.Remote.Syslog.TLS.ClientKeyFile,
+			},
+		},
 		Access: logging.FileOptions{
 			Enabled:  true,
 			Filename: logCfg.Access.Filename,
@@ -1347,6 +1378,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		Security: logFileOpts(logCfg.Security),
 	})
 	logMgr.SetAuditRotationHook(auditW.PrepareRotation)
+	auditW.SetRemoteHook(func(level, line string) { logMgr.RemoteEvent("audit", level, line) })
 	defer logMgr.Close()
 	previousLogWriter, previousLogFlags := log.Writer(), log.Flags()
 	log.SetOutput(logMgr.StandardLogWriter())
@@ -2718,6 +2750,44 @@ func safeDatabaseURL(raw string) string {
 	return parsed.String()
 }
 
+func configuredLogSecrets(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	secrets := []string{
+		cfg.Server.Token,
+		cfg.Server.Security.EncryptionKey,
+		cfg.Server.Notifications.Email.SMTP.Password,
+		cfg.Server.Cache.Password,
+		cfg.Server.Database.Token,
+		cfg.Server.Database.Path,
+		cfg.Server.Cache.URL,
+		cfg.Server.Pages.Contact.CaptchaSecretKey,
+		cfg.Data.CVE.APIKey,
+		cfg.Server.Backup.EncryptionPassword,
+		cfg.Server.Metrics.Auth.Tokens.Prometheus,
+		cfg.Server.Metrics.Auth.Tokens.Grafana,
+		cfg.Server.Logging.Remote.Loki.Auth.BearerToken,
+		cfg.Server.Logging.Remote.Loki.Auth.Username,
+		cfg.Server.Logging.Remote.Loki.Auth.Password,
+	}
+	for _, value := range cfg.Server.TLS.LetsEncrypt.DNSCredentials {
+		secrets = append(secrets, value)
+	}
+	for _, role := range []config.ContactRole{
+		cfg.Server.Contact.Admin,
+		cfg.Server.Contact.Security,
+		cfg.Server.Contact.Abuse,
+		cfg.Server.Contact.General,
+		cfg.Server.Contact.DPO,
+	} {
+		for _, value := range role.Webhooks {
+			secrets = append(secrets, value)
+		}
+	}
+	return secrets
+}
+
 func backupConnectionTLSFiles(cfg *config.Config, configDir string) []string {
 	if cfg == nil {
 		return nil
@@ -2726,6 +2796,9 @@ func backupConnectionTLSFiles(cfg *config.Config, configDir string) []string {
 		backupTLSPath(configDir, cfg.Server.Cache.TLSCA),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSCert),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSKey),
+		backupTLSPath(configDir, cfg.Server.Logging.Remote.Syslog.TLS.CAFile),
+		backupTLSPath(configDir, cfg.Server.Logging.Remote.Syslog.TLS.ClientCertFile),
+		backupTLSPath(configDir, cfg.Server.Logging.Remote.Syslog.TLS.ClientKeyFile),
 	}
 }
 

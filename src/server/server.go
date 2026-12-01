@@ -876,7 +876,6 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		ServiceTokens: map[string]string{
 			metric.ServicePrometheus: cfg.Server.Metrics.Auth.Tokens.Prometheus,
 			metric.ServiceGrafana:    cfg.Server.Metrics.Auth.Tokens.Grafana,
-			metric.ServiceLoki:       cfg.Server.Metrics.Auth.Tokens.Loki,
 		},
 		AllowUnauthenticated: cfg.Server.Metrics.Auth.AllowUnauthenticated,
 		StartTime:            s.startTime,
@@ -885,9 +884,6 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		DurationBuckets:      cfg.Server.Metrics.DurationBuckets,
 		SizeBuckets:          cfg.Server.Metrics.SizeBuckets,
 		DataDir:              dataDir,
-		LokiMaxEntries:       cfg.Server.Metrics.Loki.MaxEntries,
-		LokiMaxAge:           cfg.Server.Metrics.Loki.MaxAge,
-		LogProvider:          s.recentLogEntries,
 	})
 
 	// PART 20: an empty per-service token disables that service (403). Log the
@@ -1979,8 +1975,8 @@ func (s *Server) setupRoutes() {
 		}
 
 		// PART 20: the canonical /server/metrics route tree. The bare path is
-		// the prometheus service; /{service} selects prometheus, grafana, or
-		// loki, each behind its own bearer token. An unknown service is 404
+		// the prometheus service; /{service} selects prometheus or grafana,
+		// each behind its own bearer token. An unknown service is 404
 		// rather than silently falling back to prometheus, so a typo never
 		// serves the wrong payload.
 		s.mountMetricsServices(r, "/server/metrics", true)
@@ -2982,7 +2978,7 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 }
 
 // mountMetricsServices registers the per-service metrics routes under base
-// (PART 20): base/{prometheus,grafana,loki}, each behind that service's own
+// (PART 20): base/{prometheus,grafana}, each behind that service's own
 // bearer token via ServiceHandler. When withBare is true the bare base path is
 // also registered as the prometheus service.
 //
@@ -3000,7 +2996,6 @@ func (s *Server) mountMetricsServices(r chi.Router, base string, withBare bool) 
 
 	r.Method(http.MethodGet, base+"/prometheus", handlerFor(metric.ServicePrometheus))
 	r.Method(http.MethodGet, base+"/grafana", handlerFor(metric.ServiceGrafana))
-	r.Method(http.MethodGet, base+"/loki", handlerFor(metric.ServiceLoki))
 
 	// Catch-all for the service segment so an unknown name 404s with the
 	// canonical PART 14 envelope instead of chi's bare-text default.

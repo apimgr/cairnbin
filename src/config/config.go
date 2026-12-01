@@ -742,7 +742,6 @@ type MetricsAuthConfig struct {
 type MetricsTokensConfig struct {
 	Prometheus string `yaml:"prometheus"`
 	Grafana    string `yaml:"grafana"`
-	Loki       string `yaml:"loki"`
 }
 
 // MetricsRootConfig is the `server.metrics.root` block (AI.md PART 20). It
@@ -751,15 +750,6 @@ type MetricsTokensConfig struct {
 type MetricsRootConfig struct {
 	// Enabled mounts the bare `/metrics` alias. Defaults to true.
 	Enabled bool `yaml:"enabled"`
-}
-
-// MetricsLokiConfig bounds how much recent log the loki metrics service
-// serves (AI.md PART 20).
-type MetricsLokiConfig struct {
-	// MaxEntries caps how many log entries a scrape returns.
-	MaxEntries int `yaml:"max_entries"`
-	// MaxAge drops entries older than this Go duration string (e.g. "1h").
-	MaxAge string `yaml:"max_age"`
 }
 
 // MetricsConfig configures the /metrics endpoint.
@@ -776,8 +766,6 @@ type MetricsConfig struct {
 	Auth MetricsAuthConfig `yaml:"auth"`
 	// Root gates the bare `/metrics` alias.
 	Root MetricsRootConfig `yaml:"root"`
-	// Loki bounds how much recent log the loki service serves.
-	Loki MetricsLokiConfig `yaml:"loki"`
 	// DurationBuckets overrides the http_request_duration_seconds histogram buckets.
 	DurationBuckets []float64 `yaml:"duration_buckets"`
 	// SizeBuckets overrides the http_request_size_bytes / http_response_size_bytes buckets.
@@ -790,16 +778,62 @@ type MetricsConfig struct {
 // server/error/debug: text/json, app: logfmt/json, auth: syslog/json,
 // security: fail2ban/syslog/cef/json/text, audit: json only).
 type LoggingConfig struct {
-	Level    string            `yaml:"level"`
-	Defaults LogDefaultsConfig `yaml:"defaults"`
-	Access   AccessLogConfig   `yaml:"access"`
-	Server   LogFileConfig     `yaml:"server"`
-	Error    LogFileConfig     `yaml:"error"`
-	App      LogFileConfig     `yaml:"app"`
-	Auth     LogFileConfig     `yaml:"auth"`
-	Audit    AuditConfig       `yaml:"audit"`
-	Security LogFileConfig     `yaml:"security"`
-	Debug    DebugLogConfig    `yaml:"debug"`
+	Level    string              `yaml:"level"`
+	Defaults LogDefaultsConfig   `yaml:"defaults"`
+	Remote   RemoteLoggingConfig `yaml:"remote"`
+	Access   AccessLogConfig     `yaml:"access"`
+	Server   LogFileConfig       `yaml:"server"`
+	Error    LogFileConfig       `yaml:"error"`
+	App      LogFileConfig       `yaml:"app"`
+	Auth     LogFileConfig       `yaml:"auth"`
+	Audit    AuditConfig         `yaml:"audit"`
+	Security LogFileConfig       `yaml:"security"`
+	Debug    DebugLogConfig      `yaml:"debug"`
+}
+
+type RemoteLoggingConfig struct {
+	IncludeDebug bool               `yaml:"include_debug"`
+	Loki         RemoteLokiConfig   `yaml:"loki"`
+	Syslog       RemoteSyslogConfig `yaml:"syslog"`
+}
+
+type RemoteLokiConfig struct {
+	Enabled       bool                 `yaml:"enabled"`
+	PushURL       string               `yaml:"push_url"`
+	TenantID      string               `yaml:"tenant_id"`
+	Auth          RemoteLokiAuthConfig `yaml:"auth"`
+	Labels        RemoteLogLabels      `yaml:"labels"`
+	BatchSize     int                  `yaml:"batch_size"`
+	FlushInterval string               `yaml:"flush_interval"`
+	QueueCapacity int                  `yaml:"queue_capacity"`
+}
+
+type RemoteLokiAuthConfig struct {
+	Type        string `yaml:"type"`
+	BearerToken string `yaml:"bearer_token"`
+	Username    string `yaml:"username"`
+	Password    string `yaml:"password"`
+}
+
+type RemoteLogLabels struct {
+	Service     string `yaml:"service"`
+	Environment string `yaml:"environment"`
+}
+
+type RemoteSyslogConfig struct {
+	Enabled   bool                  `yaml:"enabled"`
+	Address   string                `yaml:"address"`
+	Transport string                `yaml:"transport"`
+	AppName   string                `yaml:"app_name"`
+	Facility  string                `yaml:"facility"`
+	TLS       RemoteSyslogTLSConfig `yaml:"tls"`
+}
+
+type RemoteSyslogTLSConfig struct {
+	VerifyPeer     *bool  `yaml:"verify_peer"`
+	CAFile         string `yaml:"ca_file"`
+	ClientCertFile string `yaml:"client_cert_file"`
+	ClientKeyFile  string `yaml:"client_key_file"`
 }
 
 type LogDefaultsConfig struct {
@@ -2001,16 +2035,11 @@ func DefaultConfig() *Config {
 					Tokens: MetricsTokensConfig{
 						Prometheus: "",
 						Grafana:    "",
-						Loki:       "",
 					},
 				},
 				// Prometheus scrapers default to /metrics, so the root alias is
 				// on by default.
-				Root: MetricsRootConfig{Enabled: true},
-				Loki: MetricsLokiConfig{
-					MaxEntries: 1000,
-					MaxAge:     "1h",
-				},
+				Root:            MetricsRootConfig{Enabled: true},
 				DurationBuckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 				SizeBuckets:     []float64{100, 1000, 10000, 100000, 1000000, 10000000},
 			},
@@ -2080,6 +2109,22 @@ func DefaultConfig() *Config {
 			Logging: LoggingConfig{
 				Level:    "warn",
 				Defaults: LogDefaultsConfig{Rotate: "weekly,50MB", Keep: "none"},
+				Remote: RemoteLoggingConfig{
+					Loki: RemoteLokiConfig{
+						PushURL:       "",
+						Auth:          RemoteLokiAuthConfig{Type: "none"},
+						Labels:        RemoteLogLabels{Service: "cairnbin"},
+						BatchSize:     1000,
+						FlushInterval: "1s",
+						QueueCapacity: 10000,
+					},
+					Syslog: RemoteSyslogConfig{
+						Transport: "udp",
+						AppName:   "cairnbin",
+						Facility:  "user",
+						TLS:       RemoteSyslogTLSConfig{VerifyPeer: boolPointer(true)},
+					},
+				},
 				Access: AccessLogConfig{
 					Filename:        "access.log",
 					Format:          "apache",
@@ -3932,6 +3977,7 @@ func Validate(cfg *Config) {
 	cfg.Server.Logging.Debug.Format = debugAsFile.Format
 	cfg.Server.Logging.Debug.Rotate = debugAsFile.Rotate
 	cfg.Server.Logging.Debug.Keep = debugAsFile.Keep
+	validateRemoteLogging(cfg)
 
 	// Consent banner position must be top or bottom.
 	switch cfg.Server.Privacy.Consent.Position {
@@ -4208,8 +4254,14 @@ func Save(path string, cfg *Config) error {
 	if inheritedSecret(cfg, "server.metrics.auth.tokens.grafana") {
 		saveCfg.Server.Metrics.Auth.Tokens.Grafana = ""
 	}
-	if inheritedSecret(cfg, "server.metrics.auth.tokens.loki") {
-		saveCfg.Server.Metrics.Auth.Tokens.Loki = ""
+	if inheritedSecret(cfg, "server.logs.remote.loki.auth.bearer_token") {
+		saveCfg.Server.Logging.Remote.Loki.Auth.BearerToken = ""
+	}
+	if inheritedSecret(cfg, "server.logs.remote.loki.auth.username") {
+		saveCfg.Server.Logging.Remote.Loki.Auth.Username = ""
+	}
+	if inheritedSecret(cfg, "server.logs.remote.loki.auth.password") {
+		saveCfg.Server.Logging.Remote.Loki.Auth.Password = ""
 	}
 	if inheritedSecret(cfg, "server.metrics.token") {
 		saveCfg.Server.Metrics.Token = ""
@@ -4326,9 +4378,11 @@ func persistGeneratedSecrets(configPath string, cfg *Config) error {
 		}
 	}
 	for key, value := range map[string]string{
-		"server.metrics.auth.tokens.prometheus": cfg.Server.Metrics.Auth.Tokens.Prometheus,
-		"server.metrics.auth.tokens.grafana":    cfg.Server.Metrics.Auth.Tokens.Grafana,
-		"server.metrics.auth.tokens.loki":       cfg.Server.Metrics.Auth.Tokens.Loki,
+		"server.metrics.auth.tokens.prometheus":     cfg.Server.Metrics.Auth.Tokens.Prometheus,
+		"server.metrics.auth.tokens.grafana":        cfg.Server.Metrics.Auth.Tokens.Grafana,
+		"server.logs.remote.loki.auth.bearer_token": cfg.Server.Logging.Remote.Loki.Auth.BearerToken,
+		"server.logs.remote.loki.auth.username":     cfg.Server.Logging.Remote.Loki.Auth.Username,
+		"server.logs.remote.loki.auth.password":     cfg.Server.Logging.Remote.Loki.Auth.Password,
 	} {
 		source := cfg.SourceFile(key)
 		if value != "" && (source == "" || source == "generated") {
@@ -4383,7 +4437,6 @@ func EnsureMetricsTokens(configPath string, cfg *Config) error {
 	}{
 		{"server.metrics.auth.tokens.prometheus", &cfg.Server.Metrics.Auth.Tokens.Prometheus},
 		{"server.metrics.auth.tokens.grafana", &cfg.Server.Metrics.Auth.Tokens.Grafana},
-		{"server.metrics.auth.tokens.loki", &cfg.Server.Metrics.Auth.Tokens.Loki},
 	}
 	generated := false
 	for _, token := range tokens {
@@ -4526,6 +4579,9 @@ func configSecretPaths() [][]string {
 		{"data", "cve", "api_key"},
 		{"server", "backup", "encryption_password"},
 		{"server", "metrics", "auth", "tokens"},
+		{"server", "logs", "remote", "loki", "auth", "bearer_token"},
+		{"server", "logs", "remote", "loki", "auth", "username"},
+		{"server", "logs", "remote", "loki", "auth", "password"},
 	}
 	for _, role := range []string{"admin", "security", "abuse", "general", "dpo"} {
 		paths = append(paths, []string{"server", "contact", role, "webhooks"})

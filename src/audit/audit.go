@@ -98,6 +98,7 @@ type Writer struct {
 	initialized bool
 	prevHash    string
 	mirror      Mirror
+	remoteHook  func(severity, line string)
 }
 
 // New returns a Writer for the given config. A nil Writer, or one whose config
@@ -121,6 +122,15 @@ func (w *Writer) SetMirror(mirror Mirror) {
 	}
 	w.mu.Lock()
 	w.mirror = mirror
+	w.mu.Unlock()
+}
+
+func (w *Writer) SetRemoteHook(hook func(severity, line string)) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.remoteHook = hook
 	w.mu.Unlock()
 }
 
@@ -228,6 +238,9 @@ func (w *Writer) appendLocked(e Entry, mirror bool) {
 	if err := f.Close(); err != nil {
 		log.Printf("audit: close failed: %v", err)
 		return
+	}
+	if mirror && w.remoteHook != nil {
+		w.remoteHook(e.Severity, string(line))
 	}
 	if mirror && w.mirror != nil && e.Event != "audit.mirror_failed" {
 		if err := w.mirrorEntry(e); err != nil {

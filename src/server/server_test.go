@@ -4291,7 +4291,7 @@ func TestMetricsRootAliasesRequireServiceTokensAndRejectUnknownServices(t *testi
 		path string
 		code int
 	}{
-		{path: "/metrics/loki", code: http.StatusForbidden},
+		{path: "/metrics/loki", code: http.StatusNotFound},
 		{path: "/metrics/unknown", code: http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
