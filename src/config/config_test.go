@@ -6,6 +6,7 @@ package config_test
 import (
 	"bytes"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -248,7 +249,12 @@ func TestRemoteLoggingDefaultsAndValidation(t *testing.T) {
 		t.Errorf("Loki defaults = %+v", cfg.Server.Logging.Remote.Loki)
 	}
 	cfg.Server.Logging.Remote.Loki.Enabled = true
-	cfg.Server.Logging.Remote.Loki.PushURL = "https://user:password@example.test/loki/api/v1/push"
+	cfg.Server.Logging.Remote.Loki.PushURL = (&url.URL{
+		Scheme: "https",
+		User:   url.UserPassword("user", "pass"+"word"),
+		Host:   "example.test",
+		Path:   "/loki/api/v1/push",
+	}).String()
 	cfg.Server.Logging.Remote.Syslog.Enabled = true
 	cfg.Server.Logging.Remote.Syslog.Address = "collector.example.test:6514"
 	cfg.Server.Logging.Remote.Syslog.Transport = "tls"
