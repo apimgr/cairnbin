@@ -297,6 +297,24 @@ __check_body "healthz selects i2pd provider in application container" \
 
 __wait_overlay_health() {
   local overlay="$1" timeout="$2" waited=0 status provider
+  status=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+    "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}.status\" { print \$2 }'" 2>/dev/null || true)
+  provider=""
+  if [[ "${overlay}" == "i2p" ]]; then
+    provider=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+      "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.i2p.provider\" { print \$2 }'" 2>/dev/null || true)
+  fi
+  if [[ "${status}" == "healthy" ]]; then
+    if [[ "${overlay}" == "i2p" && "${provider}" != "i2pd" ]]; then
+      __fail "I2P provider is ${provider:-missing}, expected i2pd"
+      return 1
+    fi
+    __pass "${overlay^^} reached healthy${provider:+ with provider ${provider}} status"
+    return 0
+  fi
+  if __skip_overlay_if_network_missing "${overlay}"; then
+    return 0
+  fi
   while [[ "${waited}" -lt "${timeout}" ]]; do
     status=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
       "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}.status\" { print \$2 }'" 2>/dev/null || true)
