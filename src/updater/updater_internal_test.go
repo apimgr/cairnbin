@@ -29,9 +29,9 @@ func TestMatchesBranch(t *testing.T) {
 		{"stable", "v1.0.0", false, true},
 		{"stable", "v1.0.0", true, false},
 		{"", "v1.0.0", false, true},
-		{"", "v1.0.0-beta", true, false},
+		{"", "20250115120000-beta", true, false},
 		// beta branch — tag ends in "-beta"
-		{"beta", "v1.0.0-beta", true, true},
+		{"beta", "20250115120000-beta", true, true},
 		{"beta", "v1.0.0", true, false},
 		{"beta", "v1.0.0-rc1", true, false},
 		// devel branch — the single rolling "devel" tag
@@ -50,7 +50,7 @@ func TestMatchesBranch(t *testing.T) {
 		{"beta", "v1.0.0", false, true},
 		{"devel", "v1.0.0", false, true},
 		// a beta prerelease also matches the (less stable) devel channel
-		{"devel", "v1.0.0-beta", true, true},
+		{"devel", "20250115120000-beta", true, true},
 	}
 	for _, tc := range cases {
 		r := Release{TagName: tc.tag, Prerelease: tc.pre}
@@ -59,6 +59,84 @@ func TestMatchesBranch(t *testing.T) {
 			t.Errorf("matchesBranch(%q, tag=%q, pre=%v) = %v, want %v",
 				tc.branch, tc.tag, tc.pre, got, tc.want)
 		}
+	}
+}
+
+func TestReleaseOrderingUsesTagFormatsAndPublicationTime(t *testing.T) {
+	newer := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	older := newer.Add(-24 * time.Hour)
+	cases := []struct {
+		name     string
+		releases []Release
+		branch   string
+		want     string
+	}{
+		{
+			name: "stable uses SemVer rather than publication order",
+			releases: []Release{
+				{TagName: "v10.0.0", PublishedAt: older},
+				{TagName: "v9.99.99", PublishedAt: newer},
+			},
+			branch: "stable",
+			want:   "v10.0.0",
+		},
+		{
+			name: "beta uses timestamp then release publication time",
+			releases: []Release{
+				{TagName: "20260101000000-beta", Prerelease: true, PublishedAt: newer},
+				{TagName: "20260201000000-beta", Prerelease: true, PublishedAt: older},
+			},
+			branch: "beta",
+			want:   "20260201000000-beta",
+		},
+		{
+			name: "beta channel breaks publication ties in favor of stable",
+			releases: []Release{
+				{TagName: "20260201000000-beta", Prerelease: true, PublishedAt: newer},
+				{TagName: "v10.0.0", PublishedAt: newer},
+			},
+			branch: "beta",
+			want:   "v10.0.0",
+		},
+		{
+			name: "devel chooses newest publication across channels",
+			releases: []Release{
+				{TagName: "v10.0.0", PublishedAt: older.Add(-24 * time.Hour)},
+				{TagName: "v9.99.99", PublishedAt: older},
+				{TagName: "20260201000000-beta", Prerelease: true, PublishedAt: older.Add(-48 * time.Hour)},
+			},
+			branch: "devel",
+			want:   "v9.99.99",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := selectChannelCandidate(tc.releases, tc.branch)
+			if candidate == nil || candidate.TagName != tc.want {
+				t.Fatalf("candidate = %+v, want tag %s", candidate, tc.want)
+			}
+		})
+	}
+}
+
+func TestCrossFormatUpdateRequiresComparableCurrentBuild(t *testing.T) {
+	candidate := Release{TagName: "20260101000000-beta", Prerelease: true, PublishedAt: time.Unix(2_000_000_000, 0)}
+	if releaseNewerThanCurrent(candidate, "v1.0.0", nil, 0) {
+		t.Fatal("candidate must not be newer without running-release metadata or build epoch")
+	}
+	current := Release{TagName: "v1.0.0", PublishedAt: time.Unix(1_900_000_000, 0)}
+	if !releaseNewerThanCurrent(candidate, "v1.0.0", []Release{current}, 0) {
+		t.Fatal("candidate published after the exact current release should be newer")
+	}
+	if !releaseNewerThanCurrent(candidate, "v1.0.0", nil, 1_900_000_000) {
+		t.Fatal("candidate published after the embedded build epoch should be newer")
+	}
+	develRelease := Release{TagName: "devel", PublishedAt: time.Unix(2_000_000_000, 0)}
+	if !releaseNewerThanCurrent(develRelease, "devel", nil, 1_900_000_000) {
+		t.Fatal("a rebuilt rolling devel tag should compare its publication time with BUILD_EPOCH")
+	}
+	if releaseNewerThanCurrent(develRelease, "devel", nil, 2_000_000_000) {
+		t.Fatal("a devel build at the release publication time must be current")
 	}
 }
 
@@ -232,25 +310,25 @@ func TestDoUpdate_InvalidDownloadURL(t *testing.T) {
 
 // ─── CheckForUpdate (URL dispatch) ───────────────────────────────────────────
 
-func TestCheckForUpdate_Stable_HitsLatestEndpoint(t *testing.T) {
-	latestCalled := false
+func TestCheckForUpdate_StableUsesReleaseList(t *testing.T) {
+	releaseListCalled := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/releases/latest" {
-			latestCalled = true
+		if r.URL.Path == "/releases" {
+			releaseListCalled = true
 		}
 		_ = json.NewEncoder(w).Encode(Release{TagName: "v2.0.0"})
 	}))
 	defer srv.Close()
 
-	_, _ = CheckForUpdateURL(context.Background(), "v1.0.0", "stable", 0, srv.URL+"/releases/latest")
-	if !latestCalled {
-		t.Error("stable branch should hit /releases/latest endpoint")
+	_, _ = CheckForUpdateURL(context.Background(), "v1.0.0", "stable", 0, srv.URL+"/releases")
+	if !releaseListCalled {
+		t.Error("stable branch should use the release list for SemVer ordering")
 	}
 }
 
 func TestCheckForUpdateURL_BetaAlreadyUpToDate(t *testing.T) {
 	releases := []Release{
-		{TagName: "v1.0.0-beta", Prerelease: false},
+		{TagName: "20250115120000-beta", Prerelease: true},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(releases)
@@ -258,7 +336,7 @@ func TestCheckForUpdateURL_BetaAlreadyUpToDate(t *testing.T) {
 	defer srv.Close()
 
 	// Current version matches the only beta release → should return nil, nil.
-	rel, err := CheckForUpdateURL(context.Background(), "v1.0.0-beta", "beta", 0, srv.URL+"/releases")
+	rel, err := CheckForUpdateURL(context.Background(), "20250115120000-beta", "beta", 0, srv.URL+"/releases")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

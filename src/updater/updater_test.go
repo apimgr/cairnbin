@@ -81,9 +81,9 @@ func TestCheckForUpdate_ServerError(t *testing.T) {
 
 func TestCheckForUpdate_BetaBranch(t *testing.T) {
 	releases := []updater.Release{
-		// matches beta
-		{TagName: "v2.0.0-beta", Prerelease: false},
-		{TagName: "v1.5.0", Prerelease: false},
+		{TagName: "20260101000000-beta", Prerelease: true, PublishedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{TagName: "v1.5.0", PublishedAt: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{TagName: "v1.0.0", PublishedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(releases)
@@ -97,8 +97,8 @@ func TestCheckForUpdate_BetaBranch(t *testing.T) {
 	if rel == nil {
 		t.Fatal("expected a beta release, got nil")
 	}
-	if rel.TagName != "v2.0.0-beta" {
-		t.Errorf("expected v2.0.0-beta, got %s", rel.TagName)
+	if rel.TagName != "20260101000000-beta" {
+		t.Errorf("expected timestamp beta release, got %s", rel.TagName)
 	}
 }
 
@@ -107,6 +107,7 @@ func TestCheckForUpdate_DailyBranch(t *testing.T) {
 		// devel rolling tag
 		{TagName: "devel", Prerelease: false, PublishedAt: time.Unix(1, 0)},
 		{TagName: "v1.5.0", Prerelease: false},
+		{TagName: "v1.0.0", Prerelease: false, PublishedAt: time.Unix(0, 0)},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(releases)

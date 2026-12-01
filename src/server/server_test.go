@@ -4783,10 +4783,8 @@ func TestOnConfigChangeTLSRestart(t *testing.T) {
 	}
 }
 
-// TestOnConfigChangeRestartPrefixMatch exercises the remaining restart-required
-// categories added per AI.md's restartRequiredSettings prefix table:
-// server.daemonize, server.baseurl, server.timeouts.* (Limits), and
-// logging.* (file/format), plus that logging.level alone stays hot-reloadable.
+// TestOnConfigChangeRestartPrefixMatch exercises restart-required settings and
+// confirms server limits and logging level remain hot-reloadable.
 func TestOnConfigChangeRestartPrefixMatch(t *testing.T) {
 	markedContains := func(t *testing.T, s *Server, want string) bool {
 		t.Helper()
@@ -4840,14 +4838,28 @@ func TestOnConfigChangeRestartPrefixMatch(t *testing.T) {
 		markedContains(t, s, "baseurl")
 	})
 
-	t.Run("timeout change marks restart", func(t *testing.T) {
+	t.Run("timeout change stays hot-reloadable", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.Server.Limits.ReadTimeout = "30s"
 		s := newMinimalServer(cfg)
 		next := config.DefaultConfig()
 		next.Server.Limits.ReadTimeout = "60s"
 		s.OnConfigChange(next)
-		markedContains(t, s, "timeouts")
+		if len(s.pendingRestartKeys) != 0 {
+			t.Fatalf("timeout change marked restart-required: %v", s.pendingRestartKeys)
+		}
+	})
+
+	t.Run("active request limit stays hot-reloadable", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		s := newMinimalServer(cfg)
+		next := config.DefaultConfig()
+		limit := 100
+		next.Server.Limits.MaxActiveRequests = &limit
+		s.OnConfigChange(next)
+		if len(s.pendingRestartKeys) != 0 {
+			t.Fatalf("active request limit marked restart-required: %v", s.pendingRestartKeys)
+		}
 	})
 
 	t.Run("logging filename change marks restart", func(t *testing.T) {

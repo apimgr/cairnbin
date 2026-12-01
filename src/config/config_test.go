@@ -1260,6 +1260,24 @@ func TestValidate(t *testing.T) {
 		}
 	})
 
+	t.Run("omitted_max_active_requests_remains_unset", func(t *testing.T) {
+		cfg := fresh()
+		config.Validate(cfg)
+		if cfg.Server.Limits.MaxActiveRequests != nil {
+			t.Errorf("omitted max_active_requests = %d, want unset", *cfg.Server.Limits.MaxActiveRequests)
+		}
+	})
+
+	t.Run("invalid_max_active_requests_uses_cpu_default", func(t *testing.T) {
+		cfg := fresh()
+		invalid := 65537
+		cfg.Server.Limits.MaxActiveRequests = &invalid
+		config.Validate(cfg)
+		if cfg.Server.Limits.MaxActiveRequests != nil {
+			t.Errorf("invalid max_active_requests = %d, want unset for CPU default", *cfg.Server.Limits.MaxActiveRequests)
+		}
+	})
+
 	t.Run("invalid_cache_timeout_gets_defaulted", func(t *testing.T) {
 		cfg := fresh()
 		cfg.Server.Cache.Timeout = "garbage"

@@ -554,10 +554,12 @@ type TermbinConfig struct {
 	Timeout string `yaml:"timeout"`
 }
 
-// LimitsConfig controls HTTP server timeouts and body size limits (PART 12).
+// LimitsConfig controls HTTP concurrency, timeouts, and body size limits (PART 12).
 type LimitsConfig struct {
 	// MaxBodySize is the maximum request body in bytes. Accepts "10MB", "1MiB", or plain integer.
 	MaxBodySize int64 `yaml:"max_body_size"`
+	// MaxActiveRequests caps concurrently executing HTTP handlers. Nil selects a CPU-scaled default.
+	MaxActiveRequests *int `yaml:"max_active_requests,omitempty"`
 	// ReadTimeout is the request read timeout, e.g. "30s".
 	ReadTimeout string `yaml:"read_timeout"`
 	// WriteTimeout is the response write timeout, e.g. "30s".
@@ -3673,6 +3675,10 @@ func Validate(cfg *Config) {
 			cfg.Server.Limits.MaxBodySize, d.Server.Limits.MaxBodySize)
 		cfg.Server.Limits.MaxBodySize = d.Server.Limits.MaxBodySize
 	}
+	if limit := cfg.Server.Limits.MaxActiveRequests; limit != nil && (*limit < 1 || *limit > 65536) {
+		log.Printf("[config] WARNING: invalid server.limits.max_active_requests %d, using the CPU-scaled default", *limit)
+		cfg.Server.Limits.MaxActiveRequests = nil
+	}
 
 	// Termbin: when enabled, port/size/timeout must be sane.
 	if cfg.Server.Termbin.Enabled {
@@ -5476,6 +5482,13 @@ func (m *ConfigManager) applyHotSettings(prev, next *Config) {
 	}
 	if !reflect.DeepEqual(prev.Server.Tor, next.Server.Tor) {
 		log.Printf("[config] hot-reload: tor settings changed; restarting Tor child process")
+	}
+	if prev.Server.Limits.MaxBodySize != next.Server.Limits.MaxBodySize ||
+		!reflect.DeepEqual(prev.Server.Limits.MaxActiveRequests, next.Server.Limits.MaxActiveRequests) ||
+		prev.Server.Limits.ReadTimeout != next.Server.Limits.ReadTimeout ||
+		prev.Server.Limits.WriteTimeout != next.Server.Limits.WriteTimeout ||
+		prev.Server.Limits.IdleTimeout != next.Server.Limits.IdleTimeout {
+		log.Printf("[config] hot-reload: server.limits updated")
 	}
 
 	// Hot-reloadable settings are applied by replacing the entire current pointer

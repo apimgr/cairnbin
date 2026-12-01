@@ -71,13 +71,7 @@ func CheckForUpdateWithClient(ctx context.Context, currentVersion, branch string
 	if canon, ok := NormalizeBranch(branch); ok {
 		branch = canon
 	}
-	var apiURL string
-	switch branch {
-	case "stable", "":
-		apiURL = configuredAPIBase() + "/latest"
-	default:
-		apiURL = configuredAPIBase()
-	}
+	apiURL := configuredAPIBase() + "?per_page=100"
 	return CheckForUpdateURLWithClient(ctx, currentVersion, branch, buildEpoch, apiURL, client)
 }
 
@@ -116,42 +110,218 @@ func CheckForUpdateURLWithClient(ctx context.Context, currentVersion, branch str
 		return nil, fmt.Errorf("GitHub API: HTTP %d", resp.StatusCode)
 	}
 
-	// 4 MiB cap
-	lr := io.LimitReader(resp.Body, 4<<20)
-
-	if branch == "stable" || branch == "" {
-		var rel Release
-		if err := json.NewDecoder(lr).Decode(&rel); err != nil {
-			return nil, fmt.Errorf("decode release: %w", err)
-		}
-		if isSameVersion(rel.TagName, currentVersion) {
-			return nil, nil
-		}
-		return &rel, nil
-	}
-
-	var releases []Release
-	if err := json.NewDecoder(lr).Decode(&releases); err != nil {
+	releases, err := decodeReleases(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
 		return nil, fmt.Errorf("decode releases: %w", err)
 	}
-	for _, r := range releases {
-		if !matchesBranch(r, branch) {
+	return selectUpdate(releases, currentVersion, branch, buildEpoch, time.Time{}, false), nil
+}
+
+func decodeReleases(reader io.Reader) ([]Release, error) {
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	var releases []Release
+	if err := json.Unmarshal(data, &releases); err == nil {
+		return releases, nil
+	}
+	var release Release
+	if err := json.Unmarshal(data, &release); err != nil {
+		return nil, err
+	}
+	return []Release{release}, nil
+}
+
+func selectUpdate(releases []Release, currentVersion, branch string, buildEpoch int64, eligibleAfter time.Time, filterAge bool) *Release {
+	if canonical, ok := NormalizeBranch(branch); ok {
+		branch = canonical
+	} else {
+		branch = "stable"
+	}
+	if branch == "" {
+		branch = "stable"
+	}
+	eligible := make([]Release, 0, len(releases))
+	for _, release := range releases {
+		if !matchesBranch(release, branch) {
 			continue
 		}
-		// The devel channel is a single rolling tag: its name never changes
-		// while the release is rebuilt nightly, so a newer nightly exists only
-		// when the release was published after this binary was built.
-		if isDevelTag(r.TagName) {
-			if r.PublishedAt.Unix() > buildEpoch {
-				return &r, nil
+		if filterAge && !isDevelTag(release.TagName) &&
+			(release.PublishedAt.IsZero() || release.PublishedAt.After(eligibleAfter)) {
+			continue
+		}
+		eligible = append(eligible, release)
+	}
+	candidate := selectChannelCandidate(eligible, branch)
+	if candidate == nil || !releaseNewerThanCurrent(*candidate, currentVersion, releases, buildEpoch) {
+		return nil
+	}
+	return candidate
+}
+
+func selectChannelCandidate(releases []Release, branch string) *Release {
+	if branch == devel {
+		var newest *Release
+		for i := range releases {
+			release := &releases[i]
+			if (isStableTag(release.TagName) && !release.Prerelease) ||
+				(isBetaTag(release.TagName) && release.Prerelease) || isDevelTag(release.TagName) {
+				if newest == nil || release.PublishedAt.After(newest.PublishedAt) {
+					newest = release
+				}
 			}
-			continue
 		}
-		if !isSameVersion(r.TagName, currentVersion) {
-			return &r, nil
+		return newest
+	}
+	var stable, beta *Release
+	for i := range releases {
+		release := &releases[i]
+		switch {
+		case isStableTag(release.TagName):
+			if stable == nil || compareStableTags(release.TagName, stable.TagName) > 0 {
+				stable = release
+			}
+		case isBetaTag(release.TagName):
+			if beta == nil || compareBetaTags(release.TagName, beta.TagName) > 0 {
+				beta = release
+			}
 		}
 	}
-	return nil, nil
+	switch branch {
+	case "stable", "":
+		return stable
+	case "beta":
+		if stable == nil {
+			return beta
+		}
+		if beta == nil || !beta.PublishedAt.After(stable.PublishedAt) {
+			return stable
+		}
+		return beta
+	default:
+		return stable
+	}
+}
+
+func releaseNewerThanCurrent(candidate Release, currentVersion string, releases []Release, buildEpoch int64) bool {
+	if isDevelTag(candidate.TagName) && isDevelTag(currentVersion) {
+		return buildEpoch > 0 && candidate.PublishedAt.Unix() > buildEpoch
+	}
+	if isSameVersion(candidate.TagName, currentVersion) {
+		return false
+	}
+	if candidateVersion, ok := stableVersion(candidate.TagName); ok {
+		if current, currentOK := stableVersion(currentVersion); currentOK {
+			return compareNumericVersions(candidateVersion, current) > 0
+		}
+	}
+	if candidateTime, ok := betaVersion(candidate.TagName); ok {
+		if current, currentOK := betaVersion(currentVersion); currentOK {
+			return candidateTime.After(current)
+		}
+	}
+	var currentRelease *Release
+	for i := range releases {
+		if isSameVersion(releases[i].TagName, currentVersion) {
+			if currentRelease == nil || releases[i].PublishedAt.After(currentRelease.PublishedAt) {
+				currentRelease = &releases[i]
+			}
+		}
+	}
+	if currentRelease != nil {
+		return !candidate.PublishedAt.IsZero() && candidate.PublishedAt.After(currentRelease.PublishedAt)
+	}
+	return buildEpoch > 0 && !candidate.PublishedAt.IsZero() && candidate.PublishedAt.Unix() > buildEpoch
+}
+
+func stableVersion(tag string) ([3]string, bool) {
+	var version [3]string
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	if !isStableTag(tag) {
+		return version, false
+	}
+	parts := strings.Split(strings.TrimPrefix(tag, "v"), ".")
+	copy(version[:], parts)
+	return version, true
+}
+
+func isStableTag(tag string) bool {
+	if !strings.HasPrefix(tag, "v") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(tag, "v"), ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
+			return false
+		}
+		for _, digit := range part {
+			if digit < '0' || digit > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func compareStableTags(left, right string) int {
+	lv, lok := stableVersion(left)
+	rv, rok := stableVersion(right)
+	if !lok || !rok {
+		return 0
+	}
+	return compareNumericVersions(lv, rv)
+}
+
+func compareNumericVersions(left, right [3]string) int {
+	for i := range left {
+		if len(left[i]) < len(right[i]) {
+			return -1
+		}
+		if len(left[i]) > len(right[i]) {
+			return 1
+		}
+		if left[i] < right[i] {
+			return -1
+		}
+		if left[i] > right[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+func isBetaTag(tag string) bool {
+	_, ok := betaVersion(tag)
+	return ok
+}
+
+func betaVersion(tag string) (time.Time, bool) {
+	if len(tag) != len("20060102150405-beta") || !strings.HasSuffix(tag, "-beta") {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse("20060102150405-beta", tag)
+	return parsed.UTC(), err == nil
+}
+
+func compareBetaTags(left, right string) int {
+	l, lok := betaVersion(left)
+	r, rok := betaVersion(right)
+	if !lok || !rok {
+		return 0
+	}
+	if l.Before(r) {
+		return -1
+	}
+	if l.After(r) {
+		return 1
+	}
+	return 0
 }
 
 // isSameVersion reports whether the release tag names the version this binary
@@ -419,11 +589,10 @@ func binaryAssetName() string {
 // matchesBranch implements cumulative channels: each channel also accepts
 // every release from all more-stable channels.
 func matchesBranch(r Release, branch string) bool {
-	// stable releases match every channel
-	if !r.Prerelease {
+	if isStableTag(r.TagName) && !r.Prerelease {
 		return true
 	}
-	isBeta := strings.HasSuffix(r.TagName, "-beta")
+	isBeta := isBetaTag(r.TagName) && r.Prerelease
 	// The devel channel is a single rolling release: tag "devel", rebuilt nightly.
 	isDevel := isDevelTag(r.TagName)
 	switch branch {
@@ -458,7 +627,7 @@ func CheckForUpdateDeferredWithClient(ctx context.Context, currentVersion, branc
 	if canon == devel {
 		return CheckForUpdateWithClient(ctx, currentVersion, canon, buildEpoch, client)
 	}
-	return checkDeferredURLWithClient(ctx, currentVersion, canon, deferDays, configuredAPIBase(), time.Now(), client)
+	return checkDeferredURLWithClient(ctx, currentVersion, canon, deferDays, configuredAPIBase()+"?per_page=100", time.Now(), client)
 }
 
 // checkDeferredURL lists releases from apiURL (newest first) and returns the
@@ -488,22 +657,10 @@ func checkDeferredURLWithClient(ctx context.Context, currentVersion, branch stri
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub API: HTTP %d", resp.StatusCode)
 	}
-	var releases []Release
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
+	releases, err := decodeReleases(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
 		return nil, fmt.Errorf("decode releases: %w", err)
 	}
-	minAge := time.Duration(deferDays) * 24 * time.Hour
-	for _, r := range releases {
-		if isSameVersion(r.TagName, currentVersion) {
-			return nil, nil
-		}
-		if !matchesBranch(r, branch) || isDevelTag(r.TagName) {
-			continue
-		}
-		if r.PublishedAt.IsZero() || now.Sub(r.PublishedAt) < minAge {
-			continue
-		}
-		return &r, nil
-	}
-	return nil, nil
+	eligibleAfter := now.Add(-time.Duration(deferDays) * 24 * time.Hour)
+	return selectUpdate(releases, currentVersion, branch, 0, eligibleAfter, deferDays > 0), nil
 }

@@ -342,6 +342,7 @@ type Server struct {
 	ownerCookieStateMu     sync.Mutex
 	ownerCookieStateLoaded bool
 	stats                  requestStats
+	activeRequests         atomic.Int64
 	// schedHealthFn is an optional callback that reports whether the scheduler
 	// is running — set by main after constructing the server.
 	schedHealthFn func() bool
@@ -1395,8 +1396,8 @@ func (s *Server) OnConfigChange(next *config.Config) {
 	// Detect restart-required changes and record them for healthz. Settings
 	// are prefix-matched per AI.md restartRequiredSettings: "server.port",
 	// "server.address", "server.daemonize" are exact-match; "ssl." and "database."
-	// cover their whole section. logging.* file/format and
-	// server.baseurl / server.timeouts.* are also restart-required.
+	// cover their whole section. logging.* file/format and server.baseurl are
+	// also restart-required; HTTP limits apply without a restart.
 	prev := s.liveCfg()
 	if prev.Server.Port != next.Server.Port {
 		s.MarkPendingRestart("server.port")
@@ -1437,11 +1438,6 @@ func (s *Server) OnConfigChange(next *config.Config) {
 	}
 	if prev.Server.BaseURL != next.Server.BaseURL {
 		s.MarkPendingRestart("server.baseurl")
-	}
-	if prev.Server.Limits.ReadTimeout != next.Server.Limits.ReadTimeout ||
-		prev.Server.Limits.WriteTimeout != next.Server.Limits.WriteTimeout ||
-		prev.Server.Limits.IdleTimeout != next.Server.Limits.IdleTimeout {
-		s.MarkPendingRestart("server.timeouts")
 	}
 	if loggingFileOrFormatChanged(prev.Server.Logging, next.Server.Logging) {
 		s.MarkPendingRestart("logging")
@@ -1812,6 +1808,7 @@ func (s *Server) rateLimitMiddleware(rl *rateLimiter, class string) func(http.Ha
 
 func (s *Server) setupRoutes() {
 	r := s.router
+	r.Use(s.maxActiveRequestsMiddleware)
 	r.Use(headRequestMiddleware)
 
 	// Themed 404 / 405 handlers (PART 16) — never emit chi's plain text responses.
@@ -1862,6 +1859,7 @@ func (s *Server) setupRoutes() {
 	r.Use(s.pathSecurityMiddleware)
 	r.Use(s.securityHeadersMiddleware)
 	r.Use(s.secFetchMiddleware)
+	r.Use(s.maxRequestBodyMiddleware)
 	r.Use(s.contactBodyLimitMiddleware)
 	r.Use(s.csrfMiddleware)
 	r.Use(s.corsMiddleware)
@@ -2380,6 +2378,117 @@ func (s *Server) countRequests(next http.Handler) http.Handler {
 		defer s.stats.activeConn.Add(-1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) maxActiveRequestsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for {
+			active := s.activeRequests.Load()
+			limit := maxActiveRequests(s.liveCfg().Server.Limits.MaxActiveRequests)
+			if active >= int64(limit) {
+				s.rejectMaxActiveRequest(w, r)
+				return
+			}
+			if s.activeRequests.CompareAndSwap(active, active+1) {
+				if active+1 > int64(maxActiveRequests(s.liveCfg().Server.Limits.MaxActiveRequests)) {
+					s.activeRequests.Add(-1)
+					s.rejectMaxActiveRequest(w, r)
+					return
+				}
+				defer s.activeRequests.Add(-1)
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+	})
+}
+
+func (s *Server) maxRequestBodyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := s.liveCfg().Server.Limits.MaxBodySize
+		if limit <= 0 {
+			limit = 10 << 20
+		}
+		if r.ContentLength > limit {
+			s.rejectOversizedRequestBody(w, r)
+			return
+		}
+		if r.ContentLength < 0 {
+			body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+			if err != nil {
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				return
+			}
+			if int64(len(body)) > limit {
+				s.rejectOversizedRequestBody(w, r)
+				return
+			}
+			_ = r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+		} else {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) rejectOversizedRequestBody(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeAPIError(w, r, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "errors.bad_request")
+		return
+	}
+	s.renderErrorPage(w, r, http.StatusRequestEntityTooLarge, "The request body is too large.")
+}
+
+func (s *Server) rejectMaxActiveRequest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "1")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "errors.maintenance_mode")
+		return
+	}
+	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+}
+
+func maxActiveRequests(override *int) int {
+	if override != nil && *override >= 1 && *override <= 65536 {
+		return *override
+	}
+	limit := runtime.NumCPU() * 64
+	if limit < 32 {
+		return 32
+	}
+	if limit > 4096 {
+		return 4096
+	}
+	return limit
+}
+
+func (s *Server) httpConnState(conn net.Conn, state http.ConnState) {
+	cfg := s.liveCfg()
+	readTimeout := configuredTimeout(cfg.Server.Limits.ReadTimeout, 30*time.Second)
+	writeTimeout := configuredTimeout(cfg.Server.Limits.WriteTimeout, 30*time.Second)
+	idleTimeout := configuredTimeout(cfg.Server.Limits.IdleTimeout, 120*time.Second)
+	now := time.Now()
+	switch state {
+	case http.StateNew:
+		_ = conn.SetReadDeadline(now.Add(readTimeout))
+	case http.StateActive:
+		_ = conn.SetWriteDeadline(now.Add(writeTimeout))
+	case http.StateIdle:
+		_ = conn.SetWriteDeadline(time.Time{})
+		if idleTimeout < readTimeout {
+			readTimeout = idleTimeout
+		}
+		_ = conn.SetReadDeadline(now.Add(readTimeout))
+	}
+}
+
+func configuredTimeout(raw string, fallback time.Duration) time.Duration {
+	if timeout, err := time.ParseDuration(raw); err == nil && timeout > 0 {
+		return timeout
+	}
+	return fallback
 }
 
 // txtExtensionMiddleware strips ".txt" from API route paths so chi can match
@@ -3625,36 +3734,20 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 		}
 	}()
 
-	// Parse HTTP server timeouts from config, falling back to safe defaults.
-	readTimeout := 30 * time.Second
-	if d, err := time.ParseDuration(cfg.Server.Limits.ReadTimeout); err == nil && d > 0 {
-		readTimeout = d
-	}
-	writeTimeout := 30 * time.Second
-	if d, err := time.ParseDuration(cfg.Server.Limits.WriteTimeout); err == nil && d > 0 {
-		writeTimeout = d
-	}
-	idleTimeout := 120 * time.Second
-	if d, err := time.ParseDuration(cfg.Server.Limits.IdleTimeout); err == nil && d > 0 {
-		idleTimeout = d
-	}
-
 	// Dual-port mode (PART 15): "--port 80,443" → plain HTTP on the first port
 	// (ACME HTTP-01 challenge + redirect to HTTPS) and HTTPS on the second port.
 	// A single port keeps the existing behavior below. SplitHostPort tolerates
 	// the "host:80,443" form because the comma lives in the port field.
 	if host, portSpec, splitErr := net.SplitHostPort(addr); splitErr == nil {
 		if httpPort, httpsPort := config.SplitPorts(portSpec); httpsPort != "" {
-			return s.runDualPort(ctx, cfg, host, httpPort, httpsPort, readTimeout, writeTimeout, idleTimeout)
+			return s.runDualPort(ctx, cfg, host, httpPort, httpsPort)
 		}
 	}
 
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      s.router,
-		ReadTimeout:  readTimeout,
-		WriteTimeout: writeTimeout,
-		IdleTimeout:  idleTimeout,
+		Addr:      addr,
+		Handler:   s.router,
+		ConnState: s.httpConnState,
 	}
 
 	errCh := make(chan error, 1)
@@ -3764,7 +3857,7 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 // and HTTPS on httpsPort (the application router with TLS). Both listeners are
 // bound while still privileged so ports below 1024 succeed, then privileges are
 // dropped once before serving. Shutdown cancels both listeners together.
-func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, httpPort, httpsPort string, readTimeout, writeTimeout, idleTimeout time.Duration) error {
+func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, httpPort, httpsPort string) error {
 	fqdn := cfg.ResolveFQDN()
 	dnsCreds, err := cfg.DecryptDNSCredentials()
 	if err != nil {
@@ -3794,12 +3887,12 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	if err != nil {
 		s.setTLSHealth(false)
 		log.Printf("warning: dual-port TLS setup failed; HTTPS is disabled for this run and the server is continuing on HTTP port %s: %v", httpPort, err)
-		return s.runHTTPOnly(ctx, cfg, host, httpPort, sslMgr.GetHTTPHandler(s.router), readTimeout, writeTimeout, idleTimeout)
+		return s.runHTTPOnly(ctx, cfg, host, httpPort, sslMgr.GetHTTPHandler(s.router))
 	}
 	if tlsCfg == nil {
 		s.setTLSHealth(false)
 		log.Printf("warning: dual-port TLS setup returned no configuration; HTTPS is disabled for this run and the server is continuing on HTTP port %s", httpPort)
-		return s.runHTTPOnly(ctx, cfg, host, httpPort, sslMgr.GetHTTPHandler(s.router), readTimeout, writeTimeout, idleTimeout)
+		return s.runHTTPOnly(ctx, cfg, host, httpPort, sslMgr.GetHTTPHandler(s.router))
 	}
 	s.setTLSHealth(true)
 
@@ -3808,12 +3901,10 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 
 	// HTTPS server serves the application router with TLS on the second port.
 	httpsSrv := &http.Server{
-		Addr:         httpsAddr,
-		Handler:      s.router,
-		TLSConfig:    tlsCfg,
-		ReadTimeout:  readTimeout,
-		WriteTimeout: writeTimeout,
-		IdleTimeout:  idleTimeout,
+		Addr:      httpsAddr,
+		Handler:   s.router,
+		TLSConfig: tlsCfg,
+		ConnState: s.httpConnState,
 	}
 
 	// HTTP server serves the ACME HTTP-01 challenge on the first port and
@@ -3821,11 +3912,9 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	// fallback with autocert's challenge handler when Let's Encrypt is managing
 	// certificates; with static certs it returns the redirect fallback directly.
 	httpSrv := &http.Server{
-		Addr:         httpAddr,
-		Handler:      sslMgr.GetHTTPHandler(s.redirectToHTTPS(httpsPort)),
-		ReadTimeout:  readTimeout,
-		WriteTimeout: writeTimeout,
-		IdleTimeout:  idleTimeout,
+		Addr:      httpAddr,
+		Handler:   sslMgr.GetHTTPHandler(s.redirectToHTTPS(httpsPort)),
+		ConnState: s.httpConnState,
 	}
 
 	// Bind only privileged sockets as root; drop privileges before overlays and
@@ -3876,14 +3965,12 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	}
 }
 
-func (s *Server) runHTTPOnly(ctx context.Context, cfg *config.Config, host, port string, handler http.Handler, readTimeout, writeTimeout, idleTimeout time.Duration) error {
+func (s *Server) runHTTPOnly(ctx context.Context, cfg *config.Config, host, port string, handler http.Handler) error {
 	addr := net.JoinHostPort(host, port)
 	httpSrv := &http.Server{
-		Addr:         addr,
-		Handler:      handler,
-		ReadTimeout:  readTimeout,
-		WriteTimeout: writeTimeout,
-		IdleTimeout:  idleTimeout,
+		Addr:      addr,
+		Handler:   handler,
+		ConnState: s.httpConnState,
 	}
 	if len(s.preparedListeners) > 1 {
 		for _, extra := range s.preparedListeners[1:] {
