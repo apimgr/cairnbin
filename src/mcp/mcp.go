@@ -65,6 +65,8 @@ type Config struct {
 	OriginAllowed func(r *http.Request) bool
 	// IsOperator reports whether the request carries the operator token.
 	IsOperator func(r *http.Request) bool
+	// Scope reports the owner's token scope for this request.
+	Scope func(r *http.Request) string
 }
 
 // Handler serves the MCP endpoint.
@@ -288,6 +290,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	if resp.Error != nil && resp.Error.Message == "insufficient_scope" {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		writeJSON(w, http.StatusForbidden, resp)
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -378,7 +385,10 @@ func (h *Handler) handle(r *http.Request, req rpcRequest) (rpcResponse, bool) {
 
 // visible reports whether the caller may see/use a tool.
 func (h *Handler) visible(r *http.Request, t tool) bool {
-	return !t.operatorOnly || (h.cfg.IsOperator != nil && h.cfg.IsOperator(r))
+	if t.operatorOnly && (h.cfg.IsOperator == nil || !h.cfg.IsOperator(r)) {
+		return false
+	}
+	return h.cfg.Scope == nil || h.cfg.Scope(r) != "read" || t.method == http.MethodGet
 }
 
 func (h *Handler) listTools(r *http.Request) []map[string]interface{} {
@@ -435,7 +445,16 @@ func (h *Handler) callTool(r *http.Request, raw json.RawMessage) (interface{}, *
 	}
 	var t *tool
 	for i := range h.tools {
-		if h.tools[i].name == p.Name && h.visible(r, h.tools[i]) {
+		if h.tools[i].name != p.Name {
+			continue
+		}
+		if h.tools[i].operatorOnly && (h.cfg.IsOperator == nil || !h.cfg.IsOperator(r)) {
+			break
+		}
+		if h.cfg.Scope != nil && h.cfg.Scope(r) == "read" && h.tools[i].method != http.MethodGet {
+			return nil, &rpcError{Code: -32003, Message: "insufficient_scope"}
+		}
+		if h.visible(r, h.tools[i]) {
 			t = &h.tools[i]
 			break
 		}

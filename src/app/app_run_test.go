@@ -217,3 +217,9 @@ func TestPublicIPRefreshScheduleIsFixed(t *testing.T) {
 		t.Fatal("built-in configurable task schedule must remain overridable")
 	}
 }
+
+func TestHealthProbeScheduleIsFixed(t *testing.T) {
+	if schedulerTaskScheduleOverridable("health_probe") {
+		t.Fatal("health_probe schedule must remain fixed")
+	}
+}

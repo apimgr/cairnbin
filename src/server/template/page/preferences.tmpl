@@ -11,6 +11,21 @@
     </header>
 
     {{if .GPCReceived}}<p class="alert alert-info" role="status">{{t .Lang "preferences.gpc_notice"}}</p>{{end}}
+    {{if .HasOwnerPrimary}}
+    <section class="section-card" aria-labelledby="preferences-visibility-default">
+      <h2 id="preferences-visibility-default">{{t .Lang "preferences.visibility_default_title"}}</h2>
+      <p>{{t .Lang "preferences.visibility_default_desc"}}</p>
+      <form method="post" action="{{.AssetPrefix}}/server/preferences">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <label class="form-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
+        <select id="default-visibility" name="default_visibility" class="form-input">
+          <option value="0"{{if eq .OwnerDefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
+          <option value="1"{{if eq .OwnerDefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
+        </select>
+        <button type="submit" class="btn btn-secondary">{{t .Lang "common.save"}}</button>
+      </form>
+    </section>
+    {{end}}
     <form method="post" action="{{.AssetPrefix}}/server/preferences">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="consent_form" value="1">
@@ -46,25 +61,11 @@
         {{$c := consentInfo .Lang}}
         <div class="form-group">
           <label class="form-option"><input type="checkbox" checked disabled><span>{{$c.Descriptions.Essential}}</span></label>
-          <label class="form-option"><input type="checkbox" name="consent_preferences" value="1"{{if .ConsentPreferences}} checked{{end}}><span>{{$c.Descriptions.Preferences}}</span></label>
-          <label class="form-option"><input type="checkbox" name="consent_analytics" value="1"{{if .ConsentAnalytics}} checked{{end}}{{if not .ConsentAnalyticsConfigured}} disabled{{end}}><span>{{$c.Descriptions.Analytics}}</span></label>
+          <label class="form-option"><input type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span>{{$c.Descriptions.Preferences}}</span></label>
+          <label class="form-option"><input type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}{{if not .ConsentAnalyticsConfigured}} disabled{{end}}><span>{{$c.Descriptions.Analytics}}</span></label>
           {{if .CCPAEnabled}}<label class="form-option"><input type="checkbox" name="ccpa_opt_out" value="1"{{if .CCPAOptedOut}} checked{{end}}><span>{{t .Lang "privacy.ccpa_do_not_sell"}}</span></label>{{end}}
         </div>
       </section>
-
-      {{if .HasOwnerPrimary}}
-      <section class="section-card" aria-labelledby="preferences-visibility-default">
-        <h2 id="preferences-visibility-default">{{t .Lang "preferences.visibility_default_title"}}</h2>
-        <p>{{t .Lang "preferences.visibility_default_desc"}}</p>
-        <div class="form-group">
-          <label class="form-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
-          <select id="default-visibility" name="default_visibility" class="form-input">
-            <option value="0"{{if eq .OwnerDefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
-            <option value="1"{{if eq .OwnerDefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
-          </select>
-        </div>
-      </section>
-      {{end}}
 
       <section class="section-card" aria-labelledby="preferences-application">
         <h2 id="preferences-application">{{t .Lang "preferences.app_pref_title"}}</h2>
@@ -87,10 +88,14 @@
             {{$perPage := .PrefPerPage}}{{range $n := (list "20" "50" "100" "250")}}<option value="{{$n}}"{{if eq $perPage $n}} selected{{end}}>{{$n}}</option>{{end}}
           </select>
         </div>
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
-          <a class="btn btn-secondary" href="{{.CancelURL}}">{{t .Lang "common.cancel"}}</a>
-          <button type="button" class="btn btn-danger" popovertarget="preferences-reset">{{t .Lang "preferences.reset"}}</button>
+        <div class="form-actions preferences-actions">
+          <div class="preferences-action-main">
+            <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
+            <a class="btn btn-secondary" href="{{.CancelURL}}">{{t .Lang "common.cancel"}}</a>
+          </div>
+          <div class="preferences-action-reset">
+            <button type="button" class="btn btn-danger preferences-reset-trigger" popovertarget="preferences-reset">{{t .Lang "preferences.reset"}}</button>
+          </div>
         </div>
         <div id="preferences-reset" popover>
           <p>{{t .Lang "preferences.reset_warning"}}</p>

@@ -22,8 +22,12 @@ var flashMessages = map[string]struct {
 	// kind is the visual/ARIA kind: success, info, warning or error.
 	kind string
 }{
-	"preferences_saved": {i18nKey: "preferences.saved", kind: "success"},
+	"preferences_saved":       {i18nKey: "preferences.saved", kind: "success"},
 	"preferences_save_failed": {i18nKey: "errors.server_error", kind: "error"},
+	"owner_token_created":     {i18nKey: "preferences.owner_toast_created", kind: "success"},
+	"owner_token_rotated":     {i18nKey: "preferences.owner_toast_rotated", kind: "success"},
+	"owner_token_renamed":     {i18nKey: "preferences.owner_toast_renamed", kind: "success"},
+	"owner_token_revoked":     {i18nKey: "preferences.owner_toast_revoked", kind: "success"},
 }
 
 // flashView is the template-facing flash message.

@@ -128,6 +128,16 @@
           <p>
             <a href="{{.AssetPrefix}}/server/preferences" class="btn btn-secondary" data-action="cookie-preferences">{{$consent.PreferencesText}}</a>
           </p>
+          <noscript>
+            <form id="cookie-preferences" method="post" action="{{.AssetPrefix}}/server/consent">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <input type="hidden" name="choice" value="save">
+              <label class="form-option"><input type="checkbox" checked disabled><span>{{$consent.Descriptions.Essential}}</span></label>
+              <label class="form-option"><input type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span>{{$consent.Descriptions.Preferences}}</span></label>
+              {{if .ConsentAnalyticsConfigured}}<label class="form-option"><input type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span>{{$consent.Descriptions.Analytics}}</span></label>{{end}}
+              <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
+            </form>
+          </noscript>
           {{end}}
           </section>
 

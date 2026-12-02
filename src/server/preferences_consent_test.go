@@ -241,3 +241,112 @@ func TestPreferencesConsentChangesAreAudited(t *testing.T) {
 		})
 	}
 }
+
+func TestConsentWithdrawalClearsOnlyWithdrawnPreferenceCookies(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Web.Headers.ClearSiteData.OnConsentWithdrawal = true
+	s := newMinimalServer(cfg)
+	for _, tc := range []struct {
+		name string
+		run  func(*httptest.ResponseRecorder, *http.Request)
+	}{
+		{
+			name: "preferences page save",
+			run: func(rec *httptest.ResponseRecorder, req *http.Request) {
+				s.handlePreferencesSet(rec, req)
+			},
+		},
+		{
+			name: "consent banner decline",
+			run: func(rec *httptest.ResponseRecorder, req *http.Request) {
+				s.handleConsentSet(rec, req)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			form := "consent_form=1"
+			if tc.name == "consent banner decline" {
+				form = "choice=decline"
+			}
+			req := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			for _, cookie := range []string{
+				`cookie_consent=%7B%22essential%22:true,%22preferences%22:true,%22analytics%22:false,%22timestamp%22:1%7D`,
+				"theme=light", "lang=fr", "cairnbin_pref_sort=name", "owner_token=keep",
+			} {
+				req.Header.Add("Cookie", cookie)
+			}
+			rec := httptest.NewRecorder()
+			tc.run(rec, req)
+			if got := rec.Header().Get("Clear-Site-Data"); got != `"cache", "storage"` {
+				t.Errorf("Clear-Site-Data = %q, want cache and storage only", got)
+			}
+			deleted := map[string]bool{}
+			for _, cookie := range rec.Result().Cookies() {
+				if cookie.MaxAge == 0 {
+					deleted[cookie.Name] = true
+				}
+				if cookie.Name == "owner_token" {
+					t.Error("consent withdrawal must not clear owner_token")
+				}
+			}
+			for _, name := range []string{"theme", "lang", "cairnbin_pref_sort"} {
+				if !deleted[name] {
+					t.Errorf("withdrawal did not expire %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestAnalyticsWithdrawalKeepsAcceptedPreferenceCookies(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Web.Headers.ClearSiteData.OnConsentWithdrawal = true
+	cfg.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
+	s := newMinimalServer(cfg)
+	req := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=save&consent_preferences=on"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":true,"timestamp":1}`)})
+	req.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+	req.AddCookie(&http.Cookie{Name: "lang", Value: "fr"})
+	req.AddCookie(&http.Cookie{Name: "cairnbin_pref_sort", Value: "name"})
+	rec := httptest.NewRecorder()
+	s.handleConsentSet(rec, req)
+	if got := rec.Header().Get("Clear-Site-Data"); got != `"cache", "storage"` {
+		t.Fatalf("Clear-Site-Data = %q, want cache and storage only", got)
+	}
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.MaxAge == 0 && (cookie.Name == "theme" || cookie.Name == "lang" || cookie.Name == "cairnbin_pref_sort") {
+			t.Errorf("analytics withdrawal expired still-consented cookie %q", cookie.Name)
+		}
+	}
+}
+
+func TestConsentSaveUsesPreferenceControlFieldNames(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
+	s := newMinimalServer(cfg)
+	req := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=save&consent_preferences=on&consent_analytics=on"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	s.handleConsentSet(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	var state consentState
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name != "cookie_consent" {
+			continue
+		}
+		value, err := url.PathUnescape(cookie.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(value), &state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !state.Preferences || !state.Analytics {
+		t.Fatalf("saved consent = %+v, want both categories enabled", state)
+	}
+}

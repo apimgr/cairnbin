@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ const ctxKeyAuthToken ctxKeyType = 101
 // ctxKeyAuthSource records where the token came from, for audit logging and
 // metric labelling.
 const ctxKeyAuthSource ctxKeyType = 102
+const ctxKeyOwnerTokenScope ctxKeyType = 103
 
 // extractRequestToken returns the token presented with the request and the
 // name of its source. It returns empty strings when no valid bearer token is
@@ -38,11 +40,13 @@ func TokenFromContext(ctx context.Context) (string, string) {
 	return tok, src
 }
 
-// authMiddleware is execution step 9 of the canonical middleware chain
-// (AI.md:7180). It only resolves the credential presented with the request into
-// the request context — it never rejects a request. Authorization is performed
-// per route by requireOperatorToken and the resource-owner checks, so that
-// unauthenticated public routes keep working unchanged.
+func ownerTokenScopeFromContext(ctx context.Context) string {
+	scope, _ := ctx.Value(ctxKeyOwnerTokenScope).(string)
+	return scope
+}
+
+// authMiddleware resolves the request credential and enforces linked-token
+// method scope on API routes. Unauthenticated public routes remain unchanged.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, source := extractRequestToken(r)
@@ -71,8 +75,27 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyAuthToken, token)
 		ctx = context.WithValue(ctx, ctxKeyAuthSource, source)
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if db, ok := s.ownerDB(); ok {
+				record, err := db.GetOwnerTokenByHashReadOnly(sha256.Sum256([]byte(token)))
+				if err == nil && record.Scope != "" {
+					ctx = context.WithValue(ctx, ctxKeyOwnerTokenScope, record.Scope)
+					preferencesPath := "/api/" + s.apiVersion() + "/server/preferences"
+					isPreferencesRoute := r.URL.Path == preferencesPath || strings.HasPrefix(r.URL.Path, preferencesPath+"/")
+					if record.Scope == "read" && !readOnlyHTTPMethod(r.Method) && !strings.HasSuffix(r.URL.Path, "/server/mcp") && !isPreferencesRoute {
+						w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+						writeAPIError(w, r, http.StatusForbidden, "FORBIDDEN", "errors.forbidden")
+						return
+					}
+				}
+			}
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func readOnlyHTTPMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
 
 func (s *Server) writeAuthFailureLimit(w http.ResponseWriter, r *http.Request) {

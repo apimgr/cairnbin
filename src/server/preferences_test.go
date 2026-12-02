@@ -219,11 +219,11 @@ func TestPreferencesPageRenders(t *testing.T) {
 	// AI.md 23485: a control for every app-specific cairnbin_pref_* setting.
 	// Each must post to the endpoint and render its current value as selected.
 	body := w.Body.String()
-	if got := strings.Count(body, `method="POST"`) + strings.Count(body, `method="post"`); got != 2 {
-		t.Errorf("preferences page has %d POST forms, want the page form and shared header theme form", got)
+	if got := strings.Count(body, `method="POST"`) + strings.Count(body, `method="post"`); got != 1 {
+		t.Errorf("preferences page has %d POST forms, want only the page form", got)
 	}
-	if strings.Count(body, `action="/server/preferences"`) != 2 || strings.Contains(body, `/announcements/dismiss`) {
-		t.Error("preferences page must retain its page form and shared header theme form")
+	if strings.Count(body, `action="/server/preferences"`) != 1 || strings.Contains(body, `class="theme-toggle theme-toggle-form"`) || strings.Contains(body, `/announcements/dismiss`) {
+		t.Error("preferences page must keep theme controls in its single page form and omit the header theme form")
 	}
 	for _, want := range []string{
 		`name="cairnbin_pref_sort"`,
@@ -239,6 +239,36 @@ func TestPreferencesPageRenders(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("preferences.html missing %q", want)
 		}
+	}
+}
+
+func TestPreferencesOwnerDefaultUsesSeparateAuthenticatedForm(t *testing.T) {
+	s := &Server{cfg: config.DefaultConfig()}
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("buildTemplates: %v", err)
+	}
+	s.templates = templates
+	r := httptest.NewRequest(http.MethodGet, "/server/preferences", nil)
+	data := s.preferencesPageData(r, "dark", "en")
+	data["HasOwnerPrimary"] = true
+	data["OwnerDefaultVisibility"] = 1
+	w := httptest.NewRecorder()
+	s.renderTemplate(w, r, "preferences.html", data)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if got := strings.Count(body, `<form method="post"`); got != 2 {
+		t.Fatalf("preferences page has %d forms, want separate owner and guest forms", got)
+	}
+	ownerSection := strings.Index(body, `aria-labelledby="preferences-visibility-default"`)
+	guestMarker := strings.Index(body, `name="consent_form"`)
+	if ownerSection < 0 || guestMarker < 0 || ownerSection > guestMarker {
+		t.Fatal("owner default must be rendered before and outside the guest cookie-preferences form")
+	}
+	if !strings.Contains(body, `name="default_visibility"`) || !strings.Contains(body, `name="csrf_token"`) {
+		t.Fatal("owner default form must include its field and CSRF token")
 	}
 }
 
@@ -443,6 +473,10 @@ func TestPreferencesImport_InvalidAndExcluded(t *testing.T) {
 	if c := setCookiesOf(rec); c["lang"] != "fr" {
 		t.Errorf("regional tag must fall back to base: %v", c)
 	}
+	_, _, ignored := validateGuestPrefs(url.Values{"token": {"secret"}})
+	if len(ignored) != 1 || ignored[0] != "token" {
+		t.Errorf("token parameter ignored list = %v, want token", ignored)
+	}
 	long := strings.Repeat("a", prefMaxCodeLen+1)
 	rec = importPrefs(t, "/server/preferences/sync/import?code="+long)
 	if len(rec.Result().Cookies()) != 0 {
@@ -567,21 +601,6 @@ func TestPreferencesSyncPostImportsCodeAndUsesSafeRedirect(t *testing.T) {
 	}
 }
 
-func TestLegacyPreferencesPathsRedirectPermanentlyAndKeepQuery(t *testing.T) {
-	s := newMinimalServer(config.DefaultConfig())
-	for _, tc := range []struct{ old, want string }{
-		{"/server/preferences/export?x=1", "/server/preferences/sync?x=1"},
-		{"/server/preferences/import?theme=dark&lang=fr", "/server/preferences/sync/import?theme=dark&lang=fr"},
-	} {
-		req := httptest.NewRequest(http.MethodGet, tc.old, nil)
-		rec := httptest.NewRecorder()
-		s.redirectLegacyPreferencesPath(rec, req)
-		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != tc.want {
-			t.Errorf("legacy %s -> (%d, %q), want (308, %q)", tc.old, rec.Code, rec.Header().Get("Location"), tc.want)
-		}
-	}
-}
-
 func TestPreferencesSyncExportUsesCanonicalImportURL(t *testing.T) {
 	s := newMinimalServer(config.DefaultConfig())
 	req := httptest.NewRequest(http.MethodGet, "http://example.test/server/preferences/sync", nil)
@@ -616,7 +635,7 @@ func TestPreferencesResetExpiresAppCookiesOnly(t *testing.T) {
 			deleted[cookie.Name] = true
 		}
 	}
-	for _, name := range []string{"theme", "lang", "cairnbin_pref_sort", "cookie_consent", "ccpa_opt_out", "cairnbin_build", "dismissed_announcements", "flash"} {
+	for _, name := range []string{"theme", "lang", "cairnbin_pref_sort", "cookie_consent", "ccpa_opt_out", "cairnbin_build", "dismissed_announcements", "flash", tokenViewCookieName} {
 		if !deleted[name] {
 			t.Errorf("reset did not expire %s", name)
 		}

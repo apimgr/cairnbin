@@ -34,6 +34,7 @@ type APITokenRecord struct {
 	PublicID      string
 	OwnerID       string
 	Kind          string
+	Scope         string
 	Name          string
 	TokenPrefix   string
 	TokenSuffix   string
@@ -175,6 +176,11 @@ type OwnerDB interface {
 	RotateOwnerToken(ownerID string, id int64, tokenHash, tokenPrefix, tokenSuffix, tokenEnc string) error
 	UpdateOwnerToken(ownerID string, id int64, name string, expiresAt *time.Time, maxActive int) error
 	RevokeOwnerToken(ownerID string, id int64) error
+	DeleteOwner(ownerID string) (tokenCount, resourceCount int64, err error)
+	CountOwnerResources(ownerID string) (int64, error)
+	ConsumeTokenViewNonce(nonce string, expiresAt time.Time) (bool, error)
+	DeleteExpiredTokenViewNonces() (int64, error)
+	CreateLinkedTokenWithScope(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc, scope string, expiresAt *time.Time, maxActive int) (int64, error)
 }
 
 // GetOwnerTokenByHashReadOnly validates an active token without touching
@@ -187,7 +193,7 @@ func (s *SQLiteDB) GetOwnerTokenByHashReadOnly(tokenHash [32]byte) (*APITokenRec
 	var stored string
 	var expires, lastUsed, revoked sql.NullInt64
 	var created int64
-	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, scope, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Scope, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
 	if err != nil {
 		return nil, err
 	}
@@ -535,6 +541,7 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 			public_id     TEXT NOT NULL DEFAULT '',
 			owner_id      TEXT NOT NULL DEFAULT '',
 			kind          TEXT NOT NULL DEFAULT 'primary',
+			scope         TEXT NOT NULL DEFAULT 'read-write',
 			name          TEXT,
 			token_hash    TEXT NOT NULL UNIQUE,
 			token_prefix  TEXT NOT NULL,
@@ -558,6 +565,11 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 			last_seen_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
 			default_visibility INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS token_view_nonces (
+			nonce      TEXT PRIMARY KEY,
+			expires_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_token_view_nonces_expiry ON token_view_nonces(expires_at)`,
 
 		// Coordinated-disclosure security reports (PART 11). The vulnerability
 		// content lives only in encrypted_body (PGP or AES-256-GCM); the other
@@ -610,6 +622,7 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		`ALTER TABLE security_reports ADD COLUMN id_window INTEGER`,
 		`ALTER TABLE api_tokens ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'primary'`,
+		`ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'read-write'`,
 		`ALTER TABLE api_tokens ADD COLUMN name TEXT`,
 		`ALTER TABLE api_tokens ADD COLUMN token_enc TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_tokens ADD COLUMN token_suffix TEXT NOT NULL DEFAULT ''`,
@@ -649,6 +662,10 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	}
 	if err := migrateLegacyOwners(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table owners/api_tokens/pastes statement migrateLegacyOwners: %w", err)
+	}
+	statement = `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`
+	if err := schemaExec(ctx, db, driver, statement); err != nil {
+		return schemaStatementError(statement, err)
 	}
 	statement = `INSERT OR IGNORE INTO owners(id) VALUES ('system')`
 	if err := schemaExec(ctx, db, driver, statement); err != nil {
@@ -1155,7 +1172,7 @@ func (s *SQLiteDB) CreatePaste(p *model.Paste) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes
 			(id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt,
+			p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt,
 			p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt,
 		); err != nil {
 			return err
@@ -1193,7 +1210,7 @@ func (s *SQLiteDB) CreatePasteWithPrimaryToken(p *model.Paste, tokenHash, tokenP
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id, default_visibility) VALUES (?, ?)`, p.OwnerID, p.Visibility); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, scope, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', 'global', ?, ?, ?, ?, 'owner', ?)`, p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
 		return err
 	})
 }
@@ -1779,7 +1796,7 @@ func (s *SQLiteDB) CreateOwnerWithPrimaryToken(ownerID, tokenHash, tokenPrefix, 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, ownerID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', ?, ?, ?, ?, 'owner', ?)`, ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, scope, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', 'global', ?, ?, ?, ?, 'owner', ?)`, ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
 		return err
 	})
 }
@@ -1839,7 +1856,7 @@ func (s *SQLiteDB) GetOwnerTokenByHash(tokenHash [32]byte) (*APITokenRecord, err
 	var stored string
 	var expires, lastUsed, revoked sql.NullInt64
 	var created int64
-	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, scope, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, token_hash, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE token_hash = ?`, hashHex).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Scope, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &stored, &created, &expires, &lastUsed, &revoked)
 	if err != nil {
 		return nil, err
 	}
@@ -1883,7 +1900,7 @@ func (s *SQLiteDB) GetOwnerTokenByID(ownerID string, id int64) (*APITokenRecord,
 	rec := &APITokenRecord{}
 	var created int64
 	var expires, used, revoked sql.NullInt64
-	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND id = ?`, ownerID, id).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, scope, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND id = ?`, ownerID, id).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Scope, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
 	if err != nil {
 		return nil, err
 	}
@@ -1910,7 +1927,7 @@ func (s *SQLiteDB) GetOwnerTokenByPublicID(ownerID, publicID string) (*APITokenR
 	rec := &APITokenRecord{}
 	var created int64
 	var expires, used, revoked sql.NullInt64
-	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND public_id = ?`, ownerID, publicID).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
+	err := s.readDB.QueryRowContext(ctx, `SELECT id, public_id, owner_id, kind, scope, COALESCE(name,''), token_prefix, token_suffix, token_enc, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? AND public_id = ?`, ownerID, publicID).Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Scope, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.TokenEnc, &rec.ResourceType, &rec.ResourceID, &created, &expires, &used, &revoked, &rec.RevokedReason)
 	if err != nil {
 		return nil, err
 	}
@@ -1936,6 +1953,14 @@ func populateTokenTimes(rec *APITokenRecord, created int64, expires, used, revok
 
 // CreateLinkedToken stores an encrypted linked credential for an owner.
 func (s *SQLiteDB) CreateLinkedToken(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc string, expiresAt *time.Time, maxActive int) (int64, error) {
+	return s.CreateLinkedTokenWithScope(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc, "read-write", expiresAt, maxActive)
+}
+
+// CreateLinkedTokenWithScope stores a linked credential with its immutable scope.
+func (s *SQLiteDB) CreateLinkedTokenWithScope(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc, scope string, expiresAt *time.Time, maxActive int) (int64, error) {
+	if scope != "read" && scope != "read-write" {
+		return 0, fmt.Errorf("invalid linked token scope")
+	}
 	if maxActive <= 0 {
 		return 0, fmt.Errorf("linked token limit reached")
 	}
@@ -1945,7 +1970,7 @@ func (s *SQLiteDB) CreateLinkedToken(ownerID, tokenHash, tokenPrefix, tokenSuffi
 	}
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, name, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id, expires_at) SELECT ?, 'linked', ?, ?, ?, ?, ?, 'owner', ?, ? WHERE (SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > strftime('%s','now'))) < ?`, ownerID, name, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID, expiry, ownerID, maxActive)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, scope, name, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id, expires_at) SELECT ?, 'linked', ?, ?, ?, ?, ?, ?, 'owner', ?, ? WHERE (SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > strftime('%s','now'))) < ?`, ownerID, scope, name, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID, expiry, ownerID, maxActive)
 	if err != nil {
 		return 0, err
 	}
@@ -1959,7 +1984,7 @@ func (s *SQLiteDB) CreateLinkedToken(ownerID, tokenHash, tokenPrefix, tokenSuffi
 func (s *SQLiteDB) ListOwnerTokens(ownerID string) ([]*APITokenRecord, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
-	rows, err := s.readDB.QueryContext(ctx, `SELECT id, public_id, owner_id, kind, COALESCE(name,''), token_prefix, token_suffix, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? ORDER BY kind, created_at`, ownerID)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT id, public_id, owner_id, kind, scope, COALESCE(name,''), token_prefix, token_suffix, resource_type, resource_id, created_at, expires_at, last_used_at, revoked_at, COALESCE(revoked_reason,'') FROM api_tokens WHERE owner_id = ? ORDER BY kind, created_at`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1969,7 +1994,7 @@ func (s *SQLiteDB) ListOwnerTokens(ownerID string) ([]*APITokenRecord, error) {
 		rec := &APITokenRecord{}
 		var created int64
 		var expires, lastUsed, revoked sql.NullInt64
-		if err := rows.Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.ResourceType, &rec.ResourceID, &created, &expires, &lastUsed, &revoked, &rec.RevokedReason); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.PublicID, &rec.OwnerID, &rec.Kind, &rec.Scope, &rec.Name, &rec.TokenPrefix, &rec.TokenSuffix, &rec.ResourceType, &rec.ResourceID, &created, &expires, &lastUsed, &revoked, &rec.RevokedReason); err != nil {
 			return nil, err
 		}
 		rec.CreatedAt = time.Unix(created, 0)
@@ -2037,6 +2062,83 @@ func (s *SQLiteDB) RevokeOwnerToken(ownerID string, id int64) error {
 		return fmt.Errorf("token not found")
 	}
 	return nil
+}
+
+// DeleteOwner atomically removes an owner's tokens, resources, and owner row.
+func (s *SQLiteDB) DeleteOwner(ownerID string) (tokenCount, resourceCount int64, err error) {
+	if ownerID == "" || ownerID == "system" {
+		return 0, 0, fmt.Errorf("invalid owner ID")
+	}
+	ctx, cancel := dbCtx(dbTxTimeout)
+	defer cancel()
+	err = s.Write(ctx, func(tx WriteTx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens WHERE owner_id = ?`, ownerID).Scan(&tokenCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pastes WHERE owner_id = ?`, ownerID).Scan(&resourceCount); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM pastes WHERE owner_id = ?`, ownerID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE owner_id = ?`, ownerID); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `DELETE FROM owners WHERE id = ?`, ownerID)
+		if err != nil {
+			return err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			return fmt.Errorf("owner not found")
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return tokenCount, resourceCount, nil
+}
+
+// CountOwnerResources returns the number of resources currently owned by ownerID.
+func (s *SQLiteDB) CountOwnerResources(ownerID string) (int64, error) {
+	if ownerID == "" {
+		return 0, fmt.Errorf("owner ID is required")
+	}
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var count int64
+	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM pastes WHERE owner_id = ?`, ownerID).Scan(&count)
+	return count, err
+}
+
+// ConsumeTokenViewNonce atomically accepts a nonce once until its expiry.
+func (s *SQLiteDB) ConsumeTokenViewNonce(nonce string, expiresAt time.Time) (bool, error) {
+	if nonce == "" || !expiresAt.After(time.Now()) {
+		return false, fmt.Errorf("invalid token view nonce")
+	}
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	result, err := s.db.ExecContext(ctx, `INSERT INTO token_view_nonces(nonce, expires_at) VALUES (?, ?) ON CONFLICT(nonce) DO NOTHING`, nonce, expiresAt.Unix())
+	if err != nil {
+		return false, err
+	}
+	inserted, err := result.RowsAffected()
+	return inserted == 1, err
+}
+
+// DeleteExpiredTokenViewNonces removes consumed view nonces past their expiry.
+func (s *SQLiteDB) DeleteExpiredTokenViewNonces() (int64, error) {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	result, err := s.db.ExecContext(ctx, `DELETE FROM token_view_nonces WHERE expires_at <= ?`, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // VerifyAPIToken checks that the token hash matches an active, non-expired row for the

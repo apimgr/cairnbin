@@ -227,6 +227,9 @@ func (s *Server) cookieSecure(r *http.Request) bool {
 // hub, export, and import-error views.
 func (s *Server) preferencesPageData(r *http.Request, theme, lang string) map[string]interface{} {
 	data := s.pageData()
+	data["ResourceLabelPlural"] = "items"
+	data["OwnerLinkedTokenCount"] = 0
+	data["OwnerResourceCount"] = int64(0)
 	data["CancelURL"] = s.prefRedirectDest(r, r.URL.Query().Get("redirect"), "/")
 	data["PrefTheme"] = theme
 	data["GPCReceived"] = gpcReceived(r)
@@ -286,14 +289,20 @@ func (s *Server) preferencesPageData(r *http.Request, theme, lang string) map[st
 			if err == nil {
 				items := make([]map[string]any, 0, len(tokens))
 				hasLinkedTokens := false
+				linkedTokenCount := 0
 				for _, token := range tokens {
 					items = append(items, tokenSummary(token))
 					if token.Kind == "linked" {
 						hasLinkedTokens = true
+						linkedTokenCount++
 					}
 				}
 				data["OwnerTokens"] = items
 				data["HasLinkedTokens"] = hasLinkedTokens
+				data["OwnerLinkedTokenCount"] = linkedTokenCount
+			}
+			if count, err := db.CountOwnerResources(primary.OwnerID); err == nil {
+				data["OwnerResourceCount"] = count
 			}
 		}
 	}
@@ -381,19 +390,6 @@ func (s *Server) handlePreferencesSyncPost(w http.ResponseWriter, r *http.Reques
 	dest := s.prefRedirectDest(r, r.PostFormValue("redirect"), "/server/preferences/sync")
 	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && preferenceConsentMissing(r))
 	prefSeeOther(w, dest)
-}
-
-func (s *Server) redirectLegacyPreferencesPath(w http.ResponseWriter, r *http.Request) {
-	path := "/server/preferences/sync"
-	if strings.HasSuffix(r.URL.Path, "/import") {
-		path += "/import"
-	}
-	if r.URL.RawQuery != "" {
-		path += "?" + r.URL.RawQuery
-	}
-	w.Header().Set("Location", path)
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusPermanentRedirect)
 }
 
 // sortedPrefKeys returns the app-preference keys in a stable order so plain-text

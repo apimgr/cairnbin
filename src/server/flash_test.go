@@ -40,6 +40,25 @@ func TestFlashRoundTrip(t *testing.T) {
 	}
 }
 
+func TestOwnerTokenActionFlashesAreAllowListed(t *testing.T) {
+	for _, key := range []string{"owner_token_created", "owner_token_rotated", "owner_token_renamed", "owner_token_revoked"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/server/preferences/tokens", nil)
+		setFlash(w, r, key, false)
+		cookies := w.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Value != key {
+			t.Errorf("setFlash(%q) cookies=%v", key, cookies)
+			continue
+		}
+		page := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+		page.AddCookie(cookies[0])
+		view := takeFlash(httptest.NewRecorder(), page, "en", false)
+		if view == nil || view.Kind != "success" || view.Message == "" {
+			t.Errorf("takeFlash(%q)=%+v, want translated success", key, view)
+		}
+	}
+}
+
 // TestRefererIsPreferencesPage covers the path-suffix check that limits the
 // save confirmation to the preferences page.
 func TestRefererIsPreferencesPage(t *testing.T) {

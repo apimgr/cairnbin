@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -131,6 +132,46 @@ func TestLinkedTokenAPIRejectsDateInExpiresField(t *testing.T) {
 	}
 }
 
+func TestReadScopeBlocksAPIMutations(t *testing.T) {
+	s, _ := ownerTokenTestServer(t)
+	readToken := "own_read-scope-token-value-000000"
+	hash := sha256.Sum256([]byte(readToken))
+	ownerDB := s.db.(database.OwnerDB)
+	if _, err := ownerDB.CreateLinkedTokenWithScope("owner-test", hex.EncodeToString(hash[:]), readToken[:12], readToken[len(readToken)-4:], "read-only", "", "read", nil, 25); err != nil {
+		t.Fatalf("create read token: %v", err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	for _, tc := range []struct {
+		method string
+		want   int
+	}{{http.MethodGet, http.StatusNoContent}, {http.MethodPost, http.StatusForbidden}, {http.MethodDelete, http.StatusForbidden}} {
+		req := httptest.NewRequest(tc.method, "/api/v1/pastes", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+readToken)
+		rec := httptest.NewRecorder()
+		s.authMiddleware(next).ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s status=%d, want %d", tc.method, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusForbidden && rec.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope"` {
+			t.Errorf("%s WWW-Authenticate=%q", tc.method, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
+	preferences := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences", strings.NewReader(`{"theme":"dark"}`))
+	preferences.Header.Set("Authorization", "Bearer "+readToken)
+	preferencesResponse := httptest.NewRecorder()
+	s.authMiddleware(next).ServeHTTP(preferencesResponse, preferences)
+	if preferencesResponse.Code != http.StatusNoContent {
+		t.Fatalf("read token preferences write status=%d, want public preferences route to pass through", preferencesResponse.Code)
+	}
+	issue := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences/tokens/primary", nil)
+	issue.Header.Set("Authorization", "Bearer "+readToken)
+	issueResponse := httptest.NewRecorder()
+	s.authMiddleware(http.HandlerFunc(s.handleOwnerTokenCreate)).ServeHTTP(issueResponse, issue)
+	if issueResponse.Code != http.StatusConflict {
+		t.Fatalf("read token primary-issue status=%d body=%s, want 409", issueResponse.Code, issueResponse.Body.String())
+	}
+}
+
 func TestOwnerTokenRevealUsesOneUseViewCookie(t *testing.T) {
 	s, primary := ownerTokenTestServer(t)
 	post := httptest.NewRequest(http.MethodPost, "/server/preferences/token/reveal", nil)
@@ -146,14 +187,18 @@ func TestOwnerTokenRevealUsesOneUseViewCookie(t *testing.T) {
 			viewCookie = cookie
 		}
 	}
-	if viewCookie == nil || viewCookie.Value != "primary" || viewCookie.Path != "/server/preferences/tokens" || viewCookie.MaxAge != 60 || !viewCookie.HttpOnly || !viewCookie.Secure || viewCookie.SameSite != http.SameSiteStrictMode {
+	if viewCookie == nil {
+		t.Fatal("reveal did not set a token view cookie")
+	}
+	card, nonce, expiresAt, signed := s.verifyTokenViewCookie(viewCookie.Value)
+	if !signed || card != "primary" || nonce == "" || viewCookie.Path != "/server/preferences/tokens" || viewCookie.MaxAge != 60 || !viewCookie.HttpOnly || !viewCookie.Secure || viewCookie.SameSite != http.SameSiteStrictMode || !expiresAt.After(time.Now()) {
 		t.Fatalf("view cookie=%#v, want secure one-use primary cookie", viewCookie)
 	}
 
 	get := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
 	get.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
 	get.AddCookie(viewCookie)
-	if cookie, err := get.Cookie(tokenViewCookieName); err != nil || cookie.Value != "primary" {
+	if cookie, err := get.Cookie(tokenViewCookieName); err != nil || cookie.Value != viewCookie.Value {
 		t.Fatalf("GET token view cookie=%#v err=%v", cookie, err)
 	}
 	owner, ownerDB, ownerOK := s.requireOwnerForPage(get)
@@ -183,6 +228,15 @@ func TestOwnerTokenRevealUsesOneUseViewCookie(t *testing.T) {
 	if !cleared {
 		t.Fatal("token view cookie was not cleared after consumption")
 	}
+	replayData := map[string]interface{}{}
+	replay := httptest.NewRecorder()
+	replayRequest := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	replayRequest.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	replayRequest.AddCookie(viewCookie)
+	s.consumeTokenView(replay, replayRequest, replayData)
+	if _, ok := replayData["RevealedOwnerToken"]; ok {
+		t.Fatal("one-use token view cookie disclosed the token a second time")
+	}
 
 	reloadData := map[string]interface{}{}
 	reload := httptest.NewRecorder()
@@ -199,7 +253,11 @@ func TestHeadDoesNotConsumeOwnerTokenRevealCookie(t *testing.T) {
 	req := httptest.NewRequest(http.MethodHead, "/server/preferences/tokens", nil)
 	req = req.WithContext(httputil.WithHeadRequest(req.Context()))
 	req.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
-	req.AddCookie(&http.Cookie{Name: tokenViewCookieName, Value: "primary"})
+	viewCookie, _, _, err := s.createTokenViewCookie("primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: tokenViewCookieName, Value: viewCookie})
 	rec := httptest.NewRecorder()
 	data := map[string]interface{}{}
 	s.consumeTokenView(rec, req, data)

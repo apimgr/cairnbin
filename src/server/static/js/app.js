@@ -276,6 +276,11 @@ function showToast(message, type, requestedDuration) {
     if (duration > 0) armToastTimer(toast, duration);
 }
 
+document.querySelectorAll('.flash[data-toast-message]').forEach(function (flash) {
+    showToast(flash.dataset.toastMessage, flash.dataset.toastKind);
+    flash.remove();
+});
+
 // Escape dismisses the topmost (newest, first-rendered) toast.
 document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
@@ -593,7 +598,12 @@ function copyToClipboard(elementId, btn) {
 // ─── Copy to clipboard (data-copy attribute) ─────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-copy]').forEach(btn => {
+    const copyButtons = document.querySelectorAll('[data-copy]');
+    if (!navigator.clipboard) {
+        copyButtons.forEach(btn => { btn.hidden = true; });
+        return;
+    }
+    copyButtons.forEach(btn => {
         btn.addEventListener('click', () => {
             const text = btn.getAttribute('data-copy');
             if (!text) return;
@@ -957,6 +967,9 @@ async function fetchAPI(endpoint, options) {
         var row = el('div', { class: 'cookie-category' });
         var head = el('label', { class: 'cookie-category-head', for: id });
         var input = el('input', { type: 'checkbox', id: id });
+        if (id === 'pref-preferences') input.name = 'consent_preferences';
+        if (id === 'pref-analytics') input.name = 'consent_analytics';
+        input.value = 'on';
         if (checked) {
             input.checked = true;
         }
@@ -996,24 +1009,32 @@ async function fetchAPI(endpoint, options) {
         });
         dialog.appendChild(el('h2', { class: 'cookie-modal-title', id: 'cookie-preferences-title' }, title));
 
-        dialog.appendChild(categoryRow('pref-essential', t('cookie_essential'),
+        var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+        var prefixMeta = document.querySelector('meta[name="asset-prefix"]');
+        var form = el('form', {
+            method: 'post',
+            action: (prefixMeta ? prefixMeta.content : '') + '/server/consent'
+        });
+        form.appendChild(el('input', { type: 'hidden', name: 'csrf_token', value: csrfMeta ? csrfMeta.content : '' }));
+        form.appendChild(el('input', { type: 'hidden', name: 'choice', value: 'save' }));
+        form.appendChild(categoryRow('pref-essential', t('cookie_essential'),
             desc.essential || t('cookie_desc_essential'), true, true));
-        dialog.appendChild(categoryRow('pref-preferences', t('cookie_preferences'),
+        form.appendChild(categoryRow('pref-preferences', t('cookie_preferences'),
             desc.preferences || t('cookie_desc_preferences'), !!current.preferences, false));
 
         if (cfg.analyticsConfigured) {
-            dialog.appendChild(categoryRow('pref-analytics', t('cookie_analytics'),
+            form.appendChild(categoryRow('pref-analytics', t('cookie_analytics'),
                 desc.analytics || t('cookie_desc_analytics'), !!current.analytics, false));
         }
 
         var actions = el('div', { class: 'cookie-modal-actions' });
         var cancelBtn = el('button', { type: 'button', class: 'btn-decline' }, t('cancel'));
         cancelBtn.addEventListener('click', requestClosePreferences);
-        var saveBtn = el('button', { type: 'button', class: 'btn-accept' }, t('save'));
-        saveBtn.addEventListener('click', savePreferences);
+        var saveBtn = el('button', { type: 'submit', class: 'btn-accept' }, t('save'));
         actions.appendChild(cancelBtn);
         actions.appendChild(saveBtn);
-        dialog.appendChild(actions);
+        form.appendChild(actions);
+        dialog.appendChild(form);
 
         // Escape asks before discarding changed consent preferences.
         dialog.addEventListener('cancel', function (event) {
@@ -1032,20 +1053,6 @@ async function fetchAPI(endpoint, options) {
         document.body.appendChild(dialog);
         dialog.showModal();
         saveBtn.focus();
-    }
-
-    // savePreferences persists the granular selections from the modal.
-    function savePreferences() {
-        var analyticsInput = document.getElementById('pref-analytics');
-        var prefInput = document.getElementById('pref-preferences');
-        writeConsent({
-            essential: true,
-            preferences: prefInput ? prefInput.checked : false,
-            analytics: analyticsInput ? analyticsInput.checked : false,
-            timestamp: nowSeconds()
-        });
-        closePreferences();
-        hideBanner();
     }
 
     // ─── Init ────────────────────────────────────────────────────────────────

@@ -696,6 +696,8 @@ func projectRouteAnnotations(apiVersion string) []Route {
 		{"GET", apiBase + "/server/preferences/sync/import", "Import preferences", "Applies preferences encoded in the supplied import code."},
 		{"GET", apiBase + "/server/preferences/tokens", "List owner tokens", "Returns the owner's token list with token values masked."},
 		{"POST", apiBase + "/server/preferences/tokens", "Create linked token", "Creates a linked owner token."},
+		{"POST", apiBase + "/server/preferences/tokens/primary", "Issue primary token", "Creates a new owner and returns its primary token. A valid presented token causes a conflict."},
+		{"DELETE", apiBase + "/server/preferences/tokens/primary", "Revoke primary token", "Deletes the owner, its linked tokens, and its resources after last-four-character confirmation."},
 		{"POST", apiBase + "/server/preferences/tokens/primary/reveal", "Reveal primary token", "Reveals the primary owner token after the one-time confirmation flow."},
 		{"POST", apiBase + "/server/preferences/tokens/primary/rotate", "Rotate primary token", "Rotates the primary owner token."},
 		{"PATCH", apiBase + "/server/preferences/tokens/{id}", "Update linked token", "Updates linked-token metadata and permissions."},
@@ -763,6 +765,36 @@ func projectRouteAnnotations(apiVersion string) []Route {
 					Description: name + " path parameter",
 					Schema:      map[string]interface{}{"type": "string"},
 				})
+			}
+		}
+		if definition.path == apiBase+"/server/preferences/tokens/primary" {
+			switch definition.method {
+			case "POST":
+				route.Responses = map[int]ResponseSpec{
+					201: {Description: "Primary token issued", ContentType: "application/json"},
+					409: {Description: "A valid token was already presented", ContentType: "application/json"},
+					429: {Description: "Strict rate limit exceeded", ContentType: "application/json"},
+				}
+			case "DELETE":
+				route.Body = &BodySpec{
+					Required:    true,
+					Description: "Type the last four characters of the primary token to delete the owner and its resources.",
+					ContentType: "application/json",
+					Schema: map[string]interface{}{
+						"type":     "object",
+						"required": []string{"confirm"},
+						"properties": map[string]interface{}{
+							"confirm": map[string]interface{}{"type": "string", "minLength": 4, "maxLength": 4},
+						},
+					},
+				}
+				route.Responses = map[int]ResponseSpec{
+					200: {Description: "Owner and resources deleted; includes deletion counts", ContentType: "application/json"},
+					400: {Description: "Confirmation is missing or invalid", ContentType: "application/json"},
+					401: {Description: "Primary owner token required", ContentType: "application/json"},
+					403: {Description: "Primary owner token required", ContentType: "application/json"},
+					429: {Description: "Strict rate limit exceeded", ContentType: "application/json"},
+				}
 			}
 		}
 		if definition.path == apiBase+"/server/reports/{name}" {

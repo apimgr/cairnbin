@@ -592,6 +592,18 @@ func (u *unavailableDB) CreateLinkedToken(ownerID, tokenHash, tokenPrefix, token
 	return store.CreateLinkedToken(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc, expiresAt, maxActive)
 }
 
+func (u *unavailableDB) CreateLinkedTokenWithScope(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc, scope string, expiresAt *time.Time, maxActive int) (int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return 0, fmt.Errorf("active database does not support owner tokens")
+	}
+	return store.CreateLinkedTokenWithScope(ownerID, tokenHash, tokenPrefix, tokenSuffix, name, tokenEnc, scope, expiresAt, maxActive)
+}
+
 func (u *unavailableDB) ListOwnerTokens(ownerID string) ([]*APITokenRecord, error) {
 	db, err := u.use()
 	if err != nil {
@@ -638,6 +650,54 @@ func (u *unavailableDB) RevokeOwnerToken(ownerID string, id int64) error {
 		return fmt.Errorf("active database does not support owner tokens")
 	}
 	return store.RevokeOwnerToken(ownerID, id)
+}
+
+func (u *unavailableDB) DeleteOwner(ownerID string) (int64, int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, 0, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return 0, 0, fmt.Errorf("active database does not support owner tokens")
+	}
+	return store.DeleteOwner(ownerID)
+}
+
+func (u *unavailableDB) CountOwnerResources(ownerID string) (int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return 0, fmt.Errorf("active database does not support owner tokens")
+	}
+	return store.CountOwnerResources(ownerID)
+}
+
+func (u *unavailableDB) ConsumeTokenViewNonce(nonce string, expiresAt time.Time) (bool, error) {
+	db, err := u.use()
+	if err != nil {
+		return false, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return false, fmt.Errorf("active database does not support token view nonces")
+	}
+	return store.ConsumeTokenViewNonce(nonce, expiresAt)
+}
+
+func (u *unavailableDB) DeleteExpiredTokenViewNonces() (int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return 0, fmt.Errorf("active database does not support token view nonces")
+	}
+	return store.DeleteExpiredTokenViewNonces()
 }
 
 func (u *unavailableDB) SearchOwnerPastes(ownerID string, page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error) {

@@ -97,7 +97,7 @@ func TestDNTOptOutIsNotReportedAsGPC(t *testing.T) {
 }
 
 func TestClearSiteDataValue(t *testing.T) {
-	if got := clearSiteDataValue(config.ClearSiteDataConfig{}); got != `"cache", "cookies", "storage"` {
+	if got := clearSiteDataValue(config.ClearSiteDataConfig{}); got != `"cache", "storage"` {
 		t.Errorf("default = %q", got)
 	}
 	if got := clearSiteDataValue(config.ClearSiteDataConfig{ExecutionContexts: true}); !strings.HasSuffix(got, `"executionContexts"`) {

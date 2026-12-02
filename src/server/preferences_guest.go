@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/apimgr/cairnbin/src/common/httputil"
@@ -21,7 +22,7 @@ const prefMaxCodeLen = 2048
 
 // prefControlFields are request fields that steer a preferences request
 // rather than carry a preference, so they are never reported as ignored.
-var prefControlFields = map[string]bool{"code": true, "redirect": true, "csrf_token": true, "token": true, "action": true, "consent_form": true, "consent_preferences": true, "consent_analytics": true, "ccpa_opt_out": true}
+var prefControlFields = map[string]bool{"code": true, "redirect": true, "csrf_token": true, "action": true, "consent_form": true, "consent_preferences": true, "consent_analytics": true, "ccpa_opt_out": true}
 
 // prefBase64Pattern matches a base64url code, padded or not; a plain query
 // string always has characters after its first `=`, so it never matches.
@@ -139,6 +140,18 @@ func (s *Server) applyGuestPrefs(w http.ResponseWriter, r *http.Request, valid m
 		s.setPreferenceCookie(w, r, name, valid[name])
 	}
 	return names, nil
+}
+
+func expirePreferenceCookies(w http.ResponseWriter, r *http.Request, secure bool) {
+	for _, cookie := range r.Cookies() {
+		if cookie.Name != "theme" && cookie.Name != i18n.CookieName() && !strings.HasPrefix(cookie.Name, prefCookiePrefix) {
+			continue
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: cookie.Name, Value: "", Path: "/", MaxAge: 0,
+			Expires: time.Unix(1, 0), Secure: secure, SameSite: http.SameSiteLaxMode,
+		})
+	}
 }
 
 // currentGuestPrefs reports the effective preference state: what the request
@@ -309,27 +322,35 @@ func (s *Server) consumeTokenView(w http.ResponseWriter, r *http.Request, data m
 	}
 	s.clearTokenViewCookie(w, r)
 	w.Header().Set("Cache-Control", "no-store")
+	card, nonce, expiresAt, valid := s.verifyTokenViewCookie(cookie.Value)
+	if !valid {
+		return
+	}
 	primary, db, ok := s.requireOwnerForPage(r)
-	if !ok || cookie.Value == "" {
+	if !ok {
+		return
+	}
+	consumed, err := db.ConsumeTokenViewNonce(nonce, expiresAt)
+	if err != nil || !consumed {
 		return
 	}
 	var record *database.APITokenRecord
-	if cookie.Value == "primary" {
+	if card == "primary" {
 		record, err = db.GetOwnerTokenByID(primary.OwnerID, primary.ID)
 	} else {
-		record, err = db.GetOwnerTokenByPublicID(primary.OwnerID, cookie.Value)
+		record, err = db.GetOwnerTokenByPublicID(primary.OwnerID, card)
 	}
 	if err != nil || record == nil || record.RevokedAt != nil {
 		return
 	}
-	if cookie.Value == "primary" && record.Kind == "primary" {
+	if card == "primary" && record.Kind == "primary" {
 		plain, decryptErr := s.decryptOwnerToken(record.TokenEnc)
 		if decryptErr == nil {
 			data["RevealedOwnerToken"] = plain
 		}
 		return
 	}
-	if cookie.Value != "primary" && record.Kind == "linked" {
+	if card != "primary" && record.Kind == "linked" {
 		plain, decryptErr := s.decryptOwnerToken(record.TokenEnc)
 		if decryptErr == nil {
 			data["RevealedLinkedToken"] = plain

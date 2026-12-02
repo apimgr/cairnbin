@@ -1410,6 +1410,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		srv.RefreshDatasetChecks()
 		return nil
 	}))
+	logSchedErr(sched.Register("health_probe", "Core Health Probes", "@every 30s", true, func(context.Context) error {
+		srv.RefreshCoreHealthChecks()
+		return nil
+	}))
 	cveTask := task.NVDUpdate(dataDir, nvdTaskConfig(cfg), srv.OutboundHTTPClient())
 	trivyCfg := cfg.Data.Trivy
 	// PART 18: trivy has no scheduled task of its own — cve_update owns both the
@@ -1432,8 +1436,14 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if n > 0 {
 			log.Printf("scheduler: removed %d expired/revoked API tokens", n)
 		}
+		ownerDB, hasOwnerDB := db.(database.OwnerDB)
+		if hasOwnerDB {
+			if _, err := ownerDB.DeleteExpiredTokenViewNonces(); err != nil {
+				return err
+			}
+		}
 		if cfg.Server.Tokens.IdlePurgeDays > 0 {
-			if ownerDB, ok := db.(database.OwnerDB); ok {
+			if hasOwnerDB {
 				purged, err := ownerDB.PurgeIdleOwners(cfg.Server.Tokens.IdlePurgeDays)
 				if err != nil {
 					return err
@@ -1783,7 +1793,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 
 	// Register scheduler health callback with the server for /server/healthz.
-	srv.SetSchedulerHealthFn(sched.Running)
+	srv.SetSchedulerHealthFn(sched.Healthy)
 	srv.SetSchedulerStatus(sched)
 	srv.SetSchedulerStopFn(sched.Stop)
 	srv.SetAfterPrivilegeDropFn(func() {
@@ -1793,6 +1803,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			log.Printf("backup: startup retention sweep: %v", err)
 		}
 		sched.Start()
+		srv.RefreshCoreHealthChecks()
 	})
 
 	// ── PID file ──────────────────────────────────────────────────────────────
@@ -2849,7 +2860,7 @@ func logSchedErr(err error) {
 }
 
 func schedulerTaskScheduleOverridable(id string) bool {
-	return id != "public_ip_refresh"
+	return id != "public_ip_refresh" && id != "health_probe"
 }
 
 // schedulerNotifier returns a scheduler notifier that audits every task run and

@@ -12,7 +12,9 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -338,6 +340,8 @@ type Server struct {
 	maintenanceStateMu     sync.Mutex
 	restartMaintenance     *persistedMaintenanceState
 	startTime              time.Time
+	coreHealthMu           sync.RWMutex
+	coreHealthChecks       ChecksInfo
 	ownerCookieLegacyUntil time.Time
 	ownerCookieStateMu     sync.Mutex
 	ownerCookieStateLoaded bool
@@ -855,6 +859,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		Dispatch:      s.router,
 		Authenticated: s.validBearer,
 		OriginAllowed: s.mcpOriginAllowed,
+		Scope:         func(r *http.Request) string { return ownerTokenScopeFromContext(r.Context()) },
 	})
 	s.graphqlHandler = graphql.New(db, cfg.Web.SiteTitle)
 	s.graphqlHandler.SetContentRestriction(func(r *http.Request, id string) bool {
@@ -2025,6 +2030,8 @@ func (s *Server) setupRoutes() {
 	// Canonical route is POST /server/preferences (AI.md "Theme Toggle" HTML
 	// Structure example, line 22641) — not a standalone /theme path.
 	r.Post("/server/preferences", s.handlePreferencesSet)
+	r.Post("/server/preferences/token/create", s.maybeStrictRateLimit(s.handleOwnerTokenCreate))
+	r.Post("/server/preferences/token/revoke", s.maybeStrictRateLimit(s.handleOwnerTokenRevoke))
 	r.Post("/server/preferences/token/restore", s.maybeStrictRateLimit(s.handleOwnerTokenRestore))
 	r.Post("/server/preferences/token/forget", s.handleOwnerTokenForget)
 	r.Post("/server/preferences/token/reveal", s.maybeStrictRateLimit(s.handleOwnerTokenRevealWeb))
@@ -2044,8 +2051,6 @@ func (s *Server) setupRoutes() {
 	r.Get("/server/preferences/sync", s.handlePreferencesExport)
 	r.Post("/server/preferences/sync", s.maybeRateLimit(s.handlePreferencesSyncPost))
 	r.Get("/server/preferences/sync/import", s.handlePreferencesImport)
-	r.Get("/server/preferences/export", s.redirectLegacyPreferencesPath)
-	r.Get("/server/preferences/import", s.redirectLegacyPreferencesPath)
 	r.Get("/server/contact", s.maybeReadRateLimit(s.handleContact))
 	r.Post("/server/contact", s.maybeStrictRateLimit(s.handleContactPost))
 	// Coordinated-disclosure public pages (PART 11, AI.md 14157-14161).
@@ -2197,6 +2202,8 @@ func (s *Server) setupRoutes() {
 		r.Get("/server/preferences", s.handlePreferences)
 		r.Post("/server/preferences", s.maybeRateLimit(s.handlePreferencesSetAPI))
 		r.Get("/server/preferences/tokens", s.handleOwnerTokensAPI)
+		r.Post("/server/preferences/tokens/primary", s.maybeStrictRateLimit(s.handleOwnerTokenCreate))
+		r.Delete("/server/preferences/tokens/primary", s.maybeStrictRateLimit(s.handleOwnerTokenRevoke))
 		r.Post("/server/preferences/tokens/primary/reveal", s.maybeStrictRateLimit(s.handleOwnerTokenRevealAPI))
 		r.Post("/server/preferences/tokens/primary/rotate", s.maybeStrictRateLimit(s.handleOwnerTokenRotateAPI))
 		r.Post("/server/preferences/tokens", s.maybeRateLimit(s.handleLinkedTokenCreate))
@@ -2876,7 +2883,7 @@ func headerOrDefault(v, def string) string {
 // clearSiteDataValue builds the Clear-Site-Data header value for token
 // revocation / consent withdrawal, honoring execution_contexts (PART 11).
 func clearSiteDataValue(c config.ClearSiteDataConfig) string {
-	v := `"cache", "cookies", "storage"`
+	v := `"cache", "storage"`
 	if c.ExecutionContexts {
 		v += `, "executionContexts"`
 	}
@@ -4034,47 +4041,79 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 // ─── Health & info handlers ───────────────────────────────────────────────────
 
-func (s *Server) buildHealthResponse() HealthResponse {
-	checks := ChecksInfo{
-		Database:  "ok",
-		Cache:     "ok",
-		Disk:      "ok",
-		Config:    "ok",
-		Scheduler: "ok",
-		Datasets:  s.datasetChecks.Snapshot(),
-	}
-	if s.liveCfg().ConfigDegraded {
-		checks.Config = "degraded"
-	}
-
-	var databaseErr error
+func (s *Server) RefreshCoreHealthChecks() {
+	checks := ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok"}
 	if probe, ok := s.db.(database.ConnectionProbe); ok {
-		databaseErr = probe.CheckConnection(context.Background())
-	} else {
-		databaseErr = s.db.Ping()
-	}
-	if databaseErr != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := probe.CheckConnection(ctx); err != nil {
+			checks.Database = "error"
+		}
+		cancel()
+	} else if s.db == nil || s.db.Ping() != nil {
 		checks.Database = "error"
 	}
-
-	// Ping the cache driver (non-fatal for health status but surfaced in checks).
 	if s.cacheStore != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if err := s.cacheStore.Ping(ctx); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		probeKeyBytes := make([]byte, 16)
+		_, cacheErr := crand.Read(probeKeyBytes)
+		probeKey := "healthz:probe:" + hex.EncodeToString(probeKeyBytes)
+		probeValue := strconv.FormatInt(time.Now().UnixNano(), 10)
+		probeCreated := false
+		if cacheErr == nil {
+			cacheErr = s.cacheStore.Set(ctx, probeKey, probeValue, 5*time.Second)
+			probeCreated = cacheErr == nil
+		}
+		if cacheErr == nil {
+			var got string
+			got, cacheErr = s.cacheStore.Get(ctx, probeKey)
+			if cacheErr == nil && got != probeValue {
+				cacheErr = errors.New("cache health probe value mismatch")
+			}
+		}
+		if probeCreated {
+			if err := s.cacheStore.Delete(ctx, probeKey); cacheErr == nil {
+				cacheErr = err
+			}
+		}
+		if cacheErr != nil {
 			checks.Cache = "error"
-		} else if s.cacheDegraded {
-			checks.Cache = "degraded"
 		}
 		cancel()
 	}
-
 	if !s.checkDisk() {
 		checks.Disk = "error"
 	}
-
-	// Scheduler health check via optional callback registered by main.
 	if s.schedHealthFn != nil && !s.schedHealthFn() {
 		checks.Scheduler = "error"
+	}
+	s.coreHealthMu.Lock()
+	s.coreHealthChecks = checks
+	s.coreHealthMu.Unlock()
+}
+
+func (s *Server) buildHealthResponse() HealthResponse {
+	s.coreHealthMu.RLock()
+	checks := s.coreHealthChecks
+	s.coreHealthMu.RUnlock()
+	checks.Config = "ok"
+	if checks.Database == "" {
+		checks.Database = "error"
+	}
+	if checks.Cache == "" {
+		checks.Cache = "error"
+	}
+	if checks.Disk == "" {
+		checks.Disk = "error"
+	}
+	if checks.Scheduler == "" {
+		checks.Scheduler = "error"
+	}
+	checks.Datasets = s.datasetChecks.Snapshot()
+	if s.liveCfg().ConfigDegraded {
+		checks.Config = "degraded"
+	}
+	if s.cacheDegraded {
+		checks.Cache = "error"
 	}
 
 	// Overlay bootstrap is non-critical: starting is healthy, while a failed
@@ -5874,6 +5913,14 @@ func (s *Server) privacyPageData(r *http.Request) map[string]interface{} {
 	data["Privacy"] = &privacy
 	data["Tracking"] = &tracking
 	data["CCPAOptedOut"] = ccpaOptedOut
+	consent := buildConsentClientConfig(cfg, i18n.LangFromRequest(r))
+	data["ConsentPreferences"] = consent.DefaultPreferences
+	data["ConsentAnalytics"] = consent.DefaultAnalytics
+	if prior, ok := priorConsentState(r); ok {
+		data["ConsentPreferences"] = prior.Preferences
+		data["ConsentAnalytics"] = prior.Analytics
+	}
+	data["ConsentAnalyticsConfigured"] = tracking.Enabled()
 	data["ThirdPartyServices"] = cfg.EffectiveThirdParty()
 	data["DPOName"] = strings.TrimSpace(cfg.Server.Contact.DPO.Name)
 	data["DPOEmail"] = cfg.DPOEmailPublic()
@@ -6015,33 +6062,25 @@ func (s *Server) handleConsentSet(w http.ResponseWriter, r *http.Request) {
 	case "decline":
 		// Essential only — Preferences/Analytics stay false.
 	case "save":
-		state.Preferences = strings.TrimSpace(r.PostFormValue("preferences")) != ""
-		state.Analytics = analyticsConfigured && strings.TrimSpace(r.PostFormValue("analytics")) != ""
+		state.Preferences = r.PostForm.Has("consent_preferences")
+		state.Analytics = analyticsConfigured && r.PostForm.Has("consent_analytics")
 	default:
 		s.renderErrorPage(w, r, http.StatusBadRequest, "Invalid consent choice.")
 		return
 	}
-	// A prior choice that granted Preferences/Analytics storage, now revoked
-	// or downgraded, is a consent withdrawal: purge any cache/cookies/storage
-	// that non-essential category may have written (AI.md 14078: "On
-	// token-revocation and consent-withdrawal responses, also include:
-	// Clear-Site-Data: \"cache\", \"cookies\", \"storage\"").
-	if hadPrior && cfg.Web.Headers.ClearSiteData.OnConsentWithdrawal && ((prior.Preferences && !state.Preferences) || (prior.Analytics && !state.Analytics)) {
-		w.Header().Set("Clear-Site-Data", clearSiteDataValue(cfg.Web.Headers.ClearSiteData))
+	withdrawnPreferences := hadPrior && prior.Preferences && !state.Preferences
+	withdrawnAnalytics := hadPrior && prior.Analytics && !state.Analytics
+	if withdrawnPreferences || withdrawnAnalytics {
+		if cfg.Web.Headers.ClearSiteData.OnConsentWithdrawal {
+			w.Header().Set("Clear-Site-Data", clearSiteDataValue(cfg.Web.Headers.ClearSiteData))
+		}
+	}
+	if withdrawnPreferences {
+		expirePreferenceCookies(w, r, s.cookieSecure(r))
 	}
 	b, err := json.Marshal(state)
 	if err != nil {
 		b = []byte(`{"essential":true}`)
-	}
-	secure := r.TLS != nil
-	switch cfg.Server.CSRF.Secure {
-	case "true":
-		secure = true
-	case "false":
-		secure = false
-	}
-	if s.i2pRequestB32(r) != "" {
-		secure = false
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cookie_consent",
@@ -6049,7 +6088,7 @@ func (s *Server) handleConsentSet(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   365 * 24 * 60 * 60,
 		HttpOnly: false,
-		Secure:   secure,
+		Secure:   s.cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	// Consent changes are always audited with a timestamp (AI.md PART 11).
@@ -6285,6 +6324,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 	var blocked []string
 	prefsReq := r
 	if r.PostFormValue("consent_form") == "1" {
+		prior, hadPrior := priorConsentState(r)
 		state := consentState{
 			Essential: true, Preferences: r.PostForm.Has("consent_preferences"),
 			Analytics: s.liveCfg().Server.Tracking.Enabled() && r.PostForm.Has("consent_analytics"),
@@ -6292,6 +6332,17 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 		}
 		encoded, _ := json.Marshal(state)
 		http.SetCookie(w, &http.Cookie{Name: "cookie_consent", Value: url.PathEscape(string(encoded)), Path: "/", MaxAge: prefCookieMaxAge, Secure: s.cookieSecure(r), SameSite: http.SameSiteLaxMode})
+		withdrawnPreferences := hadPrior && prior.Preferences && !state.Preferences
+		withdrawnAnalytics := hadPrior && prior.Analytics && !state.Analytics
+		if withdrawnPreferences || withdrawnAnalytics {
+			cfg := s.liveCfg()
+			if cfg.Web.Headers.ClearSiteData.OnConsentWithdrawal {
+				w.Header().Set("Clear-Site-Data", clearSiteDataValue(cfg.Web.Headers.ClearSiteData))
+			}
+		}
+		if withdrawnPreferences {
+			expirePreferenceCookies(w, r, s.cookieSecure(r))
+		}
 		if s.liveCfg().Server.Privacy.Data.Sold {
 			ccpa := "false"
 			if r.PostForm.Has("ccpa_opt_out") {
@@ -6367,6 +6418,7 @@ func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) bool {
 	for name := range seen {
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), Secure: s.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 	}
+	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: "/server/preferences/tokens", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	s.auditConsentUpdate(r, consentState{Essential: true, Timestamp: time.Now().Unix()})
 	return visibilityResetFailed
 }

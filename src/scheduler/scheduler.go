@@ -89,13 +89,14 @@ type Scheduler struct {
 	loc           *time.Location
 	lockOwner     string
 
-	mu       sync.Mutex
-	tasks    map[string]*taskEntry
-	stop     chan struct{}
-	running  bool
-	stopping bool
-	notifier NotifyFunc
-	logger   func(string, string, ...string)
+	mu        sync.Mutex
+	tasks     map[string]*taskEntry
+	stop      chan struct{}
+	running   bool
+	stopping  bool
+	heartbeat time.Time
+	notifier  NotifyFunc
+	logger    func(string, string, ...string)
 
 	// ctx is cancelled when Stop is called, so in-flight TaskFunc invocations
 	// can observe shutdown and abort promptly (PART 18).
@@ -273,6 +274,7 @@ func (s *Scheduler) Start() {
 	}
 	s.running = true
 	s.stopping = false
+	s.heartbeat = time.Now()
 	s.stop = make(chan struct{})
 	stop := s.stop
 	s.ctx, s.ctxCancel = context.WithCancel(context.Background())
@@ -301,6 +303,12 @@ func (s *Scheduler) Running() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
+}
+
+func (s *Scheduler) Healthy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running && !s.heartbeat.IsZero() && time.Since(s.heartbeat) <= time.Minute
 }
 
 // LoadPersistedState restores task history without registering or running
@@ -514,6 +522,11 @@ func (s *Scheduler) loop(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-ticker.C:
+			s.mu.Lock()
+			if s.running {
+				s.heartbeat = time.Now()
+			}
+			s.mu.Unlock()
 			s.tick()
 		}
 	}

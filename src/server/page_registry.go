@@ -20,17 +20,10 @@ type hubPageView struct {
 }
 
 func (s *Server) preferencePageRegistry() []hubPageDefinition {
-	pages := []hubPageDefinition{{
-		Path: "/server/preferences/sync", TitleKey: "preferences.sync_title",
-		DescriptionKey: "preferences.sync_desc", Order: 10,
-	}}
-	if s.liveCfg().Server.Tokens.MaxLinked > 0 {
-		pages = append(pages, hubPageDefinition{
-			Path: "/server/preferences/tokens", TitleKey: "preferences.owner_tokens",
-			DescriptionKey: "preferences.tokens_desc", Order: 20,
-		})
+	return []hubPageDefinition{
+		{Path: "/server/preferences/sync", TitleKey: "preferences.sync_title", DescriptionKey: "preferences.sync_desc", Order: 10},
+		{Path: "/server/preferences/tokens", TitleKey: "preferences.owner_tokens", DescriptionKey: "preferences.tokens_desc", Order: 20},
 	}
-	return pages
 }
 
 func (s *Server) helpPageRegistry() []hubPageDefinition {

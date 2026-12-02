@@ -169,6 +169,29 @@ func TestToolsListGeneratedFromRoutes(t *testing.T) {
 	}
 }
 
+func TestReadScopeFiltersMutationToolsAndReturnsInsufficientScope(t *testing.T) {
+	h := newTestHandler()
+	h.cfg.Scope = func(*http.Request) string { return "read" }
+	got := decode(t, rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, nil))
+	tools := got["result"].(map[string]any)["tools"].([]any)
+	names := map[string]bool{}
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		names[tool["name"].(string)] = true
+	}
+	if !names["getApiV1PastesId"] || names["postApiV1Pastes"] || names["deleteApiV1PastesId"] {
+		t.Fatalf("read token tool list did not filter by method scope: %v", names)
+	}
+	response := rpc(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"postApiV1Pastes","arguments":{}}}`, nil)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("write tool status=%d body=%s, want 403", response.Code, response.Body.String())
+	}
+	result := decode(t, response)
+	if message := result["error"].(map[string]any)["message"]; message != "insufficient_scope" {
+		t.Fatalf("write tool error=%v, want insufficient_scope", message)
+	}
+}
+
 func TestToolResultCredentialFieldsAreRemovedRecursively(t *testing.T) {
 	got := string(removeCredentialFields([]byte(`{"owner_token":"secret","nested":{"linked_token":"secret2","safe":"value"},"items":[{"api_key":"secret3"}]}`)))
 	for _, secret := range []string{"owner_token", "linked_token", "api_key", "secret"} {

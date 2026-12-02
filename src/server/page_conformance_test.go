@@ -41,6 +41,7 @@ func TestRegisteredPagesConform(t *testing.T) {
 			DisclosureDays: 90, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		},
 	}
+	s.RefreshCoreHealthChecks()
 	s.csrfSecret = bytes.Repeat([]byte{0x5a}, 32)
 	templates, err := s.buildTemplates()
 	if err != nil {
@@ -84,9 +85,6 @@ func TestRegisteredPagesConform(t *testing.T) {
 	}
 	pageHTML := make(map[string]string, len(pages)+1)
 	for path, handler := range pages {
-		if strings.HasSuffix(path, "/tokens") && cfg.Server.Tokens.MaxLinked == 0 {
-			continue
-		}
 		response := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "http://example.test"+path, nil)
 		request.Header.Set("Accept", "text/html")

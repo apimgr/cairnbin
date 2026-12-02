@@ -2847,6 +2847,7 @@ func TestSecurityHeadersHSTS(t *testing.T) {
 
 type stubDB struct {
 	pingErr           error
+	pingCount         int
 	pastesCount       int64
 	taskHistory       []*database.TaskHistory
 	historyErr        error
@@ -2856,7 +2857,7 @@ type stubDB struct {
 
 func (d *stubDB) Close() error                { return nil }
 func (d *stubDB) Type() string                { return "stub" }
-func (d *stubDB) Ping() error                 { return d.pingErr }
+func (d *stubDB) Ping() error                 { d.pingCount++; return d.pingErr }
 func (d *stubDB) CountPastes() (int64, error) { return d.pastesCount, nil }
 
 func (d *stubDB) CreatePaste(p *model.Paste) error { return nil }
@@ -2943,6 +2944,7 @@ func TestBuildHealthResponse(t *testing.T) {
 	t.Run("healthy when db ping ok", func(t *testing.T) {
 		db := &stubDB{pingErr: nil, pastesCount: 42}
 		s := newServerWithDB(&config.Config{}, db)
+		s.RefreshCoreHealthChecks()
 		hr := s.buildHealthResponse()
 		if hr.Checks.Database != "ok" {
 			t.Errorf("database check = %q, want ok", hr.Checks.Database)
@@ -2952,11 +2954,27 @@ func TestBuildHealthResponse(t *testing.T) {
 	t.Run("database error when ping fails", func(t *testing.T) {
 		db := &stubDB{pingErr: os.ErrClosed}
 		s := newServerWithDB(&config.Config{}, db)
+		s.RefreshCoreHealthChecks()
 		hr := s.buildHealthResponse()
 		if hr.Checks.Database != "error" {
 			t.Errorf("database check = %q, want error", hr.Checks.Database)
 		}
 	})
+}
+
+func TestBuildHealthResponseReadsCachedCoreChecks(t *testing.T) {
+	db := &stubDB{}
+	s := newServerWithDB(&config.Config{}, db)
+	s.RefreshCoreHealthChecks()
+	probes := db.pingCount
+	for range 2 {
+		if got := s.buildHealthResponse().Checks.Database; got != "ok" {
+			t.Fatalf("database health = %q, want cached ok", got)
+		}
+	}
+	if db.pingCount != probes {
+		t.Fatalf("health response ran database probe: count %d -> %d", probes, db.pingCount)
+	}
 }
 
 func TestHealthDatasetChecksAreCachedOrderedAndAffectStatus(t *testing.T) {
@@ -2968,6 +2986,7 @@ func TestHealthDatasetChecksAreCachedOrderedAndAffectStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.datasetChecks.Refresh(now)
+	s.RefreshCoreHealthChecks()
 	hr := s.buildHealthResponse()
 	if hr.Status != "degraded" || len(hr.Checks.Datasets) != 1 || hr.Checks.Datasets[0].Status != "degraded" {
 		t.Fatalf("health response did not expose stale dataset check: status=%q checks=%+v", hr.Status, hr.Checks.Datasets)
@@ -3026,6 +3045,7 @@ func TestNVDHealthCheckValidatesStoredCVEArray(t *testing.T) {
 func TestHandleHealthzJSON(t *testing.T) {
 	db := &stubDB{pingErr: nil, pastesCount: 10}
 	s := newServerWithDB(&config.Config{}, db)
+	s.RefreshCoreHealthChecks()
 
 	r := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
 	r.Header.Set("Accept", "application/json")
@@ -3059,6 +3079,7 @@ func TestBuildHealthResponseScheduler(t *testing.T) {
 		db := &stubDB{}
 		s := newServerWithDB(&config.Config{}, db)
 		s.SetSchedulerHealthFn(func() bool { return false })
+		s.RefreshCoreHealthChecks()
 
 		hr := s.buildHealthResponse()
 		if hr.Checks.Scheduler != "error" {
@@ -3072,6 +3093,7 @@ func TestBuildHealthResponseScheduler(t *testing.T) {
 	t.Run("unhealthy when db error", func(t *testing.T) {
 		db := &stubDB{pingErr: os.ErrClosed}
 		s := newServerWithDB(&config.Config{}, db)
+		s.RefreshCoreHealthChecks()
 		hr := s.buildHealthResponse()
 		if hr.Status != "unhealthy" {
 			t.Errorf("status = %q, want unhealthy", hr.Status)
@@ -3102,6 +3124,7 @@ func TestHandleHealthz(t *testing.T) {
 		// This does not depend on templates being loaded.
 		db := &stubDB{}
 		s := newServerWithDB(&config.Config{}, db)
+		s.RefreshCoreHealthChecks()
 		r := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
 		r.Header.Set("Accept", "application/json, text/html")
 		r.Header.Set("User-Agent", "Mozilla/5.0")
@@ -3122,6 +3145,7 @@ func TestHandleHealthz(t *testing.T) {
 	t.Run("text UA returns 200 plain text", func(t *testing.T) {
 		db := &stubDB{}
 		s := newServerWithDB(&config.Config{}, db)
+		s.RefreshCoreHealthChecks()
 		r := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
 		r.Header.Set("User-Agent", "curl/8.0.0")
 		w := httptest.NewRecorder()
@@ -4355,6 +4379,7 @@ func TestNewServeHTTP(t *testing.T) {
 	db := &stubDB{}
 	cfg := config.DefaultConfig()
 	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	s.RefreshCoreHealthChecks()
 
 	routes := []struct {
 		method string
@@ -4473,6 +4498,7 @@ func TestNewHandlersWithTemplates(t *testing.T) {
 	db := &stubDB{}
 	cfg := config.DefaultConfig()
 	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	s.RefreshCoreHealthChecks()
 
 	t.Run("handleHome_html", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -4500,7 +4526,7 @@ func TestNewHandlersWithTemplates(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.handleHealthz(w, r)
 		if w.Code != http.StatusOK {
-			t.Errorf("healthz HTML status = %d, want 200", w.Code)
+			t.Errorf("healthz HTML status = %d, want 200; body: %s", w.Code, w.Body.String())
 		}
 		// The single-node Cluster section was removed: AI.md 2097 states this app
 		// has no cluster mode. A template referencing the dropped Cluster struct
