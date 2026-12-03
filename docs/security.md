@@ -59,7 +59,7 @@ new token once as `Admin token (shown once): ...`; later starts show only
 ## Rate Limiting
 
 - Rate limiting is always on. Defaults: 120 reads/minute, 10 writes/minute, 120 health checks/minute, and a 240/minute global burst. Anonymous requests use per-IP counters; valid Bearer requests use per-token counters; failed Bearer authentication is counted per IP.
-- `server.rate_limit.strict` limits token reveal, rotation, and restore to 10 attempts per IP or owner per 15 minutes. `auth_failures` locks an IP after 5 invalid, revoked, or expired Bearer tokens in 15 minutes; a valid credential remains blocked while that counter is at its limit.
+- `server.rate_limit.strict` limits token reveal, rotation, and restore to 10 attempts per IP or owner per 15 minutes. `auth_failures` locks an IP after 5 invalid, revoked, or expired Bearer tokens in 15 minutes, and also applies a 20-attempt budget to each existing token prefix and a 1,000-attempt server-wide budget. Valid credentials are never blocked by the shared prefix or global budgets.
 - Configure all classes under `server.rate_limit`. Sliding-window counters persist in `server.db` by default or use the configured Redis/Valkey cache. If an external cache fails, the server falls back to per-instance memory counters and reports degraded cache health.
 - A client that sends more than 10x the read limit in a minute is blocked for an hour (`server.security.abuse_detection`)
 - Rate limiting protects the server against abuse — it is not a usage cap
