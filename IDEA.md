@@ -256,6 +256,47 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 
 The legacy owner-token browser name remains usable during the configured cookie lifetime after startup so existing visitors can move to the current name without losing paste ownership.
 
+### Page routes
+
+| Path | Method | Description |
+|------|--------|-------------|
+| `/` | GET | Render the paste creation homepage. |
+| `/` | POST | Dispatch curl-upload compatibility requests or create a paste from the native form. |
+| `/pastes` | GET | List recent public pastes and render the paste list page. |
+| `/pastes` | POST | Create a paste from the no-JavaScript web form. |
+| `/recent` | GET | Compatibility alias for the recent-paste list. |
+| `/list` | GET | Microbin-compatible alias for the recent-paste list. |
+| `/archive` | GET | Pastebin-compatible alias for the recent-paste list. |
+| `/trends` | GET | Pastebin-compatible alias for the recent-paste list. |
+| `/create` | GET | Render the paste creation form compatibility page. |
+| `/create` | POST | Create a paste from the compatibility form. |
+| `/guide` | GET | Redirect to the server help page. |
+| `/emb_help` | GET | Redirect to the server help page. |
+| `/about` | GET | Redirect to the server about page. |
+| `/raw/{id}` | GET | Return literal paste content. |
+| `/r/{id}` | GET | Return literal paste content through the short raw alias. |
+| `/dl/{id}` | GET | Download the original paste content. |
+| `/download/{id}` | GET | Download the original paste content. |
+| `/file/{id}` | GET | Microbin-compatible download alias. |
+| `/emb/{id}` | GET | Render the paste for iframe embedding. |
+| `/qr/{id}` | GET | Render the paste QR code page. |
+| `/qr/{id}/image` | GET | Return the paste QR code as a PNG image. |
+| `/remove/{id}` | GET | Render the paste deletion form. |
+| `/remove/{id}` | POST | Delete a paste using its owner token. |
+| `/upload` | POST | Create a microbin-compatible paste from an upload form. |
+| `/upload/{id}` | GET | Render a microbin-compatible paste view. |
+| `/p/{id}` | GET | Render a paste through the Microbin short URL. |
+| `/{id}/raw` | GET | Return literal paste content through the Pastebin-compatible raw route. |
+| `/url/{id}` | GET | Redirect a short link to its target. |
+| `/u/{id}` | GET | Redirect a short link through the Microbin alias. |
+| `/view/{id}` | GET | Render a Stikked-compatible paste view without redirecting links. |
+| `/view/raw/{id}` | GET | Return literal content through the Stikked-compatible raw route. |
+| `/auth/{id}` | GET | Redirect the unsupported legacy authentication route to the homepage. |
+| `/auth_raw/{id}` | GET | Redirect the unsupported legacy raw-authentication route to the homepage. |
+| `/auth_remove_private/{id}` | GET | Redirect the unsupported legacy private-delete route to the homepage. |
+| `/u/{username}` | GET | Redirect the unsupported legacy user route to the homepage. |
+| `/{id}` | GET | Render a paste by its short ID. |
+
 ### FAQ
 
 **Do I need an account to create a paste?**
