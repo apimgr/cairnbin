@@ -219,6 +219,7 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | GET | `/api/{api_version}/pastes/{id}` | None for public pastes; owner Bearer token for owned unlisted pastes | Retrieve one paste as JSON; returns its public fields and content. |
 | DELETE | `/api/{api_version}/pastes/{id}` | Paste owner token or operator Bearer token | Delete a paste before expiry; returns the deletion result. |
 | GET | `/api/{api_version}/pastes/{id}/raw` | None | Retrieve literal paste content; returns raw bytes and the detected content type. |
+| GET | `/api/{api_version}/cli/binaries/{filename}` | None by default; optional operator Bearer token | Stream the published CLI binary for the requested platform. |
 | GET | `/api/{api_version}/server/auth/check` | Bearer token | Identify whether a presented token is an operator or owner token without returning the token or updating its activity; returns the token class. |
 | GET | `/api/{api_version}/server/contact` | None | Return public contact-form metadata and available verification options. |
 | POST | `/api/{api_version}/server/contact` | None; anti-spam verification may be required by configuration | Submit a contact message; returns the submission result without exposing operator-only contact data. |

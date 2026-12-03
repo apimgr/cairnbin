@@ -354,13 +354,13 @@ Updates are verified against the release's `sha256.txt` before install.
 
 The server hands out `cairnbin-cli` builds for CLI self-update. `/api/autodiscover`
 lists each available build under `cli_versions` (`{os}-{arch}` → `version` and
-`sha256`), and `GET /cli/binaries/cairnbin-cli-{os}-{arch}[.exe]` streams it.
+`sha256`), and `GET /api/{api_version}/cli/binaries/cairnbin-cli-{os}-{arch}[.exe]` streams it.
 Builds come from `{data_dir}/cli/binaries/` plus the `cairnbin-cli` installed
 next to the server binary (the container image ships it).
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `binary_download.require_auth` | `false` | Require the server token (bearer) for `/cli/binaries/*`; public by default so new users can install the CLI first |
+| `binary_download.require_auth` | `false` | Require the server token (bearer) for `/api/{api_version}/cli/binaries/*`; public by default so new users can install the CLI first |
 
 ### Backups (`server.backup`)
 

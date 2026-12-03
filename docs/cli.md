@@ -154,7 +154,7 @@ cairnbin-cli update yes
 
 `cairnbin-cli --update check` and `cairnbin-cli --update yes` are equivalent.
 The update check uses the selected server's `/api/autodiscover` metadata and
-`/cli/binaries/` download route. It reports when no binary is published for
+`/api/{api_version}/cli/binaries/` download route. It reports when no binary is published for
 the current OS and architecture.
 
 ### version
