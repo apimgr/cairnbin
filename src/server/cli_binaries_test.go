@@ -24,7 +24,7 @@ func cliTestServer(t *testing.T, requireAuth bool) (*Server, http.Handler, strin
 	s := &Server{cfg: cfg, dataDir: dir, version: "1.2.3"}
 	s.operatorTokenHash = sha256.Sum256([]byte("tok_operator"))
 	r := chi.NewRouter()
-	r.Get("/cli/binaries/{name}", s.handleCLIBinary)
+	r.Get("/api/v1/cli/binaries/{filename}", s.handleCLIBinary)
 	return s, r, filepath.Join(dir, "cli", "binaries")
 }
 
@@ -48,7 +48,7 @@ func TestCLIBinary_IndexAndDownload(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/cli/binaries/cairnbin-cli-linux-arm64", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/cairnbin-cli-linux-arm64", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != string(body) {
 		t.Fatalf("download = %d %q", rec.Code, rec.Body.String())
 	}
@@ -62,7 +62,7 @@ func TestCLIBinary_RejectsUnknownAndTraversal(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(binDir, "cairnbin-cli-linux-amd64"), []byte("x"), 0o755)
 	for _, name := range []string{"cairnbin-cli-linux-riscv", "..%2Fserver.yml", "cairnbin-cli-linux-amd64.sh", "cairnbin-cli-darwin-arm64"} {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/cli/binaries/"+name, nil))
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/"+name, nil))
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%s: status %d, want 404", name, rec.Code)
 		}
@@ -74,11 +74,11 @@ func TestCLIBinary_RequireAuth(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(binDir, "cairnbin-cli-linux-amd64"), []byte("x"), 0o755)
 
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/cli/binaries/cairnbin-cli-linux-amd64", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/cairnbin-cli-linux-amd64", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("anonymous = %d, want 401", rec.Code)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/cli/binaries/cairnbin-cli-linux-amd64", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/cairnbin-cli-linux-amd64", nil)
 	req.Header.Set("Authorization", "Bearer tok_operator")
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

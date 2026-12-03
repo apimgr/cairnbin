@@ -62,10 +62,24 @@ func TestOfflineCacheEligibilityRequiresPublicNavigation(t *testing.T) {
 	}
 }
 
+func requestWithValidCSRF(t *testing.T, s *Server, r *http.Request) *http.Request {
+	t.Helper()
+	token, err := s.generateCSRFToken("")
+	if err != nil {
+		t.Fatalf("generate CSRF token: %v", err)
+	}
+	cfg := s.liveCfg().Server.CSRF
+	r.AddCookie(&http.Cookie{Name: cfg.CookieName, Value: token})
+	r.Header.Set(cfg.HeaderName, token)
+	return r
+}
+
 func TestAllowHeaderIncludesImplicitHead(t *testing.T) {
 	s := New(&stubDB{}, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	s.csrfSecret = []byte("test-csrf-secret-key-for-unit-tests")
 	rec := httptest.NewRecorder()
-	s.router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/feed.xml", nil))
+	request := requestWithValidCSRF(t, s, httptest.NewRequest(http.MethodPut, "/feed.xml", nil))
+	s.router.ServeHTTP(rec, request)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("unsupported method status = %d, want 405", rec.Code)
 	}
@@ -76,6 +90,7 @@ func TestAllowHeaderIncludesImplicitHead(t *testing.T) {
 
 func TestPublicPageOfflineCacheHeadersAreVariantSafe(t *testing.T) {
 	s := New(&stubDB{}, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	s.csrfSecret = []byte("test-csrf-secret-key-for-unit-tests")
 	request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
 	request.Header.Set("Sec-Fetch-Dest", "document")
 	request.Header.Set("Accept", "text/html")

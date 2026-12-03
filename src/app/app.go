@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -40,8 +39,9 @@ import (
 	"github.com/apimgr/cairnbin/src/pid"
 	"github.com/apimgr/cairnbin/src/scheduler"
 	"github.com/apimgr/cairnbin/src/server"
-	"github.com/apimgr/cairnbin/src/service"
 	"github.com/apimgr/cairnbin/src/shell"
+	platformsignal "github.com/apimgr/cairnbin/src/signal"
+	"github.com/apimgr/cairnbin/src/svcmgr"
 	"github.com/apimgr/cairnbin/src/task"
 	"github.com/apimgr/cairnbin/src/tor"
 	"github.com/apimgr/cairnbin/src/updater"
@@ -142,7 +142,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 	configuredLang, _ := config.ReadLanguage(filepath.Join(earlyConfigDir, "server.yml"))
 	earlyLang := i18n.GetLanguage(langFlag, configuredLang)
-	service.SetOutputLanguage(earlyLang)
+	svcmgr.SetOutputLanguage(earlyLang)
 	maintenance.SetOutputLanguage(earlyLang)
 
 	if showHelp {
@@ -220,44 +220,44 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	if serviceCmd != "" {
 		switch serviceCmd {
 		case "--help", "help":
-			service.PrintHelp(binaryName, earlyLang)
+			svcmgr.PrintHelp(binaryName, earlyLang)
 		case "start":
-			if err := service.Start(); err != nil {
+			if err := svcmgr.Start(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "start", err)
 				return 1
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "service_started"))
 		case "stop":
-			if err := service.Stop(); err != nil {
+			if err := svcmgr.Stop(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "stop", err)
 				return 1
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "service_stopped"))
 		case "restart":
-			if err := service.Restart(); err != nil {
+			if err := svcmgr.Restart(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "restart", err)
 				return 1
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "service_restarted"))
 		case "reload":
-			if err := service.Reload(); err != nil {
+			if err := svcmgr.Reload(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "reload", err)
 				return 1
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "service_reloaded"))
 		case "--install":
-			if err := service.Install(); err != nil {
+			if err := svcmgr.Install(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "install", err)
 				return 1
 			}
 		case "--disable":
-			if err := service.Disable(); err != nil {
+			if err := svcmgr.Disable(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "disable", err)
 				return 1
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "service_disabled"))
 		case "--uninstall":
-			if err := service.Uninstall(); err != nil {
+			if err := svcmgr.Uninstall(); err != nil {
 				writeServiceFailure(stderr, earlyLang, binaryName, "uninstall", err)
 				return 1
 			}
@@ -740,7 +740,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			})
 			// PART 22: restart through the service manager when a system
 			// service is running; otherwise re-exec the new binary in place.
-			if restarted, svcErr := service.RestartAfterUpdate(); restarted {
+			if restarted, svcErr := svcmgr.RestartAfterUpdate(); restarted {
 				if svcErr != nil {
 					_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "service_restart_failed", "binary", binaryName, "error", svcErr.Error()))
 					return 1
@@ -854,13 +854,14 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// here could migrate drop-ins and leave them root-owned after privilege drop.
 	if showStatus {
 		cfgPath := filepath.Join(configDir, "server.yml")
-		port := config.PeekServerPort(cfgPath)
+		port := earlyPortOverride(portFlag)
 		if port == "" {
-			port = strings.TrimSpace(os.Getenv("PORT"))
+			port = config.PeekServerPort(cfgPath)
 		}
 		if port == "" {
 			port = "80"
 		}
+		port, _ = config.SplitPorts(port)
 		address := config.PeekServerAddress(cfgPath)
 		if listen := strings.TrimSpace(os.Getenv("LISTEN")); listen != "" {
 			address = listen
@@ -978,15 +979,12 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 	}
 	if maintenanceCmd != "scheduler" {
-		if err := service.EnsureServiceAccount(""); err != nil {
+		if err := svcmgr.EnsureServiceAccount(""); err != nil {
 			log.Printf("ERROR: could not ensure service account: %v", err)
 			return 69
 		}
 	}
-	earlyPort := portFlag
-	if earlyPort == "" {
-		earlyPort = strings.TrimSpace(os.Getenv("PORT"))
-	}
+	earlyPort := earlyPortOverride(portFlag)
 	if earlyPort == "" {
 		earlyPort = earlyConfigPort
 	}
@@ -1830,11 +1828,11 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 		// Graceful-shutdown signals (platform-specific set, PART 8).
 		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, shutdownSignals()...)
+		platformsignal.NotifyShutdown(sig)
 
 		// Non-shutdown platform signals (Unix only): SIGHUP ignored (config
 		// auto-reloads), SIGUSR1 reopens logs, SIGUSR2 dumps a status summary.
-		installPlatformSignals(
+		platformsignal.InstallPlatformSignals(
 			func() {
 				log.Printf("SIGUSR1: reopening log files")
 				if err := logMgr.Reopen(); err != nil {
@@ -1887,14 +1885,14 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			reason := "signal"
 			select {
 			case <-sig:
-				if service.ConsumeUpdateRestartMarker() {
+				if svcmgr.ConsumeUpdateRestartMarker() {
 					reason = "update restart"
 				}
 			case <-serviceStop:
 				reason = "service stop"
 			case <-parent.Done():
 				reason = "context cancellation"
-				if service.ConsumeUpdateRestartMarker() {
+				if svcmgr.ConsumeUpdateRestartMarker() {
 					reason = "update restart"
 				}
 			}
@@ -1975,8 +1973,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// On Windows, if we were started by the SCM, hand control to the service
 	// handler. On all other platforms (and interactive Windows), run directly.
-	if service.IsWindowsService() {
-		if err := service.RunAsWindowsServiceWithStop(appName, runServer); err != nil {
+	if svcmgr.IsWindowsService() {
+		if err := svcmgr.RunAsWindowsServiceWithStop(appName, runServer); err != nil {
 			log.Printf("warning: windows service startup failed; continuing in the foreground: %v", err)
 			runServer(nil)
 		}
@@ -2933,6 +2931,16 @@ func emitStartupOutput(w io.Writer, cfg banner.BannerConfig, address, configPath
 	if cfg.FirstRun {
 		log.Printf("first run: generated config at %s", configPath)
 	}
+}
+
+func earlyPortOverride(flagValue string) string {
+	if value := strings.TrimSpace(flagValue); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(os.Getenv("CAIRNBIN_PORT")); value != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv("PORT"))
 }
 
 func earlyListenAddresses(address, portSpec string) []string {

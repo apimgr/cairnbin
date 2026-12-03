@@ -13,7 +13,7 @@
    ============================================ */
 /* PART 16: header/nav/footer never pin to the viewport — the header scrolls
    with the page (only the toast container and cookie banner may be fixed). */
-.header {
+.site-header {
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -61,7 +61,8 @@
   display: none;
 }
 
-.nav-link {
+.nav-links a,
+.nav-panel a {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -74,12 +75,14 @@
   transition: all var(--transition-fast);
 }
 
-.nav-link:hover {
+.nav-links a:hover,
+.nav-panel a:hover {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
 
-.nav-link.active {
+.nav-links a.active,
+.nav-panel a.active {
   color: var(--color-accent-primary);
   background: var(--color-accent-tint);
 }
@@ -116,7 +119,7 @@ body:has(.nav-checkbox:focus-visible) .nav-toggle {
   background: var(--color-bg-hover);
 }
 
-/* Slide-in mobile panel (CSS-only, driven by the hidden .nav-checkbox) */
+/* Mobile panel visibility is controlled by the hidden .nav-checkbox. */
 .nav-panel {
   position: fixed;
   inset-block: 0;
@@ -132,14 +135,10 @@ body:has(.nav-checkbox:focus-visible) .nav-toggle {
   background: var(--color-bg-secondary);
   border-inline-start: 1px solid var(--color-border);
   box-shadow: var(--shadow-lg);
-  transform: translateX(100%);
-  transition: transform var(--transition-fast), visibility var(--transition-fast);
+  opacity: 0;
+  transition: opacity var(--transition-fast), visibility var(--transition-fast);
   visibility: hidden;
   z-index: var(--z-drawer);
-}
-
-[dir="rtl"] .nav-panel {
-  transform: translateX(-100%);
 }
 
 .nav-close {
@@ -160,7 +159,7 @@ body:has(.nav-checkbox:focus-visible) .nav-toggle {
   background: var(--color-bg-hover);
 }
 
-.nav-panel .nav-link {
+.nav-panel a {
   width: 100%;
 }
 
@@ -178,7 +177,7 @@ body:has(.nav-checkbox:checked) {
 }
 
 body:has(.nav-checkbox:checked) .nav-panel {
-  transform: none;
+  opacity: 1;
   visibility: visible;
 }
 
@@ -199,7 +198,7 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   flex: 0 0 auto;
 }
 
-.header-link {
+.site-header-link {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -214,7 +213,7 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   font-size: var(--font-size-lg);
 }
 
-.header-link:hover {
+.site-header-link:hover {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
@@ -287,7 +286,7 @@ body:has(.nav-checkbox:checked) .nav-overlay {
 }
 
 /* Smart menu measurement is an optional enhancement on tablet and wider. */
-.header.nav-measure .nav-links {
+.site-header.nav-measure .nav-links {
   display: flex;
   position: absolute;
   visibility: hidden;
@@ -322,34 +321,16 @@ body:has(.nav-checkbox:checked) .nav-overlay {
 /* ============================================
    Footer
    ============================================ */
-.footer {
+.site-footer {
   background: var(--color-bg-secondary);
   border-top: 1px solid var(--color-border);
-  padding: var(--space-8) 0;
-  margin-top: auto;
-}
-
-.footer-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-5);
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 var(--space-4);
+  padding: var(--space-8) var(--space-4);
   text-align: center;
 }
 
 /* Footer rows are consecutive <p> elements with tight spacing, never <br> spacers */
-.footer p {
-  margin: var(--space-1) 0;
-}
-
-/* md */
-@media (min-width: 768px) {
-  .footer-content {
-    padding: 0 var(--space-6);
-  }
+.site-footer p {
+  margin: 0.25rem 0;
 }
 
 /* Operator custom branding rendered above the default footer (PART 16) */
@@ -374,7 +355,7 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   flex-shrink: 0;
 }
 
-.footer-onion-address {
+.onion-address {
   background: var(--color-bg-tertiary, var(--color-bg));
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
@@ -413,7 +394,7 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   flex-shrink: 0;
 }
 
-.footer-i2p-address {
+.i2p-address {
   background: var(--color-bg-tertiary, var(--color-bg));
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
@@ -486,22 +467,7 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   user-select: none;
 }
 
-.footer-install {
-  display: flex;
-  justify-content: center;
-}
-
-.footer-install-btn {
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  font-family: inherit;
-  min-height: 44px;
-  min-width: 44px;
-}
-
-.install-dialog {
+.confirm-dialog {
   background: var(--color-bg-card);
   color: var(--color-text-primary);
   border: 1px solid var(--color-border);
@@ -511,27 +477,23 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   width: 90%;
 }
 
-.install-dialog::backdrop {
+.confirm-dialog::backdrop {
   background: var(--color-backdrop);
 }
 
-.install-dialog-title {
+.confirm-dialog-title {
   margin-block-end: var(--space-4);
   font-size: var(--font-size-lg);
 }
 
-.install-dialog-steps {
-  margin-block-end: var(--space-4);
-  padding-inline-start: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.install-dialog-actions {
+.confirm-dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+#install [data-install-action][hidden] {
+  display: none;
 }
 
 .confirm-dialog-message {
@@ -1325,7 +1287,7 @@ textarea:user-invalid ~ .field-error {
 /* ============================================
    Site Banner / Announcements (PART 16, AI.md 22517-22605)
    Server-rendered, first element inside <body> (after the skip link).
-   Dismissal posts to /announcements/dismiss with zero JS; app.js only makes
+   Dismissal posts to /server/announcements/dismiss with zero JS; app.js only makes
    it reload-free.
    ============================================ */
 .site-banner {
@@ -1430,10 +1392,6 @@ textarea:user-invalid ~ .field-error {
   align-items: center;
 }
 
-#site-banner-stack {
-  position: static;
-}
-
 .sw-update-banner__btn-apply {
   background: var(--color-info);
   border: none;
@@ -1463,20 +1421,27 @@ textarea:user-invalid ~ .field-error {
    Cookie Consent Banner and Preferences (PART 31)
    ============================================ */
 
-.cookie-banner {
+.banner-dock {
   position: fixed;
   inset-inline: 0;
-  bottom: 0;
+  inset-block-end: 0;
   z-index: var(--z-banner);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.banner-dock > * {
+  pointer-events: auto;
+}
+
+.cookie-banner {
+  position: static;
   width: 100%;
   background: var(--color-accent-primary);
   color: var(--color-on-accent);
   box-shadow: var(--shadow-lg);
-}
-
-.cookie-banner-top {
-  top: 0;
-  bottom: auto;
 }
 
 .cookie-banner-content {
@@ -2164,7 +2129,8 @@ textarea:user-invalid ~ .field-error {
   gap: var(--space-2);
 }
 
-.header-icon {
+.site-header-link svg,
+.theme-button svg {
   display: block;
   width: 1.25rem;
   height: 1.25rem;
@@ -2205,10 +2171,6 @@ textarea:user-invalid ~ .field-error {
   color: var(--color-error);
 }
 
-.token-page {
-  max-width: none;
-}
-
 .token-page-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2226,21 +2188,6 @@ textarea:user-invalid ~ .field-error {
 }
 
 .token-help {
-  color: var(--color-text-muted);
-}
-
-.token-status {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.5rem;
-  margin-block: var(--space-1);
-  color: var(--color-success);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
-.token-status.status-expired,
-.token-status.status-revoked {
   color: var(--color-text-muted);
 }
 
@@ -2366,19 +2313,15 @@ textarea:user-invalid ~ .field-error {
 
 /* md */
 @media (min-width: 768px) {
-  .token-page {
-    max-width: 40rem;
-    margin-inline: auto;
-  }
-
   .token-list:has(.token-item:nth-child(2)) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .token-item {
-    padding: var(--space-4);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    padding: var(--space-4) 0;
+    border: 0;
+    border-top: 1px solid var(--color-border);
+    border-radius: 0;
   }
 
   .token-toolbar {
@@ -2403,10 +2346,6 @@ textarea:user-invalid ~ .field-error {
 
 /* lg */
 @media (min-width: 1024px) {
-  .token-page {
-    max-width: 72rem;
-  }
-
   .token-page-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas:

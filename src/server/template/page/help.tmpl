@@ -356,6 +356,26 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
           <p>{{th .Lang "help.ts_403_body"}}</p>
       </section>
       {{if .PageContent}}<section class="section-card" aria-labelledby="configured-help"><h2 id="configured-help">{{t .Lang "help.custom_content"}}</h2><div class="markdown-content">{{.PageContent}}</div></section>{{end}}
+      <section class="section-card" id="install" aria-labelledby="install-heading">
+        <h2 id="install-heading">{{t .Lang "help.install_title"}}</h2>
+        <p>{{t .Lang "help.install_why"}}</p>
+        <ul>
+          <li>{{t .Lang "help.install_reason_window"}}</li>
+          <li>{{t .Lang "help.install_reason_icon"}}</li>
+          <li>{{t .Lang "help.install_reason_speed"}}</li>
+          <li>{{t .Lang "help.install_reason_offline"}}</li>
+        </ul>
+        <p>{{t .Lang "help.install_not"}}</p>
+        <h3>{{t .Lang "help.install_how"}}</h3>
+        <ul class="install-steps">
+          <li>{{t .Lang "help.install_chrome_edge"}}</li>
+          <li>{{t .Lang "help.install_safari_ios"}}</li>
+          <li>{{t .Lang "help.install_safari_macos"}}</li>
+          <li>{{t .Lang "help.install_firefox_android"}}</li>
+          <li>{{t .Lang "help.install_firefox_desktop"}}</li>
+        </ul>
+        <button type="button" class="btn btn-primary" data-install-action hidden>{{t .Lang "help.install_action"}}</button>
+      </section>
       <section class="section-card" aria-labelledby="more-help">
         <h2 id="more-help">{{t .Lang "help.more"}}</h2>
         <ul class="hub-list">

@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ctxKeyAuthToken carries the bearer/API token presented with the request.
@@ -67,6 +69,15 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 					writeAPIError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "errors.rate_limited")
 					return
 				}
+				if retry, limited := s.recordSharedAuthFailure(token); limited {
+					seconds := int(retry.Seconds())
+					if seconds < 1 {
+						seconds = 1
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(seconds))
+					writeAPIError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "errors.rate_limited")
+					return
+				}
 			}
 		}
 		if token == "" {
@@ -92,6 +103,48 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (s *Server) recordSharedAuthFailure(token string) (time.Duration, bool) {
+	limited := false
+	var retry time.Duration
+	if prefix := s.existingAuthTokenPrefix(token); prefix != "" && s.authPrefixLimiter != nil {
+		allowed, window := s.authPrefixLimiter.allowWithRetry("prefix:" + prefix + ":auth_failures")
+		if !allowed {
+			limited = true
+			retry = window
+		}
+	}
+	if s.authGlobalLimiter != nil {
+		allowed, window := s.authGlobalLimiter.allowWithRetry("global:auth_failures")
+		if !allowed {
+			limited = true
+			if window > retry {
+				retry = window
+			}
+		}
+	}
+	return retry, limited
+}
+
+func (s *Server) existingAuthTokenPrefix(token string) string {
+	const prefixLength = 8
+	if len(token) < prefixLength || (!strings.HasPrefix(token, "own_") && !strings.HasPrefix(token, "adm_")) {
+		return ""
+	}
+	prefix := token[:prefixLength]
+	if cfg := s.liveCfg(); cfg != nil {
+		operatorToken := cfg.Server.Token
+		if len(operatorToken) >= prefixLength && subtle.ConstantTimeCompare([]byte(prefix), []byte(operatorToken[:prefixLength])) == 1 {
+			return prefix
+		}
+	}
+	if s.db != nil {
+		if found, err := s.db.HasAPITokenPrefix(prefix); err == nil && found {
+			return prefix
+		}
+	}
+	return ""
 }
 
 func readOnlyHTTPMethod(method string) bool {

@@ -218,7 +218,7 @@ func TestLangFromRequest(t *testing.T) {
 		// Query parameter wins over everything else
 		{"query_param_supported", "/?lang=fr", "", "", "fr"},
 		{"query_param_unsupported_falls_back_to_en", "/?lang=ru", "", "", "en"},
-		{"query_param_unsupported_falls_through_to_cookie", "/?lang=ru", "fr", "", "fr"},
+		{"query_param_unsupported_ignores_cookie", "/?lang=ru", "fr", "", "en"},
 		{"query_param_uppercase", "/?lang=FR", "", "", "fr"},
 
 		// Cookie wins when no query param
@@ -371,6 +371,9 @@ func TestJSBundle(t *testing.T) {
 	if m["copy"] != "Copy" {
 		t.Errorf("JSBundle(en)[copy] = %q; want Copy", m["copy"])
 	}
+	if m["pwa_offline_heading"] != "You are offline" || m["pwa_offline_retry"] != "Try Again" {
+		t.Errorf("JSBundle(en) offline strings = %q/%q", m["pwa_offline_heading"], m["pwa_offline_retry"])
+	}
 
 	de := JSBundle("de")
 	var dm map[string]string
@@ -379,6 +382,9 @@ func TestJSBundle(t *testing.T) {
 	}
 	if dm["update_now"] != "Jetzt aktualisieren" {
 		t.Errorf("JSBundle(de)[update_now] = %q; want German value", dm["update_now"])
+	}
+	if dm["pwa_offline_heading"] == "You are offline" || dm["pwa_offline_retry"] == "Try Again" {
+		t.Error("JSBundle(de) did not translate the offline fallback strings")
 	}
 
 	// Unsupported locale falls back to English.
@@ -563,8 +569,9 @@ func TestConfigure_AvailableDefaultAndDisabled(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/?lang=es", nil)
+	req.AddCookie(&http.Cookie{Name: "lang", Value: "fr"})
 	if got := LangFromRequest(req); got != "de" {
-		t.Errorf("unavailable ?lang= = %q, want default de", got)
+		t.Errorf("unavailable ?lang= = %q, want configured default de", got)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Language", "ja,fr;q=0.8")

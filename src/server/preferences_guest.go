@@ -320,7 +320,7 @@ func (s *Server) consumeTokenView(w http.ResponseWriter, r *http.Request, data m
 	if err != nil {
 		return
 	}
-	s.clearTokenViewCookie(w, r)
+	s.clearTokenViewCookieAt(w, r, r.URL.Path)
 	w.Header().Set("Cache-Control", "no-store")
 	card, nonce, expiresAt, valid := s.verifyTokenViewCookie(cookie.Value)
 	if !valid {

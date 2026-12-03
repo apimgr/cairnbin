@@ -50,6 +50,25 @@ func TestCSRFMiddlewareProtectsFrontendAliases(t *testing.T) {
 	}
 }
 
+func TestCSRFMiddlewareFailsClosedWithoutSigningSecret(t *testing.T) {
+	s := newCSRFServer()
+	s.csrfSecret = nil
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			req := httptest.NewRequest(method, "http://example.com/", nil)
+			if method == http.MethodGet {
+				req.Header.Set("Accept", "text/html")
+			}
+			rec := httptest.NewRecorder()
+			called := false
+			s.csrfMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })).ServeHTTP(rec, req)
+			if called || rec.Code != http.StatusInternalServerError {
+				t.Fatalf("handler reached=%v status=%d, want false/500", called, rec.Code)
+			}
+		})
+	}
+}
+
 func TestCSRFMiddlewareOnlyIssuesCookiesForHTMLNavigation(t *testing.T) {
 	s := newCSRFServer()
 	for _, tc := range []struct {

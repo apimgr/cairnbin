@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1532,6 +1531,10 @@ func TestHandleServiceWorker(t *testing.T) {
 				"withTimeout(cache.put(request, response.clone()), CACHE_OPERATION_TIMEOUT_MS)",
 				"if (response.ok && !response.redirected)",
 				"event.data.type === 'SKIP_WAITING'",
+				"caches.open('cairnbin-offline-strings')",
+				"stringsCache.match('/offline-strings.json')",
+				"offlineFallbackResponse(request.url)",
+				"message: 'This page could not be loaded and no cached copy is available.",
 				"appPath('/static/js/app.js?v=' + CACHE_VERSION)",
 			} {
 				if !strings.Contains(body, required) {
@@ -1563,7 +1566,7 @@ func TestHandleServiceWorker(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.handleServiceWorker(w, r)
 		body := w.Body.String()
-		for _, want := range []string{`const BASE_PATH = "/mount";`, `encodeURIComponent(BASE_PATH) + '-'`, `return key.startsWith(CACHE_PREFIX)`, `appPath('/offline.html')`, `appPath('/api/')`} {
+		for _, want := range []string{`const BASE_PATH = "/mount";`, `encodeURIComponent(BASE_PATH) + '-'`, `return key.startsWith(CACHE_PREFIX)`, `offlineFallbackResponse(request.url)`, `appPath('/api/')`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("prefixed service worker is missing %q", want)
 			}
@@ -2853,6 +2856,7 @@ type stubDB struct {
 	historyErr        error
 	getPasteByIDFn    func(id string) (*model.Paste, error)
 	verifyAPITokenErr error
+	apiTokenPrefixes  map[string]bool
 }
 
 func (d *stubDB) Close() error                { return nil }
@@ -2904,6 +2908,9 @@ func (d *stubDB) ListAPITokens() ([]*database.APITokenRecord, error) { return ni
 
 func (d *stubDB) GetAPITokenByPrefix(prefix string) (*database.APITokenRecord, error) {
 	return nil, nil
+}
+func (d *stubDB) HasAPITokenPrefix(prefix string) (bool, error) {
+	return d.apiTokenPrefixes[prefix], nil
 }
 func (d *stubDB) DeleteExpiredAPITokens() (int64, error) { return 0, nil }
 func (d *stubDB) FindResourceIDByToken(tokenHash [32]byte, resourceType string) (string, error) {
@@ -3314,17 +3321,6 @@ func TestHandleHelpNilTemplates(t *testing.T) {
 	})
 }
 
-func TestHandleOfflineNilTemplates(t *testing.T) {
-	cfg := &config.Config{}
-	s := newMinimalServer(cfg)
-	r := httptest.NewRequest(http.MethodGet, "/offline.html", nil)
-	w := httptest.NewRecorder()
-	s.handleOffline(w, r)
-	if w.Code != http.StatusInternalServerError {
-		t.Errorf("handleOffline status = %d, want 500", w.Code)
-	}
-}
-
 // ─── Handlers using db + nil templates ───────────────────────────────────────
 
 func TestHandleHomeNilTemplates(t *testing.T) {
@@ -3632,11 +3628,9 @@ func TestHandleRemoveSubmitBadForm(t *testing.T) {
 	// Any non-panic response is acceptable.
 }
 
-// TestHandleRemoveSubmitInvalidTokenSetsDataTokenError verifies that an
-// invalid/stale owner token submitted to the remove form (e.g. a stale browser
-// cookie left after the database was wiped) renders remove.html with
-// data-token-error="true" on the token field.
-func TestHandleRemoveSubmitInvalidTokenSetsDataTokenError(t *testing.T) {
+// TestHandleRemoveSubmitInvalidCookieShowsRestore verifies that an invalid
+// owner-token cookie is cleared and the page offers the restore flow.
+func TestHandleRemoveSubmitInvalidCookieShowsRestore(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Web.SiteTitle = "Test Paste"
 	cfg.Web.Theme = "dark"
@@ -3648,9 +3642,8 @@ func TestHandleRemoveSubmitInvalidTokenSetsDataTokenError(t *testing.T) {
 	}
 	s.templates = tmpl
 
-	form := url.Values{"token": {"tok_stalefromwipeddbstalefromwipeddbst"}}
-	r := httptest.NewRequest(http.MethodPost, "/remove/abc12345", strings.NewReader(form.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r := httptest.NewRequest(http.MethodPost, "/remove/abc12345", nil)
+	r.AddCookie(&http.Cookie{Name: ownerTokenCookieName, Value: "tok_stalefromwipeddbstalefromwipeddbst"})
 	r = withChiID(r, "abc12345")
 	w := httptest.NewRecorder()
 	s.handleRemoveSubmit(w, r)
@@ -3659,8 +3652,11 @@ func TestHandleRemoveSubmitInvalidTokenSetsDataTokenError(t *testing.T) {
 		t.Fatalf("status: got %d, want 200\nbody: %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, `data-token-error="true"`) {
-		t.Errorf("remove.html missing data-token-error=\"true\" on invalid token; body snippet: %q", body[:min(len(body), 800)])
+	if !strings.Contains(body, `class="alert alert-error"`) {
+		t.Error("remove page should show the failed owner-token check")
+	}
+	if !strings.Contains(body, `name="owner_token" type="password"`) || strings.Contains(body, `value="tok_stalefromwipeddb`) {
+		t.Error("remove page should offer a blank token restore field without echoing the stale token")
 	}
 }
 
@@ -3676,12 +3672,8 @@ func TestHandleRemoveSubmitInvalidTokenClearsOwnerTokenCookie(t *testing.T) {
 	}
 	s.templates = tmpl
 
-	// Simulate the real-world reported bug: the database was wiped, so the
-	// owner_token cookie left over from a prior session is now stale/invalid,
-	// and the browser (via app.js prefill) submits it in the form field.
-	form := url.Values{"token": {"tok_stalefromwipeddbstalefromwipeddbst"}}
-	r := httptest.NewRequest(http.MethodPost, "/remove/abc12345", strings.NewReader(form.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// A stale HttpOnly owner-token cookie must be cleared after failed verification.
+	r := httptest.NewRequest(http.MethodPost, "/remove/abc12345", nil)
 	r.AddCookie(&http.Cookie{Name: ownerTokenCookieName, Value: "tok_stalefromwipeddbstalefromwipeddbst"})
 	r = withChiID(r, "abc12345")
 	w := httptest.NewRecorder()
@@ -4936,35 +4928,37 @@ func TestOnConfigChangeRestartPrefixMatch(t *testing.T) {
 	})
 }
 
-// TestHandleWebCreate exercises the no-JS web create flow: a urlencoded POST
-// renders the result (including the one-time owner token) server-side, an empty
-// body renders the error, and a JSON request is delegated to the API handler.
+// TestHandleWebCreate exercises browser create redirects, form errors, and API delegation.
 func TestHandleWebCreate(t *testing.T) {
 	db := &stubDB{}
 	cfg := config.DefaultConfig()
 	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
 
-	t.Run("urlencoded_success_renders_token", func(t *testing.T) {
+	t.Run("urlencoded_success_redirects_to_resource", func(t *testing.T) {
 		body := strings.NewReader("content=hello+world&title=Test&language=go&visibility=0&expires_in=never&burn_after=0")
 		r := httptest.NewRequest(http.MethodPost, "/create", body)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Accept", "text/html")
 		w := httptest.NewRecorder()
 		s.handleWebCreate(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body: %q", w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want 303; body: %q", w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])
 		}
-		if !strings.Contains(w.Body.String(), "created-token") {
-			t.Error("response should render the created owner token block")
+		location := w.Header().Get("Location")
+		if location == "" || !strings.HasPrefix(location, "/") {
+			t.Fatalf("resource redirect = %q, want a local resource path", location)
 		}
-		// Raw and Download links must be absolute URLs sharing the view origin,
-		// not bare relative paths (regression: "/raw/{id}", "/dl/{id}").
-		rendered := w.Body.String()
-		if !strings.Contains(rendered, `href="http://example.com/raw/`) {
-			t.Error("raw link should be an absolute URL matching the view origin")
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", w.Header().Get("Cache-Control"))
 		}
-		if !strings.Contains(rendered, `href="http://example.com/dl/`) {
-			t.Error("download link should be an absolute URL matching the view origin")
+		var viewCookie *http.Cookie
+		for _, cookie := range w.Result().Cookies() {
+			if cookie.Name == tokenViewCookieName {
+				viewCookie = cookie
+			}
+		}
+		if viewCookie == nil || viewCookie.Path != location {
+			t.Errorf("one-use token cookie path = %v, want resource path %q", viewCookie, location)
 		}
 	})
 
@@ -5032,10 +5026,8 @@ func TestHandleWebCreate(t *testing.T) {
 		}
 	})
 
-	// Browser forms always use multipart/form-data (enctype on create.html).
-	// The handler must accept this encoding from browsers and render the HTML
-	// success page — this was the root cause of /pastes showing plain text.
-	t.Run("multipart_browser_success_renders_token", func(t *testing.T) {
+	// Browser forms use multipart/form-data and follow the same resource redirect.
+	t.Run("multipart_browser_success_redirects_to_resource", func(t *testing.T) {
 		var buf strings.Builder
 		boundary := "----WebKitFormBoundary7MA4YWxkTrZu0gW"
 		buf.WriteString("--" + boundary + "\r\n")
@@ -5050,12 +5042,8 @@ func TestHandleWebCreate(t *testing.T) {
 		r.Header.Set("Accept", "text/html")
 		w := httptest.NewRecorder()
 		s.handleWebCreate(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("multipart browser create status = %d, want 200; body: %q",
-				w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])
-		}
-		if !strings.Contains(w.Body.String(), "created-token") {
-			t.Error("multipart browser create should render the HTML result page with owner token")
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") == "" {
+			t.Errorf("multipart browser create status/location = %d/%q, want 303 and resource path", w.Code, w.Header().Get("Location"))
 		}
 	})
 }
@@ -5666,7 +5654,7 @@ func TestOwnerRestoreFailuresAreCountedPerIP(t *testing.T) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/server/preferences/token/restore", nil)
 		r.RemoteAddr = remoteAddr
-		limited := s.ownerRestoreFailureLimited(w, r)
+		limited := s.ownerRestoreFailureLimited(w, r, "", true)
 		wantLimited := i == 2
 		if limited != wantLimited {
 			t.Errorf("failure request %d limited = %t, want %t", i+1, limited, wantLimited)

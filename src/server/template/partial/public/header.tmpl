@@ -2,9 +2,23 @@
   <a href="#main-content" class="skip-link">{{t .Lang "nav.skip_to_content"}}</a>
   <a href="#navigation" class="skip-link">{{t .Lang "nav.skip_to_navigation"}}</a>
   {{$c := consentInfo .Lang}}
-  <div id="site-banner-stack">
+  {{if ne .CurrentPath "/server/preferences"}}{{range .Announcements}}
+  <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-announcement-id="{{.ID}}">
+    <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
+    <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}:</strong> {{end}}{{.Message}}</span>
+    {{if .Dismissible}}
+    <form method="post" action="{{$.AssetPrefix}}/server/announcements/dismiss" class="site-banner-dismiss">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <input type="hidden" name="return_to" value="{{$.CurrentPath}}">
+      <button type="submit" class="site-banner-close" aria-label="{{t $.Lang "announcements.dismiss"}}">&times;</button>
+    </form>
+    {{end}}
+  </div>
+  {{end}}{{end}}
+  <div id="banner-dock" class="banner-dock">
   {{if and (not .HasConsented) (ne .CurrentPath "/server/preferences")}}
-  <div id="cookie-consent" class="cookie-banner cookie-banner-{{$c.Position}}" data-sold="{{if $c.DataSold}}true{{else}}false{{end}}">
+  <div id="cookie-consent" class="cookie-banner" data-sold="{{if $c.DataSold}}true{{else}}false{{end}}">
     <div class="cookie-banner-content">
       <span class="cookie-message">{{$c.Message}} - <a href="{{$c.PolicyURL}}" class="policy-link">{{$c.PolicyText}}</a></span>
       <div class="cookie-buttons">
@@ -23,30 +37,10 @@
     </div>
   </div>
   {{end}}
-  {{if ne .CurrentPath "/server/preferences"}}{{range .Announcements}}
-  <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-announcement-id="{{.ID}}">
-    <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
-    <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}:</strong> {{end}}{{.Message}}</span>
-    {{if .Dismissible}}
-    <form method="post" action="{{$.AssetPrefix}}/announcements/dismiss" class="site-banner-dismiss">
-      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-      <input type="hidden" name="id" value="{{.ID}}">
-      <input type="hidden" name="return_to" value="{{$.CurrentPath}}">
-      <button type="submit" class="site-banner-close" aria-label="{{t $.Lang "announcements.dismiss"}}">&times;</button>
-    </form>
-    {{end}}
-  </div>
-  {{end}}{{end}}
   <div id="pwa-update-banner-slot" aria-live="polite"></div>
   </div>
-  {{if .Flash}}
-  <div class="flash flash-{{.Flash.Kind}}" role="status" data-toast-kind="{{.Flash.Kind}}" data-toast-message="{{.Flash.Message}}">{{.Flash.Message}}</div>
-  {{end}}
-  {{if .PreferencesConsentRequired}}
-  <div class="container" role="status"><p class="alert alert-warning">{{t .Lang "preferences.consent_required_notice"}} <a href="{{.AssetPrefix}}/server/preferences#preferences-privacy">{{t .Lang "preferences.consent_title"}}</a></p></div>
-  {{end}}
   <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t .Lang "nav.toggle_menu"}}">
-  <header class="header">
+  <header class="site-header">
     <a href="{{.AssetPrefix}}/" class="site-brand">
       <img src="{{asset .AssetPrefix "/static/branding/logo-50.png"}}" alt="{{.SiteTitle}}" class="site-brand-logo">
       <span>{{.SiteTitle}}</span>

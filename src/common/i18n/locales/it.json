@@ -566,7 +566,22 @@
     "more": "Altra assistenza",
     "page_lead": "Aiuto sull’uso dell’API e del servizio.",
     "custom_content": "Informazioni aggiuntive",
-    "mcp_tool": "Strumento"
+    "mcp_tool": "Strumento",
+
+    "install_title": "Installa l’app",
+    "install_why": "Installa l’app se vuoi aprire Cairnbin più velocemente e senza distrazioni.",
+    "install_reason_window": "Si apre in una finestra propria, senza schede o barra degli indirizzi.",
+    "install_reason_icon": "Aggiunge un’icona di Cairnbin al launcher o alla schermata Home.",
+    "install_reason_speed": "Dopo la prima visita può avviarsi più rapidamente.",
+    "install_reason_offline": "Le pagine già memorizzate nella cache possono restare disponibili offline.",
+    "install_not": "L’installazione non richiede uno store, non crea un account e non concede permessi aggiuntivi. Per rimuoverla, usa le normali opzioni di disinstallazione del browser o del dispositivo.",
+    "install_how": "Come installare",
+    "install_chrome_edge": "Chrome ed Edge: seleziona l’icona di installazione nella barra degli indirizzi oppure apri il menu e scegli Installa.",
+    "install_safari_ios": "Safari su iPhone o iPad: tocca Condividi, poi Aggiungi alla schermata Home.",
+    "install_safari_macos": "Safari su macOS: apri il menu File e scegli Aggiungi al Dock.",
+    "install_firefox_android": "Firefox su Android: apri il menu e scegli Installa.",
+    "install_firefox_desktop": "Firefox desktop non supporta l’installazione di questo sito come app.",
+    "install_action": "Installa"
   },
   "dpo": {
     "title": "Responsabile della protezione dei dati",
@@ -799,6 +814,15 @@
     "owner_scope": "Ambito",
     "owner_scope_read": "Sola lettura",
     "owner_scope_read_write": "Lettura e scrittura (predefinito)",
+    "token_saved_title": "Token proprietario",
+    "token_saved_badge": "Salvato in questo browser",
+    "token_manage": "Gestisci token",
+    "token_create_notice": "All’invio viene creato un token privato, salvato in questo browser e mostrato qui una sola volta.",
+    "token_use_existing": "Usa un token esistente",
+    "token_restore_label": "Token proprietario",
+    "token_restore_action": "Ripristina l’accesso",
+    "token_your_token": "Il tuo token",
+    "token_revealed_note": "Salvato in questo browser. Mostrato una sola volta al caricamento di questa pagina.",
     "reset": "ripristina",
     "reset_warning": "cancella le preferenze salvate di questo sito, le scelte di consenso, le chiusure degli annunci, il timbro di build, i messaggi temporanei e i dati del browser locale. Non è possibile annullarlo. Se hai effettuato l’accesso, reimposta anche la visibilità predefinita dei paste del proprietario su Pubblica.",
     "erase": "cancella tutto",
@@ -818,17 +842,11 @@
     "dismiss": "ignora l'annuncio"
   },
   "pwa": {
-    "install": "installa l'app",
-    "installed": "applicazione installata",
     "offline_message": "nessuna connessione Internet. Visualizzazione del contenuto memorizzato nella cache.",
     "offline_title": "offline",
     "offline_heading": "sei offline",
     "offline_body": "questa pagina non è disponibile mentre sei offline. Controlla la connessione Internet e riprova.",
-    "retry": "riprova",
-    "ios_install_title": "installa questa app",
-    "ios_step_share": "tocca il pulsante Condividi",
-    "ios_step_add": "scorri verso il basso e tocca \"Aggiungi alla schermata iniziale\"",
-    "ios_step_confirm": "tocca \"Aggiungi\" in alto a destra"
+    "retry": "riprova"
   },
   "errors": {
     "required": "questo campo è obbligatorio",

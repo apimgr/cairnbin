@@ -315,6 +315,8 @@ type Server struct {
 	burstLimiter       *rateLimiter
 	strictLimiter      *rateLimiter
 	authFailureLimiter *rateLimiter
+	authPrefixLimiter  *rateLimiter
+	authGlobalLimiter  *rateLimiter
 	captchaMu          sync.Mutex
 	captchaChallenges  map[string]simpleCaptchaState
 	contactSpamMu      sync.Mutex
@@ -1043,6 +1045,8 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		s.healthLimiter = newRateLimiter(healthReqs, healthWin)
 		s.strictLimiter = newRateLimiter(strictReqs, strictWin)
 		s.authFailureLimiter = newRateLimiter(authFailuresReqs, authFailuresWin)
+		s.authPrefixLimiter = newRateLimiter(cfg.Server.RateLimit.AuthFailures.PrefixRequests, authFailuresWin)
+		s.authGlobalLimiter = newRateLimiter(cfg.Server.RateLimit.AuthFailures.GlobalRequests, authFailuresWin)
 		// Absolute ceiling across all endpoint classes combined (AI.md:16187,
 		// 240 req/min per IP). Applied as the step-7 global RateLimitMiddleware;
 		// the per-class limiters above remain attached to their routes as the
@@ -1058,7 +1062,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		rateStore = store
 	}
 	if rateStore != nil {
-		for _, limiter := range []*rateLimiter{s.readLimiter, s.writeLimiter, s.healthLimiter, s.strictLimiter, s.authFailureLimiter, s.burstLimiter} {
+		for _, limiter := range []*rateLimiter{s.readLimiter, s.writeLimiter, s.healthLimiter, s.strictLimiter, s.authFailureLimiter, s.authPrefixLimiter, s.authGlobalLimiter, s.burstLimiter} {
 			limiter.store = rateStore
 		}
 	}
@@ -1392,6 +1396,14 @@ func (s *Server) OnConfigChange(next *config.Config) {
 	if s.authFailureLimiter != nil && next.Server.RateLimit.AuthFailures.Requests > 0 {
 		s.authFailureLimiter.UpdateLimit(next.Server.RateLimit.AuthFailures.Requests)
 		s.authFailureLimiter.UpdateWindow(time.Duration(next.Server.RateLimit.AuthFailures.Window) * time.Second)
+	}
+	if s.authPrefixLimiter != nil && next.Server.RateLimit.AuthFailures.PrefixRequests > 0 {
+		s.authPrefixLimiter.UpdateLimit(next.Server.RateLimit.AuthFailures.PrefixRequests)
+		s.authPrefixLimiter.UpdateWindow(time.Duration(next.Server.RateLimit.AuthFailures.Window) * time.Second)
+	}
+	if s.authGlobalLimiter != nil && next.Server.RateLimit.AuthFailures.GlobalRequests > 0 {
+		s.authGlobalLimiter.UpdateLimit(next.Server.RateLimit.AuthFailures.GlobalRequests)
+		s.authGlobalLimiter.UpdateWindow(time.Duration(next.Server.RateLimit.AuthFailures.Window) * time.Second)
 	}
 
 	// Detect restart-required changes and record them for healthz. Settings
@@ -2024,7 +2036,7 @@ func (s *Server) setupRoutes() {
 	// Site Banner dismissal endpoint — appends the submitted announcement id
 	// to the dismissed_announcements cookie and redirects back, so the no-JS
 	// <form method="post"> dismissal always works (AI.md 22529, 22541-22555).
-	r.Post("/announcements/dismiss", s.handleAnnouncementDismiss)
+	r.Post("/server/announcements/dismiss", s.handleAnnouncementDismiss)
 	// Theme preference endpoint — persists the `theme` cookie and redirects back
 	// so the no-JS <noscript> toggle form works (AI.md 21588, 22641, 23294, 24084).
 	// Canonical route is POST /server/preferences (AI.md "Theme Toggle" HTML
@@ -2064,9 +2076,6 @@ func (s *Server) setupRoutes() {
 	if s.liveCfg().Server.Healthz.Root.Enabled {
 		r.Get("/healthz", s.maybeHealthRateLimit(s.handleHealthz))
 	}
-	// PWA offline fallback page — referenced by service worker cache (PART 16 "Manifest Configuration")
-	r.Get("/offline.html", s.handleOffline)
-
 	// ── Debug endpoints (only when --debug flag is active) (PART 6) ──────────
 	if mode.ShouldShowDebugEndpoints() {
 		dbg := s.liveCfg().Server.Debug
@@ -2159,6 +2168,8 @@ func (s *Server) setupRoutes() {
 	r.Route("/api/"+s.apiVersion(), func(r chi.Router) {
 		r.Get("/", s.handleAPIInfo)
 		r.Get("/homepage", s.handleHomepageAPI)
+		// CLI binary distribution (PART 32): public unless server.cli.binary_download.require_auth.
+		r.Get("/cli/binaries/{filename}", s.handleCLIBinary)
 
 		// Native REST API (PART 14): plural resource routes only; no singular forms.
 		r.Route("/pastes", func(r chi.Router) {
@@ -2241,9 +2252,6 @@ func (s *Server) setupRoutes() {
 	}
 	// autodiscover is non-versioned by design (PART 32/14): clients use it before knowing the version.
 	r.Get("/api/autodiscover", s.handleAutodiscover)
-	// CLI binary distribution (PART 32): public unless server.cli.binary_download.require_auth.
-	r.Get("/cli/binaries/{name}", s.handleCLIBinary)
-
 	// ── Web: main pages ──────────────────────────────────────────────────────
 	r.Get("/", s.handleHome)
 	// POST / — curl-upload family dispatcher (sprunge/0x0/ix.io); falls through
@@ -3243,8 +3251,13 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		cfg := s.liveCfg()
-		if !cfg.Server.CSRF.Enabled || len(s.csrfSecret) == 0 {
+		if !cfg.Server.CSRF.Enabled {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if len(s.csrfSecret) == 0 {
+			log.Printf("csrf: signing secret unavailable")
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
 
@@ -3265,16 +3278,16 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 		if token == "" {
 			t, err := s.generateCSRFToken(ownerCookieValue)
 			if err != nil {
-				// Fail open — log and continue without setting the cookie.
 				log.Printf("csrf: token generation failed: %v", err)
-				next.ServeHTTP(w, r)
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 				return
 			}
 			token = t
 		}
 
-		// Validate the token if and only if ALL hold (AI.md "When CSRF
-		// Validation Runs"): mutating method, cookie-authenticated, cross-site.
+		// Validate every mutating frontend request without a Bearer credential,
+		// regardless of Origin, Referer, or cookie presence (AI.md "When CSRF
+		// Validation Runs").
 		// Bypass conditions (any one is sufficient). Exactly the AI.md PART 11
 		// bypass list — non-mutating methods and operator-declared exempt paths.
 		// Bearer and WebSocket requests returned before token setup. A missing CSRF cookie
@@ -4540,7 +4553,7 @@ func (s *Server) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 
 		// CLI update metadata (PART 32).
 		// cli_versions maps os-arch → {version, sha256} for each CLI binary this
-		// server hosts at /cli/binaries/{name}; empty when none are available.
+		// server hosts at /api/{api_version}/cli/binaries/{filename}; empty when none are available.
 		"cli_versions":    s.cliVersionsPayload(),
 		"cli_min_version": s.liveCfg().Server.Update.CLIMinVersion,
 	}
@@ -4620,10 +4633,9 @@ func (s *Server) createPageVisibility(r *http.Request) int {
 }
 
 // handleWebCreate handles browser form submissions to POST /pastes. The form
-// uses enctype="multipart/form-data" to support file uploads (PART 16); the
-// result — including the one-time owner token — is rendered server-side back
-// into create.html. Non-browser callers (JSON API, raw, CLI) are delegated to
-// the content-negotiating handler.
+// uses enctype="multipart/form-data" to support file uploads (PART 16). A
+// successful submission uses Post/Redirect/Get; a newly issued owner token is
+// shown once on the created resource page through the scoped view cookie.
 func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
 	// Route browser form submissions (urlencoded or multipart) to the HTML
@@ -4659,26 +4671,19 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data["Created"] = resp
-	data["DefaultVisibility"] = int(resp.Visibility)
-	// Derive full raw/download URLs from the same base as the view Link
-	// (Link is "{base}/{id}") so all three URLs share an identical origin.
-	base := strings.TrimSuffix(resp.Link, "/"+resp.ID)
-	data["RawLink"] = base + "/raw/" + resp.ID
-	data["DownloadLink"] = base + "/dl/" + resp.ID
-
-	// Set the owner_token cookie so web management (delete form) works with
-	// JS disabled (PART 11 / PART 16). HttpOnly keeps the raw token off the
-	// JS heap; SameSite=Strict + POST-only mutations provide CSRF protection.
-	// Secure is set when the connection is TLS; for HTTP dev environments the
-	// cookie is still set so the delete form works locally.
-	// Newly issued primary tokens receive a one-year cookie. Reused identities
-	// keep the existing sliding cookie untouched.
+	resourcePath := strings.TrimRight(s.assetPrefix(r), "/") + "/" + url.PathEscape(resp.ID)
 	if resp.OwnerToken != "" {
 		s.setOwnerCookie(w, r, resp.OwnerToken)
+		if resp.IsLink {
+			resourcePath = strings.TrimRight(s.assetPrefix(r), "/") + "/view/" + url.PathEscape(resp.ID)
+		}
+		if err := s.setTokenViewCookieAt(w, r, "primary", resourcePath); err != nil {
+			s.tokenActionError(w, r, http.StatusInternalServerError, "token presentation unavailable")
+			return
+		}
 	}
-
-	s.renderTemplate(w, r, "create.html", data)
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, resourcePath, http.StatusSeeOther)
 }
 
 func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
@@ -4804,15 +4809,52 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 //  3. Text browsers (lynx, w3m, etc.) → "html" (INTERACTIVE, no JavaScript).
 //  4. HTTP tools (curl, wget, empty UA) → "text" (NON-INTERACTIVE, dump output).
 //  5. Anything else (regular browsers) → "html".
-func detectClientType(r *http.Request) string {
+func acceptsExplicit(accept, mediaType string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		matchedType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || !strings.EqualFold(matchedType, mediaType) {
+			continue
+		}
+		if quality, ok := params["q"]; ok {
+			value, err := strconv.ParseFloat(quality, 64)
+			if err != nil || value <= 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func getAPIResponseFormat(r *http.Request) string {
+	if strings.HasSuffix(r.URL.Path, ".txt") {
+		return "text"
+	}
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "application/json") {
 		return "json"
 	}
-	if strings.Contains(accept, "text/html") {
+	if acceptsExplicit(accept, "text/plain") {
+		return "text"
+	}
+	if httputil.IsHttpTool(r) || httputil.IsTextBrowser(r) {
+		return "text"
+	}
+	return "json"
+}
+
+func detectClientType(r *http.Request) string {
+	accept := r.Header.Get("Accept")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		return getAPIResponseFormat(r)
+	}
+	if acceptsExplicit(accept, "application/json") {
+		return "json"
+	}
+	if acceptsExplicit(accept, "text/html") {
 		return "html"
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsExplicit(accept, "text/plain") {
 		return "text"
 	}
 	// Our client is INTERACTIVE — receives JSON, renders own TUI/GUI.
@@ -4903,7 +4945,7 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		markdownContent = renderPasteMarkdown(paste.Content)
 	}
 
-	s.renderTemplate(w, r, "paste.html", map[string]interface{}{
+	pageData := map[string]interface{}{
 		"SiteTitle":       s.liveCfg().Web.SiteTitle,
 		"Theme":           s.liveCfg().Web.Theme,
 		"Paste":           paste,
@@ -4922,7 +4964,9 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		"FileContentType": cc.FileContentType,
 		"EmbedHTML":       embedHTML,
 		"EmbedMarkdown":   embedMarkdown,
-	})
+	}
+	s.consumeTokenView(w, r, pageData)
+	s.renderTemplate(w, r, "paste.html", pageData)
 }
 
 // markdownTitleEscaper neutralises the markdown link-syntax characters in a
@@ -5134,13 +5178,35 @@ func qrDownloadName(id string) string {
 
 func (s *Server) handleRemovePage(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	s.renderTemplate(w, r, "remove.html", map[string]interface{}{
-		"SiteTitle": s.liveCfg().Web.SiteTitle,
-		"Theme":     s.liveCfg().Web.Theme,
-		"ID":        id,
-		"Error":     "",
-		"Success":   false,
-	})
+	s.renderTemplate(w, r, "remove.html", s.removePageData(r, id, "", false))
+}
+
+func (s *Server) removePageData(r *http.Request, id, message string, success bool) map[string]interface{} {
+	data := map[string]interface{}{
+		"SiteTitle":       s.liveCfg().Web.SiteTitle,
+		"Theme":           s.liveCfg().Web.Theme,
+		"ID":              id,
+		"Error":           message,
+		"Success":         success,
+		"OwnerTokenSaved": false,
+		"OwnerTokenLast4": "",
+		"PageReturnPath":  strings.TrimRight(s.assetPrefix(r), "/") + "/remove/" + url.PathEscape(id),
+	}
+	db, ok := s.ownerDB()
+	if !ok {
+		return data
+	}
+	for _, cookie := range s.ownerTokenCookies(r) {
+		hash := sha256.Sum256([]byte(cookie.Value))
+		record, err := ownerTokenByHash(db, hash, httputil.IsHeadRequest(r))
+		if err != nil || record.Kind != "primary" || s.db.VerifyAPIToken(hash, "paste", id) != nil {
+			continue
+		}
+		data["OwnerTokenSaved"] = true
+		data["OwnerTokenLast4"] = record.TokenSuffix
+		break
+	}
+	return data
 }
 
 func (s *Server) handleRemoveSubmit(w http.ResponseWriter, r *http.Request) {
@@ -5149,22 +5215,9 @@ func (s *Server) handleRemoveSubmit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusBadRequest, "BAD_REQUEST", "errors.bad_request")
 		return
 	}
-	token := r.FormValue("token")
-	// Cookie fallback: web management forms may use the owner_token cookie set
-	// on creation when the token field is left blank (PART 11 / PART 16).
-	// API routes (/api/...) never reach this handler, so this is always a
-	// browser-context form POST — cookie use is safe here.
+	token := browsercookie.OwnerTokenValue(r)
 	if token == "" {
-		token = browsercookie.OwnerTokenValue(r)
-	}
-	if token == "" {
-		s.renderTemplate(w, r, "remove.html", map[string]interface{}{
-			"SiteTitle": s.liveCfg().Web.SiteTitle,
-			"Theme":     s.liveCfg().Web.Theme,
-			"ID":        id,
-			"Error":     "owner token is required",
-			"Success":   false,
-		})
+		s.renderTemplate(w, r, "remove.html", s.removePageData(r, id, "owner token is required", false))
 		return
 	}
 
@@ -5174,13 +5227,7 @@ func (s *Server) handleRemoveSubmit(w http.ResponseWriter, r *http.Request) {
 	if s.operatorTokenHash != zeroHash &&
 		subtle.ConstantTimeCompare(incomingHash[:], s.operatorTokenHash[:]) == 1 {
 		if err := s.db.DeletePaste(id); err != nil {
-			s.renderTemplate(w, r, "remove.html", map[string]interface{}{
-				"SiteTitle": s.liveCfg().Web.SiteTitle,
-				"Theme":     s.liveCfg().Web.Theme,
-				"ID":        id,
-				"Error":     "paste not found",
-				"Success":   false,
-			})
+			s.renderTemplate(w, r, "remove.html", s.removePageData(r, id, "paste not found", false))
 			return
 		}
 	} else if err := s.db.VerifyAPIToken(incomingHash, "paste", id); err != nil {
@@ -5199,32 +5246,14 @@ func (s *Server) handleRemoveSubmit(w http.ResponseWriter, r *http.Request) {
 			Secure:   s.ownerCookieSecure(r),
 			SameSite: http.SameSiteStrictMode,
 		})
-		s.renderTemplate(w, r, "remove.html", map[string]interface{}{
-			"SiteTitle": s.liveCfg().Web.SiteTitle,
-			"Theme":     s.liveCfg().Web.Theme,
-			"ID":        id,
-			"Error":     "paste not found or invalid token",
-			"Success":   false,
-		})
+		s.renderTemplate(w, r, "remove.html", s.removePageData(r, id, "paste not found or invalid token", false))
 		return
 	} else if err := s.db.DeletePaste(id); err != nil {
-		s.renderTemplate(w, r, "remove.html", map[string]interface{}{
-			"SiteTitle": s.liveCfg().Web.SiteTitle,
-			"Theme":     s.liveCfg().Web.Theme,
-			"ID":        id,
-			"Error":     "paste not found",
-			"Success":   false,
-		})
+		s.renderTemplate(w, r, "remove.html", s.removePageData(r, id, "paste not found", false))
 		return
 	}
 
-	s.renderTemplate(w, r, "remove.html", map[string]interface{}{
-		"SiteTitle": s.liveCfg().Web.SiteTitle,
-		"Theme":     s.liveCfg().Web.Theme,
-		"ID":        id,
-		"Error":     "",
-		"Success":   true,
-	})
+	s.renderTemplate(w, r, "remove.html", s.removePageData(r, id, "", true))
 }
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
@@ -6644,11 +6673,7 @@ self.addEventListener('fetch', event => {
           event.waitUntil(cacheNavigationResponse(request, response));
           return response;
         })
-        .catch(async () =>
-          (await cachedResponse(request))
-            || (await cachedResponse(appPath('/offline.html')))
-            || offlineFallbackResponse()
-        )
+        .catch(async () => (await cachedResponse(request)) || offlineFallbackResponse(request.url))
     );
     return;
   }
@@ -6679,13 +6704,32 @@ self.addEventListener('fetch', event => {
 
 // GUARANTEED last-resort page — synthesized in the worker so it needs no cache
 // hit and can never itself miss
-function offlineFallbackResponse() {
+async function offlineFallbackResponse(requestURL) {
+  const defaults = {
+    lang: 'en', dir: 'ltr', title: 'Offline', heading: 'You are offline',
+    message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+    reload: 'Reload'
+  };
+  let copy = defaults;
+  try {
+    const stringsCache = await caches.open('cairnbin-offline-strings');
+    const storedCopy = await stringsCache.match('/offline-strings.json');
+    if (storedCopy) copy = Object.assign({}, defaults, await storedCopy.json());
+  } catch (_) {
+    copy = defaults;
+  }
+  if (!/^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(copy.lang)) copy.lang = 'en';
+  if (copy.dir !== 'rtl') copy.dir = 'ltr';
+  const retryURL = new URL(requestURL, self.location.origin);
+  const escapeHTML = value => String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
   return new Response(
-    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<!doctype html><html lang="' + escapeHTML(copy.lang) + '" dir="' + escapeHTML(copy.dir) + '"><head><meta charset="utf-8">'
       + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<title>Offline</title></head><body><main>'
-      + '<h1>You are offline</h1><p>This page could not be loaded and no '
-      + 'cached copy is available. Check your connection and try again.</p>'
+      + '<title>' + escapeHTML(copy.title) + '</title></head><body><main>'
+      + '<h1>' + escapeHTML(copy.heading) + '</h1><p>' + escapeHTML(copy.message) + '</p>'
+      + '<a href="' + escapeHTML(retryURL.href) + '">' + escapeHTML(copy.reload) + '</a>'
       + '</main></body></html>',
     { status: 503, statusText: 'Service Unavailable',
       headers: { 'Content-Type': 'text/html; charset=utf-8' } }
@@ -6842,14 +6886,6 @@ func (s *Server) serveBrandingImage(w http.ResponseWriter, r *http.Request, fiel
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	_, _ = w.Write(data)
-}
-
-// handleOffline serves the PWA offline fallback page.
-// The service worker caches this page and serves it when the user is offline
-// and no cached version of the requested page is available.
-func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request) {
-	d := s.pageData()
-	s.renderTemplate(w, r, "offline.html", d)
 }
 
 func (s *Server) offlineCacheEligible(r *http.Request, templateName string) bool {
@@ -7170,18 +7206,35 @@ func (s *Server) injectI2PData(data map[string]interface{}) {
 }
 
 // injectOwnerTokenData adds the header profile/preferences zone's state fields
-// (AI.md "Header Layout" / "Profile/Preferences Zone", PART 16). HasOwnerToken
-// reflects whether the visitor's owner_token cookie still resolves to a live,
-// non-revoked, non-expired paste; when it does, OwnedResourceURL/ResourceLabel
-// back the dropdown's "Manage my paste" link so it goes straight to that paste
-// instead of just to /server/preferences. An invalid/stale/missing cookie is
-// not an error — it just falls back to the plain preferences link.
+// (AI.md "Header Layout" / "Profile/Preferences Zone", PART 16). A valid
+// primary owner cookie supplies its masked suffix for the create form. When it
+// also owns a live paste, OwnedResourceURL/ResourceLabel back the dropdown's
+// "Manage my paste" link. An invalid/stale/missing cookie falls back to the
+// plain preferences link.
 func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface{}) {
+	_, pageTokenStateProvided := data["OwnerTokenSaved"]
 	data["HasOwnerToken"] = false
+	if _, ok := data["OwnerTokenLast4"]; !ok {
+		data["OwnerTokenLast4"] = ""
+	}
+	if _, ok := data["OwnerTokenSaved"]; !ok {
+		data["OwnerTokenSaved"] = false
+	}
 	data["OwnedResourceURL"] = ""
 	data["ResourceLabel"] = ""
 	for _, c := range s.ownerTokenCookies(r) {
 		tokenHash := sha256.Sum256([]byte(c.Value))
+		if db, ok := s.ownerDB(); ok {
+			if rec, err := ownerTokenByHash(db, tokenHash, httputil.IsHeadRequest(r)); err == nil && rec.Kind == "primary" {
+				data["HasOwnerToken"] = true
+				if data["OwnerTokenLast4"] == "" {
+					data["OwnerTokenLast4"] = rec.TokenSuffix
+				}
+				if !pageTokenStateProvided {
+					data["OwnerTokenSaved"] = true
+				}
+			}
+		}
 		resourceID, err := s.db.FindResourceIDByToken(tokenHash, "paste")
 		if err == nil && resourceID != "" {
 			data["HasOwnerToken"] = true

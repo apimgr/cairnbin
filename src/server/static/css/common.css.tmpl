@@ -305,6 +305,7 @@ html {
 }
 
 body {
+  margin: 0;
   font-family: var(--font-sans);
   font-size: var(--font-size-base);
   line-height: 1.6;
@@ -555,9 +556,10 @@ summary:focus-visible,
    Print Styles (PART 16)
    ============================================ */
 @media print {
-  header,
-  nav,
-  footer,
+  .site-header,
+  .site-footer,
+  .nav-links,
+  .footer-links,
   .nav-toggle,
   .nav-panel,
   .nav-overlay,
@@ -573,7 +575,7 @@ summary:focus-visible,
     color: black !important;
   }
 
-  main, .container {
+  #main-content, .container {
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;

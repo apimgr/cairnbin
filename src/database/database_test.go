@@ -1129,6 +1129,10 @@ func TestGetAPITokenByPrefix(t *testing.T) {
 		if rec.ResourceType != "paste" || rec.ResourceID != "paste-001" {
 			t.Errorf("resource: got %q/%q, want paste/paste-001", rec.ResourceType, rec.ResourceID)
 		}
+		found, err := db.HasAPITokenPrefix(prefix[:8])
+		if err != nil || !found {
+			t.Errorf("HasAPITokenPrefix(%q) = %v, %v; want true, nil", prefix[:8], found, err)
+		}
 	})
 
 	t.Run("unknown_prefix", func(t *testing.T) {
@@ -1143,6 +1147,9 @@ func TestGetAPITokenByPrefix(t *testing.T) {
 		}
 		if _, err := db.GetAPITokenByPrefix(prefix); err == nil {
 			t.Error("expected error for revoked token, got nil")
+		}
+		if found, err := db.HasAPITokenPrefix(prefix[:8]); err != nil || found {
+			t.Errorf("HasAPITokenPrefix for revoked token = %v, %v; want false, nil", found, err)
 		}
 	})
 }

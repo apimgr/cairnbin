@@ -7,6 +7,30 @@ import (
 	"testing"
 )
 
+func TestEarlyPortOverride(t *testing.T) {
+	t.Setenv("CAIRNBIN_PORT", "9000,9443")
+	t.Setenv("PORT", "8080")
+	cases := []struct {
+		name string
+		flag string
+		want string
+	}{
+		{name: "flag wins", flag: "7000,7443", want: "7000,7443"},
+		{name: "project env wins generic env", want: "9000,9443"},
+		{name: "generic env fallback", want: "8080"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "generic env fallback" {
+				t.Setenv("CAIRNBIN_PORT", "")
+			}
+			if got := earlyPortOverride(tc.flag); got != tc.want {
+				t.Errorf("earlyPortOverride(%q) = %q, want %q", tc.flag, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestNormalizeArgs verifies short-flag expansion and single-dash long-flag
 // conversion performed before flag parsing.
 func TestNormalizeArgs(t *testing.T) {

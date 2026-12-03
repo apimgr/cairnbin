@@ -158,6 +158,30 @@ func TestApplyHotSettings_RestartRequired(t *testing.T) {
 	m.applyHotSettings(prev, next)
 }
 
+func TestValidateLibSQLHTTPURL(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		driver  string
+		url     string
+		wantErr bool
+	}{
+		{name: "loopback ipv4", driver: "libsql", url: "http://127.0.0.1:8080", wantErr: false},
+		{name: "loopback ipv6", driver: "turso", url: "http://[::1]:8080", wantErr: false},
+		{name: "private ipv4", driver: "libsql", url: "http://192.168.1.10:8080", wantErr: false},
+		{name: "private ipv6", driver: "libsql", url: "http://[fd00::1]:8080", wantErr: false},
+		{name: "public ipv4", driver: "libsql", url: "http://203.0.113.1:8080", wantErr: true},
+		{name: "https public host", driver: "libsql", url: "https://db.example.com", wantErr: false},
+		{name: "other driver", driver: "sqlite", url: "http://203.0.113.1", wantErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateLibSQLHTTPURL(tc.driver, tc.url)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateLibSQLHTTPURL(%q, %q) error = %v, wantErr %v", tc.driver, tc.url, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // TestApplyHotSettings_HotReloadable verifies that applyHotSettings does not
 // panic when only a hot-reloadable field (Logging.Level) differs.
 func TestApplyHotSettings_HotReloadable(t *testing.T) {

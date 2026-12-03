@@ -137,7 +137,10 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 		"navigator.serviceWorker.getRegistrations()",
 		"caches.keys()",
 		"window.location.reload();",
-		"window.location.replace(`${APP_BASE_PATH}/offline.html`)",
+		"showBootOfflineFallback();",
+		"function storeOfflineCopy()",
+		"caches.open('cairnbin-offline-strings')",
+		"'/offline-strings.json'",
 		"currentURL.searchParams.set(bootRecoveryQueryKey, '1')",
 		"`${APP_BASE_PATH}/sw.js`",
 	} {
@@ -145,25 +148,31 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 			t.Errorf("app.js is missing cache recovery requirement %q", required)
 		}
 	}
+	if strings.Contains(script, "/offline.html") {
+		t.Error("app.js must not navigate to a static offline page")
+	}
 
 	header := read("template/partial/public/header.tmpl")
-	consent := strings.Index(header, `id="cookie-consent"`)
 	announcements := strings.Index(header, `class="site-banner site-banner-`)
+	dockStart := strings.Index(header, `class="banner-dock"`)
+	consent := strings.Index(header, `id="cookie-consent"`)
 	update := strings.Index(header, `id="pwa-update-banner-slot"`)
-	stack := strings.Index(header, `id="site-banner-stack"`)
-	if stack < 0 || consent < stack || announcements < stack || update < stack || consent >= announcements || announcements >= update {
-		t.Errorf("banner slot order must be cookie consent, announcements, PWA update; positions: %d, %d, %d", consent, announcements, update)
+	if dockStart < 0 || consent < dockStart || update < consent {
+		t.Errorf("banner dock must contain consent followed by the update slot; positions: %d, %d, %d", dockStart, consent, update)
+	}
+	if announcements >= 0 && dockStart <= announcements {
+		t.Errorf("announcements must appear before the banner dock; positions: %d, %d", announcements, dockStart)
 	}
 	head := read("template/partial/head.tmpl")
 	if !strings.Contains(head, `name="app-baseurl" content="{{.AssetPrefix}}"`) {
 		t.Error("head template is missing the request baseurl for frontend PWA registration")
 	}
 	styles := read("static/css/components.css.tmpl")
-	if !strings.Contains(styles, `#site-banner-stack {`+"\n"+`  position: static;`) {
-		t.Error("announcement and PWA update banners must remain in page flow before the header")
+	if !strings.Contains(styles, `.banner-dock {`+"\n"+`  position: fixed;`) {
+		t.Error("banner dock must be fixed to the bottom of the viewport")
 	}
-	if !strings.Contains(styles, `.cookie-banner {`+"\n"+`  position: fixed;`) || !strings.Contains(styles, `  bottom: 0;`+"\n"+`  z-index: var(--z-banner);`) {
-		t.Error("cookie consent must remain fixed to the bottom of the viewport above the header")
+	if !strings.Contains(styles, `.cookie-banner {`+"\n"+`  position: static;`) {
+		t.Error("cookie consent must participate in the banner dock layout")
 	}
 }
 

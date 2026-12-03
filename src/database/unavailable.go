@@ -324,6 +324,14 @@ func (u *unavailableDB) GetAPITokenByPrefix(prefix string) (*APITokenRecord, err
 	return db.GetAPITokenByPrefix(prefix)
 }
 
+func (u *unavailableDB) HasAPITokenPrefix(prefix string) (bool, error) {
+	db, err := u.use()
+	if err != nil {
+		return false, err
+	}
+	return db.HasAPITokenPrefix(prefix)
+}
+
 func (u *unavailableDB) DeleteExpiredAPITokens() (int64, error) {
 	db, err := u.use()
 	if err != nil {

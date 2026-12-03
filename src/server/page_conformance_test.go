@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ import (
 )
 
 func TestRegisteredPagesConform(t *testing.T) {
+	assertChromeStylesConform(t)
 	cfg := config.DefaultConfig()
 	cfg.Server.Pages.Contact.Enabled = true
 	cfg.Server.Tokens.MaxLinked = 1
@@ -234,6 +236,36 @@ func assertInternalPageLinksResolve(t *testing.T, page, source string, router ch
 	walk(doc)
 }
 
+func assertChromeStylesConform(t *testing.T) {
+	t.Helper()
+	var styles strings.Builder
+	for _, stylesheet := range []string{"common", "components", "public"} {
+		data, err := staticFS.ReadFile("static/css/" + stylesheet + ".css.tmpl")
+		if err != nil {
+			t.Fatalf("read %s stylesheet: %v", stylesheet, err)
+		}
+		css := string(data)
+		styles.WriteString(css)
+		withoutComments := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+		bareChrome := regexp.MustCompile(`(?m)(^|,)\s*(header|footer|nav|main)([\s,{:#.\[])`)
+		if match := bareChrome.FindString(withoutComments); match != "" {
+			t.Errorf("%s stylesheet uses bare chrome element selector %q", stylesheet, strings.TrimSpace(match))
+		}
+	}
+	css := styles.String()
+	for _, selector := range []string{".nav-checkbox", ".site-header", ".site-brand", ".nav-links", ".nav-toggle", ".site-header-actions", ".site-header-link", ".theme-toggle-form", ".theme-button", ".nav-panel", ".nav-close", ".nav-overlay"} {
+		if !strings.Contains(css, selector) {
+			t.Errorf("shared stylesheets lack chrome selector %s", selector)
+		}
+	}
+	if !regexp.MustCompile(`(?s)body\s*\{[^}]*margin:\s*0;[^}]*min-height:\s*100dvh;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;`).MatchString(css) {
+		t.Error("body must use the required zero-margin flex-column layout")
+	}
+	if !regexp.MustCompile(`(?s)#main-content\s*\{[^}]*flex:\s*1 0 auto;`).MatchString(css) {
+		t.Error("#main-content must fill available page height")
+	}
+}
+
 func assertPageConformance(t *testing.T, name, source string) {
 	t.Helper()
 	doc, err := html.Parse(strings.NewReader(source))
@@ -297,7 +329,68 @@ func assertPageConformance(t *testing.T, name, source string) {
 	assertSkipLinksFirst(t, name, doc)
 	assertFormControlLabels(t, name, doc)
 	assertHeaderConformance(t, name, doc)
+	assertBodyConformance(t, name, doc)
 	assertPageShell(t, name, doc)
+}
+
+func assertBodyConformance(t *testing.T, name string, root *html.Node) {
+	t.Helper()
+	bodies := nodesByTag(root, "body")
+	if len(bodies) != 1 {
+		t.Errorf("%s must have exactly one body", name)
+		return
+	}
+	var children []*html.Node
+	for child := bodies[0].FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == html.ElementNode {
+			children = append(children, child)
+		}
+	}
+	index := 0
+	match := func(description string, predicate func(*html.Node) bool) {
+		t.Helper()
+		if index >= len(children) || !predicate(children[index]) {
+			got := "<end>"
+			if index < len(children) {
+				got = children[index].Data + "#" + attr(children[index], "id") + "." + attr(children[index], "class")
+			}
+			t.Errorf("%s body child %d must be %s, got %s", name, index+1, description, got)
+			return
+		}
+		index++
+	}
+	match("skip-to-content link", func(n *html.Node) bool {
+		return n.Data == "a" && hasClass(n, "skip-link") && attr(n, "href") == "#main-content"
+	})
+	match("skip-to-navigation link", func(n *html.Node) bool {
+		return n.Data == "a" && hasClass(n, "skip-link") && attr(n, "href") == "#navigation"
+	})
+	for index < len(children) && hasClass(children[index], "site-banner") {
+		index++
+	}
+	match("banner dock", func(n *html.Node) bool { return n.Data == "div" && hasClass(n, "banner-dock") })
+	if index < len(children) && hasClass(children[index], "nav-checkbox") {
+		index++
+	}
+	match("site header", func(n *html.Node) bool { return n.Data == "header" && hasClass(n, "site-header") })
+	match("main content", func(n *html.Node) bool { return n.Data == "main" && attr(n, "id") == "main-content" })
+	match("site footer", func(n *html.Node) bool { return n.Data == "footer" && hasClass(n, "site-footer") })
+	if index < len(children) && hasClass(children[index], "nav-panel") {
+		if attr(children[index], "id") != "nav-panel" {
+			t.Errorf("%s drawer must have id nav-panel", name)
+		}
+		index++
+		match("navigation overlay", func(n *html.Node) bool { return n.Data == "label" && hasClass(n, "nav-overlay") })
+	}
+	match("toast region", func(n *html.Node) bool { return n.Data == "div" && attr(n, "id") == "toast-container" })
+	match("confirmation dialog", func(n *html.Node) bool { return n.Data == "dialog" })
+	match("last app script", func(n *html.Node) bool { return n.Data == "script" && attr(n, "src") != "" })
+	if index != len(children) {
+		t.Errorf("%s has unexpected body child %s after the app script", name, children[index].Data)
+	}
+	if scripts := nodesByTag(bodies[0], "script"); len(scripts) != 1 {
+		t.Errorf("%s body must have exactly one script, got %d", name, len(scripts))
+	}
 }
 
 func assertPageShell(t *testing.T, name string, root *html.Node) {
@@ -562,7 +655,7 @@ func assertHeaderConformance(t *testing.T, name string, root *html.Node) {
 	var header *html.Node
 	var find func(*html.Node)
 	find = func(node *html.Node) {
-		if node.Type == html.ElementNode && node.Data == "header" && hasClass(node, "header") {
+		if node.Type == html.ElementNode && node.Data == "header" && hasClass(node, "site-header") {
 			header = node
 			return
 		}

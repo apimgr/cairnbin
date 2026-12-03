@@ -185,7 +185,8 @@ func (m *mockDB) ListAPITokens() ([]*database.APITokenRecord, error)    { return
 func (m *mockDB) GetAPITokenByPrefix(prefix string) (*database.APITokenRecord, error) {
 	return nil, nil
 }
-func (m *mockDB) DeleteExpiredAPITokens() (int64, error) { return 0, nil }
+func (m *mockDB) HasAPITokenPrefix(prefix string) (bool, error) { return false, nil }
+func (m *mockDB) DeleteExpiredAPITokens() (int64, error)        { return 0, nil }
 func (m *mockDB) FindResourceIDByToken(tokenHash [32]byte, resourceType string) (string, error) {
 	return "", nil
 }

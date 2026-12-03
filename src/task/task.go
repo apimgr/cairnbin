@@ -28,7 +28,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/retry"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/maintenance"
-	"github.com/apimgr/cairnbin/src/service"
+	"github.com/apimgr/cairnbin/src/svcmgr"
 	"github.com/apimgr/cairnbin/src/updater"
 )
 
@@ -1110,7 +1110,7 @@ func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail 
 		updateSendInstalled(mailer, operatorEmail, notifyInstalled, currentVersion, rel.TagName, branch)
 		// PART 22: prefer a service-manager restart when a system service is
 		// running; fall back to re-exec'ing the new binary in place.
-		if restarted, svcErr := service.RestartAfterUpdate(); restarted {
+		if restarted, svcErr := svcmgr.RestartAfterUpdate(); restarted {
 			if svcErr != nil {
 				return fmt.Errorf("update_check: service restart failed: %w", svcErr)
 			}

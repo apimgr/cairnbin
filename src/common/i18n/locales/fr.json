@@ -422,7 +422,22 @@
     "more": "Plus d’aide",
     "page_lead": "Aide sur l’utilisation de l’API et du service.",
     "custom_content": "Informations complémentaires",
-    "mcp_tool": "Outil"
+    "mcp_tool": "Outil",
+
+    "install_title": "Installer l’application",
+    "install_why": "Installez l’application pour ouvrir Cairnbin plus rapidement et avec moins de distractions.",
+    "install_reason_window": "Elle s’ouvre dans sa propre fenêtre, sans onglets ni barre d’adresse.",
+    "install_reason_icon": "Elle ajoute une icône Cairnbin au lanceur ou à l’écran d’accueil.",
+    "install_reason_speed": "Elle peut démarrer plus vite après la première visite.",
+    "install_reason_offline": "Les pages déjà mises en cache peuvent rester accessibles hors ligne.",
+    "install_not": "L’installation ne passe pas par une boutique, ne crée aucun compte et n’accorde aucune permission supplémentaire. Pour la supprimer, utilisez les options de désinstallation habituelles du navigateur ou de l’appareil.",
+    "install_how": "Comment l’installer",
+    "install_chrome_edge": "Chrome et Edge : sélectionnez l’icône d’installation dans la barre d’adresse, ou ouvrez le menu et choisissez Installer.",
+    "install_safari_ios": "Safari sur iPhone ou iPad : touchez Partager, puis Sur l’écran d’accueil.",
+    "install_safari_macos": "Safari sur macOS : ouvrez le menu Fichier et choisissez Ajouter au Dock.",
+    "install_firefox_android": "Firefox sur Android : ouvrez le menu et choisissez Installer.",
+    "install_firefox_desktop": "Firefox sur ordinateur ne permet pas d’installer ce site comme une application.",
+    "install_action": "Installer"
   },
   "dpo": {
     "title": "Délégué à la protection des données",
@@ -655,6 +670,15 @@
     "owner_scope": "Portée",
     "owner_scope_read": "Lecture seule",
     "owner_scope_read_write": "Lecture et écriture (par défaut)",
+    "token_saved_title": "Jeton propriétaire",
+    "token_saved_badge": "Enregistré dans ce navigateur",
+    "token_manage": "Gérer les jetons",
+    "token_create_notice": "Un jeton privé est créé et enregistré dans ce navigateur lors de l’envoi, puis affiché ici une seule fois.",
+    "token_use_existing": "Utiliser un jeton existant",
+    "token_restore_label": "Jeton propriétaire",
+    "token_restore_action": "Rétablir l’accès",
+    "token_your_token": "Votre jeton",
+    "token_revealed_note": "Enregistré dans ce navigateur. Affiché une seule fois lors du chargement de cette page.",
     "reset": "Réinitialiser",
     "reset_warning": "Cela efface les préférences enregistrées, les choix de consentement, les annonces masquées, la version du site, les messages temporaires et les données locales du navigateur. Cette action est irréversible. Si vous êtes connecté, la visibilité par défaut des pastes du propriétaire est également réinitialisée sur Public.",
     "erase": "Tout effacer",
@@ -674,17 +698,11 @@
     "scheduled_maintenance": "Maintenance planifiée"
   },
   "pwa": {
-    "install": "Installer l'application",
-    "installed": "Application installée",
     "offline_message": "Pas de connexion Internet. Affichage du contenu mis en cache.",
     "offline_title": "Hors ligne",
     "offline_heading": "Vous êtes hors ligne",
     "offline_body": "Cette page n'est pas disponible hors ligne. Vérifiez votre connexion internet et réessayez.",
-    "retry": "Réessayer",
-    "ios_install_title": "Installer cette application",
-    "ios_step_share": "Touchez le bouton Partager",
-    "ios_step_add": "Faites défiler vers le bas et touchez \"Sur l'écran d'accueil\"",
-    "ios_step_confirm": "Touchez \"Ajouter\" en haut à droite"
+    "retry": "Réessayer"
   },
   "errors": {
     "required": "Ce champ est obligatoire",

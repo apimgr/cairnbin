@@ -29,31 +29,34 @@
           </div>
           {{end}}
 
+          {{if .OwnerTokenSaved}}
+          <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
+            <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
+            <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
+            <span class="badge badge-enabled">{{t .Lang "preferences.token_saved_badge"}}</span>
+            <p><a href="{{.AssetPrefix}}/server/preferences/tokens">{{t .Lang "preferences.token_manage"}}</a></p>
+          </section>
           <form action="{{.AssetPrefix}}/remove/{{.ID}}" method="POST" class="paste-form" data-confirm="{{t .Lang "confirm.delete_message"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <div class="form-group">
-              <label for="token" class="form-label">{{t .Lang "paste.delete_token_label"}}</label>
-              <input
-                type="password"
-                id="token"
-                name="token"
-                class="form-input form-mono"
-                placeholder="{{t .Lang "paste.delete_token_placeholder"}}"
-                autocomplete="off"
-                data-token-error="{{if .Error}}true{{else}}false{{end}}"
-                aria-describedby="token-error"
-                aria-invalid="false"
-              >
-              <p class="token-hint">
-                {{t .Lang "paste.delete_token_hint"}}
-              </p>
-              <span id="token-error" class="field-error" role="alert" hidden></span>
-            </div>
             <div class="form-actions">
               <a href="{{.AssetPrefix}}/{{.ID}}" class="btn btn-secondary">{{t .Lang "paste.cancel"}}</a>
               <button type="submit" class="btn btn-danger" data-action="submit-loading" data-loading-text="{{t .Lang "js.deleting"}}">{{t .Lang "paste.delete_btn"}}</button>
             </div>
           </form>
+          {{else}}
+          <details class="token-restore-details"{{if .Error}} open{{end}}>
+            <summary>{{t .Lang "preferences.token_use_existing"}}</summary>
+            <form method="post" action="{{.AssetPrefix}}/server/preferences/token/restore" class="paste-form">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <input type="hidden" name="return_to" value="{{.PageReturnPath}}">
+              <div class="form-group">
+                <label for="restore-owner-token" class="form-label">{{t .Lang "preferences.token_restore_label"}}</label>
+                <input id="restore-owner-token" name="owner_token" type="password" class="form-input form-mono" required autocomplete="off">
+              </div>
+              <button type="submit" class="btn btn-secondary">{{t .Lang "preferences.token_restore_action"}}</button>
+            </form>
+          </details>
+          {{end}}
         </div>
         {{end}}
       </div>

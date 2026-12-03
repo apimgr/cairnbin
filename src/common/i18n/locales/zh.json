@@ -422,7 +422,22 @@
     "more": "更多帮助",
     "page_lead": "API 使用和服务帮助。",
     "custom_content": "其他信息",
-    "mcp_tool": "工具"
+    "mcp_tool": "工具",
+
+    "install_title": "安装应用",
+    "install_why": "如果希望更快捷、专注地打开 Cairnbin，可以安装此应用。",
+    "install_reason_window": "应用会在独立窗口中打开，不显示浏览器标签页或地址栏。",
+    "install_reason_icon": "它会在启动器或主屏幕中添加 Cairnbin 图标。",
+    "install_reason_speed": "首次访问后，应用可能启动得更快。",
+    "install_reason_offline": "已缓存的页面可能在离线时仍可使用。",
+    "install_not": "安装无需应用商店、无需创建帐户，也不会授予额外权限。请通过浏览器或设备的常规卸载选项移除应用。",
+    "install_how": "安装方法",
+    "install_chrome_edge": "Chrome 和 Edge：选择地址栏中的安装图标，或打开菜单并选择安装。",
+    "install_safari_ios": "iPhone 或 iPad 上的 Safari：轻点分享，然后选择添加到主屏幕。",
+    "install_safari_macos": "macOS 上的 Safari：打开文件菜单并选择添加到程序坞。",
+    "install_firefox_android": "Android 上的 Firefox：打开菜单并选择安装。",
+    "install_firefox_desktop": "桌面版 Firefox 不支持将此网站安装为应用。",
+    "install_action": "安装"
   },
   "dpo": {
     "title": "数据保护官",
@@ -655,6 +670,15 @@
     "owner_scope": "权限范围",
     "owner_scope_read": "只读",
     "owner_scope_read_write": "读写（默认）",
+    "token_saved_title": "所有者令牌",
+    "token_saved_badge": "已保存在此浏览器",
+    "token_manage": "管理令牌",
+    "token_create_notice": "提交时会创建一个私有令牌并保存在此浏览器中，然后在此显示一次。",
+    "token_use_existing": "使用现有令牌",
+    "token_restore_label": "所有者令牌",
+    "token_restore_action": "恢复访问权限",
+    "token_your_token": "你的令牌",
+    "token_revealed_note": "已保存在此浏览器中。此页面加载时仅显示一次。",
     "reset": "重置",
     "reset_warning": "这将清除此网站保存的偏好设置、同意选项、已关闭的公告、构建标记、临时消息和浏览器本地数据。此操作无法撤销。 登录后，此操作还会将所有者的粘贴内容默认可见性重置为公开。",
     "erase": "全部清除",
@@ -674,17 +698,11 @@
     "scheduled_maintenance": "计划维护"
   },
   "pwa": {
-    "install": "安装应用",
-    "installed": "应用已安装",
     "offline_message": "无网络连接。显示缓存内容。",
     "offline_title": "离线",
     "offline_heading": "您已离线",
     "offline_body": "离线时无法访问此页面。请检查您的网络连接后重试。",
-    "retry": "重试",
-    "ios_install_title": "安装此应用",
-    "ios_step_share": "点按分享按钮",
-    "ios_step_add": "向下滚动并点按\"添加到主屏幕\"",
-    "ios_step_confirm": "点按右上角的\"添加\""
+    "retry": "重试"
   },
   "errors": {
     "required": "此字段为必填项",

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -33,22 +34,33 @@ const (
 )
 
 func (s *Server) setTokenViewCookie(w http.ResponseWriter, r *http.Request, target string) error {
+	return s.setTokenViewCookieAt(w, r, target, "/server/preferences/tokens")
+}
+
+func (s *Server) setTokenViewCookieAt(w http.ResponseWriter, r *http.Request, target, cookiePath string) error {
 	if httputil.IsHeadRequest(r) {
 		return nil
+	}
+	if !strings.HasPrefix(cookiePath, "/") || strings.HasPrefix(cookiePath, "//") || strings.Contains(cookiePath, "\\") {
+		return fmt.Errorf("invalid token view path")
 	}
 	value, _, _, err := s.createTokenViewCookie(target)
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: value, Path: "/server/preferences/tokens", MaxAge: int(tokenViewCookieAge.Seconds()), HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: value, Path: cookiePath, MaxAge: int(tokenViewCookieAge.Seconds()), HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	return nil
 }
 
 func (s *Server) clearTokenViewCookie(w http.ResponseWriter, r *http.Request) {
+	s.clearTokenViewCookieAt(w, r, "/server/preferences/tokens")
+}
+
+func (s *Server) clearTokenViewCookieAt(w http.ResponseWriter, r *http.Request, cookiePath string) {
 	if httputil.IsHeadRequest(r) {
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: "/server/preferences/tokens", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: cookiePath, MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func tokenViewRedirect(w http.ResponseWriter, r *http.Request, target string) {
@@ -635,7 +647,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 	}
 	value := strings.TrimSpace(r.FormValue("owner_token"))
 	if value == "" {
-		if s.ownerRestoreFailureLimited(w, r) {
+		if s.ownerRestoreFailureLimited(w, r, value, true) {
 			return
 		}
 		s.renderErrorPage(w, r, http.StatusBadRequest, "Invalid primary token")
@@ -643,7 +655,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 	}
 	rec, err := db.GetOwnerTokenByHash(sha256.Sum256([]byte(value)))
 	if err != nil || rec.Kind != "primary" {
-		if s.ownerRestoreFailureLimited(w, r) {
+		if s.ownerRestoreFailureLimited(w, r, value, err != nil) {
 			return
 		}
 		s.renderErrorPage(w, r, http.StatusUnauthorized, "Invalid primary token")
@@ -652,7 +664,15 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 	s.setOwnerCookie(w, r, value)
 	w.Header().Set("Cache-Control", "no-store")
 	s.tokenAuditOwner(r, rec.OwnerID, "token.restored", "primary", rec.TokenPrefix)
-	http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+	returnTo := "/server/preferences/tokens"
+	if raw := strings.TrimSpace(r.FormValue("return_to")); raw != "" {
+		if parsed, parseErr := url.Parse(raw); parseErr == nil && parsed.Host == "" && parsed.User == nil {
+			if candidate, valid := safeRedirectPath(parsed); valid {
+				returnTo = candidate
+			}
+		}
+	}
+	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }
 
 func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) {
@@ -669,17 +689,35 @@ func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) 
 
 // ownerRestoreFailureLimited counts only failed restore attempts, separately
 // from the strict limiter that also bounds successful credential operations.
-func (s *Server) ownerRestoreFailureLimited(w http.ResponseWriter, r *http.Request) bool {
-	if s.restoreFailLimiter == nil {
-		return false
-	}
+func (s *Server) ownerRestoreFailureLimited(w http.ResponseWriter, r *http.Request, token string, failedComparison bool) bool {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	allowed, retry := s.restoreFailLimiter.allowWithRetry("ip:" + ip + ":auth_failures")
-	if allowed {
+	var retry time.Duration
+	if s.restoreFailLimiter != nil {
+		allowed, window := s.restoreFailLimiter.allowWithRetry("ip:" + ip + ":auth_failures")
+		if !allowed {
+			retry = window
+			return s.renderOwnerRestoreRateLimit(w, r, retry)
+		}
+	}
+	if !failedComparison {
 		return false
+	}
+	sharedRetry, sharedLimited := s.recordSharedAuthFailure(token)
+	if sharedRetry > retry {
+		retry = sharedRetry
+	}
+	if !sharedLimited {
+		return false
+	}
+	return s.renderOwnerRestoreRateLimit(w, r, retry)
+}
+
+func (s *Server) renderOwnerRestoreRateLimit(w http.ResponseWriter, r *http.Request, retry time.Duration) bool {
+	if retry <= 0 {
+		retry = 15 * time.Minute
 	}
 	seconds := int(retry.Seconds())
 	if seconds < 1 {

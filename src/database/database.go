@@ -118,6 +118,7 @@ type DB interface {
 	// GetAPITokenByPrefix returns the non-revoked token record matching prefix,
 	// used to resolve the resource a --maintenance data/token command targets.
 	GetAPITokenByPrefix(prefix string) (*APITokenRecord, error)
+	HasAPITokenPrefix(prefix string) (bool, error)
 	// DeleteExpiredAPITokens removes rows that are expired or revoked.
 	DeleteExpiredAPITokens() (int64, error)
 	// FindResourceIDByToken reverse-looks-up the resource a token grants
@@ -2421,6 +2422,25 @@ func (s *SQLiteDB) GetAPITokenByPrefix(prefix string) (*APITokenRecord, error) {
 		rec.LastUsedAt = &t
 	}
 	return rec, nil
+}
+
+// HasAPITokenPrefix reports whether an active token has the given leading
+// prefix, without returning token metadata to the rate-limit path.
+func (s *SQLiteDB) HasAPITokenPrefix(prefix string) (bool, error) {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var found int
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT 1 FROM api_tokens WHERE substr(token_prefix, 1, ?) = ? AND revoked_at IS NULL LIMIT 1`,
+		len(prefix), prefix,
+	).Scan(&found)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // DeleteExpiredAPITokens removes rows that are expired or revoked.

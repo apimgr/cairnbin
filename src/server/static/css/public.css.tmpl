@@ -1,7 +1,7 @@
 /* ============================================
    CAIRNBIN - public.css
    Public layout: header/nav/footer, hero, page-specific
-   content (home, docs, health, embed, offline, errors).
+   content (home, docs, health, embed, errors).
    Load order (AI.md PART 16): common -> components -> public
    ============================================ */
 
@@ -184,8 +184,8 @@
 /* ============================================
    Main Content
    ============================================ */
-main {
-  flex: 1;
+#main-content {
+  flex: 1 0 auto;
   padding: var(--space-8) 0;
 }
 
@@ -1832,38 +1832,6 @@ main {
 }
 
 /* ============================================
-   Offline Page (offline.html)
-   ============================================ */
-.offline-page {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 60vh;
-  text-align: center;
-  padding: var(--space-8);
-}
-
-.offline-icon {
-  font-size: 4rem;
-  margin-bottom: var(--space-6);
-  opacity: 0.7;
-}
-
-.offline-title {
-  font-size: var(--font-size-2xl);
-  font-weight: 700;
-  margin-bottom: var(--space-3);
-}
-
-.offline-message {
-  color: var(--color-text-muted);
-  max-width: 480px;
-  margin-bottom: var(--space-8);
-  line-height: 1.6;
-}
-
-/* ============================================
    Error Pages (PART 16 — themed 4xx/5xx)
    ============================================ */
 .error-page {
@@ -1933,5 +1901,11 @@ main {
 @media (min-width: 1024px) {
   .api-overview {
     grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+@media (display-mode: standalone) {
+  #install {
+    display: none;
   }
 }

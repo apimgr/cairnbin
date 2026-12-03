@@ -105,6 +105,302 @@ func TestAPIRouteContract(t *testing.T) {
 	}
 }
 
+func TestPageRouteContract(t *testing.T) {
+	projectRoot := routeContractProjectRoot(t)
+	aiDocument := readRouteContractFile(t, filepath.Join(projectRoot, "AI.md"))
+	ideaDocument := readRouteContractFile(t, filepath.Join(projectRoot, "IDEA.md"))
+	apiVersion := config.DefaultConfig().Server.APIVersion
+
+	templateOperations, err := parseTemplatePageContract(aiDocument, apiVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectOperations, err := parseProjectPageContract(ideaDocument, apiVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projectOperations) == 0 {
+		t.Fatal("IDEA.md ### Page routes contains no HTTP operations")
+	}
+	projectAPIOperations, err := parseProjectAPIContract(ideaDocument, apiVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := New(&stubDB{}, config.DefaultConfig(), nil, "test", "test", "test", t.TempDir(), t.TempDir())
+	registered := collectRegisteredPageContract(t, server.router, apiVersion)
+	if containsExactOperation(registered, contractOperation{method: http.MethodGet, path: "/offline.html"}) {
+		t.Error("router registers GET /offline.html, but AI.md PART 16 requires the worker to synthesize the offline fallback")
+	}
+
+	for _, operation := range projectOperations {
+		if !containsOperation(registered, operation) {
+			t.Errorf("IDEA.md documents page/action %s %s, but the router does not register it", operation.method, operation.path)
+		}
+	}
+	for _, operation := range templateOperations {
+		registeredOperation := contractOperation{method: operation.method, path: operation.path}
+		if operation.optional && !containsOperation(registered, registeredOperation) {
+			continue
+		}
+		if !containsOperation(registered, registeredOperation) {
+			t.Errorf("AI.md template page/action %s %s has no registered router operation", operation.method, operation.path)
+		}
+	}
+
+	for _, operation := range registered {
+		if containsOperation(projectOperations, operation) || containsPagePattern(templateOperations, operation) {
+			continue
+		}
+		if containsOperation(projectAPIOperations, operation) {
+			continue
+		}
+		if templatePagePathKnown(aiDocument, operation.path, apiVersion) {
+			continue
+		}
+		t.Errorf("router registers undocumented page/action %s %s; add it to IDEA.md ### Page routes or AI.md", operation.method, operation.path)
+	}
+}
+
+type pageContractPattern struct {
+	contractPattern
+	optional bool
+}
+
+func parseProjectPageContract(document, apiVersion string) ([]contractOperation, error) {
+	const heading = "### Page routes"
+	start := strings.Index(document, heading)
+	if start < 0 {
+		return nil, fmt.Errorf("IDEA.md is missing required %q inventory", heading)
+	}
+	section := document[start+len(heading):]
+	if end := strings.Index(section, "\n### "); end >= 0 {
+		section = section[:end]
+	}
+	operations := make(map[contractOperation]struct{})
+	for _, line := range strings.Split(section, "\n") {
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+		cells := markdownTableCells(line)
+		if len(cells) < 3 || cells[0] == "Path" || strings.HasPrefix(cells[0], "-") {
+			continue
+		}
+		pathCell := strings.TrimSpace(cells[0])
+		if len(pathCell) < 2 || pathCell[0] != '`' || pathCell[len(pathCell)-1] != '`' {
+			return nil, fmt.Errorf("IDEA.md page route path must be one backticked path: %s", line)
+		}
+		path := trimMarkdownCode(pathCell)
+		if !strings.HasPrefix(path, "/") || strings.TrimSpace(cells[2]) == "" {
+			return nil, fmt.Errorf("IDEA.md page route row must include a path and description: %s", line)
+		}
+		method := strings.ToUpper(strings.TrimSpace(cells[1]))
+		if !isHTTPMethod(method) {
+			return nil, fmt.Errorf("IDEA.md has invalid page route method %q in %s", method, line)
+		}
+		operations[contractOperation{method: method, path: normalizeContractPath(path, apiVersion)}] = struct{}{}
+	}
+	return sortedContractOperations(operations), nil
+}
+
+func parseTemplatePageContract(document, apiVersion string) ([]pageContractPattern, error) {
+	lines := strings.Split(document, "\n")
+	fenced := false
+	optionalHeading := false
+	var header []string
+	var headerIndexes = struct{ path, method int }{path: -1, method: -1}
+	tableExample := false
+	var patterns []pageContractPattern
+	seen := make(map[contractOperation]bool)
+	for index, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			header = nil
+			continue
+		}
+		if fenced {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			optionalHeading = strings.Contains(strings.ToUpper(trimmed), "OPTIONAL")
+			header = nil
+			tableExample = false
+		}
+		if !strings.HasPrefix(trimmed, "|") {
+			if trimmed == "" || strings.HasPrefix(trimmed, "**") {
+				header = nil
+				tableExample = false
+			}
+			continue
+		}
+		cells := markdownTableCells(trimmed)
+		if len(cells) == 0 {
+			continue
+		}
+		if isMarkdownTableSeparator(cells) {
+			continue
+		}
+		pathIndex, methodIndex := routeTableColumns(cells)
+		if pathIndex >= 0 && methodIndex >= 0 {
+			header = cells
+			headerIndexes.path, headerIndexes.method = pathIndex, methodIndex
+			introduction := strings.ToLower(previousNonEmptyLine(lines, index-1))
+			tableExample = strings.Contains(introduction, "example") || strings.Contains(introduction, "illustrative")
+			continue
+		}
+		if header == nil || headerIndexes.path >= len(cells) || headerIndexes.method >= len(cells) {
+			header = nil
+			continue
+		}
+		pathCell, methodCell := strings.TrimSpace(cells[headerIndexes.path]), strings.TrimSpace(cells[headerIndexes.method])
+		if len(pathCell) < 2 || pathCell[0] != '`' || pathCell[len(pathCell)-1] != '`' {
+			continue
+		}
+		path := trimMarkdownCode(pathCell)
+		if !strings.HasPrefix(path, "/") || isTemplateAPIPath(path) || isInternalPagePath(path) {
+			continue
+		}
+		if tableExample {
+			continue
+		}
+		path = normalizeContractPath(path, apiVersion)
+		for _, method := range strings.FieldsFunc(strings.ToUpper(methodCell), func(r rune) bool { return r == '/' || r == ',' }) {
+			method = strings.TrimSpace(method)
+			if method == "ALL" {
+				if !strings.HasSuffix(path, "/*") {
+					continue
+				}
+				method = "*"
+			}
+			if !isHTTPMethod(method) && method != "*" {
+				continue
+			}
+			for _, expandedPath := range expandOptionalContractPath(path) {
+				operation := contractOperation{method: method, path: expandedPath}
+				if seen[operation] {
+					continue
+				}
+				seen[operation] = true
+				patterns = append(patterns, pageContractPattern{contractPattern: contractPattern(operation), optional: optionalHeading})
+			}
+		}
+	}
+	if len(patterns) == 0 {
+		return nil, fmt.Errorf("AI.md contains no methoded template page routes")
+	}
+	return patterns, nil
+}
+
+func expandOptionalContractPath(path string) []string {
+	start := strings.Index(path, "[")
+	if start < 0 || !strings.HasSuffix(path, "]") {
+		return []string{path}
+	}
+	without := path[:start] + path[len(path)-1:]
+	without = strings.TrimSuffix(without, "]")
+	with := path[:start] + path[start+1:len(path)-1]
+	return []string{without, with}
+}
+
+func routeTableColumns(cells []string) (int, int) {
+	pathIndex, methodIndex := -1, -1
+	for index, cell := range cells {
+		cell = strings.Trim(strings.TrimSpace(cell), "*`")
+		switch strings.ToLower(cell) {
+		case "endpoint", "path", "route":
+			pathIndex = index
+		case "method", "methods":
+			methodIndex = index
+		}
+	}
+	return pathIndex, methodIndex
+}
+
+func isMarkdownTableSeparator(cells []string) bool {
+	for _, cell := range cells {
+		if strings.Trim(cell, ":- ") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func previousNonEmptyLine(lines []string, index int) string {
+	for ; index >= 0; index-- {
+		if line := strings.TrimSpace(lines[index]); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func isInternalPagePath(path string) bool {
+	return strings.HasPrefix(path, "/debug/") || strings.HasPrefix(path, "/server/tor/") || strings.HasPrefix(path, "/server/metrics") || strings.HasPrefix(path, "/api/metrics")
+}
+
+func collectRegisteredPageContract(t *testing.T, router chi.Router, apiVersion string) []contractOperation {
+	t.Helper()
+	operations := make(map[contractOperation]struct{})
+	if err := chi.Walk(router, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		method = strings.ToUpper(method)
+		path = normalizeContractPath(path, apiVersion)
+		if isTemplateAPIPath(path) || isInternalPagePath(path) {
+			return nil
+		}
+		operations[contractOperation{method: method, path: path}] = struct{}{}
+		return nil
+	}); err != nil {
+		t.Fatalf("walk registered page routes: %v", err)
+	}
+	return sortedContractOperations(operations)
+}
+
+func containsPagePattern(patterns []pageContractPattern, operation contractOperation) bool {
+	for _, pattern := range patterns {
+		if pattern.method != "*" && pattern.method != operation.method {
+			continue
+		}
+		if contractPathMatches(pattern.path, operation.path) {
+			return true
+		}
+	}
+	return false
+}
+
+func templatePagePathKnown(document, path, apiVersion string) bool {
+	fenced := false
+	inlineCode := regexp.MustCompile("`([^`]+)`")
+	for _, line := range strings.Split(document, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		for _, match := range inlineCode.FindAllStringSubmatch(line, -1) {
+			candidate := strings.TrimSpace(match[1])
+			if !strings.HasPrefix(candidate, "/") || isTemplateAPIPath(candidate) || isInternalPagePath(candidate) {
+				continue
+			}
+			if contractPathMatches(normalizeContractPath(candidate, apiVersion), path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sortedContractOperations(operations map[contractOperation]struct{}) []contractOperation {
+	result := make([]contractOperation, 0, len(operations))
+	for operation := range operations {
+		result = append(result, operation)
+	}
+	sortContractOperations(result)
+	return result
+}
+
 func requiresOpenAPIDocumentation(operation contractOperation) bool {
 	return !strings.Contains(operation.path, "/metrics") &&
 		!strings.HasPrefix(operation.path, "/server/tor/") &&
@@ -316,6 +612,15 @@ func collectOpenAPIContract(t *testing.T, server *Server, templates []contractPa
 func containsOperation(operations []contractOperation, want contractOperation) bool {
 	for _, operation := range operations {
 		if contractPathMatches(operation.path, want.path) && (operation.method == want.method || operation.method == "*") {
+			return true
+		}
+	}
+	return false
+}
+
+func containsExactOperation(operations []contractOperation, want contractOperation) bool {
+	for _, operation := range operations {
+		if operation.path == want.path && (operation.method == want.method || operation.method == "*") {
 			return true
 		}
 	}

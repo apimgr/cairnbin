@@ -1987,7 +1987,7 @@ func (c *client) cmdUpdate(action string) {
 	}
 
 	if err := c.downloadAndApplyUpdate(
-		fmt.Sprintf("%s/cli/binaries/%s-cli-%s-%s", c.server, projectName, runtime.GOOS, runtime.GOARCH),
+		fmt.Sprintf("%s/api/%s/cli/binaries/%s-cli-%s-%s", c.server, c.apiVer(), projectName, runtime.GOOS, runtime.GOARCH),
 		info.SHA256,
 	); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_update_failed", "error", err))

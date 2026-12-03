@@ -675,6 +675,7 @@ func projectRouteAnnotations(apiVersion string) []Route {
 	}{
 		{"GET", "/api", "API discovery", "Returns the service name, version, and current API base URL."},
 		{"GET", apiBase, "Versioned API discovery", "Returns service metadata for this API version."},
+		{"GET", apiBase + "/cli/binaries/{filename}", "Download CLI binary", "Streams a published CLI binary; public unless CLI binary download authentication is enabled."},
 		{"GET", apiBase + "/server/auth/check", "Check token", "Identifies the presented operator or owner token without returning it or updating its activity."},
 		{"GET", apiBase + "/server/contact", "Contact metadata", "Returns public contact-form metadata and available verification options."},
 		{"POST", apiBase + "/server/contact", "Submit contact message", "Submits a contact message after configured anti-spam verification."},

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	crand "crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -976,16 +977,25 @@ type RateLimitEndpoint struct {
 	Window int `yaml:"window"`
 }
 
+// AuthFailureRateLimit adds shared per-token-prefix and server-wide budgets to
+// the ordinary per-IP failed-authentication window.
+type AuthFailureRateLimit struct {
+	Requests       int `yaml:"requests"`
+	Window         int `yaml:"window"`
+	PrefixRequests int `yaml:"prefix_requests"`
+	GlobalRequests int `yaml:"global_requests"`
+}
+
 // RateLimitConfig controls request throttling (PART 12).
 // Endpoint classes: Read, Write, Health, Strict (token actions), AuthFailures, and GlobalBurst.
 // GlobalBurst is the absolute ceiling across all classes combined.
 type RateLimitConfig struct {
-	Read         RateLimitEndpoint `yaml:"read"`
-	Write        RateLimitEndpoint `yaml:"write"`
-	Health       RateLimitEndpoint `yaml:"health"`
-	Strict       RateLimitEndpoint `yaml:"strict"`
-	AuthFailures RateLimitEndpoint `yaml:"auth_failures"`
-	GlobalBurst  int               `yaml:"global_burst"`
+	Read         RateLimitEndpoint    `yaml:"read"`
+	Write        RateLimitEndpoint    `yaml:"write"`
+	Health       RateLimitEndpoint    `yaml:"health"`
+	Strict       RateLimitEndpoint    `yaml:"strict"`
+	AuthFailures AuthFailureRateLimit `yaml:"auth_failures"`
+	GlobalBurst  int                  `yaml:"global_burst"`
 }
 
 // WebConfig holds web-UI settings.
@@ -2054,7 +2064,7 @@ func DefaultConfig() *Config {
 				Write:        RateLimitEndpoint{Requests: 10, Window: 60},
 				Health:       RateLimitEndpoint{Requests: 120, Window: 60},
 				Strict:       RateLimitEndpoint{Requests: 10, Window: 900},
-				AuthFailures: RateLimitEndpoint{Requests: 5, Window: 900},
+				AuthFailures: AuthFailureRateLimit{Requests: 5, Window: 900, PrefixRequests: 20, GlobalRequests: 1000},
 				GlobalBurst:  240,
 			},
 			Compression: CompressionConfig{
@@ -2644,6 +2654,9 @@ func LoadFile(path string) (*Config, error) {
 	cfg.loadEnv()
 	seedDatabaseEnvironment(cfg, missing)
 	Validate(cfg)
+	if err := validateLibSQLHTTPURL(cfg.Server.Database.Type, cfg.Server.Database.Path); err != nil {
+		return cfg, err
+	}
 	if provider := cfg.Server.Pages.Contact.Captcha; provider == "recaptcha" || provider == "hcaptcha" {
 		if strings.TrimSpace(cfg.Server.Pages.Contact.CaptchaSiteKey) == "" || strings.TrimSpace(cfg.Server.Pages.Contact.CaptchaSecretKey) == "" {
 			return cfg, fmt.Errorf("server.pages.contact.captcha %q requires captcha_site_key and captcha_secret_key", provider)
@@ -3827,16 +3840,27 @@ func Validate(cfg *Config) {
 		actual       *RateLimitEndpoint
 		defaultValue RateLimitEndpoint
 	}{
-		"read":          {&cfg.Server.RateLimit.Read, d.Server.RateLimit.Read},
-		"write":         {&cfg.Server.RateLimit.Write, d.Server.RateLimit.Write},
-		"health":        {&cfg.Server.RateLimit.Health, d.Server.RateLimit.Health},
-		"strict":        {&cfg.Server.RateLimit.Strict, d.Server.RateLimit.Strict},
-		"auth_failures": {&cfg.Server.RateLimit.AuthFailures, d.Server.RateLimit.AuthFailures},
+		"read":   {&cfg.Server.RateLimit.Read, d.Server.RateLimit.Read},
+		"write":  {&cfg.Server.RateLimit.Write, d.Server.RateLimit.Write},
+		"health": {&cfg.Server.RateLimit.Health, d.Server.RateLimit.Health},
+		"strict": {&cfg.Server.RateLimit.Strict, d.Server.RateLimit.Strict},
 	} {
 		if pair.actual.Requests <= 0 || pair.actual.Window <= 0 {
 			log.Printf("[config] WARNING: invalid rate_limit.%s settings, using defaults", name)
 			*pair.actual = pair.defaultValue
 		}
+	}
+	if cfg.Server.RateLimit.AuthFailures.Requests <= 0 || cfg.Server.RateLimit.AuthFailures.Window <= 0 {
+		log.Printf("[config] WARNING: invalid rate_limit.auth_failures settings, using defaults")
+		cfg.Server.RateLimit.AuthFailures = d.Server.RateLimit.AuthFailures
+	}
+	if cfg.Server.RateLimit.AuthFailures.PrefixRequests <= 0 {
+		log.Printf("[config] WARNING: invalid rate_limit.auth_failures.prefix_requests, using default %d", d.Server.RateLimit.AuthFailures.PrefixRequests)
+		cfg.Server.RateLimit.AuthFailures.PrefixRequests = d.Server.RateLimit.AuthFailures.PrefixRequests
+	}
+	if cfg.Server.RateLimit.AuthFailures.GlobalRequests <= 0 {
+		log.Printf("[config] WARNING: invalid rate_limit.auth_failures.global_requests, using default %d", d.Server.RateLimit.AuthFailures.GlobalRequests)
+		cfg.Server.RateLimit.AuthFailures.GlobalRequests = d.Server.RateLimit.AuthFailures.GlobalRequests
 	}
 	if cfg.Server.RateLimit.GlobalBurst <= 0 {
 		log.Printf("[config] WARNING: invalid rate_limit.global_burst, using default %d", d.Server.RateLimit.GlobalBurst)
@@ -4022,6 +4046,44 @@ func Validate(cfg *Config) {
 		log.Printf("[config] WARNING: invalid web.footer.custom_html (%v), using default branding", err)
 		cfg.Web.Footer.CustomHTML = d.Web.Footer.CustomHTML
 	}
+}
+
+func validateLibSQLHTTPURL(driver, rawURL string) error {
+	if !strings.EqualFold(strings.TrimSpace(driver), "libsql") && !strings.EqualFold(strings.TrimSpace(driver), "turso") {
+		return nil
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("server.database.url: invalid connection URL")
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") {
+		return nil
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return fmt.Errorf("server.database.url: http:// requires a loopback or private-network host")
+	}
+	allowed := func(ip net.IP) bool {
+		return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if allowed(ip) {
+			return nil
+		}
+		return fmt.Errorf("server.database.url: http:// is allowed only for loopback or private-network hosts")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addresses) == 0 {
+		return fmt.Errorf("server.database.url: http:// host must resolve only to loopback or private-network addresses")
+	}
+	for _, address := range addresses {
+		if !allowed(address.IP) {
+			return fmt.Errorf("server.database.url: http:// host must resolve only to loopback or private-network addresses")
+		}
+	}
+	return nil
 }
 
 func validateGeoIPContentRestrictions(cfg *GeoIPConfig) {
@@ -5997,7 +6059,7 @@ type CLIDistConfig struct {
 	BinaryDownload CLIBinaryDownloadConfig `yaml:"binary_download"`
 }
 
-// CLIBinaryDownloadConfig gates GET /cli/binaries/{name}. The default is a
+// CLIBinaryDownloadConfig gates GET /api/{api_version}/cli/binaries/{filename}. The default is a
 // public download so new users can install the CLI before they hold a token.
 type CLIBinaryDownloadConfig struct {
 	RequireAuth bool `yaml:"require_auth"`

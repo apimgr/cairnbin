@@ -701,22 +701,25 @@ if __tormig_wait_hostname 200; then
     __fail "Fresh key file is ${DOCKER_TORMIG_KEYSIZE_1} bytes, expected 96 (native format)"
   fi
 
-  # Synthesize a pre-migration legacy key: strip the 32-byte native header
-  # ("== ed25519v1-secret: type0 ==\0\0") off the 96-byte native key,
-  # leaving the same 64-byte expanded key the old saveKey() wrote raw.
-  # Remove the derived hostname/public-key so only the legacy secret
-  # key remains for the app to discover and migrate on next startup.
-  docker exec "${DOCKER_TORMIG_NAME}" sh -c "
-        set -e
-        cd /data/${DOCKER_INTERNAL_NAME}/tor/site
-        tail -c 64 hs_ed25519_secret_key > hs_ed25519_secret_key.legacy
-        mv hs_ed25519_secret_key.legacy hs_ed25519_secret_key
-        chmod 600 hs_ed25519_secret_key
-        rm -f hostname hs_ed25519_public_key
-    "
-  docker rm -f "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1
+  docker stop --time 30 "${DOCKER_TORMIG_NAME}" >/dev/null
+  DOCKER_TORMIG_WAITED=0
+  while docker inspect "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1; do
+    sleep 1
+    DOCKER_TORMIG_WAITED=$((DOCKER_TORMIG_WAITED + 1))
+    [[ "${DOCKER_TORMIG_WAITED}" -lt 30 ]] || {
+      __fail "Tor test container was not removed after stopping"
+      break
+    }
+  done
 
-  docker rm -f "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
+  # Synthesize a pre-migration legacy key after Tor has stopped so it cannot
+  # rewrite the fixture while the test converts it.
+  DOCKER_TORMIG_SITE_DIR="${DOCKER_RUN_DIR}/volumes/tormig-data/${DOCKER_INTERNAL_NAME}/tor/site"
+  tail -c 64 "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key" >"${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key.legacy"
+  mv "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key.legacy" "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key"
+  chmod 600 "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key"
+  rm -- "${DOCKER_TORMIG_SITE_DIR}/hostname" "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_public_key"
+
   docker run --rm --detach --name "${DOCKER_TORMIG_NAME}" \
     --network "${DOCKER_NETWORK_NAME}" \
     --volume "${DOCKER_BIN_DIR}:/build:ro" \

@@ -25,6 +25,24 @@
               </button>
             </div>
           </div>
+          {{if .RevealedOwnerToken}}
+          <section class="section-card token-delivery-card" aria-labelledby="created-owner-token-heading">
+            <h2 id="created-owner-token-heading">{{t .Lang "preferences.token_your_token"}}</h2>
+            <div id="created-owner-token-value" class="copy-value long-string">{{.RevealedOwnerToken}}</div>
+            <button type="button" class="copy-btn" data-copy-target="created-owner-token-value" aria-live="polite" aria-label="{{t .Lang "common.copy_to_clipboard"}}" hidden>
+              <span class="copy-text">{{t .Lang "common.copy"}}</span>
+            </button>
+            <p>{{t .Lang "preferences.token_revealed_note"}}</p>
+            <a href="{{.AssetPrefix}}/server/preferences/tokens">{{t .Lang "preferences.token_manage"}}</a>
+          </section>
+          {{else if .OwnerTokenSaved}}
+          <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
+            <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
+            <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
+            <span class="badge badge-enabled">{{t .Lang "preferences.token_saved_badge"}}</span>
+            <p><a href="{{.AssetPrefix}}/server/preferences/tokens">{{t .Lang "preferences.token_manage"}}</a></p>
+          </section>
+          {{end}}
           <div class="paste-content">
             {{if .IsImage}}
             <div class="paste-image">

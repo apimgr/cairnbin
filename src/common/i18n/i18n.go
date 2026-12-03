@@ -207,11 +207,8 @@ func flattenJSON(prefix string, obj map[string]interface{}, out map[string]strin
 	}
 }
 
-// JSBundle returns a JSON object string containing every "js.*" translation
-// key for the given language, with the "js." prefix stripped. It is embedded
-// into the page so progressive-enhancement scripts can localize the few strings
-// they generate at runtime (update banner, copy feedback, loading verbs).
-// Falls back to English for any missing key.
+// JSBundle returns runtime JavaScript translations and the localized PWA
+// offline fallback strings. Missing keys fall back to English.
 func JSBundle(lang string) string {
 	lang = strings.ToLower(strings.TrimSpace(lang))
 	if !IsSupported(lang) {
@@ -228,6 +225,17 @@ func JSBundle(lang string) string {
 		if strings.HasPrefix(k, prefix) {
 			out[k[len(prefix):]] = v
 		}
+	}
+	for _, key := range []string{"title", "heading", "body", "retry"} {
+		translationKey := "pwa.offline_" + key
+		if key == "retry" {
+			translationKey = "pwa.retry"
+		}
+		value, ok := translations[lang][translationKey]
+		if !ok {
+			value = translations["en"][translationKey]
+		}
+		out["pwa_offline_"+key] = value
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
@@ -380,11 +388,16 @@ func LangFromRequest(r *http.Request) string {
 	if !enabled {
 		return def
 	}
-	// 1. A valid query parameter pins this response without writing a cookie.
-	if lang := r.URL.Query().Get("lang"); lang != "" {
+	// 1. A query parameter pins this response without writing a cookie.
+	if values, exists := r.URL.Query()["lang"]; exists {
+		lang := ""
+		if len(values) > 0 {
+			lang = values[0]
+		}
 		if IsAvailable(lang) {
 			return strings.ToLower(strings.TrimSpace(lang))
 		}
+		return def
 	}
 	// 2. Cookie
 	if c, err := r.Cookie(cookie); err == nil && c.Value != "" {

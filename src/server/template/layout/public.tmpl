@@ -11,9 +11,9 @@
 </head>
 <body>
 {{template "header" .}}
-  <main id="main-content">{{block "content" .}}{{end}}</main>
-{{template "navdrawer" .}}
+  <main id="main-content">{{block "content" .}}{{end}}{{template "footerBrand" .}}</main>
 {{template "footer" .}}
+{{template "navdrawer" .}}
 {{template "scripts" .}}
 </body>
 </html>

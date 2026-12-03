@@ -14,7 +14,7 @@ const bootRecoveryTimer = window.setTimeout(async function () {
     }
 
     if (alreadyRecovered) {
-        window.location.replace(`${APP_BASE_PATH}/offline.html`);
+        showBootOfflineFallback();
         return;
     }
 
@@ -74,6 +74,10 @@ const I18N_FALLBACK = {
     update_available: 'A new version is available.',
     update_now: 'Update Now',
     dismiss: 'Dismiss',
+    pwa_offline_title: 'Offline',
+    pwa_offline_heading: 'You are offline',
+    pwa_offline_body: 'This page is not available while you are offline. Check your internet connection and try again.',
+    pwa_offline_retry: 'Try Again',
     copied: 'Copied!',
     copy: 'Copy',
     api_error: 'API error',
@@ -120,6 +124,39 @@ const PB_I18N = loadI18nBundle();
 function t(key) {
     return PB_I18N[key] || I18N_FALLBACK[key] || key;
 }
+
+function showBootOfflineFallback() {
+    document.title = t('pwa_offline_title');
+    document.documentElement.lang = document.documentElement.lang || 'en';
+    const main = document.createElement('main');
+    const heading = document.createElement('h1');
+    const message = document.createElement('p');
+    const reload = document.createElement('a');
+    heading.textContent = t('pwa_offline_heading');
+    message.textContent = t('pwa_offline_body');
+    reload.href = window.location.href;
+    reload.textContent = t('pwa_offline_retry');
+    main.append(heading, message, reload);
+    document.body.replaceChildren(main);
+}
+
+function storeOfflineCopy() {
+    if (!('caches' in window)) return;
+    const copy = {
+        lang: document.documentElement.lang || 'en',
+        dir: document.documentElement.dir || 'ltr',
+        title: t('pwa_offline_title'),
+        heading: t('pwa_offline_heading'),
+        message: t('pwa_offline_body'),
+        reload: t('pwa_offline_retry')
+    };
+    caches.open('cairnbin-offline-strings').then(cache => cache.put(
+        '/offline-strings.json',
+        new Response(JSON.stringify(copy), { headers: { 'Content-Type': 'application/json' } })
+    )).catch(() => {});
+}
+
+storeOfflineCopy();
 
 // ─── Toast Notifications ─────────────────────────────────────────────────────
 
@@ -387,48 +424,23 @@ function applyUpdate() {
     }
 }
 
-// ─── App install prompt ──────────────────────────────────────────────────────
+// ─── Help page install prompt ───────────────────────────────────────────────
 
 let deferredInstallPrompt = null;
+let installAction = null;
 
-// isInstalledPWA reports whether the page runs as an installed app.
-function isInstalledPWA() {
-    return window.matchMedia('(display-mode: standalone)').matches
-        || window.navigator.standalone === true;
-}
-
-// isIOSSafari reports iOS devices, which never fire beforeinstallprompt and
-// need manual "Add to Home Screen" instructions instead.
-function isIOSSafari() {
-    return /iPad|iPhone|iPod/.test(navigator.userAgent);
-}
-
-// showInstallButton reveals the server-rendered footer install affordance.
-function showInstallButton() {
-    const wrap = document.querySelector('.footer-install');
-    if (wrap) wrap.hidden = false;
-}
-
-// hideInstallButton hides the footer install affordance.
-function hideInstallButton() {
-    const wrap = document.querySelector('.footer-install');
-    if (wrap) wrap.hidden = true;
-}
-
-// installApp triggers the captured browser prompt, or the iOS instructions
-// dialog when no prompt event exists (iOS Safari).
-function installApp() {
-    if (deferredInstallPrompt) {
+document.addEventListener('DOMContentLoaded', function () {
+    installAction = document.querySelector('#install [data-install-action]');
+    if (!installAction) return;
+    installAction.addEventListener('click', function () {
+        if (!deferredInstallPrompt) return;
         deferredInstallPrompt.prompt();
         deferredInstallPrompt.userChoice.then(function () {
             deferredInstallPrompt = null;
-            hideInstallButton();
+            installAction.hidden = true;
         });
-        return;
-    }
-    const dlg = document.getElementById('ios-install-dialog');
-    if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
-}
+    });
+});
 
 // Language selector (PART 30): the footer form is a plain GET form that works
 // without JavaScript. As progressive enhancement, changing the select submits
@@ -494,24 +506,17 @@ document.addEventListener('click', function (event) {
 
 // Capture the install prompt; never show the browser default automatically.
 window.addEventListener('beforeinstallprompt', function (event) {
+    if (!document.querySelector('#install [data-install-action]')) return;
     event.preventDefault();
-    if (isInstalledPWA()) return;
     deferredInstallPrompt = event;
-    showInstallButton();
+    const button = document.querySelector('#install [data-install-action]');
+    button.hidden = false;
 });
 
 // Hide the affordance once the app is installed.
 window.addEventListener('appinstalled', function () {
     deferredInstallPrompt = null;
-    hideInstallButton();
-});
-
-// Wire the install button and surface it on iOS Safari, where
-// beforeinstallprompt never fires but manual install is possible.
-document.addEventListener('DOMContentLoaded', function () {
-    const btn = document.querySelector('[data-action="install-app"]');
-    if (btn) btn.addEventListener('click', installApp);
-    if (isIOSSafari() && !isInstalledPWA()) showInstallButton();
+    if (installAction) installAction.hidden = true;
 });
 
 // ─── Offline Detection ───────────────────────────────────────────────────────
@@ -671,7 +676,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ─── Site Banner dismissal (AI.md 22589-22605) ───────────────────────────────
 
-// No-reload enhancement only — the POST /announcements/dismiss form fallback
+// No-reload enhancement only — the POST /server/announcements/dismiss form fallback
 // always works without this. Dismissal is keyed on the announcement id, so
 // changing the id in server.yml resets dismissals for everyone.
 document.addEventListener('DOMContentLoaded', () => {
@@ -938,13 +943,13 @@ async function fetchAPI(endpoint, options) {
         }
 
         var confirmDialog = el('dialog', {
-            class: 'install-dialog',
+            class: 'confirm-dialog',
             'aria-labelledby': 'consent-discard-title',
             'aria-describedby': 'consent-discard-message'
         });
-        confirmDialog.appendChild(el('h2', { id: 'consent-discard-title', class: 'install-dialog-title' }, t('unsaved_changes_title')));
+        confirmDialog.appendChild(el('h2', { id: 'consent-discard-title', class: 'confirm-dialog-title' }, t('unsaved_changes_title')));
         confirmDialog.appendChild(el('p', { id: 'consent-discard-message' }, t('unsaved_changes')));
-        var actions = el('div', { class: 'install-dialog-actions' });
+        var actions = el('div', { class: 'confirm-dialog-actions' });
         var stay = el('button', { type: 'button', class: 'btn btn-secondary' }, t('cancel'));
         var discard = el('button', { type: 'button', class: 'btn btn-danger' }, t('discard_changes'));
         stay.addEventListener('click', function () { confirmDialog.close(); });
@@ -1114,7 +1119,7 @@ async function fetchAPI(endpoint, options) {
     // the multi-line code-block-multi quick-start buttons on home.tmpl).
     // querySelectorAll so every button on the page is bound, not just the
     // first — a page can render more than one (see home.tmpl quick-start).
-    if (navigator.clipboard) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 const el = document.getElementById(this.dataset.copyTarget);
@@ -1145,6 +1150,9 @@ async function fetchAPI(endpoint, options) {
                     }
                 });
             });
+            if (btn.dataset.copyTarget === 'created-owner-token-value') {
+                btn.hidden = false;
+            }
         });
     }
 
@@ -1197,18 +1205,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ─── Remove page enhancements (merged from remove.js) ─────────────────────────
-
-// ─── Offline page reload button ───────────────────────────────────────────────
-// Progressive enhancement only. Replaces the inline onclick handler on the
-// offline page's "Try Again" button (no inline handlers per PART 16).
-(function () {
-    const btn = document.querySelector('[data-action="reload"]');
-    if (btn) {
-        btn.addEventListener('click', function () {
-            window.location.reload();
-        });
-    }
-})();
 
 // ─── Swagger UI viewer ─────────────────────────────────────────────────────
 // Presence-gated: no-ops on every page except /server/docs/swagger. Moved out
@@ -1545,7 +1541,7 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
 // hamburger otherwise; re-evaluated on load, font load, and resize. Without JS
 // the width-based CSS defaults apply.
 (function () {
-    const header = document.querySelector('.header');
+    const header = document.querySelector('.site-header');
     if (!header) return;
     const root = document.documentElement;
     const desktop = window.matchMedia('(min-width: 768px)');

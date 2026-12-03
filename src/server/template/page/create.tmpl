@@ -134,27 +134,16 @@
               <span id="burn_after-error" class="field-error" role="alert" hidden></span>
             </div>
           </div>
-          <div class="form-group">
-            <label for="owner_token" class="form-label">{{t .Lang "paste.owner_token_label"}}</label>
-            <input
-              type="text"
-              id="owner_token"
-              name="owner_token"
-              class="form-input"
-              placeholder="{{t .Lang "paste.owner_token_placeholder"}}"
-              autocomplete="off"
-              spellcheck="false"
-              aria-describedby="owner_token-error"
-              aria-invalid="false"
-            >
-            <small class="form-hint">{{t .Lang "paste.owner_token_hint"}}</small>
-            <span id="owner_token-error" class="field-error" role="alert" hidden></span>
-            <button
-              type="submit"
-              form="forget-owner-token-form"
-              class="btn btn-secondary mt-2"
-            >{{t .Lang "paste.forget_token"}}</button>
-          </div>
+          {{if .OwnerTokenSaved}}
+          <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
+            <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
+            <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
+            <span class="badge badge-enabled">{{t .Lang "preferences.token_saved_badge"}}</span>
+            <p><a href="{{.AssetPrefix}}/server/preferences/tokens">{{t .Lang "preferences.token_manage"}}</a></p>
+          </section>
+          {{else}}
+          <p class="form-hint token-field-notice">{{t .Lang "preferences.token_create_notice"}}</p>
+          {{end}}
           <div class="form-group">
             <label for="content" class="form-label" id="content-label">{{t .Lang "paste.content_label"}}</label>
             <textarea
@@ -188,9 +177,6 @@
               {{t .Lang "paste.create_btn"}}
             </button>
           </div>
-        </form>
-        <form id="forget-owner-token-form" method="post" action="{{.AssetPrefix}}/server/preferences/token/forget">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         </form>
       </div>
     </section>

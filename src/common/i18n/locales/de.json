@@ -422,7 +422,22 @@
     "more": "Weitere Hilfe",
     "page_lead": "Hilfe zur API-Nutzung und zum Dienst.",
     "custom_content": "Zusätzliche Informationen",
-    "mcp_tool": "Werkzeug"
+    "mcp_tool": "Werkzeug",
+
+    "install_title": "App installieren",
+    "install_why": "Installiere die App, wenn du Cairnbin schneller und konzentrierter öffnen möchtest.",
+    "install_reason_window": "Sie öffnet sich in einem eigenen Fenster ohne Browser-Tabs oder Adressleiste.",
+    "install_reason_icon": "Sie fügt dem Launcher oder Startbildschirm ein Cairnbin-Symbol hinzu.",
+    "install_reason_speed": "Nach dem ersten Besuch kann sie schneller starten.",
+    "install_reason_offline": "Bereits zwischengespeicherte Seiten können offline verfügbar bleiben.",
+    "install_not": "Für die Installation sind weder App-Store noch Konto oder zusätzliche Berechtigungen nötig. Entferne die App über die üblichen Deinstallationsoptionen deines Browsers oder Geräts.",
+    "install_how": "So installierst du die App",
+    "install_chrome_edge": "Chrome und Edge: Wähle das Installationssymbol in der Adressleiste oder öffne das Menü und wähle Installieren.",
+    "install_safari_ios": "Safari auf iPhone oder iPad: Tippe auf Teilen und dann auf Zum Home-Bildschirm.",
+    "install_safari_macos": "Safari unter macOS: Öffne das Menü Ablage und wähle Zum Dock hinzufügen.",
+    "install_firefox_android": "Firefox unter Android: Öffne das Menü und wähle Installieren.",
+    "install_firefox_desktop": "Firefox auf dem Desktop unterstützt die Installation dieser Website als App nicht.",
+    "install_action": "Installieren"
   },
   "dpo": {
     "title": "Datenschutzbeauftragte:r",
@@ -655,6 +670,15 @@
     "owner_scope": "Umfang",
     "owner_scope_read": "Nur lesen",
     "owner_scope_read_write": "Lesen und schreiben (Standard)",
+    "token_saved_title": "Eigentümer-Token",
+    "token_saved_badge": "In diesem Browser gespeichert",
+    "token_manage": "Tokens verwalten",
+    "token_create_notice": "Beim Absenden wird ein privates Token erstellt, in diesem Browser gespeichert und hier einmal angezeigt.",
+    "token_use_existing": "Vorhandenes Token verwenden",
+    "token_restore_label": "Eigentümer-Token",
+    "token_restore_action": "Zugriff wiederherstellen",
+    "token_your_token": "Dein Token",
+    "token_revealed_note": "In diesem Browser gespeichert. Wird einmal bei diesem Seitenaufruf angezeigt.",
     "reset": "Zurücksetzen",
     "reset_warning": "Dadurch werden gespeicherte Einstellungen, Einwilligungsentscheidungen, ausgeblendete Ankündigungen, der Versionsstempel, temporäre Meldungen und lokale Browserdaten dieser Website gelöscht. Dies kann nicht rückgängig gemacht werden. und setzt beim angemeldeten Inhaber die Standard-Sichtbarkeit auf „öffentlich“ zurück",
     "erase": "Alles löschen",
@@ -674,17 +698,11 @@
     "scheduled_maintenance": "Geplante Wartung"
   },
   "pwa": {
-    "install": "App installieren",
-    "installed": "App installiert",
     "offline_message": "Keine Internetverbindung. Zeige zwischengespeicherten Inhalt.",
     "offline_title": "Offline",
     "offline_heading": "Sie sind offline",
     "offline_body": "Diese Seite ist offline nicht verfügbar. Überprüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
-    "retry": "Erneut versuchen",
-    "ios_install_title": "Diese App installieren",
-    "ios_step_share": "Tippen Sie auf die Teilen-Schaltfläche",
-    "ios_step_add": "Scrollen Sie nach unten und tippen Sie auf \"Zum Home-Bildschirm\"",
-    "ios_step_confirm": "Tippen Sie oben rechts auf \"Hinzufügen\""
+    "retry": "Erneut versuchen"
   },
   "errors": {
     "required": "Dieses Feld ist erforderlich",

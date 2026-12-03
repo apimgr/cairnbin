@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/config"
-	"github.com/apimgr/cairnbin/src/service"
+	"github.com/apimgr/cairnbin/src/svcmgr"
 )
 
 func TestRunStartsServesAndShutsDown(t *testing.T) {
@@ -61,7 +61,7 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	if err := os.Chmod(root, 0o711); err != nil {
 		t.Fatalf("allow the service identity to traverse the test root: %v", err)
 	}
-	if err := service.EnsureServiceAccount(""); err != nil {
+	if err := svcmgr.EnsureServiceAccount(""); err != nil {
 		t.Fatalf("ensure service account for privilege-drop test: %v", err)
 	}
 	serviceUser, err := user.Lookup("cairnbin")

@@ -111,7 +111,7 @@ func (s *Server) cliVersionsPayload() map[string]interface{} {
 	return payload
 }
 
-// handleCLIBinary streams GET /cli/binaries/{name}. Public by default;
+// handleCLIBinary streams GET /api/{api_version}/cli/binaries/{filename}. Public by default;
 // server.cli.binary_download.require_auth demands a bearer token.
 func (s *Server) handleCLIBinary(w http.ResponseWriter, r *http.Request) {
 	if s.liveCfg().Server.CLI.BinaryDownload.RequireAuth {
@@ -126,7 +126,7 @@ func (s *Server) handleCLIBinary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	name := chi.URLParam(r, "name")
+	name := chi.URLParam(r, "filename")
 	m := cliBinaryName.FindStringSubmatch(name)
 	if m == nil {
 		http.NotFound(w, r)

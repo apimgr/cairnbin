@@ -566,7 +566,22 @@
     "mcp_error_404": "Unknown MCP method. Check the method name; the endpoint is always enabled.",
     "mcp_error_405": "The endpoint is POST-only; use POST for MCP requests.",
     "mcp_project_heading": "Using cairnbin tools",
-    "mcp_alias_connector": "and"
+    "mcp_alias_connector": "and",
+
+    "install_title": "Install the app",
+    "install_why": "Install the app if you want a quicker, more focused way to open Cairnbin.",
+    "install_reason_window": "It opens in its own window without browser tabs or address bar.",
+    "install_reason_icon": "It adds a Cairnbin icon to your launcher or home screen.",
+    "install_reason_speed": "It can start faster after the first visit.",
+    "install_reason_offline": "Previously cached pages may remain available offline.",
+    "install_not": "Installing does not use an app store, create an account, or grant extra permissions. Remove the app through your browser or your device's normal uninstall controls.",
+    "install_how": "How to install",
+    "install_chrome_edge": "Chrome and Edge: select the install icon in the address bar, or open the menu and choose Install.",
+    "install_safari_ios": "Safari on iPhone or iPad: tap Share, then Add to Home Screen.",
+    "install_safari_macos": "Safari on macOS: open the File menu and choose Add to Dock.",
+    "install_firefox_android": "Firefox on Android: open the menu and choose Install.",
+    "install_firefox_desktop": "Firefox on desktop does not support installing this site as an app.",
+    "install_action": "Install"
   },
   "dpo": {
     "title": "Data Protection Officer",
@@ -805,6 +820,15 @@
     "owner_confirm_rotate": "Rotate this linked token?",
     "owner_confirm_revoke": "Revoke this linked token?",
     "owner_confirm_rotate_primary": "Rotate the primary token? Existing copies will stop working.",
+    "token_saved_title": "Owner token",
+    "token_saved_badge": "Saved in this browser",
+    "token_manage": "Manage tokens",
+    "token_create_notice": "A private token is created and saved in this browser when you submit, and shown here once.",
+    "token_use_existing": "Use an existing token",
+    "token_restore_label": "Owner token",
+    "token_restore_action": "Restore access",
+    "token_your_token": "Your token",
+    "token_revealed_note": "Saved in this browser. Shown once, on this page load.",
     "reset": "Reset",
     "reset_warning": "This erases the theme and lang cookies, cairnbin_pref_* cookies, cookie_consent, ccpa_opt_out, cairnbin_build, dismissed_announcements, flash, temporary token display state, any age-verification or content-acknowledgment cookies, forwarding preferences, and this site’s localStorage, sessionStorage, and IndexedDB. When signed in, it also resets the owner’s default paste visibility to Public.",
     "erase": "Erase everything"
@@ -818,17 +842,11 @@
     "dismiss": "Dismiss announcement"
   },
   "pwa": {
-    "install": "Install app",
-    "installed": "App installed",
     "offline_message": "No internet connection. Showing cached content.",
     "offline_title": "Offline",
     "offline_heading": "You are offline",
     "offline_body": "This page is not available while you are offline. Check your internet connection and try again.",
-    "retry": "Try Again",
-    "ios_install_title": "Install this app",
-    "ios_step_share": "Tap the Share button",
-    "ios_step_add": "Scroll down and tap \"Add to Home Screen\"",
-    "ios_step_confirm": "Tap \"Add\" in the top right"
+    "retry": "Try Again"
   },
   "errors": {
     "required": "This field is required",

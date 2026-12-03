@@ -208,13 +208,15 @@ func TestHandleLLMs_IncludeSchemas(t *testing.T) {
 
 func TestWellKnownNamespaceContract(t *testing.T) {
 	s := New(&stubDB{}, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	s.csrfSecret = []byte("test-csrf-secret-key-for-unit-tests")
 	w := httptest.NewRecorder()
 	s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/.well-known/unknown-entry", nil))
 	if w.Code != http.StatusNotFound {
 		t.Errorf("unknown entry status = %d, want 404", w.Code)
 	}
 	w = httptest.NewRecorder()
-	s.router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/.well-known/unknown-entry", nil))
+	request := requestWithValidCSRF(t, s, httptest.NewRequest(http.MethodPost, "/.well-known/unknown-entry", nil))
+	s.router.ServeHTTP(w, request)
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST status = %d, want 405", w.Code)
 	}

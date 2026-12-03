@@ -422,7 +422,22 @@
     "more": "Más ayuda",
     "page_lead": "Ayuda para usar la API y el servicio.",
     "custom_content": "Información adicional",
-    "mcp_tool": "Herramienta"
+    "mcp_tool": "Herramienta",
+
+    "install_title": "Instalar la aplicación",
+    "install_why": "Instala la aplicación si quieres abrir Cairnbin de forma más rápida y centrada.",
+    "install_reason_window": "Se abre en su propia ventana, sin pestañas ni barra de direcciones.",
+    "install_reason_icon": "Añade un icono de Cairnbin al iniciador o a la pantalla de inicio.",
+    "install_reason_speed": "Puede iniciarse más rápido después de la primera visita.",
+    "install_reason_offline": "Las páginas almacenadas en caché pueden seguir disponibles sin conexión.",
+    "install_not": "La instalación no usa una tienda de aplicaciones, no crea una cuenta ni concede permisos adicionales. Para quitarla, usa las opciones habituales de desinstalación del navegador o del dispositivo.",
+    "install_how": "Cómo instalar",
+    "install_chrome_edge": "Chrome y Edge: selecciona el icono de instalación en la barra de direcciones o abre el menú y elige Instalar.",
+    "install_safari_ios": "Safari en iPhone o iPad: toca Compartir y luego Añadir a pantalla de inicio.",
+    "install_safari_macos": "Safari en macOS: abre el menú Archivo y elige Añadir al Dock.",
+    "install_firefox_android": "Firefox en Android: abre el menú y elige Instalar.",
+    "install_firefox_desktop": "Firefox para escritorio no permite instalar este sitio como aplicación.",
+    "install_action": "Instalar"
   },
   "dpo": {
     "title": "Delegado de Protección de Datos",
@@ -655,6 +670,15 @@
     "owner_scope": "Permisos",
     "owner_scope_read": "Solo lectura",
     "owner_scope_read_write": "Lectura y escritura (predeterminado)",
+    "token_saved_title": "Token de propietario",
+    "token_saved_badge": "Guardado en este navegador",
+    "token_manage": "Administrar tokens",
+    "token_create_notice": "Al enviar, se crea un token privado, se guarda en este navegador y se muestra aquí una vez.",
+    "token_use_existing": "Usar un token existente",
+    "token_restore_label": "Token de propietario",
+    "token_restore_action": "Restaurar acceso",
+    "token_your_token": "Tu token",
+    "token_revealed_note": "Guardado en este navegador. Se muestra una vez al cargar esta página.",
     "reset": "Restablecer",
     "reset_warning": "Esto borra las preferencias guardadas, las opciones de consentimiento, los avisos descartados, la versión del sitio, los mensajes temporales y los datos locales del navegador. No se puede deshacer. Si has iniciado sesión, también restablece la visibilidad predeterminada de los pastes del propietario a Pública.",
     "erase": "Borrar todo",
@@ -674,17 +698,11 @@
     "scheduled_maintenance": "Mantenimiento programado"
   },
   "pwa": {
-    "install": "Instalar aplicación",
-    "installed": "Aplicación instalada",
     "offline_message": "No hay conexión a internet. Mostrando contenido almacenado.",
     "offline_title": "Sin conexión",
     "offline_heading": "Estás sin conexión",
     "offline_body": "Esta página no está disponible sin conexión. Comprueba tu conexión a internet e inténtalo de nuevo.",
-    "retry": "Reintentar",
-    "ios_install_title": "Instala esta aplicación",
-    "ios_step_share": "Toca el botón Compartir",
-    "ios_step_add": "Desplázate hacia abajo y toca \"Añadir a pantalla de inicio\"",
-    "ios_step_confirm": "Toca \"Añadir\" en la esquina superior derecha"
+    "retry": "Reintentar"
   },
   "errors": {
     "required": "Este campo es obligatorio",

@@ -422,7 +422,22 @@
     "more": "その他のヘルプ",
     "page_lead": "API とサービスの利用方法。",
     "custom_content": "追加情報",
-    "mcp_tool": "ツール"
+    "mcp_tool": "ツール",
+
+    "install_title": "アプリをインストール",
+    "install_why": "Cairnbinをよりすばやく、集中して開きたい場合はアプリとしてインストールできます。",
+    "install_reason_window": "ブラウザーのタブやアドレスバーのない専用ウィンドウで開きます。",
+    "install_reason_icon": "ランチャーまたはホーム画面にCairnbinのアイコンが追加されます。",
+    "install_reason_speed": "初回アクセス後は、より速く起動できる場合があります。",
+    "install_reason_offline": "キャッシュ済みのページはオフラインでも利用できる場合があります。",
+    "install_not": "インストールにアプリストアやアカウントは不要で、追加の権限も付与されません。削除するには、ブラウザーまたは端末の通常のアンインストール操作を使用してください。",
+    "install_how": "インストール方法",
+    "install_chrome_edge": "Chrome、Edge: アドレスバーのインストールアイコンを選ぶか、メニューを開いて「インストール」を選びます。",
+    "install_safari_ios": "iPhoneまたはiPadのSafari: 共有をタップし、「ホーム画面に追加」を選びます。",
+    "install_safari_macos": "macOSのSafari: ファイルメニューを開き、「Dockに追加」を選びます。",
+    "install_firefox_android": "AndroidのFirefox: メニューを開いて「インストール」を選びます。",
+    "install_firefox_desktop": "デスクトップ版Firefoxは、このサイトのアプリとしてのインストールに対応していません。",
+    "install_action": "インストール"
   },
   "dpo": {
     "title": "データ保護責任者",
@@ -655,6 +670,15 @@
     "owner_scope": "権限",
     "owner_scope_read": "読み取り専用",
     "owner_scope_read_write": "読み書き（既定）",
+    "token_saved_title": "所有者トークン",
+    "token_saved_badge": "このブラウザーに保存済み",
+    "token_manage": "トークンを管理",
+    "token_create_notice": "送信するとプライベートトークンが作成され、このブラウザーに保存されて、ここに一度だけ表示されます。",
+    "token_use_existing": "既存のトークンを使用",
+    "token_restore_label": "所有者トークン",
+    "token_restore_action": "アクセスを復元",
+    "token_your_token": "あなたのトークン",
+    "token_revealed_note": "このブラウザーに保存済みです。このページの読み込み時に一度だけ表示されます。",
     "reset": "リセット",
     "reset_warning": "このサイトの保存済み設定、同意設定、非表示にしたお知らせ、ビルド情報、一時メッセージ、ブラウザーのローカルデータが消去されます。元に戻すことはできません。 ログイン中の場合、所有者のペーストの既定の公開範囲も「公開」に戻ります。",
     "erase": "すべて消去",
@@ -674,17 +698,11 @@
     "scheduled_maintenance": "定期メンテナンス"
   },
   "pwa": {
-    "install": "アプリをインストール",
-    "installed": "アプリがインストールされました",
     "offline_message": "インターネット接続がありません。キャッシュされたコンテンツを表示しています。",
     "offline_title": "オフライン",
     "offline_heading": "オフラインです",
     "offline_body": "オフラインではこのページを利用できません。インターネット接続を確認して、もう一度お試しください。",
-    "retry": "再試行",
-    "ios_install_title": "このアプリをインストール",
-    "ios_step_share": "共有ボタンをタップします",
-    "ios_step_add": "下にスクロールして「ホーム画面に追加」をタップします",
-    "ios_step_confirm": "右上の「追加」をタップします"
+    "retry": "再試行"
   },
   "errors": {
     "required": "このフィールドは必須です",

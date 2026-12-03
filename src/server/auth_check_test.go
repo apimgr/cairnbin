@@ -85,3 +85,53 @@ func TestAuthCheckReturnsOperatorKindWithoutToken(t *testing.T) {
 		t.Fatalf("operator check status=%d response=%q", w.Code, w.Body.String())
 	}
 }
+
+func TestSharedAuthFailureBudgets(t *testing.T) {
+	t.Run("existing token prefix", func(t *testing.T) {
+		db := &stubDB{apiTokenPrefixes: map[string]bool{"own_abcd": true, "own_efgh": true}}
+		s := &Server{
+			db:                db,
+			authPrefixLimiter: newRateLimiter(1, time.Minute),
+			authGlobalLimiter: newRateLimiter(20, time.Minute),
+		}
+		for i := 0; i < 2; i++ {
+			_, limited := s.recordSharedAuthFailure("own_abcd12345678901234567890123456")
+			if limited != (i == 1) {
+				t.Fatalf("same-prefix failure %d limited = %v, want %v", i+1, limited, i == 1)
+			}
+		}
+		if _, limited := s.recordSharedAuthFailure("own_efgh12345678901234567890123456"); limited {
+			t.Fatal("different existing prefix was blocked by the first prefix budget")
+		}
+	})
+
+	t.Run("global failures", func(t *testing.T) {
+		s := &Server{authGlobalLimiter: newRateLimiter(1, time.Minute)}
+		if _, limited := s.recordSharedAuthFailure("malformed"); limited {
+			t.Fatal("first global failure was limited")
+		}
+		if _, limited := s.recordSharedAuthFailure("malformed"); !limited {
+			t.Fatal("global budget did not limit the second failure")
+		}
+	})
+}
+
+func TestValidBearerIgnoresSharedAuthFailureBudgets(t *testing.T) {
+	const operatorToken = "adm_0123456789abcdefghijklmnopqrstuv"
+	s := &Server{
+		operatorTokenHash:  sha256.Sum256([]byte(operatorToken)),
+		authFailureLimiter: newRateLimiter(5, time.Minute),
+		authPrefixLimiter:  newRateLimiter(1, time.Minute),
+		authGlobalLimiter:  newRateLimiter(1, time.Minute),
+	}
+	s.authPrefixLimiter.allowWithRetry("prefix:adm_0123:auth_failures")
+	s.authGlobalLimiter.allowWithRetry("global:auth_failures")
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/pastes", nil)
+	request.Header.Set("Authorization", "Bearer "+operatorToken)
+	recorder := httptest.NewRecorder()
+	called := false
+	s.authMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })).ServeHTTP(recorder, request)
+	if !called || recorder.Code != http.StatusOK {
+		t.Fatalf("valid bearer reached handler=%v status=%d, want true/200", called, recorder.Code)
+	}
+}
