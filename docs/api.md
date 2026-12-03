@@ -284,7 +284,7 @@ page's CSRF token:
 |--------|-------|-------------|--------|
 | `POST` | `/server/consent` | `choice=accept`, `decline`, or `save`; for `save`, optional `preferences` and `analytics` | Saves essential and selected cookie categories in `cookie_consent`, then redirects to the same-site referring page or `/` |
 | `POST` | `/server/ccpa` | `choice=opt-in` to clear the opt-out; any other value opts out | Sets or clears the one-year `ccpa_opt_out` cookie, then redirects to the same-site referring page or the privacy page |
-| `POST` | `/announcements/dismiss` | `id`; optional same-site relative `return_to` | Adds the banner ID to `dismissed_announcements` for one year and redirects to `return_to` or `/` |
+| `POST` | `/server/announcements/dismiss` | `id`; optional same-site relative `return_to` | Adds the banner ID to `dismissed_announcements` for one year and redirects to `return_to` or `/` |
 
 The consent form always preserves essential storage. Analytics consent is only
 recorded when server-side tracking is configured. Choosing a narrower consent
