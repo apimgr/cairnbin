@@ -97,6 +97,8 @@ cd /srv/cairnbin && docker compose up -d
 Compose uses zero-configuration defaults. Operators may override `IMAGE_TAG`,
 `HOST_BIND`, `HTTP_PORT`, `TERMBIN_PORT`, `CONFIG_PATH`, and `DATA_PATH` through
 their shell environment or a locally supplied `.env` file.
+The termbin listener is enabled by default; set `server.termbin.enabled: false`
+in `server.yml` to disable it.
 
 ### Binary
 

@@ -112,7 +112,7 @@ The `expires` field (hours) is honored for the file-upload form. Bodies are capp
 
 ## termbin / fiche (raw TCP)
 
-A raw-TCP listener speaking the termbin/fiche protocol is enabled by default on port `9999`. Disable it with `server.termbin.enabled: false` or `TERMBIN_ENABLED=false`. Pipe content over a socket and receive the paste URL back:
+A raw-TCP listener speaking the termbin/fiche protocol is enabled by default on port `9999`. Disable it with `server.termbin.enabled: false` in `server.yml` or a drop-in. Pipe content over a socket and receive the paste URL back:
 
 ```bash
 echo "hello" | nc pste.us 9999
