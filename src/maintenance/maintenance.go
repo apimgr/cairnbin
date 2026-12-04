@@ -302,7 +302,7 @@ func Backup(opts BackupOptions) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("read secrets for backup: %w", err)
 	}
-	if err := addDir(filepath.Join(opts.ConfigDir, "yaml.d"), "yaml.d"); err != nil {
+	if err := addDir(filepath.Join(opts.ConfigDir, "server.d"), "server.d"); err != nil {
 		return fmt.Errorf("collect drop-in config backup files: %w", err)
 	}
 	if err := addDir(filepath.Join(opts.ConfigDir, "html"), "html"); err != nil {
@@ -391,7 +391,7 @@ func Backup(opts BackupOptions) error {
 	}
 	if len(externalTLS) > 0 {
 		for i := range entries {
-			if entries[i].name == "server.yml" || strings.HasPrefix(entries[i].name, "yaml.d/") {
+			if entries[i].name == "server.yml" || strings.HasPrefix(entries[i].name, "server.d/") {
 				data, err := os.ReadFile(entries[i].src)
 				if err != nil {
 					return fmt.Errorf("read server config for TLS backup: %w", err)
@@ -1071,7 +1071,7 @@ func Setup(configDir string) error {
 	configPath := filepath.Join(configDir, "server.yml")
 	if _, err := os.Stat(configPath); err == nil {
 		fmt.Println("Setup is complete. Existing configuration and credentials were not changed.")
-		fmt.Println("Review server.yml and yaml.d/ manually, then restart the server.")
+		fmt.Println("Review server.yml and server.d/ manually, then restart the server.")
 		fmt.Println("The operator token and encryption key are preserved.")
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -1456,7 +1456,7 @@ func blankBackupOperatorToken(data []byte) ([]byte, error) {
 func existingOperatorToken(configDir string) (string, error) {
 	paths := []string{filepath.Join(configDir, "secrets.yml"), filepath.Join(configDir, "server.yml")}
 	var dropins []string
-	if err := filepath.WalkDir(filepath.Join(configDir, "yaml.d"), func(path string, entry os.DirEntry, err error) error {
+	if err := filepath.WalkDir(filepath.Join(configDir, "server.d"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil
@@ -1750,8 +1750,10 @@ func extractEntryBudget(tr *tar.Reader, hdr *tar.Header, configDir, dataDir stri
 		switch {
 		case strings.HasPrefix(hdr.Name, "template/"):
 			base, prefix = filepath.Join(configDir, "template"), "template/"
+		case strings.HasPrefix(hdr.Name, "server.d/"):
+			base, prefix = filepath.Join(configDir, "server.d"), "server.d/"
 		case strings.HasPrefix(hdr.Name, "yaml.d/"):
-			base, prefix = filepath.Join(configDir, "yaml.d"), "yaml.d/"
+			base, prefix = filepath.Join(configDir, "server.d"), "yaml.d/"
 		case strings.HasPrefix(hdr.Name, "theme/"):
 			base, prefix = filepath.Join(configDir, "theme"), "theme/"
 		case strings.HasPrefix(hdr.Name, "security/"):
@@ -1835,7 +1837,8 @@ func backupDestination(name, configDir, dataDir string) (string, error) {
 		return filepath.Join(dataDir, "db", name), nil
 	}
 	for _, item := range []struct{ prefix, base string }{
-		{"yaml.d/", filepath.Join(configDir, "yaml.d")},
+		{"server.d/", filepath.Join(configDir, "server.d")},
+		{"yaml.d/", filepath.Join(configDir, "server.d")},
 		{"template/", filepath.Join(configDir, "template")},
 		{"theme/", filepath.Join(configDir, "theme")},
 		{"security/", filepath.Join(configDir, "security")},

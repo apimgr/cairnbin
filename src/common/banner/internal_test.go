@@ -262,6 +262,7 @@ func TestPrintStartupBannerFullWrapsLongOverlay(t *testing.T) {
 
 // TestEmojiEnabled verifies NO_COLOR and TERM=dumb both force the plain banner.
 func TestEmojiEnabled(t *testing.T) {
+	t.Setenv("CAIRNBIN_OUTPUT_EMOJI", "")
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
 	if !emojiEnabled() {
@@ -270,6 +271,10 @@ func TestEmojiEnabled(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	if emojiEnabled() {
 		t.Error("emojiEnabled() = true with NO_COLOR set, want false")
+	}
+	t.Setenv("CAIRNBIN_OUTPUT_EMOJI", "true")
+	if !emojiEnabled() {
+		t.Error("emojiEnabled() = false with explicit emoji override, want true")
 	}
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "dumb")

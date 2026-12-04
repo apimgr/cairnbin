@@ -141,6 +141,13 @@ func TestNew_ValkeyURLSchemesParse(t *testing.T) {
 	}
 }
 
+func TestNew_ValkeyUnixURLReachesSocketDial(t *testing.T) {
+	_, err := cache.New(cache.Config{Type: "valkey", URL: "unix:///tmp/cairnbin-missing-valkey.sock?db=0"})
+	if err == nil || strings.Contains(err.Error(), "parse url") {
+		t.Fatalf("Unix socket URL should parse before dialing, got err=%v", err)
+	}
+}
+
 // ── Memory driver — basic operations ─────────────────────────────────────────
 
 func newMemory(t *testing.T) cache.Cache {

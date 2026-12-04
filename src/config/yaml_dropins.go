@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -21,6 +22,16 @@ type yamlConfigSource struct {
 	dropIn         bool
 	mode           fs.FileMode
 	containsSecret bool
+}
+
+const serverYAMLHeader = "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n"
+
+var configWarnings sync.Map
+
+func warnConfigOnce(key, message string) {
+	if _, loaded := configWarnings.LoadOrStore(key, struct{}{}); !loaded {
+		log.Print(message)
+	}
 }
 
 func enforceConfigPrivatePaths(configPath string) error {
@@ -49,7 +60,7 @@ func enforceConfigPrivatePaths(configPath string) error {
 			log.Printf("[config] warning: could not secure config file %s: %v", path, err)
 		}
 	}
-	for _, name := range []string{"yaml.d", "assets", "ssl", "tor", "i2p"} {
+	for _, name := range []string{"server.d", "assets", "ssl", "tor", "i2p"} {
 		path := filepath.Join(configDir, name)
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
 			continue
@@ -92,7 +103,7 @@ func enforcePrivateTree(root string) error {
 	})
 }
 
-// decodeConfigFiles loads server.yml and yaml.d drop-ins into cfg. The returned
+// decodeConfigFiles loads server.yml and server.d drop-ins into cfg. The returned
 // map identifies the file that supplied each final scalar/list value.
 func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (map[string]string, error) {
 	rootData, rootErr := os.ReadFile(configPath)
@@ -139,7 +150,6 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 	var merged *yaml.Node
 	fieldSources := make(map[string]string)
 	var overridden []struct{ key, path string }
-	var decodeErrors []error
 	for _, source := range sources {
 		if len(source.data) == 0 {
 			continue
@@ -147,13 +157,16 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 		data := migrateLegacyKeys(source.data)
 		var doc yaml.Node
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return nil, fmt.Errorf("%s: %w", source.path, err)
+			log.Printf("[config] warning: ignored invalid configuration file %s: %v", source.path, err)
+			continue
 		}
 		if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("%s:1: config document must be a mapping", source.path)
+			log.Printf("[config] warning: ignored invalid configuration file %s:1 (expected a mapping)", source.path)
+			continue
 		}
 		if err := validateConfigNode(&doc, "", source.path); err != nil {
-			return nil, err
+			log.Printf("[config] warning: ignored invalid configuration file %s: %v", source.path, err)
+			continue
 		}
 		source.containsSecret = yamlNodeContainsSecret(&doc)
 		if source.mode.Perm()&0o022 != 0 {
@@ -166,15 +179,33 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 		var boolWarnings []invalidBoolConfigValue
 		normalized := normalizeBoolDocumentWithWarnings(data, probe, &boolWarnings)
 		for _, warning := range boolWarnings {
-			log.Printf("[config] warning: invalid value in %s:%d (%s); using default", source.path, warning.line, warning.key)
+			log.Printf("[config] warning: invalid value in %s:%d (%s); falling through to the next layer", source.path, warning.line, warning.key)
+			deleteYAMLPath(doc.Content[0], strings.Split(warning.key, "."))
+		}
+		if len(boolWarnings) > 0 {
+			normalized, err = yaml.Marshal(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{doc.Content[0]}})
+			if err != nil {
+				return nil, fmt.Errorf("encode normalized configuration %s: %w", source.path, err)
+			}
+		}
+		if err := yaml.Unmarshal(normalized, &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+			log.Printf("[config] warning: ignored invalid configuration file %s", source.path)
+			continue
 		}
 		if err := decodeConfig(normalized, probe); err != nil {
 			var typeErr *yaml.TypeError
 			if !errors.As(err, &typeErr) {
-				return nil, fmt.Errorf("%s: %w", source.path, err)
+				log.Printf("[config] warning: ignored invalid configuration file %s: %v", source.path, err)
+				continue
 			}
 			logConfigTypeWarnings(source.path, data, typeErr)
-			decodeErrors = append(decodeErrors, fmt.Errorf("%s: %w", source.path, err))
+			for _, problem := range typeErr.Errors {
+				_, key := configErrorLocation(data, problem)
+				if key == "configuration" {
+					continue
+				}
+				deleteYAMLPath(doc.Content[0], strings.Split(key, "."))
+			}
 		}
 
 		node := doc.Content[0]
@@ -191,14 +222,7 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 			return nil, fmt.Errorf("encode merged config: %w", err)
 		}
 		if err := decodeConfig(encoded, cfg); err != nil {
-			var typeErr *yaml.TypeError
-			if !errors.As(err, &typeErr) {
-				return nil, fmt.Errorf("decode merged config: %w", err)
-			}
-			if len(decodeErrors) == 0 {
-				logConfigTypeWarnings("merged config", encoded, typeErr)
-				decodeErrors = append(decodeErrors, fmt.Errorf("merged config: %w", err))
-			}
+			log.Printf("[config] warning: merged configuration has invalid values: %v", err)
 		}
 	}
 	for _, source := range dropIns {
@@ -209,7 +233,7 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 			log.Printf("[config] DEBUG: overridden key %s winner source %s", item.key, item.path)
 		}
 	}
-	return fieldSources, errors.Join(decodeErrors...)
+	return fieldSources, nil
 }
 
 func logConfigTypeWarnings(source string, data []byte, typeErr *yaml.TypeError) {
@@ -219,7 +243,7 @@ func logConfigTypeWarnings(source string, data []byte, typeErr *yaml.TypeError) 
 			log.Printf("[config] warning: ignored unknown key in %s:%d (%s)", source, line, key)
 			continue
 		}
-		log.Printf("[config] warning: invalid value in %s:%d (%s); using default", source, line, key)
+		log.Printf("[config] warning: invalid value in %s:%d (%s); falling through to the next layer", source, line, key)
 	}
 }
 
@@ -270,7 +294,10 @@ func yamlKeyAtLine(node *yaml.Node, parent string, line int) string {
 }
 
 func readYAMLDropIns(configPath string) ([]yamlConfigSource, error) {
-	dir := filepath.Join(filepath.Dir(configPath), "yaml.d")
+	dir, err := resolveDropInDir(configPath)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -338,6 +365,37 @@ func readYAMLDropIns(configPath string) ([]yamlConfigSource, error) {
 		out = append(out, yamlConfigSource{path: path, data: data, dropIn: true, mode: info.Mode()})
 	}
 	return out, nil
+}
+
+func resolveDropInDir(configPath string) (string, error) {
+	configDir := filepath.Dir(configPath)
+	current := filepath.Join(configDir, "server.d")
+	legacy := filepath.Join(configDir, "yaml.d")
+	_, currentErr := os.Lstat(current)
+	_, legacyErr := os.Lstat(legacy)
+	if currentErr == nil {
+		if legacyErr == nil {
+			warnConfigOnce("legacy-ignored:"+configDir, fmt.Sprintf("[config] warning: ignoring legacy drop-in directory %s because %s exists", legacy, current))
+		}
+		return current, nil
+	}
+	if !os.IsNotExist(currentErr) {
+		return "", currentErr
+	}
+	if legacyErr != nil {
+		if os.IsNotExist(legacyErr) {
+			return current, nil
+		}
+		return "", legacyErr
+	}
+	if err := os.Rename(legacy, current); err == nil {
+		if err := os.Chmod(current, 0o700); err != nil {
+			warnConfigOnce("legacy-mode:"+configDir, fmt.Sprintf("[config] warning: could not secure migrated drop-in directory %s: %v", current, err))
+		}
+		return current, nil
+	}
+	warnConfigOnce("legacy-readonly:"+configDir, fmt.Sprintf("[config] warning: could not rename legacy drop-in directory %s; reading it as server.d", legacy))
+	return legacy, nil
 }
 
 func ignoredConfigName(name string) bool {
@@ -496,7 +554,7 @@ func (c *Config) SourceFile(key string) string {
 	return c.fieldSources[key]
 }
 
-// IsDropInOverride reports whether a key's value came from yaml.d rather than
+// IsDropInOverride reports whether a key's value came from server.d rather than
 // server.yml. It is used when generated values must not override a drop-in.
 func (c *Config) IsDropInOverride(key string) bool {
 	if c == nil {
@@ -545,7 +603,11 @@ func configFilesFingerprint(configPath string) string {
 		}
 	}
 	appendFile(configPath, true)
-	dir := filepath.Join(filepath.Dir(configPath), "yaml.d")
+	dir, err := resolveDropInDir(configPath)
+	if err != nil {
+		b.WriteString("\x00" + err.Error())
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(b.String())))
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		b.WriteString("\x00" + dir + ":" + err.Error())

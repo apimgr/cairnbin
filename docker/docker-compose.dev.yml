@@ -24,7 +24,6 @@ services:
       DEBUG: true
       PORT: 80
       TZ: America/New_York
-      TERMBIN_ENABLED: true
     ports:
       # Development: accessible from all interfaces, no 172.17.0.1 bind
       - '${HTTP_PORT:-64580}:80'

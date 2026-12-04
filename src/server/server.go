@@ -1338,14 +1338,12 @@ func (s *Server) requestTimeZone(r *http.Request) string {
 	if s.torRequestOnion(r) != "" {
 		return "UTC"
 	}
-	return configuredServerTimeZone(os.Getenv("TZ"), time.Local.String())
+	return configuredServerTimeZone(os.Getenv("TZ"))
 }
 
-func configuredServerTimeZone(tz, systemZone string) string {
-	for _, zone := range []string{strings.TrimSpace(tz), strings.TrimSpace(systemZone)} {
-		if zone == "" || zone == "Local" {
-			continue
-		}
+func configuredServerTimeZone(tz string) string {
+	zone := strings.TrimSpace(tz)
+	if zone != "" {
 		if _, err := time.LoadLocation(zone); err == nil {
 			return zone
 		}

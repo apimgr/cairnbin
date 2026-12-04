@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -358,20 +359,27 @@ func newRedisCache(cfg Config, prefix string, defaultTTL time.Duration) (*redisC
 
 	if cfg.URL != "" {
 		cacheURL := cfg.URL
-		if cfg.Type == "valkey" {
-			cacheURL = strings.TrimPrefix(cacheURL, "valkey://")
-			cacheURL = strings.TrimPrefix(cacheURL, "valkeys://")
-			if cacheURL != cfg.URL {
-				scheme := "redis://"
-				if strings.HasPrefix(cfg.URL, "valkeys://") {
-					scheme = "rediss://"
-				}
-				cacheURL = scheme + cacheURL
+		if strings.HasPrefix(cacheURL, "unix://") {
+			opts, err = parseUnixCacheURL(cacheURL)
+			if err != nil {
+				return nil, fmt.Errorf("cache: parse url: %w", err)
 			}
-		}
-		opts, err = redis.ParseURL(cacheURL)
-		if err != nil {
-			return nil, fmt.Errorf("cache: parse url: %w", err)
+		} else {
+			if cfg.Type == "valkey" {
+				cacheURL = strings.TrimPrefix(cacheURL, "valkey://")
+				cacheURL = strings.TrimPrefix(cacheURL, "valkeys://")
+				if cacheURL != cfg.URL {
+					scheme := "redis://"
+					if strings.HasPrefix(cfg.URL, "valkeys://") {
+						scheme = "rediss://"
+					}
+					cacheURL = scheme + cacheURL
+				}
+			}
+			opts, err = redis.ParseURL(cacheURL)
+			if err != nil {
+				return nil, fmt.Errorf("cache: parse url: %w", err)
+			}
 		}
 	} else {
 		port := cfg.Port
@@ -447,6 +455,37 @@ func newRedisCache(cfg Config, prefix string, defaultTTL time.Duration) (*redisC
 	}
 
 	return &redisCache{client: client, prefix: prefix, defaultTTL: defaultTTL}, nil
+}
+
+func parseUnixCacheURL(rawURL string) (*redis.Options, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.Scheme != "unix" || parsed.Host != "" || !filepath.IsAbs(parsed.Path) {
+		return nil, fmt.Errorf("invalid unix socket URL")
+	}
+	if parsed.User != nil && parsed.User.Username() != "" {
+		return nil, fmt.Errorf("unix socket URL does not support a username")
+	}
+	query := parsed.Query()
+	for key := range query {
+		if key != "db" {
+			return nil, fmt.Errorf("unsupported unix socket URL query %q", key)
+		}
+	}
+	db := 0
+	if value := query.Get("db"); value != "" {
+		db, err = strconv.Atoi(value)
+		if err != nil || db < 0 {
+			return nil, fmt.Errorf("invalid database number %q", value)
+		}
+	}
+	password := ""
+	if parsed.User != nil {
+		password, _ = parsed.User.Password()
+	}
+	return &redis.Options{Network: "unix", Addr: parsed.Path, Password: password, DB: db}, nil
 }
 
 func (c *redisCache) key(k string) string { return c.prefix + k }

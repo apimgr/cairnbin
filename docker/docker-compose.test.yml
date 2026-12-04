@@ -32,7 +32,6 @@ services:
       DEBUG: true
       MODE: development
       TZ: America/New_York
-      TERMBIN_ENABLED: true
       CACHE_URL: valkey://cairnbin-cache:6379
       CAIRNBIN_E2E_UPDATE_API_URL: http://cairnbin-e2e-runner:64980/update
       CAIRNBIN_E2E_GEOIP_BASE_URL: http://cairnbin-e2e-runner:64980/geoip

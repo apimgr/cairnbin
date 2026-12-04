@@ -22,7 +22,6 @@ services:
       PORT: 80
       TZ: America/New_York
       CACHE_URL: valkey://cairnbin-cache:6379
-      TERMBIN_ENABLED: true
       # For remote libsql/Turso: set DATABASE_DRIVER=libsql and DATABASE_URL
       # DATABASE_DRIVER: libsql
       # DATABASE_URL: libsql://your-db.turso.io?authToken=your-turso-auth-token

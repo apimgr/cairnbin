@@ -178,6 +178,7 @@ type cliConfig struct {
 	Output struct {
 		Format  string `yaml:"format"`
 		Color   string `yaml:"color"`
+		Emoji   string `yaml:"emoji"`
 		Pager   string `yaml:"pager"`
 		Quiet   bool   `yaml:"quiet"`
 		Verbose bool   `yaml:"verbose"`
@@ -359,14 +360,30 @@ func checkAPIToken(serverURL, token, version string) (valid, determinate bool) {
 	}
 }
 
-func configureColorEnvironment(color, term string) {
+func configureEmojiEnvironment(emoji, term string) {
+	if strings.EqualFold(strings.TrimSpace(term), "dumb") {
+		_ = os.Setenv("CAIRNBIN_OUTPUT_EMOJI", "false")
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(emoji)) {
+	case "true", "yes", "1", "on":
+		_ = os.Setenv("CAIRNBIN_OUTPUT_EMOJI", "true")
+	case "false", "no", "0", "off":
+		_ = os.Setenv("CAIRNBIN_OUTPUT_EMOJI", "false")
+	default:
+		_ = os.Unsetenv("CAIRNBIN_OUTPUT_EMOJI")
+	}
+}
+
+func configureColorEnvironment(color, term string, cliExplicit ...bool) {
+	explicitCLI := len(cliExplicit) > 0 && cliExplicit[0]
 	switch color {
 	case "never", "no":
 		_ = os.Setenv("NO_COLOR", "1")
 	case "always", "yes":
 		_ = os.Unsetenv("NO_COLOR")
 	}
-	if term == "dumb" && color != "yes" && color != "always" {
+	if strings.EqualFold(strings.TrimSpace(term), "dumb") && !explicitCLI {
 		_ = os.Setenv("NO_COLOR", "1")
 	}
 }
@@ -802,7 +819,14 @@ func main() {
 
 	// TERM=dumb suppresses control codes by default; --color=yes is the sole
 	// override and Unicode output remains independently disabled by display checks.
-	configureColorEnvironment(*colorFlag, os.Getenv("TERM"))
+	colorFlagSet := false
+	flag.CommandLine.Visit(func(parsed *flag.Flag) {
+		if parsed.Name == "color" {
+			colorFlagSet = true
+		}
+	})
+	configureColorEnvironment(*colorFlag, os.Getenv("TERM"), colorFlagSet)
+	configureEmojiEnvironment(fileCfg.Output.Emoji, os.Getenv("TERM"))
 
 	// PART 30 CLI detection chain: --lang flag > cli.yml > LANG/LC_ALL > en.
 	// Resolved before --help/--version/--shell so every branch below is
@@ -2245,6 +2269,7 @@ func applyCLIConfigEnv(cfg cliConfig) cliConfig {
 	cfg.Display.Mode = envOrDefault("CAIRNBIN_DISPLAY_MODE", cfg.Display.Mode)
 	cfg.Output.Format = envOrDefault("CAIRNBIN_FORMAT", envOrDefault("CAIRNBIN_OUTPUT_FORMAT", cfg.Output.Format))
 	cfg.Output.Color = envOrDefault("CAIRNBIN_OUTPUT_COLOR", cfg.Output.Color)
+	cfg.Output.Emoji = envOrDefault("CAIRNBIN_OUTPUT_EMOJI", cfg.Output.Emoji)
 	cfg.Output.Pager = envOrDefault("CAIRNBIN_OUTPUT_PAGER", cfg.Output.Pager)
 	applyBoolEnv("CAIRNBIN_OUTPUT_QUIET", &cfg.Output.Quiet)
 	applyBoolEnv("CAIRNBIN_OUTPUT_VERBOSE", &cfg.Output.Verbose)

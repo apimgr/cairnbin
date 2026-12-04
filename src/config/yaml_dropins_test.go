@@ -13,7 +13,7 @@ func TestLoadMergesYAMLDropInsInFilenameOrder(t *testing.T) {
 	if err := os.WriteFile(root, []byte("server:\n  address: 127.0.0.1\n  seo:\n    sitemap:\n      max_urls: 100\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dropDir := filepath.Join(dir, "yaml.d")
+	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,26 +44,52 @@ func TestLoadMergesYAMLDropInsInFilenameOrder(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsDuplicateAndNullDropInKeys(t *testing.T) {
+func TestLoadSkipsInvalidDropInValuesAndUsesLowerLayer(t *testing.T) {
 	for _, content := range []string{
 		"server:\n  address: a\n  address: b\n",
-		"server:\n  address: null\n",
+		"server:\n  address: [invalid]\n",
 	} {
 		dir := t.TempDir()
 		root := filepath.Join(dir, "server.yml")
 		if err := os.WriteFile(root, []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		dropDir := filepath.Join(dir, "yaml.d")
+		dropDir := filepath.Join(dir, "server.d")
 		if err := os.Mkdir(dropDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dropDir, "broken.yml"), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadFile(root); err == nil || !strings.Contains(err.Error(), "broken.yml:") {
-			t.Fatalf("expected sourced parse error, got %v", err)
+		cfg, err := LoadFile(root)
+		if err != nil {
+			t.Fatalf("LoadFile should skip an invalid drop-in: %v", err)
 		}
+		if cfg.Server.Address != "[::]" {
+			t.Fatalf("invalid drop-in overrode lower-layer default: %q", cfg.Server.Address)
+		}
+	}
+}
+
+func TestInvalidBooleanDropInFallsThroughToRoot(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(root, []byte("server:\n  csrf:\n    enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropDir, "10-invalid.yml"), []byte("server:\n  csrf:\n    enabled: perhaps\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Server.CSRF.Enabled || cfg.SourceFile("server.csrf.enabled") != root {
+		t.Fatalf("invalid boolean did not fall through to root: enabled=%t source=%q", cfg.Server.CSRF.Enabled, cfg.SourceFile("server.csrf.enabled"))
 	}
 }
 
@@ -73,7 +99,7 @@ func TestLoadSecuresWritableDropInBeforeReading(t *testing.T) {
 	if err := os.WriteFile(root, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dropDir := filepath.Join(dir, "yaml.d")
+	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -113,193 +139,75 @@ func TestSEOFeedDefaultsAndValidation(t *testing.T) {
 	}
 }
 
-func TestAreaMigrationPreservesDropInPrecedenceAndAreaValues(t *testing.T) {
+func TestSettingsRemainInTheirOriginalConfigurationFiles(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	dropDir := filepath.Join(dir, "yaml.d")
+	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{
-		root:                                    "server:\n  address: 127.0.0.1\n  branding:\n    title: Legacy\n  seo:\n    sitemap:\n      max_urls: 100\n",
-		filepath.Join(dropDir, "10-custom.yml"): "server:\n  seo:\n    sitemap:\n      max_urls: 200\n",
-		filepath.Join(dropDir, "branding.yml"):  "server:\n  branding:\n    title: Current\n",
-	}
-	for path, contents := range files {
-		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := migrateAreaFiles(root); err != nil {
-		t.Fatalf("migrate area files: %v", err)
-	}
-	cfg := DefaultConfig()
-	if _, err := decodeConfigFiles(root, cfg); err != nil {
-		t.Fatalf("decode migrated config: %v", err)
-	}
-	if cfg.Server.Branding.Title != "Current" {
-		t.Errorf("branding title = %q, want existing area-file value Current", cfg.Server.Branding.Title)
-	}
-	if cfg.Server.SEO.Sitemap.MaxURLs != 200 {
-		t.Errorf("sitemap max_urls = %d, want latest drop-in value 200", cfg.Server.SEO.Sitemap.MaxURLs)
-	}
-	if _, err := os.Stat(root + ".bak"); !os.IsNotExist(err) {
-		t.Errorf("no-op migration created a server.yml backup: %v", err)
-	}
-}
-
-func TestAreaMigrationLeavesDropInOverridesUntouched(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "server.yml")
-	dropDir := filepath.Join(dir, "yaml.d")
-	if err := os.Mkdir(dropDir, 0o700); err != nil {
+	rootData := []byte("server:\n  branding:\n    title: Base\n")
+	dropData := []byte("server:\n  branding:\n    tagline: Override\n")
+	if err := os.WriteFile(root, rootData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rootContents := "server:\n  address: 127.0.0.1\n  seo:\n    sitemap:\n      max_urls: 100\n    feed:\n      title: Root feed\n"
-	dropContents := "server:\n  seo:\n    sitemap:\n      max_urls: 200\n"
-	if err := os.WriteFile(root, []byte(rootContents), 0o600); err != nil {
+	dropIn := filepath.Join(dropDir, "20-branding.yml")
+	if err := os.WriteFile(dropIn, dropData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dropIn := filepath.Join(dropDir, "10-custom.yml")
-	if err := os.WriteFile(dropIn, []byte(dropContents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := migrateAreaFiles(root); err != nil {
-		t.Fatalf("migrate area files: %v", err)
-	}
-	gotDropIn, err := os.ReadFile(dropIn)
+	cfg, err := LoadFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(gotDropIn) != dropContents {
-		t.Errorf("drop-in changed during ordinary area migration:\n%s", gotDropIn)
-	}
-	areaPath := filepath.Join(dropDir, "branding.yml")
-	areaContents, err := os.ReadFile(areaPath)
-	if err != nil {
-		t.Fatalf("read generated area file: %v", err)
-	}
-	if strings.Contains(string(areaContents), "max_urls:") {
-		t.Errorf("generated area file materialized drop-in override: %s", areaContents)
-	}
-	if !strings.Contains(string(areaContents), "title: Root feed") {
-		t.Errorf("non-overridden root value was not migrated: %s", areaContents)
-	}
-
-	cfg := DefaultConfig()
-	if _, err := decodeConfigFiles(root, cfg); err != nil {
-		t.Fatalf("decode migrated config: %v", err)
-	}
-	if cfg.Server.SEO.Sitemap.MaxURLs != 200 {
-		t.Errorf("effective max_urls = %d, want drop-in value 200", cfg.Server.SEO.Sitemap.MaxURLs)
-	}
-	if cfg.Server.SEO.Feed.Title != "Root feed" {
-		t.Errorf("effective feed title = %q, want migrated root value", cfg.Server.SEO.Feed.Title)
-	}
-}
-
-func TestAreaMigrationPreservesCanonicalAreaDropInFile(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "server.yml")
-	dropDir := filepath.Join(dir, "yaml.d")
-	if err := os.Mkdir(dropDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	rootContents := "server:\n  branding:\n    title: Root title\n    tagline: Root tagline\n"
-	areaContents := "server:\n  branding:\n    title: Operator title\n"
-	if err := os.WriteFile(root, []byte(rootContents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	areaPath := filepath.Join(dropDir, "branding.yml")
-	if err := os.WriteFile(areaPath, []byte(areaContents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateAreaFiles(root); err != nil {
-		t.Fatalf("migrate area files: %v", err)
-	}
-	gotArea, err := os.ReadFile(areaPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(gotArea) != areaContents {
-		t.Fatalf("canonical area drop-in was modified:\n%s", gotArea)
+	if cfg.Server.Branding.Title != "Base" || cfg.Server.Branding.Tagline != "Override" {
+		t.Fatalf("merged branding = %q / %q", cfg.Server.Branding.Title, cfg.Server.Branding.Tagline)
 	}
 	gotRoot, err := os.ReadFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(gotRoot), "tagline: Root tagline") {
-		t.Fatalf("non-overridden root value was lost: %s", gotRoot)
-	}
-	cfg := DefaultConfig()
-	if _, err := decodeConfigFiles(root, cfg); err != nil {
-		t.Fatalf("decode migrated config: %v", err)
-	}
-	if cfg.Server.Branding.Title != "Operator title" || cfg.Server.Branding.Tagline != "Root tagline" {
-		t.Fatalf("effective branding = %q / %q", cfg.Server.Branding.Title, cfg.Server.Branding.Tagline)
-	}
-}
-
-func TestAreaMigrationUsesDocumentedTopLevelAreas(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "server.yml")
-	contents := "server:\n  address: 127.0.0.1\nweb:\n  ui:\n    accent: '#123456'\ncli:\n  update_check: false\n"
-	if err := os.WriteFile(root, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateAreaFiles(root); err != nil {
-		t.Fatalf("migrate area files: %v", err)
-	}
-	for filename, want := range map[string][]string{
-		"web.yml":         {"web:", "accent: '#123456'"},
-		"maintenance.yml": {"cli:", "update_check: false"},
-	} {
-		data, err := os.ReadFile(filepath.Join(dir, "yaml.d", filename))
-		if err != nil {
-			t.Fatalf("read %s: %v", filename, err)
-		}
-		for _, fragment := range want {
-			if !strings.Contains(string(data), fragment) {
-				t.Errorf("%s missing %q: %s", filename, fragment, data)
-			}
-		}
-	}
-}
-
-func TestAreaMigrationPersistsLegacyGeoIPRemovalFromDropIn(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "server.yml")
-	dropDir := filepath.Join(dir, "yaml.d")
-	if err := os.Mkdir(dropDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(root, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dropIn := filepath.Join(dropDir, "security.yml")
-	if err := os.WriteFile(dropIn, []byte("server:\n  geoip:\n    enabled: false\n    dir: /old/path\n    databases:\n      country: false\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateAreaFiles(root); err != nil {
-		t.Fatalf("migrate area files: %v", err)
-	}
-	contents, err := os.ReadFile(dropIn)
+	gotDropIn, err := os.ReadFile(dropIn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(contents), "enabled:") || strings.Contains(string(contents), "databases:") || strings.Contains(string(contents), "dir:") {
-		t.Fatalf("legacy GeoIP settings remain in drop-in: %s", contents)
+	if string(gotRoot) != string(rootData) || string(gotDropIn) != string(dropData) {
+		t.Fatalf("configuration sources changed during load: root=%q drop-in=%q", gotRoot, gotDropIn)
 	}
-	if _, err := os.Stat(dropIn + ".bak"); err != nil {
-		t.Fatalf("drop-in migration backup missing: %v", err)
+}
+
+func TestLegacyYAMLDropInDirectoryRenamesToServerD(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	legacyDir := filepath.Join(dir, "yaml.d")
+	if err := os.WriteFile(root, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyFile := filepath.Join(legacyDir, "custom.yml")
+	if err := os.WriteFile(legacyFile, []byte("server:\n  address: 127.0.0.7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Address != "127.0.0.7" {
+		t.Fatalf("address = %q", cfg.Server.Address)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.d", "custom.yml")); err != nil {
+		t.Fatalf("legacy drop-in was not renamed: %v", err)
+	}
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("legacy directory remains after successful rename: %v", err)
 	}
 }
 
 func TestSecretMigrationMovesDropInValuesAndRemovesDuplicates(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	dropDir := filepath.Join(dir, "yaml.d")
+	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

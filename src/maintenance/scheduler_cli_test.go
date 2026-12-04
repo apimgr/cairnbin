@@ -11,13 +11,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestSetSchedulerTaskEnabledWritesMaintenanceDropIn(t *testing.T) {
+func TestSetSchedulerTaskEnabledUpdatesItsCurrentDropInSource(t *testing.T) {
 	configDir := t.TempDir()
-	path := filepath.Join(configDir, "yaml.d", "maintenance.yml")
+	path := filepath.Join(configDir, "server.d", "20-scheduler.yml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("server:\n  scheduler:\n    timezone: UTC\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("server:\n  scheduler:\n    timezone: UTC\n    tasks:\n      backup_hourly:\n        enabled: false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := maintenance.SetSchedulerTaskEnabled(configDir, "backup_hourly", true); err != nil {
@@ -43,7 +46,7 @@ func TestSetSchedulerTaskEnabledWritesMaintenanceDropIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o600 {
-		t.Errorf("maintenance drop-in mode = %04o, want 0600", info.Mode().Perm())
+		t.Errorf("scheduler drop-in mode = %04o, want 0600", info.Mode().Perm())
 	}
 }
 
@@ -55,10 +58,7 @@ func TestSetSchedulerTaskEnabledRejectsUnsafeID(t *testing.T) {
 
 func TestSetSchedulerTaskEnabledPreservesInvalidConfig(t *testing.T) {
 	configDir := t.TempDir()
-	path := filepath.Join(configDir, "yaml.d", "maintenance.yml")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(configDir, "server.yml")
 	original := []byte("server: disabled\n")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)

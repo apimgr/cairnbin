@@ -159,7 +159,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	positional := options.Positional
 
 	// Apply --color flag before any output.
-	applyColor(colorFlag)
+	applyColor(colorFlag, options.ColorSet)
 	earlyConfigDir := configFlag
 	if earlyConfigDir == "" {
 		earlyConfigDir = paths.GetConfigDir(appName)
@@ -1076,7 +1076,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		dir  bool
 	}{
 		{filepath.Join(configDir, "server.yml"), false},
-		{filepath.Join(configDir, "yaml.d"), true},
+		{filepath.Join(configDir, "server.d"), true},
 		{filepath.Join(configDir, "ssl"), true},
 		{filepath.Join(configDir, "tor"), true},
 		{filepath.Join(configDir, "i2p"), true},
@@ -2881,7 +2881,18 @@ func normalizeArgs(args []string) []string {
 // applyColor applies the --color flag, updating NO_COLOR as needed.
 // Spec canonical values: auto, yes, no (AI.md PART 8).
 // always/never are accepted as backward-compatible aliases.
-func applyColor(v string) {
+func applyColor(v string, cliExplicit ...bool) {
+	explicitCLI := len(cliExplicit) > 0 && cliExplicit[0]
+	if !explicitCLI {
+		if envColor := strings.TrimSpace(os.Getenv("CAIRNBIN_OUTPUT_COLOR")); envColor != "" {
+			v = envColor
+		}
+	}
+	allowDumbTerminalColor := explicitCLI && (v == "yes" || v == "always")
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") && !allowDumbTerminalColor {
+		_ = os.Setenv("NO_COLOR", "1")
+		return
+	}
 	switch v {
 	case "never", "no":
 		_ = os.Setenv("NO_COLOR", "1")
@@ -3211,9 +3222,6 @@ func emitStartupOutput(w io.Writer, cfg banner.BannerConfig, address, configPath
 
 func earlyPortOverride(flagValue string) string {
 	if value := strings.TrimSpace(flagValue); value != "" {
-		return value
-	}
-	if value := strings.TrimSpace(os.Getenv("CAIRNBIN_PORT")); value != "" {
 		return value
 	}
 	return strings.TrimSpace(os.Getenv("PORT"))

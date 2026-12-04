@@ -839,8 +839,8 @@ func TestRunStatusDoesNotMigrateConfig(t *testing.T) {
 	if string(got) != string(contents) {
 		t.Errorf("--status modified server.yml:\n got: %q\nwant: %q", got, contents)
 	}
-	if _, err := os.Stat(filepath.Join(tmp, "yaml.d")); !os.IsNotExist(err) {
-		t.Errorf("--status created yaml.d: stat error = %v", err)
+	if _, err := os.Stat(filepath.Join(tmp, "server.d")); !os.IsNotExist(err) {
+		t.Errorf("--status created server.d: stat error = %v", err)
 	}
 }
 

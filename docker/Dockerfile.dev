@@ -67,7 +67,7 @@ ENV TZ=America/New_York \
     DATABASE_DIR=/data/db/sqlite
 
 EXPOSE 80
-# termbin/fiche raw-TCP compat listener (only binds when TERMBIN_ENABLED is truthy)
+# termbin/fiche raw-TCP compat listener (enabled by default; disable in server.yml)
 EXPOSE 9999
 
 STOPSIGNAL SIGRTMIN+3

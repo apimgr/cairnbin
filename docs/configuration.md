@@ -1067,7 +1067,9 @@ than substituting `localhost`.
 |----------|-------------|
 | `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`) |
 | `DATABASE_URL` | First-run database connection string; its scheme selects the driver |
-| `CACHE_URL` | First-run cache connection string (`valkey://` or `redis://`); its scheme selects the type |
+| `CACHE_URL` | First-run cache connection string (`valkey://`, `redis://`, or `unix://`); its scheme selects the type |
+
+For a local Valkey or Redis socket, use `unix:///run/valkey/valkey.sock?db=0`. The optional password form is `unix://:{password}@/run/valkey/valkey.sock?db=0`; Unix socket connections do not use TLS.
 
 ### SMTP (email notifications)
 

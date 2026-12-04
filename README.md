@@ -181,12 +181,10 @@ matching configuration values. `DATABASE_DRIVER`, `DATABASE_URL`, and
 | `DATABASE_DRIVER` | `sqlite` (first run only) | Initial database driver when `DATABASE_URL` is unset |
 | `DATABASE_URL` | Unset (local SQLite path is used) | Initial database connection string; its scheme selects the driver |
 | `DATABASE_DIR` | `{data_dir}/db` | Directory holding the SQLite database |
-| `CACHE_URL` | In-memory cache (first run only) | Initial cache connection string; `valkey://` and `redis://` select the backend |
-| `SITE_TITLE` | `Cairnbin` | Site title shown in the web UI |
-| `THEME` | `dark` | UI theme: `dark`, `light`, or `auto` |
-| `MAX_SIZE` | `10mb` | Maximum paste size; accepts `kb`/`mb`/`gb`/`tb` suffixes, a bare number (defaults to MB), or `0`/negative for unlimited |
-| `MAX_SIZE_BYTES` | unset | Deprecated alias for `MAX_SIZE` in raw bytes |
+| `CACHE_URL` | In-memory cache (first run only) | Initial cache connection string; `valkey://`, `redis://`, or `unix://` selects the backend |
 | `NO_COLOR` | unset | Set to any value to disable ANSI color output |
+| `CAIRNBIN_OUTPUT_COLOR` | Automatic | Command-scoped color override (`yes` or `no`; `TERM=dumb` remains disabled) |
+| `CAIRNBIN_OUTPUT_EMOJI` | Automatic | Command-scoped emoji override (`true` or `false`; `TERM=dumb` remains disabled) |
 | `_DAEMON_CHILD` | unset | Internal: set by `--daemon` to mark the child process |
 
 The [Configuration Reference](docs/configuration.md#environment-variables) lists the complete server environment-variable set, including SMTP, termbin, and I2P settings.

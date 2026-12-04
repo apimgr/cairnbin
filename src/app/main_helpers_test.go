@@ -8,7 +8,7 @@ import (
 )
 
 func TestEarlyPortOverride(t *testing.T) {
-	t.Setenv("CAIRNBIN_PORT", "9000,9443")
+	t.Setenv("PORT", "9000,9443")
 	t.Setenv("PORT", "8080")
 	cases := []struct {
 		name string
@@ -16,14 +16,10 @@ func TestEarlyPortOverride(t *testing.T) {
 		want string
 	}{
 		{name: "flag wins", flag: "7000,7443", want: "7000,7443"},
-		{name: "project env wins generic env", want: "9000,9443"},
-		{name: "generic env fallback", want: "8080"},
+		{name: "PORT environment value", want: "8080"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "generic env fallback" {
-				t.Setenv("CAIRNBIN_PORT", "")
-			}
 			if got := earlyPortOverride(tc.flag); got != tc.want {
 				t.Errorf("earlyPortOverride(%q) = %q, want %q", tc.flag, got, tc.want)
 			}
@@ -87,10 +83,12 @@ func TestNormalizeArgs(t *testing.T) {
 
 // TestApplyColor verifies the --color flag mutates NO_COLOR per spec PART 8.
 func TestApplyColor(t *testing.T) {
+	t.Setenv("CAIRNBIN_OUTPUT_COLOR", "")
+	t.Setenv("TERM", "xterm")
 	t.Run("no sets NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "")
 		_ = os.Unsetenv("NO_COLOR")
-		applyColor("no")
+		applyColor("no", true)
 		if os.Getenv("NO_COLOR") != "1" {
 			t.Fatalf("applyColor(no): NO_COLOR = %q, want 1", os.Getenv("NO_COLOR"))
 		}
@@ -99,7 +97,7 @@ func TestApplyColor(t *testing.T) {
 	t.Run("never alias sets NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "")
 		_ = os.Unsetenv("NO_COLOR")
-		applyColor("never")
+		applyColor("never", true)
 		if os.Getenv("NO_COLOR") != "1" {
 			t.Fatalf("applyColor(never): NO_COLOR = %q, want 1", os.Getenv("NO_COLOR"))
 		}
@@ -107,7 +105,7 @@ func TestApplyColor(t *testing.T) {
 
 	t.Run("yes unsets NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "1")
-		applyColor("yes")
+		applyColor("yes", true)
 		if _, ok := os.LookupEnv("NO_COLOR"); ok {
 			t.Fatalf("applyColor(yes): NO_COLOR should be unset")
 		}
@@ -115,7 +113,7 @@ func TestApplyColor(t *testing.T) {
 
 	t.Run("always alias unsets NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "1")
-		applyColor("always")
+		applyColor("always", true)
 		if _, ok := os.LookupEnv("NO_COLOR"); ok {
 			t.Fatalf("applyColor(always): NO_COLOR should be unset")
 		}
@@ -135,6 +133,23 @@ func TestApplyColor(t *testing.T) {
 		applyColor("")
 		if _, ok := os.LookupEnv("NO_COLOR"); ok {
 			t.Fatalf("applyColor(empty): NO_COLOR should remain unset")
+		}
+	})
+	t.Run("environment yes overrides NO_COLOR", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "1")
+		t.Setenv("CAIRNBIN_OUTPUT_COLOR", "yes")
+		applyColor("auto")
+		if _, ok := os.LookupEnv("NO_COLOR"); ok {
+			t.Fatal("CAIRNBIN_OUTPUT_COLOR=yes did not override NO_COLOR")
+		}
+	})
+	t.Run("environment cannot override dumb terminal", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "")
+		t.Setenv("TERM", "dumb")
+		t.Setenv("CAIRNBIN_OUTPUT_COLOR", "yes")
+		applyColor("auto")
+		if os.Getenv("NO_COLOR") != "1" {
+			t.Fatal("CAIRNBIN_OUTPUT_COLOR=yes enabled color for TERM=dumb")
 		}
 	})
 }

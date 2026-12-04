@@ -95,7 +95,7 @@ ENV TZ=America/New_York \
 
 # Internal port (always 80 in container per PART 8 / PART 26)
 EXPOSE 80
-# termbin/fiche raw-TCP compat listener (only binds when TERMBIN_ENABLED is truthy)
+# termbin/fiche raw-TCP compat listener (enabled by default; disable in server.yml)
 EXPOSE 9999
 
 # Stop signal for graceful shutdown

@@ -53,15 +53,15 @@ func TestFmtUserTime_NonZero(t *testing.T) {
 
 func TestConfiguredServerTimeZone(t *testing.T) {
 	for _, tc := range []struct {
-		name, tz, systemZone, want string
+		name, tz, want string
 	}{
-		{"environment", "Asia/Tokyo", "Europe/Berlin", "Asia/Tokyo"},
-		{"system", "invalid-zone", "Europe/Berlin", "Europe/Berlin"},
-		{"default", "invalid-zone", "Local", "America/New_York"},
+		{"environment", "Asia/Tokyo", "Asia/Tokyo"},
+		{"invalid environment defaults", "invalid-zone", "America/New_York"},
+		{"default", "", "America/New_York"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := configuredServerTimeZone(tc.tz, tc.systemZone); got != tc.want {
-				t.Errorf("configuredServerTimeZone(%q, %q) = %q, want %q", tc.tz, tc.systemZone, got, tc.want)
+			if got := configuredServerTimeZone(tc.tz); got != tc.want {
+				t.Errorf("configuredServerTimeZone(%q) = %q, want %q", tc.tz, got, tc.want)
 			}
 		})
 	}

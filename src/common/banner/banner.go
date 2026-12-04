@@ -98,9 +98,19 @@ func colorEnabled() bool {
 }
 
 // emojiEnabled returns true when icons and box drawing are allowed.
-// NO_COLOR or TERM=dumb forces the plain-text banner (AI.md:20119-20135).
+// TERM=dumb always disables them; NO_COLOR is overridden by explicit configuration.
 func emojiEnabled() bool {
-	return os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CAIRNBIN_OUTPUT_EMOJI"))) {
+	case "true", "yes", "1", "on":
+		return true
+	case "false", "no", "0", "off":
+		return false
+	default:
+		return os.Getenv("NO_COLOR") == ""
+	}
 }
 
 // colorize wraps text in an ANSI color code if color is enabled

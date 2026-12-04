@@ -67,6 +67,50 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
+func TestInitOnlyEnvironmentSeedsOnlyFirstRun(t *testing.T) {
+	path := tempConfigPath(t)
+	t.Setenv("APPLICATION_NAME", "Seeded title")
+	t.Setenv("APPLICATION_TAGLINE", "Seeded tagline")
+	t.Setenv("SMTP_HOST", "mail.example.test")
+	t.Setenv("SMTP_PASSWORD", "smtp-password-value")
+	first, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("first LoadFile: %v", err)
+	}
+	if first.Server.Branding.Title != "Seeded title" || first.Server.Branding.Tagline != "Seeded tagline" || first.Server.Notifications.Email.SMTP.Host != "mail.example.test" {
+		t.Fatalf("first-run environment values were not applied: %+v", first.Server)
+	}
+	second, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("second LoadFile: %v", err)
+	}
+	if second.Server.Branding.Title != "Seeded title" || second.Server.Branding.Tagline != "Seeded tagline" || second.Server.Notifications.Email.SMTP.Host != "mail.example.test" {
+		t.Fatalf("saved first-run values changed on restart: %+v", second.Server)
+	}
+	secrets, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(secrets), "smtp-password-value") {
+		t.Fatal("first-run SMTP password was not stored in secrets.yml")
+	}
+}
+
+func TestInitOnlyEnvironmentCannotOverrideExistingConfiguration(t *testing.T) {
+	path := tempConfigPath(t)
+	if err := os.WriteFile(path, []byte("server:\n  branding:\n    title: Saved title\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APPLICATION_NAME", "Ignored title")
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Branding.Title != "Saved title" {
+		t.Fatalf("title = %q, want saved title", cfg.Server.Branding.Title)
+	}
+}
+
 func TestLoadFileRejectsMalformedOperatorTokenWithoutDisclosure(t *testing.T) {
 	path := tempConfigPath(t)
 	secret := "adm_bad-token-that-must-not-appear"
@@ -128,12 +172,15 @@ func TestLegacyScheduleMigratesToCanonicalTask(t *testing.T) {
 	if !strings.Contains(string(backup), "max_retries: 8") {
 		t.Fatal("migration backup does not preserve unsupported task keys")
 	}
-	maintenance, err := os.ReadFile(filepath.Join(filepath.Dir(path), "yaml.d", "maintenance.yml"))
+	migrated, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read canonical scheduler area file: %v", err)
+		t.Fatalf("read migrated server.yml: %v", err)
 	}
-	if strings.Contains(string(maintenance), "max_retries") {
-		t.Fatal("unsupported scheduler task key remained active after migration")
+	if !strings.Contains(string(migrated), "tasks:") || !strings.Contains(string(migrated), "schedule: '@every 10m'") || strings.Contains(string(migrated), "server:\n    schedule:") {
+		t.Fatalf("legacy scheduler values were not renamed in place: %s", migrated)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("legacy key migration created server.d: %v", err)
 	}
 	if _, ok := cfg.Server.Scheduler.Tasks["custom_task"]; ok {
 		t.Fatal("unknown legacy scheduler task was activated")
@@ -323,7 +370,7 @@ func TestSaveAndLoadFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read saved config: %v", err)
 	}
-	if !strings.HasPrefix(string(saved), "# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.\n") {
+	if !strings.HasPrefix(string(saved), "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n") {
 		t.Fatal("saved server.yml is missing the canonical header")
 	}
 
@@ -340,6 +387,47 @@ func TestSaveAndLoadFile(t *testing.T) {
 	}
 	if loaded.Paste.MaxSizeBytes != 5<<20 {
 		t.Errorf("MaxSizeBytes: got %d, want %d", loaded.Paste.MaxSizeBytes, 5<<20)
+	}
+}
+
+func TestSavePreservesCommentsAndWritesToSupplyingDropIn(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootBytes := []byte("# operator comment\nserver:\n  branding:\n    title: Base\n")
+	dropPath := filepath.Join(dropDir, "20-brand.yml")
+	dropBytes := []byte("# drop-in comment\nserver:\n  branding:\n    title: Current\n")
+	if err := os.WriteFile(root, rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropPath, dropBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.Branding.Title = "Changed"
+	cfg.Web.SiteTitle = "Changed"
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	gotRoot, err := os.ReadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDrop, err := os.ReadFile(dropPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotRoot), "# operator comment") || !strings.Contains(string(gotRoot), "title: Base") {
+		t.Fatalf("base file comments or values changed: %s", gotRoot)
+	}
+	if !strings.Contains(string(gotDrop), "# drop-in comment") || !strings.Contains(string(gotDrop), "title: Changed") {
+		t.Fatalf("supplying drop-in was not updated with comments retained: %s", gotDrop)
 	}
 }
 
@@ -492,54 +580,6 @@ func TestLoadEnv_PORT(t *testing.T) {
 	}
 }
 
-// TestLoadEnv_SITE_TITLE verifies that $SITE_TITLE overrides the config file value.
-func TestLoadEnv_SITE_TITLE(t *testing.T) {
-	t.Setenv("SITE_TITLE", "MyPaste")
-
-	path := tempConfigPath(t)
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Web.SiteTitle != "MyPaste" {
-		t.Errorf("SiteTitle: got %q, want %q", cfg.Web.SiteTitle, "MyPaste")
-	}
-}
-
-// TestLoadEnv_MAX_SIZE_BYTES verifies that the deprecated $MAX_SIZE_BYTES raw-byte
-// alias still overrides the config file value.
-func TestLoadEnv_MAX_SIZE_BYTES(t *testing.T) {
-	t.Setenv("MAX_SIZE", "")
-	t.Setenv("MAX_SIZE_BYTES", "5242880")
-
-	path := tempConfigPath(t)
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Paste.MaxSizeBytes != 5242880 {
-		t.Errorf("MaxSizeBytes: got %d, want 5242880", cfg.Paste.MaxSizeBytes)
-	}
-}
-
-// TestLoadEnv_MAX_SIZE verifies that $MAX_SIZE accepts a human-readable size
-// string and overrides the config file value.
-func TestLoadEnv_MAX_SIZE(t *testing.T) {
-	t.Setenv("MAX_SIZE", "5mb")
-
-	path := tempConfigPath(t)
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Paste.MaxSize != "5mb" {
-		t.Errorf("MaxSize: got %q, want %q", cfg.Paste.MaxSize, "5mb")
-	}
-	if cfg.Paste.MaxSizeBytes != 5<<20 {
-		t.Errorf("MaxSizeBytes: got %d, want %d", cfg.Paste.MaxSizeBytes, 5<<20)
-	}
-}
-
 // ─── ResolvePort ──────────────────────────────────────────────────────────────
 
 // TestResolvePort_Container confirms that the container path defaults to port 80
@@ -600,7 +640,7 @@ func TestPeekServerAPIVersionReadsOnlyVersion(t *testing.T) {
 
 func TestEarlyPeeksUseMergedDropInOrder(t *testing.T) {
 	path := tempConfigPath(t)
-	dropInDir := filepath.Join(filepath.Dir(path), "yaml.d")
+	dropInDir := filepath.Join(filepath.Dir(path), "server.d")
 	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +692,7 @@ func TestLoadEncryptsDNSCredentialsAtRest(t *testing.T) {
 func TestLoadEncryptsDNSCredentialsFromDropInDespiteOtherTypeError(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "server.yml")
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -710,7 +750,7 @@ func TestLoadMigratesLegacyTLSConfigKey(t *testing.T) {
 func TestLoadMigratesLegacyTLSDropInWithFieldPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.yml")
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +908,7 @@ func TestLoadPreservesLegacyDNSWithUnknownProvider(t *testing.T) {
 }
 
 // TestResolvePort_ContainerExplicitPort confirms that an explicit port (from a
-// --port flag or CAIRNBIN_PORT/PORT env) wins over the container default of 80.
+// --port flag or PORT env) wins over the container default of 80.
 func TestResolvePort_ContainerExplicitPort(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Port = "9090"
@@ -1599,17 +1639,7 @@ func TestLoadEnv_AllVars(t *testing.T) {
 		value string
 		check func(t *testing.T, cfg *config.Config)
 	}{
-		{
-			name:  "ADDRESS",
-			key:   "ADDRESS",
-			value: "127.0.0.1",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if cfg.Server.Address != "127.0.0.1" {
-					t.Errorf("Server.Address: got %q, want %q", cfg.Server.Address, "127.0.0.1")
-				}
-			},
-		},
+
 		{
 			name:  "LISTEN",
 			key:   "LISTEN",
@@ -1676,17 +1706,7 @@ func TestLoadEnv_AllVars(t *testing.T) {
 				}
 			},
 		},
-		{
-			name:  "BASE_URL",
-			key:   "BASE_URL",
-			value: "/myproject",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if cfg.Server.BaseURL != "/myproject" {
-					t.Errorf("Server.BaseURL: got %q, want %q", cfg.Server.BaseURL, "/myproject")
-				}
-			},
-		},
+
 		{
 			name:  "CACHE_URL",
 			key:   "CACHE_URL",
@@ -1698,17 +1718,7 @@ func TestLoadEnv_AllVars(t *testing.T) {
 				}
 			},
 		},
-		{
-			name:  "THEME",
-			key:   "THEME",
-			value: "light",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if cfg.Web.Theme != "light" {
-					t.Errorf("Web.Theme: got %q, want %q", cfg.Web.Theme, "light")
-				}
-			},
-		},
+
 		{
 			name:  "SMTP_HOST",
 			key:   "SMTP_HOST",
@@ -1783,50 +1793,6 @@ func TestLoadEnv_AllVars(t *testing.T) {
 				t.Helper()
 				if cfg.Server.Notifications.Email.From.Email != "noreply@example.com" {
 					t.Errorf("Email.From.Email: got %q, want %q", cfg.Server.Notifications.Email.From.Email, "noreply@example.com")
-				}
-			},
-		},
-		{
-			name:  "TERMBIN_ENABLED",
-			key:   "TERMBIN_ENABLED",
-			value: "yes",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if !cfg.Server.Termbin.Enabled {
-					t.Error("Termbin.Enabled: got false, want true")
-				}
-			},
-		},
-		{
-			name:  "TERMBIN_PORT",
-			key:   "TERMBIN_PORT",
-			value: "9001",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if cfg.Server.Termbin.Port != 9001 {
-					t.Errorf("Termbin.Port: got %d, want 9001", cfg.Server.Termbin.Port)
-				}
-			},
-		},
-		{
-			name:  "TERMBIN_MAX_SIZE",
-			key:   "TERMBIN_MAX_SIZE",
-			value: "65536",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if cfg.Server.Termbin.MaxSize != 65536 {
-					t.Errorf("Termbin.MaxSize: got %d, want 65536", cfg.Server.Termbin.MaxSize)
-				}
-			},
-		},
-		{
-			name:  "TERMBIN_TIMEOUT",
-			key:   "TERMBIN_TIMEOUT",
-			value: "12s",
-			check: func(t *testing.T, cfg *config.Config) {
-				t.Helper()
-				if cfg.Server.Termbin.Timeout != "12s" {
-					t.Errorf("Termbin.Timeout: got %q, want %q", cfg.Server.Termbin.Timeout, "12s")
 				}
 			},
 		},
@@ -1907,6 +1873,18 @@ func TestDatabaseEnvironmentSeedsOnlyFirstRunAndStoresCredentialURLAsSecret(t *t
 	}
 	if loaded.Server.Database.Path != cfg.Server.Database.Path || loaded.Server.Cache.URL != "valkey://cache.example.com:6379" {
 		t.Fatalf("saved connection settings were overridden: database=%q cache=%q", loaded.Server.Database.Path, loaded.Server.Cache.URL)
+	}
+}
+
+func TestCacheUnixURLSelectsValkeyOnFirstRun(t *testing.T) {
+	t.Setenv("CACHE_URL", "unix:///run/valkey/valkey.sock?db=0")
+	path := tempConfigPath(t)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.URL != "unix:///run/valkey/valkey.sock?db=0" {
+		t.Fatalf("cache config = type %q, url %q", cfg.Server.Cache.Type, cfg.Server.Cache.URL)
 	}
 }
 

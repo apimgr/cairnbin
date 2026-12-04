@@ -2577,6 +2577,7 @@ type CLIOptions struct {
 	Port, Address, Mode, Config, Data, Log, Cache, Backup, PID, BaseURL string
 	Color, Lang, Shell, Service, Maintenance, Update                    string
 	ShowVersion, ShowStatus, ShowHelp, Daemon, Debug, I2P, I2PSet       bool
+	ColorSet                                                            bool
 	IncludeSSL, IncludeData                                             bool
 	ShellArg, MaintenanceArg                                            string
 	MaintenanceArgs, Positional                                         []string
@@ -2633,6 +2634,9 @@ func Load(args []string) (*ServerConfig, error) {
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "i2p" {
 			o.I2PSet = true
+		}
+		if f.Name == "color" {
+			o.ColorSet = true
 		}
 	})
 	o.Positional = fs.Args()
@@ -2692,11 +2696,11 @@ func LoadFile(path string) (*Config, error) {
 	if err := migrateLegacyTLSFiles(path); err != nil {
 		return cfg, err
 	}
+	if err := migrateLegacyConfigKeys(path); err != nil {
+		log.Printf("[config] warning: legacy key migration could not complete: %v", err)
+	}
 	if err := migrateRuntimeSecrets(path); err != nil {
 		return cfg, err
-	}
-	if err := migrateAreaFiles(path); err != nil {
-		log.Printf("[config] area migration could not complete: %v", err)
 	}
 	fieldSources, decodeErr := decodeConfigFiles(path, cfg)
 	if decodeErr != nil {
@@ -2723,6 +2727,9 @@ func LoadFile(path string) (*Config, error) {
 	}
 	cfg.loadEnv()
 	seedDatabaseEnvironment(cfg, missing)
+	if missing {
+		applyInitOnlyEnvironment(cfg, path)
+	}
 	if (strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso")) && strings.TrimSpace(cfg.Server.Database.TLSCA) != "" {
 		log.Printf("config: server.database.ssl_ca is ignored for libSQL; install the CA in the host system trust store")
 	}
@@ -2754,8 +2761,6 @@ func LoadFile(path string) (*Config, error) {
 		saveCfg.Server.FQDN = cfg.ResolveFQDN()
 		if saveErr := Save(path, &saveCfg); saveErr != nil {
 			return cfg, fmt.Errorf("config: could not persist generated server.token to secrets.yml: %w", saveErr)
-		} else if migrationErr := migrateAreaFiles(path); migrationErr != nil {
-			log.Printf("[config] area migration could not complete: %v", migrationErr)
 		} else if migrationErr := migrateRuntimeSecrets(path); migrationErr != nil {
 			log.Printf("[config] runtime secret migration could not complete: %v", migrationErr)
 		}
@@ -2898,6 +2903,8 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 				cfg.Server.Cache.Type = "valkey"
 			case "redis", "rediss":
 				cfg.Server.Cache.Type = "redis"
+			case "unix":
+				cfg.Server.Cache.Type = "valkey"
 			}
 		}
 	}
@@ -3525,24 +3532,15 @@ func (c *Config) loadEnv() {
 	// first so devModeForValidation() reflects it for the DOMAIN check below.
 	if v := os.Getenv("MODE"); v != "" {
 		c.Server.Mode = v
+		c.setFieldSource("server.mode", "MODE")
 	}
-	// PART 8: the canonical env override is {PROJECT_NAME}_PORT (CAIRNBIN_PORT);
-	// PORT is the generic docker alias. CAIRNBIN_PORT wins when both are set.
 	if v := os.Getenv("PORT"); v != "" {
 		c.Server.Port = v
-	}
-	if v := os.Getenv("CAIRNBIN_PORT"); v != "" {
-		c.Server.Port = v
-	}
-	// LISTEN is the AI.md-canonical name (PART 5); ADDRESS is an accepted alias.
-	if v := os.Getenv("ADDRESS"); v != "" {
-		c.Server.Address = v
+		c.setFieldSource("server.port", "PORT")
 	}
 	if v := os.Getenv("LISTEN"); v != "" {
 		c.Server.Address = v
-	}
-	if v := os.Getenv("BASE_URL"); v != "" {
-		c.Server.BaseURL = v
+		c.setFieldSource("server.address", "LISTEN")
 	}
 	// DOMAIN is the highest-priority FQDN override (AI.md 7548, 7561). It MUST
 	// pass host validation for the current mode; an invalid value is skipped
@@ -3551,92 +3549,64 @@ func (c *Config) loadEnv() {
 		primary := strings.TrimSpace(strings.Split(v, ",")[0])
 		if IsValidHost(primary, c.devModeForValidation(), projectName) {
 			c.Server.Domain = primary
+			c.setFieldSource("server.fqdn", "DOMAIN")
 		} else {
 			log.Printf("config: DOMAIN primary host %q failed host validation for mode %q; ignoring", primary, c.Server.Mode)
 		}
 	}
-	// APPLICATION_NAME is the AI.md-canonical application title (AI.md 7579); SITE_TITLE is an alias.
-	if v := os.Getenv("SITE_TITLE"); v != "" {
-		c.Web.SiteTitle = v
-		c.Server.Branding.Title = v
+}
+
+func (c *Config) setFieldSource(key, source string) {
+	if c.fieldSources == nil {
+		c.fieldSources = make(map[string]string)
 	}
-	if v := os.Getenv("APPLICATION_NAME"); v != "" {
-		c.Server.Branding.Title = v
+	c.fieldSources[key] = source
+}
+
+func applyInitOnlyEnvironment(c *Config, source string) {
+	if value := os.Getenv("APPLICATION_NAME"); value != "" {
+		c.Server.Branding.Title = value
+		c.setFieldSource("server.branding.title", source)
 	}
-	// APPLICATION_TAGLINE sets the application description/tagline (AI.md 7580).
-	if v := os.Getenv("APPLICATION_TAGLINE"); v != "" {
-		c.Server.Branding.Tagline = v
+	if value := os.Getenv("APPLICATION_TAGLINE"); value != "" {
+		c.Server.Branding.Tagline = value
+		c.setFieldSource("server.branding.tagline", source)
 	}
-	if v := os.Getenv("THEME"); v != "" {
-		c.Web.UI.Theme = v
-		c.Web.Theme = v
+	if value := os.Getenv("SMTP_HOST"); value != "" {
+		c.Server.Notifications.Email.SMTP.Host = value
+		c.setFieldSource("server.notifications.email.smtp.host", source)
 	}
-	// MAX_SIZE accepts a human-readable size ("100kb", "20mb", "1gb", "1tb", or
-	// a bare number defaulting to megabytes); zero or negative means
-	// unlimited. MAX_SIZE_BYTES is kept as a deprecated alias for raw-byte
-	// overrides.
-	if v := os.Getenv("MAX_SIZE"); v != "" {
-		if n, err := ParseSize(v, c.Paste.MaxSizeBytes); err == nil {
-			c.Paste.MaxSize = v
-			c.Paste.MaxSizeBytes = n
-		} else {
-			log.Printf("[config] WARNING: invalid MAX_SIZE %q, keeping %s", v, c.Paste.MaxSize)
-		}
-	} else if v := os.Getenv("MAX_SIZE_BYTES"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			if n < 0 {
-				n = 0
-			}
-			c.Paste.MaxSize = fmt.Sprintf("%d", n)
-			c.Paste.MaxSizeBytes = n
-			c.Paste.maxSizeBytesEnvSet = true
+	if value := os.Getenv("SMTP_PORT"); value != "" {
+		if port, err := strconv.Atoi(value); err == nil && port > 0 && port <= 65535 {
+			c.Server.Notifications.Email.SMTP.Port = port
+			c.setFieldSource("server.notifications.email.smtp.port", source)
 		}
 	}
-	if v := os.Getenv("SMTP_HOST"); v != "" {
-		c.Server.Notifications.Email.SMTP.Host = v
+	if value := os.Getenv("SMTP_USERNAME"); value != "" {
+		c.Server.Notifications.Email.SMTP.Username = value
+		c.setFieldSource("server.notifications.email.smtp.username", source)
 	}
-	if v := os.Getenv("SMTP_PORT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			c.Server.Notifications.Email.SMTP.Port = n
+	if value := os.Getenv("SMTP_PASSWORD"); value != "" {
+		c.Server.Notifications.Email.SMTP.Password = value
+		c.setFieldSource("server.notifications.email.smtp.password", "secrets.yml")
+	}
+	if value := os.Getenv("SMTP_TLS"); value != "" {
+		c.Server.Notifications.Email.SMTP.TLS = value
+		c.setFieldSource("server.notifications.email.smtp.tls", source)
+	}
+	if value := os.Getenv("SMTP_FROM_NAME"); value != "" {
+		c.Server.Notifications.Email.From.Name = value
+		c.setFieldSource("server.notifications.email.from.name", source)
+	}
+	if value := os.Getenv("SMTP_FROM_EMAIL"); value != "" {
+		c.Server.Notifications.Email.From.Email = value
+		c.setFieldSource("server.notifications.email.from.email", source)
+	}
+	if value := os.Getenv("I2P_ENABLED"); value != "" {
+		if enabled, err := ParseBool(value, c.Server.I2P.Enabled); err == nil {
+			c.Server.I2P.Enabled = enabled
+			c.setFieldSource("server.i2p.enabled", source)
 		}
-	}
-	if v := os.Getenv("SMTP_USERNAME"); v != "" {
-		c.Server.Notifications.Email.SMTP.Username = v
-	}
-	if v := os.Getenv("SMTP_PASSWORD"); v != "" {
-		c.Server.Notifications.Email.SMTP.Password = v
-	}
-	if v := os.Getenv("SMTP_TLS"); v != "" {
-		c.Server.Notifications.Email.SMTP.TLS = v
-	}
-	if v := os.Getenv("SMTP_FROM_NAME"); v != "" {
-		c.Server.Notifications.Email.From.Name = v
-	}
-	if v := os.Getenv("SMTP_FROM_EMAIL"); v != "" {
-		c.Server.Notifications.Email.From.Email = v
-	}
-	if v := os.Getenv("TERMBIN_ENABLED"); v != "" {
-		if b, err := ParseBool(v, c.Server.Termbin.Enabled); err == nil {
-			c.Server.Termbin.Enabled = b
-		}
-	}
-	if v := os.Getenv("I2P_ENABLED"); v != "" {
-		if b, err := ParseBool(v, c.Server.I2P.Enabled); err == nil {
-			c.Server.I2P.Enabled = b
-		}
-	}
-	if v := os.Getenv("TERMBIN_PORT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			c.Server.Termbin.Port = n
-		}
-	}
-	if v := os.Getenv("TERMBIN_MAX_SIZE"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			c.Server.Termbin.MaxSize = n
-		}
-	}
-	if v := os.Getenv("TERMBIN_TIMEOUT"); v != "" {
-		c.Server.Termbin.Timeout = v
 	}
 }
 
@@ -3901,7 +3871,7 @@ func Validate(cfg *Config) {
 		contactSpam.ReviewMaxSeconds = defaultContactSpam.ReviewMaxSeconds
 	}
 
-	// Branding and the default theme live in the branding area file.
+	// Branding and the default theme are part of the merged configuration.
 	if cfg.Web.UI.Theme == "" {
 		cfg.Web.UI.Theme = d.Web.UI.Theme
 	}
@@ -4491,33 +4461,193 @@ func Save(path string, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	data = append([]byte(serverYAMLHeader), data...)
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".server.yml.*.tmp")
+	return saveChangedConfigValues(path, cfg, data)
+}
+
+func saveChangedConfigValues(configPath string, cfg *Config, desiredData []byte) error {
+	var desired yaml.Node
+	if err := yaml.Unmarshal(desiredData, &desired); err != nil || len(desired.Content) == 0 || desired.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("saved configuration must be a YAML mapping")
+	}
+	defaults, err := marshalYAML2(DefaultConfig())
 	if err != nil {
-		return fmt.Errorf("creating temp config: %w", err)
+		return err
 	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod temp config: %w", err)
+	var defaultDoc yaml.Node
+	if err := yaml.Unmarshal(defaults, &defaultDoc); err != nil || len(defaultDoc.Content) == 0 {
+		return fmt.Errorf("decode built-in configuration defaults")
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("writing temp config: %w", err)
+	root, err := filepath.Abs(filepath.Clean(configPath))
+	if err != nil {
+		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("syncing temp config: %w", err)
+	targets := map[string]*yaml.Node{}
+	loadTarget := func(path string) (*yaml.Node, error) {
+		path = filepath.Clean(path)
+		if target, ok := targets[path]; ok {
+			return target, nil
+		}
+		var document yaml.Node
+		data, readErr := os.ReadFile(path)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return nil, readErr
+		}
+		if len(data) == 0 {
+			document = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+		} else if err := yaml.Unmarshal(data, &document); err != nil {
+			return nil, fmt.Errorf("parse configuration source %s: %w", path, err)
+		}
+		if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("configuration source %s must be a mapping", path)
+		}
+		targets[path] = &document
+		return &document, nil
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("closing temp config: %w", err)
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		if _, err := loadTarget(root); err != nil {
+			return err
+		}
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("renaming temp config: %w", err)
+	if err := copyChangedYAMLLeaves(desired.Content[0], defaultDoc.Content[0], nil, root, cfg, targets, loadTarget); err != nil {
+		return err
 	}
-	return migrateAreaFilesWithPrecedence(path, true)
+	for path, document := range targets {
+		encoded, err := marshalYAML2(document)
+		if err != nil {
+			return fmt.Errorf("encode configuration source %s: %w", path, err)
+		}
+		if path == root {
+			if cfg.FirstRun || isNewlyCreatedConfig(path) {
+				encoded = append([]byte(serverYAMLHeader), encoded...)
+			}
+			if err := writePrivateYAML(path, encoded, ".server.yml.*.tmp"); err != nil {
+				return fmt.Errorf("write configuration source %s: %w", path, err)
+			}
+		} else if err := writePrivateYAML(path, encoded, ".drop-in-*.tmp"); err != nil {
+			return fmt.Errorf("write configuration source %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func isNewlyCreatedConfig(path string) bool {
+	info, err := os.Stat(path)
+	return os.IsNotExist(err) || (err == nil && info.Size() == 0)
+}
+
+func copyChangedYAMLLeaves(desired, defaults *yaml.Node, keys []string, root string, cfg *Config, targets map[string]*yaml.Node, loadTarget func(string) (*yaml.Node, error)) error {
+	if desired == nil {
+		return nil
+	}
+	if desired.Kind == yaml.MappingNode {
+		if len(desired.Content) == 0 {
+			return copyConfigLeaf(desired, defaults, keys, root, cfg, targets, loadTarget)
+		}
+		for i := 0; i+1 < len(desired.Content); i += 2 {
+			key := desired.Content[i].Value
+			next := append(append([]string(nil), keys...), key)
+			defaultValue := mappingYAMLValue(defaults, key)
+			if err := copyChangedYAMLLeaves(desired.Content[i+1], defaultValue, next, root, cfg, targets, loadTarget); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return copyConfigLeaf(desired, defaults, keys, root, cfg, targets, loadTarget)
+}
+
+func copyConfigLeaf(value, defaultValue *yaml.Node, keys []string, root string, cfg *Config, targets map[string]*yaml.Node, loadTarget func(string) (*yaml.Node, error)) error {
+	key := strings.Join(keys, ".")
+	source := cfg.SourceFile(key)
+	if source == "MODE" || source == "PORT" || source == "LISTEN" || source == "DOMAIN" || source == "DEBUG" || source == "PID_FILE" || source == "TZ" {
+		return nil
+	}
+	if source == "secrets.yml" || strings.HasSuffix(filepath.Clean(source), string(filepath.Separator)+"secrets.yml") {
+		return nil
+	}
+	if source == "" && yamlValuesEqual(value, defaultValue) {
+		return nil
+	}
+	targetPath := root
+	if source != "" && source != "generated" {
+		if abs, err := filepath.Abs(source); err == nil {
+			if abs != root {
+				targetPath = abs
+			}
+		}
+	}
+	target, err := loadTarget(targetPath)
+	if err != nil {
+		return err
+	}
+	old := yamlPathValue(target.Content[0], keys)
+	if yamlValuesEqual(value, old) {
+		return nil
+	}
+	return setConfigYAMLPath(target.Content[0], keys, value)
+}
+
+func mappingYAMLValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func yamlValuesEqual(left, right *yaml.Node) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	if left.Kind != right.Kind || left.Tag != right.Tag || left.Value != right.Value || len(left.Content) != len(right.Content) {
+		return false
+	}
+	for i := range left.Content {
+		if !yamlValuesEqual(left.Content[i], right.Content[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func setConfigYAMLPath(root *yaml.Node, keys []string, value *yaml.Node) error {
+	if root == nil || root.Kind != yaml.MappingNode || len(keys) == 0 {
+		return fmt.Errorf("configuration path %s must be a mapping", strings.Join(keys, "."))
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != keys[0] {
+			continue
+		}
+		if len(keys) == 1 {
+			old := root.Content[i+1]
+			replacement := cloneYAMLNode(value)
+			replacement.HeadComment = old.HeadComment
+			replacement.LineComment = old.LineComment
+			replacement.FootComment = old.FootComment
+			root.Content[i+1] = replacement
+			return nil
+		}
+		if root.Content[i+1].Kind != yaml.MappingNode {
+			return fmt.Errorf("configuration key %s is not a mapping", strings.Join(keys[:1], "."))
+		}
+		return setConfigYAMLPath(root.Content[i+1], keys[1:], value)
+	}
+	if len(keys) == 1 {
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: keys[0]}, cloneYAMLNode(value))
+		return nil
+	}
+	child := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if err := setConfigYAMLPath(child, keys[1:], value); err != nil {
+		return err
+	}
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: keys[0]}, child)
+	return nil
 }
 
 func inheritedSecret(cfg *Config, key string) bool {
@@ -4577,6 +4707,7 @@ func persistGeneratedSecrets(configPath string, cfg *Config) error {
 		}
 	}
 	for key, value := range map[string]string{
+		"server.notifications.email.smtp.password":  cfg.Server.Notifications.Email.SMTP.Password,
 		"server.metrics.auth.tokens.prometheus":     cfg.Server.Metrics.Auth.Tokens.Prometheus,
 		"server.metrics.auth.tokens.grafana":        cfg.Server.Metrics.Auth.Tokens.Grafana,
 		"server.logs.remote.loki.auth.bearer_token": cfg.Server.Logging.Remote.Loki.Auth.BearerToken,
@@ -4584,7 +4715,7 @@ func persistGeneratedSecrets(configPath string, cfg *Config) error {
 		"server.logs.remote.loki.auth.password":     cfg.Server.Logging.Remote.Loki.Auth.Password,
 	} {
 		source := cfg.SourceFile(key)
-		if value != "" && (source == "" || source == "generated") {
+		if value != "" && (source == "" || source == "generated" || source == "secrets.yml") {
 			values[key] = value
 		}
 	}
@@ -4888,6 +5019,18 @@ func setYAMLNodePath(node *yaml.Node, path []string, value *yaml.Node) error {
 	return setYAMLNodePath(node.Content[index], path[1:], value)
 }
 
+func mappingValueIndex(node *yaml.Node, key string) int {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return -1
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return i + 1
+		}
+	}
+	return -1
+}
+
 func yamlPathValue(node *yaml.Node, path []string) *yaml.Node {
 	if node == nil || node.Kind != yaml.MappingNode || len(path) == 0 {
 		return nil
@@ -5188,6 +5331,101 @@ func migrateLegacyTLSFiles(configPath string) error {
 	return nil
 }
 
+func migrateLegacyConfigKeys(configPath string) error {
+	dropIns, err := readYAMLDropIns(configPath)
+	if err != nil {
+		return err
+	}
+	paths := []string{configPath}
+	for _, dropIn := range dropIns {
+		paths = append(paths, dropIn.path)
+	}
+	var failures []error
+	for _, path := range paths {
+		before, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		after := migrateLegacyKeys(before)
+		if bytes.Equal(before, after) {
+			continue
+		}
+		after = preserveYAMLLayout(before, after)
+		if err := writePrivateYAML(path+".bak", before, ".legacy.yml.bak-*"); err != nil {
+			failures = append(failures, fmt.Errorf("backup %s: %w", path, err))
+			continue
+		}
+		if err := writePrivateYAML(path, after, ".legacy-*.tmp"); err != nil {
+			failures = append(failures, fmt.Errorf("rewrite %s: %w", path, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func preserveYAMLLayout(original, migrated []byte) []byte {
+	var before, after yaml.Node
+	if yaml.Unmarshal(original, &before) != nil || yaml.Unmarshal(migrated, &after) != nil || len(before.Content) == 0 || len(after.Content) == 0 {
+		return migrated
+	}
+	preserveYAMLNodeLayout(before.Content[0], after.Content[0])
+	encoded, err := marshalYAML2(&after)
+	if err != nil {
+		return migrated
+	}
+	return encoded
+}
+
+func preserveYAMLNodeLayout(original, migrated *yaml.Node) {
+	if original == nil || migrated == nil {
+		return
+	}
+	migrated.HeadComment = original.HeadComment
+	migrated.LineComment = original.LineComment
+	migrated.FootComment = original.FootComment
+	if original.Kind != yaml.MappingNode || migrated.Kind != yaml.MappingNode {
+		return
+	}
+	positions := make(map[string]int, len(migrated.Content)/2)
+	for i := 0; i+1 < len(migrated.Content); i += 2 {
+		positions[migrated.Content[i].Value] = i
+	}
+	used := make(map[int]bool, len(positions))
+	ordered := make([]*yaml.Node, 0, len(migrated.Content))
+	for i := 0; i+1 < len(original.Content); i += 2 {
+		key := original.Content[i].Value
+		position, exists := positions[key]
+		if !exists {
+			for candidate := 0; candidate+1 < len(migrated.Content); candidate += 2 {
+				if !used[candidate] && yamlValuesEqual(original.Content[i+1], migrated.Content[candidate+1]) {
+					position, exists = candidate, true
+					break
+				}
+			}
+		}
+		if !exists || used[position] {
+			continue
+		}
+		newKey, newValue := migrated.Content[position], migrated.Content[position+1]
+		newKey.HeadComment = original.Content[i].HeadComment
+		newKey.LineComment = original.Content[i].LineComment
+		newKey.FootComment = original.Content[i].FootComment
+		preserveYAMLNodeLayout(original.Content[i+1], newValue)
+		ordered = append(ordered, newKey, newValue)
+		used[position] = true
+	}
+	for i := 0; i+1 < len(migrated.Content); i += 2 {
+		if used[i] {
+			continue
+		}
+		ordered = append(ordered, migrated.Content[i], migrated.Content[i+1])
+	}
+	migrated.Content = ordered
+}
+
 func hasLegacyTLSNode(doc *yaml.Node) bool {
 	if doc == nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return false
@@ -5343,7 +5581,7 @@ func SetB32Address(path, addr string) error {
 // ResolvePort finalises cfg.Server.Port according to the PART 5 / PART 8 rules.
 // Precedence (highest first):
 //
-//   - Explicit --port flag / $CAIRNBIN_PORT / $PORT env / config file value → use as-is
+//   - Explicit --port flag / $PORT env / config file value → use as-is
 //   - No port configured (empty), container environment → "80" (docker default)
 //   - No port configured (empty), non-container → pick a random unused port in
 //     64000-64999, persist it to cfgPath so subsequent restarts use the same port
