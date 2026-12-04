@@ -105,7 +105,16 @@ func enforcePrivateTree(root string) error {
 
 // decodeConfigFiles loads server.yml and server.d drop-ins into cfg. The returned
 // map identifies the file that supplied each final scalar/list value.
+type configLoadLayers struct {
+	configs map[string]*Config
+	sources map[string]map[string]string
+}
+
 func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (map[string]string, error) {
+	return decodeConfigFilesWithLayers(configPath, cfg, nil, includeSecrets...)
+}
+
+func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configLoadLayers, includeSecrets ...bool) (map[string]string, error) {
 	rootData, rootErr := os.ReadFile(configPath)
 	if rootErr != nil && !os.IsNotExist(rootErr) {
 		return nil, rootErr
@@ -150,6 +159,10 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 	var merged *yaml.Node
 	fieldSources := make(map[string]string)
 	var overridden []struct{ key, path string }
+	if layers != nil {
+		layers.configs = make(map[string]*Config, len(sources))
+		layers.sources = make(map[string]map[string]string, len(sources))
+	}
 	for _, source := range sources {
 		if len(source.data) == 0 {
 			continue
@@ -209,6 +222,21 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 		}
 
 		node := doc.Content[0]
+		if layers != nil {
+			lower := DefaultConfig()
+			lower.configPath = configPath
+			if merged != nil {
+				lowerBytes, marshalErr := yaml.Marshal(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{cloneYAMLNode(merged)}})
+				if marshalErr != nil {
+					return nil, fmt.Errorf("encode lower configuration before %s: %w", source.path, marshalErr)
+				}
+				if decodeErr := decodeConfig(lowerBytes, lower); decodeErr != nil {
+					return nil, fmt.Errorf("decode lower configuration before %s: %w", source.path, decodeErr)
+				}
+			}
+			layers.configs[source.path] = lower
+			layers.sources[source.path] = cloneStringMap(fieldSources)
+		}
 		if merged == nil {
 			merged = cloneYAMLNode(node)
 			recordYAMLLeafSources(merged, "", source.path, fieldSources)
@@ -234,6 +262,14 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 		}
 	}
 	return fieldSources, nil
+}
+
+func cloneStringMap(values map[string]string) map[string]string {
+	cloned := make(map[string]string, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func logConfigTypeWarnings(source string, data []byte, typeErr *yaml.TypeError) {

@@ -93,6 +93,28 @@ func TestInvalidBooleanDropInFallsThroughToRoot(t *testing.T) {
 	}
 }
 
+func TestSemanticallyInvalidDropInFallsThroughToRoot(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(root, []byte("server:\n  tokens:\n    max_linked: 9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropDir, "10-invalid.yml"), []byte("server:\n  tokens:\n    max_linked: 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Tokens.MaxLinked != 9 || cfg.SourceFile("server.tokens.max_linked") != root {
+		t.Fatalf("invalid semantic value did not fall through to root: max_linked=%d source=%q", cfg.Server.Tokens.MaxLinked, cfg.SourceFile("server.tokens.max_linked"))
+	}
+}
+
 func TestLoadSecuresWritableDropInBeforeReading(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")

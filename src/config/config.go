@@ -49,9 +49,11 @@ type Config struct {
 	// ServerTokenGenerated marks a new operator token for the startup disclosure.
 	ServerTokenGenerated bool `yaml:"-"`
 	// ConfigDegraded marks a recoverable configuration migration failure.
-	ConfigDegraded bool              `yaml:"-"`
-	configPath     string            `yaml:"-"`
-	fieldSources   map[string]string `yaml:"-"`
+	ConfigDegraded bool                         `yaml:"-"`
+	configPath     string                       `yaml:"-"`
+	fieldSources   map[string]string            `yaml:"-"`
+	layerFallbacks map[string]*Config           `yaml:"-"`
+	layerSources   map[string]map[string]string `yaml:"-"`
 }
 
 var (
@@ -2702,7 +2704,8 @@ func LoadFile(path string) (*Config, error) {
 	if err := migrateRuntimeSecrets(path); err != nil {
 		return cfg, err
 	}
-	fieldSources, decodeErr := decodeConfigFiles(path, cfg)
+	layers := configLoadLayers{}
+	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers)
 	if decodeErr != nil {
 		var typeErr *yaml.TypeError
 		if !errors.As(decodeErr, &typeErr) {
@@ -2717,6 +2720,8 @@ func LoadFile(path string) (*Config, error) {
 		log.Printf("[config] ERROR: encrypted legacy DNS credentials were preserved; configuration health is degraded")
 	}
 	cfg.fieldSources = fieldSources
+	cfg.layerFallbacks = layers.configs
+	cfg.layerSources = layers.sources
 	if cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token) {
 		return cfg, fmt.Errorf("config: invalid server.token; expected adm_ followed by 32 base62 characters (value redacted)")
 	}
@@ -2733,7 +2738,7 @@ func LoadFile(path string) (*Config, error) {
 	if (strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso")) && strings.TrimSpace(cfg.Server.Database.TLSCA) != "" {
 		log.Printf("config: server.database.ssl_ca is ignored for libSQL; install the CA in the host system trust store")
 	}
-	Validate(cfg)
+	validateWithLayerFallback(cfg)
 	if err := validateLibSQLHTTPURL(cfg.Server.Database.Type, cfg.Server.Database.Path); err != nil {
 		log.Printf("config: %v; database will remain unavailable until the URL is corrected", err)
 	}
