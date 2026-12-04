@@ -1878,7 +1878,7 @@ func TestDatabaseEnvironmentSeedsOnlyFirstRunAndStoresCredentialURLAsSecret(t *t
 	if err != nil {
 		t.Fatalf("first Load: %v", err)
 	}
-	if cfg.Server.Database.Type != "libsql" || cfg.Server.Database.Path != "libsql://db.example.com?authToken=initial-secret" {
+	if cfg.Server.Database.Type != "libsql" || cfg.Server.Database.Path != "libsql://db.example.com" || cfg.Server.Database.Token != "initial-secret" {
 		t.Fatalf("first-run database = %q %q", cfg.Server.Database.Type, cfg.Server.Database.Path)
 	}
 	if cfg.Server.Cache.URL != "valkey://cache.example.com:6379" {
@@ -1893,7 +1893,7 @@ func TestDatabaseEnvironmentSeedsOnlyFirstRunAndStoresCredentialURLAsSecret(t *t
 		t.Fatal(err)
 	}
 	if strings.Contains(string(configBytes), "initial-secret") || !strings.Contains(string(secretBytes), "initial-secret") {
-		t.Fatal("credential-bearing DATABASE_URL was not moved to secrets.yml")
+		t.Fatal("DATABASE_URL token was not normalized into secrets.yml")
 	}
 	if !strings.Contains(string(configBytes), "valkey://cache.example.com:6379") {
 		t.Fatalf("first-run cache URL was not persisted in config: %s", configBytes)
@@ -1907,6 +1907,88 @@ func TestDatabaseEnvironmentSeedsOnlyFirstRunAndStoresCredentialURLAsSecret(t *t
 	}
 	if loaded.Server.Database.Path != cfg.Server.Database.Path || loaded.Server.Cache.URL != "valkey://cache.example.com:6379" {
 		t.Fatalf("saved connection settings were overridden: database=%q cache=%q", loaded.Server.Database.Path, loaded.Server.Cache.URL)
+	}
+}
+
+func TestLoadMigratesLibSQLURLTokenIntoSecrets(t *testing.T) {
+	path := tempConfigPath(t)
+	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: libsql\n    url: libsql://db.example.com?auth_token=legacy-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Path != "libsql://db.example.com" || cfg.Server.Database.Token != "legacy-secret" {
+		t.Fatalf("database config retained URL token: url=%q token_present=%t", cfg.Server.Database.Path, cfg.Server.Database.Token != "")
+	}
+	serverBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretBytes, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serverBytes), "legacy-secret") || !strings.Contains(string(secretBytes), "legacy-secret") {
+		t.Fatal("legacy libSQL token was not removed from server.yml and persisted in secrets.yml")
+	}
+}
+
+func TestLoadMigratesLibSQLTokenAliasIntoSecrets(t *testing.T) {
+	path := tempConfigPath(t)
+	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: libsql\n    url: libsql://db.example.com?token=legacy-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Path != "libsql://db.example.com" || cfg.Server.Database.Token != "legacy-token" {
+		t.Fatalf("database config retained URL token: url=%q token_present=%t", cfg.Server.Database.Path, cfg.Server.Database.Token != "")
+	}
+	serverBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretBytes, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serverBytes), "legacy-token") || !strings.Contains(string(secretBytes), "legacy-token") {
+		t.Fatal("libSQL token query parameter was not removed and persisted in secrets.yml")
+	}
+}
+
+func TestLoadKeepsExistingLibSQLTokenAndDropsURLCopy(t *testing.T) {
+	path := tempConfigPath(t)
+	var logOutput bytes.Buffer
+	oldLogOutput := log.Writer()
+	log.SetOutput(&logOutput)
+	t.Cleanup(func() { log.SetOutput(oldLogOutput) })
+	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: libsql\n    url: libsql://db.example.com?jwt=url-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	if err := os.WriteFile(secretsPath, []byte("server:\n  database:\n    token: existing-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Path != "libsql://db.example.com" || cfg.Server.Database.Token != "existing-secret" {
+		t.Fatalf("existing DB token was not kept: url=%q token_present=%t", cfg.Server.Database.Path, cfg.Server.Database.Token != "")
+	}
+	serverBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serverBytes), "url-secret") {
+		t.Fatal("URL token remains in the saved database URL")
+	}
+	if !strings.Contains(logOutput.String(), "server.database.token") || strings.Contains(logOutput.String(), "url-secret") || strings.Contains(logOutput.String(), "existing-secret") {
+		t.Fatalf("token conflict warning is missing its key or reveals a value: %q", logOutput.String())
 	}
 }
 

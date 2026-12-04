@@ -1,37 +1,35 @@
 package database
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestBuildLibSQLURLUsesConfiguredToken(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		url   string
-		token string
-		want  string
-	}{
-		{
-			name:  "separate token",
-			url:   "https://database.example.com",
-			token: "secret-token",
-			want:  "https://database.example.com?authToken=secret-token",
-		},
-		{
-			name:  "existing URL token wins",
-			url:   "libsql://database.example.com?authToken=url-token",
-			token: "separate-token",
-			want:  "libsql://database.example.com?authToken=url-token",
-		},
-		{
-			name:  "token appends to existing query",
-			url:   "https://database.example.com?tls=true",
-			token: "secret-token",
-			want:  "https://database.example.com?tls=true&authToken=secret-token",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := buildLibSQLURL(tc.url, tc.token); got != tc.want {
-				t.Fatalf("buildLibSQLURL() = %q, want %q", got, tc.want)
+func TestValidateLibSQLRejectsCredentialAndTLSQueryParameters(t *testing.T) {
+	for _, key := range []string{"token", "authToken", "auth_token", "jwt", "tls"} {
+		t.Run(key, func(t *testing.T) {
+			if err := validateLibSQL("libsql://database.example.com?" + key + "=hidden"); err == nil || strings.Contains(err.Error(), "hidden") {
+				t.Fatalf("validateLibSQL error = %v, want a redacted rejection", err)
 			}
 		})
+	}
+	if err := validateLibSQL("libsql://database.example.com"); err != nil {
+		t.Fatalf("validateLibSQL() rejected clean URL: %v", err)
+	}
+}
+
+func TestValidateLibSQLHTTPRestrictsTargetsToPrivateNetworks(t *testing.T) {
+	for _, tc := range []struct {
+		url    string
+		wantOK bool
+	}{
+		{"http://127.0.0.1:8080", true},
+		{"http://192.168.1.10:8080", true},
+		{"http://8.8.8.8:8080", false},
+	} {
+		err := validateLibSQL(tc.url)
+		if (err == nil) != tc.wantOK {
+			t.Errorf("validateLibSQL(%q) error = %v, wantOK %v", tc.url, err, tc.wantOK)
+		}
 	}
 }

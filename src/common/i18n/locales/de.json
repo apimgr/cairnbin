@@ -423,7 +423,6 @@
     "page_lead": "Hilfe zur API-Nutzung und zum Dienst.",
     "custom_content": "Zusätzliche Informationen",
     "mcp_tool": "Werkzeug",
-
     "install_title": "App installieren",
     "install_why": "Installiere die App, wenn du Cairnbin schneller und konzentrierter öffnen möchtest.",
     "install_reason_window": "Sie öffnet sich in einem eigenen Fenster ohne Browser-Tabs oder Adressleiste.",
@@ -1898,7 +1897,23 @@
       "maintenance_recovered": {
         "subject": "Wartung beendet - {app_name}",
         "body": "Der Dienst wurde aus dem Wartungsmodus wiederhergestellt.\nUrsache: {cause}\nDauer: {duration}\nWiederhergestellt um: {recovered_at}\nStatus: {status}\n\n{app_url}"
+      },
+      "update_failed": {
+        "subject": "Update fehlgeschlagen - {app_name}",
+        "body": "UPDATE FEHLGESCHLAGEN\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nUpdate {version} konnte nicht installiert werden.\nVorherige Version: {previous_version}\nFehlerphase: {failure_stage}\nUrsache: {reason}\nDie vorherige Binärdatei ist weiterhin verfügbar.\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "Update bereitgestellt - {app_name}",
+        "body": "UPDATE BEREITGESTELLT\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nVersion {version} wurde bereitgestellt. Ein Neustart des Dienstes wendet sie an.\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "02.01.2006",
+    "time": "15:04",
+    "datetime": "02.01.2006 15:04:05 MST",
+    "digits": "0123456789",
+    "am": "AM",
+    "pm": "PM"
   }
 }

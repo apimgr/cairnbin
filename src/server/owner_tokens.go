@@ -34,7 +34,11 @@ const (
 )
 
 func (s *Server) setTokenViewCookie(w http.ResponseWriter, r *http.Request, target string) error {
-	return s.setTokenViewCookieAt(w, r, target, "/server/preferences/tokens")
+	return s.setTokenViewCookieAt(w, r, target, s.tokenPagePath(r))
+}
+
+func (s *Server) tokenPagePath(r *http.Request) string {
+	return strings.TrimRight(s.assetPrefix(r), "/") + "/server/preferences/tokens"
 }
 
 func (s *Server) setTokenViewCookieAt(w http.ResponseWriter, r *http.Request, target, cookiePath string) error {
@@ -53,7 +57,7 @@ func (s *Server) setTokenViewCookieAt(w http.ResponseWriter, r *http.Request, ta
 }
 
 func (s *Server) clearTokenViewCookie(w http.ResponseWriter, r *http.Request) {
-	s.clearTokenViewCookieAt(w, r, "/server/preferences/tokens")
+	s.clearTokenViewCookieAt(w, r, s.tokenPagePath(r))
 }
 
 func (s *Server) clearTokenViewCookieAt(w http.ResponseWriter, r *http.Request, cookiePath string) {
@@ -63,13 +67,13 @@ func (s *Server) clearTokenViewCookieAt(w http.ResponseWriter, r *http.Request, 
 	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: cookiePath, MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
-func tokenViewRedirect(w http.ResponseWriter, r *http.Request, target string) {
+func (s *Server) tokenViewRedirect(w http.ResponseWriter, r *http.Request, target string) {
 	anchor := "#primary"
 	if target != "primary" {
 		anchor = "#token-" + target
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/server/preferences/tokens"+anchor, http.StatusSeeOther)
+	http.Redirect(w, r, s.tokenPagePath(r)+anchor, http.StatusSeeOther)
 }
 
 func (s *Server) createTokenViewCookie(card string) (value, nonce string, expiresAt time.Time, err error) {
@@ -193,7 +197,7 @@ func (s *Server) requirePrimaryOwner(w http.ResponseWriter, r *http.Request) (*d
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "errors.unauthorized")
 		} else {
-			http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+			http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
 		}
 		return nil, db, false
 	}
@@ -290,7 +294,7 @@ func (s *Server) handleOwnerTokenRevealAPI(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleOwnerTokenRevealWeb(w http.ResponseWriter, r *http.Request) {
 	if httputil.IsHeadRequest(r) {
-		http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+		http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
 		return
 	}
 	_, _, ok := s.requirePrimaryOwner(w, r)
@@ -301,7 +305,7 @@ func (s *Server) handleOwnerTokenRevealWeb(w http.ResponseWriter, r *http.Reques
 		s.tokenActionError(w, r, http.StatusInternalServerError, "token reveal unavailable")
 		return
 	}
-	tokenViewRedirect(w, r, "primary")
+	s.tokenViewRedirect(w, r, "primary")
 	s.tokenAudit(r, "token.revealed", "primary", "")
 }
 
@@ -369,7 +373,7 @@ func (s *Server) handleOwnerTokenRotateWeb(w http.ResponseWriter, r *http.Reques
 		s.tokenActionError(w, r, http.StatusInternalServerError, "token reveal unavailable")
 		return
 	}
-	tokenViewRedirect(w, r, "primary")
+	s.tokenViewRedirect(w, r, "primary")
 }
 
 func (s *Server) handleOwnerTokenCreate(w http.ResponseWriter, r *http.Request) {
@@ -425,7 +429,7 @@ func (s *Server) handleOwnerTokenCreate(w http.ResponseWriter, r *http.Request) 
 		s.tokenActionError(w, r, http.StatusInternalServerError, "token presentation unavailable")
 		return
 	}
-	tokenViewRedirect(w, r, "primary")
+	s.tokenViewRedirect(w, r, "primary")
 }
 
 func (s *Server) hasOperatorCredential(r *http.Request) bool {
@@ -503,7 +507,7 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 	}
 	s.clearTokenViewCookie(w, r)
 	w.Header().Set("Clear-Site-Data", `"storage"`)
-	http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
 }
 
 func (s *Server) tokenAuditIssue(r *http.Request, ownerID, prefix string) {
@@ -664,7 +668,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 	s.setOwnerCookie(w, r, value)
 	w.Header().Set("Cache-Control", "no-store")
 	s.tokenAuditOwner(r, rec.OwnerID, "token.restored", "primary", rec.TokenPrefix)
-	returnTo := "/server/preferences/tokens"
+	returnTo := s.tokenPagePath(r)
 	if raw := strings.TrimSpace(r.FormValue("return_to")); raw != "" {
 		if parsed, parseErr := url.Parse(raw); parseErr == nil && parsed.Host == "" && parsed.User == nil {
 			if candidate, valid := safeRedirectPath(parsed); valid {
@@ -684,7 +688,7 @@ func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) 
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	}
 	s.clearTokenViewCookie(w, r)
-	http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
 }
 
 // ownerRestoreFailureLimited counts only failed restore attempts, separately
@@ -934,7 +938,7 @@ func (s *Server) handleLinkedTokenReveal(w http.ResponseWriter, r *http.Request)
 			s.tokenActionError(w, r, http.StatusInternalServerError, "token reveal unavailable")
 			return
 		}
-		tokenViewRedirect(w, r, token.PublicID)
+		s.tokenViewRedirect(w, r, token.PublicID)
 		return
 	}
 	s.tokenActionSuccess(w, r, result)
@@ -1103,11 +1107,11 @@ func (s *Server) tokenActionSuccess(w http.ResponseWriter, r *http.Request, data
 				s.tokenActionError(w, r, http.StatusInternalServerError, "token reveal unavailable")
 				return
 			}
-			tokenViewRedirect(w, r, id)
+			s.tokenViewRedirect(w, r, id)
 			return
 		}
 	}
-	http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
+	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
 }
 
 // ownerCookieMiddleware slides valid primary cookies and clears invalid or

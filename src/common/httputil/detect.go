@@ -88,11 +88,6 @@ func IsHttpTool(r *http.Request) bool {
 		}
 	}
 
-	// No User-Agent = likely HTTP tool (non-interactive).
-	if ua == "" {
-		return true
-	}
-
 	return false
 }
 
@@ -138,7 +133,7 @@ func GetAPIResponseFormat(r *http.Request) string {
 		return "text"
 	}
 
-	// Non-interactive clients (curl, wget, empty UA) get plain text.
+	// Recognized non-interactive HTTP tools (curl, wget, etc.) get plain text.
 	if IsNonInteractiveClient(r) {
 		return "text"
 	}

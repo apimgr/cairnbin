@@ -101,8 +101,8 @@ func TestIsHttpTool(t *testing.T) {
 		{"insomnia/9.2.0", true},
 		{"bruno-runtime/1.17.0", true},
 		{"k6/0.50.0", true},
-		// no UA = non-interactive
-		{"", true},
+		// An absent User-Agent is not evidence that a client is an HTTP tool.
+		{"", false},
 		{"Mozilla/5.0", false},
 		{"cairnbin-cli/1.0", false},
 		{"Lynx/2.9.0", false},
@@ -126,7 +126,7 @@ func TestGetAPIResponseFormat(t *testing.T) {
 		// HTTP tools → text
 		{"curl/7.68.0", "/api/v1/pastes", "text"},
 		{"Wget/1.21", "/api/v1/pastes", "text"},
-		{"", "/api/v1/pastes", "text"},
+		{"", "/api/v1/pastes", "json"},
 		// Our client → JSON (INTERACTIVE)
 		{"cairnbin-cli/1.0", "/api/v1/pastes", "json"},
 		// Text browser → JSON (INTERACTIVE)
@@ -153,7 +153,7 @@ func TestIsNonInteractiveClient(t *testing.T) {
 	}{
 		{"curl/7.68.0", true},
 		{"Wget/1.21", true},
-		{"", true},
+		{"", false},
 		// our client is INTERACTIVE
 		{"cairnbin-cli/1.0", false},
 		// text browser is INTERACTIVE

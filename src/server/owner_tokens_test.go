@@ -366,3 +366,45 @@ func TestExpiryDateUsesFollowingUTCmidnight(t *testing.T) {
 		t.Errorf("expiry=%v, want %v UTC", got, want)
 	}
 }
+
+func TestOwnerTokenRevealRespectsBaseURLPrefix(t *testing.T) {
+	s, primary := ownerTokenTestServer(t)
+	s.cfg.Server.BaseURL = "/mounted"
+
+	post := httptest.NewRequest(http.MethodPost, "/server/preferences/token/reveal", nil)
+	post.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	response := httptest.NewRecorder()
+	s.handleOwnerTokenRevealWeb(response, post)
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/mounted/server/preferences/tokens#primary" {
+		t.Fatalf("reveal response status=%d location=%q, want mounted token page", response.Code, response.Header().Get("Location"))
+	}
+
+	var viewCookie *http.Cookie
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == tokenViewCookieName {
+			viewCookie = cookie
+		}
+	}
+	if viewCookie == nil || viewCookie.Path != "/mounted/server/preferences/tokens" {
+		t.Fatalf("token view cookie=%#v, want mounted token page path", viewCookie)
+	}
+
+	get := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	get.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	get.AddCookie(viewCookie)
+	page := httptest.NewRecorder()
+	data := map[string]interface{}{}
+	s.consumeTokenView(page, get, data)
+	if data["RevealedOwnerToken"] != primary {
+		t.Fatalf("mounted token page did not consume reveal cookie: %#v", data)
+	}
+	cleared := false
+	for _, cookie := range page.Result().Cookies() {
+		if cookie.Name == tokenViewCookieName && cookie.MaxAge < 0 && cookie.Path == viewCookie.Path {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatalf("mounted token view cookie was not cleared at its original path: %#v", page.Result().Cookies())
+	}
+}

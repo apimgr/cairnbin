@@ -567,7 +567,6 @@
     "mcp_error_405": "The endpoint is POST-only; use POST for MCP requests.",
     "mcp_project_heading": "Using cairnbin tools",
     "mcp_alias_connector": "and",
-
     "install_title": "Install the app",
     "install_why": "Install the app if you want a quicker, more focused way to open Cairnbin.",
     "install_reason_window": "It opens in its own window without browser tabs or address bar.",
@@ -1895,10 +1894,26 @@
         "subject": "Update Installed - {app_name}",
         "body": "UPDATE INSTALLED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\n{app_name} was updated and is restarting.\nPrevious version: {current_version}\nNew version: {new_version}\nBranch: {branch}\n\nNo action is required.\n{app_url}"
       },
+      "update_failed": {
+        "subject": "Update Failed - {app_name}",
+        "body": "UPDATE FAILED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nUpdate {version} could not be installed.\nPrevious version: {previous_version}\nFailure stage: {failure_stage}\nReason: {reason}\nThe previous binary remains available.\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "Update Staged - {app_name}",
+        "body": "UPDATE STAGED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nVersion {version} is staged. A service restart will apply it.\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "Maintenance Recovered - {app_name}",
         "body": "The server recovered from maintenance mode after an operator restart.\nCause: {cause}\nDuration: {duration}\nRecovered at: {recovered_at}\nStatus: {status}\n\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "01/02/2006",
+    "time": "3:04 PM",
+    "datetime": "January 02, 2006 at 15:04:05 MST",
+    "digits": "0123456789",
+    "am": "AM",
+    "pm": "PM"
   }
 }

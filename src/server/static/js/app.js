@@ -59,6 +59,21 @@ document.addEventListener('DOMContentLoaded', function () {
         currentURL.searchParams.delete(bootRecoveryQueryKey);
         window.history.replaceState(window.history.state, '', currentURL.pathname + currentURL.search + currentURL.hash);
     }
+    // Keep server-zone text as the no-JavaScript and offline fallback, then
+    // enhance timestamps locally without adding timezone state to cache keys.
+    document.querySelectorAll('time[data-local-time][datetime]').forEach(function (element) {
+        const instant = new Date(element.dateTime);
+        if (Number.isNaN(instant.getTime())) return;
+        const options = element.dataset.localFormat === 'date'
+            ? { dateStyle: 'medium' }
+            : { dateStyle: 'long', timeStyle: 'medium' };
+        if (element.dataset.localTimezone) options.timeZone = element.dataset.localTimezone;
+        try {
+            element.textContent = new Intl.DateTimeFormat(element.dataset.locale || document.documentElement.lang || 'en', options).format(instant);
+        } catch (_) {
+            // Keep the server-rendered value if this browser lacks the locale.
+        }
+    });
 }, { once: true });
 
 const APP_BASE_PATH = (document.querySelector('meta[name="app-baseurl"]')?.content || '').replace(/\/$/, '');
@@ -348,6 +363,16 @@ if ('serviceWorker' in navigator) {
             const registration = await navigator.serviceWorker.register(`${APP_BASE_PATH}/sw.js`, {
                 scope: `${APP_BASE_PATH}/`
             });
+
+            if (navigator.onLine) {
+                const variant = document.querySelector('meta[name="offline-variant"]')?.content || '';
+                if (variant) {
+                    navigator.serviceWorker.ready.then(readyRegistration => {
+                        const worker = navigator.serviceWorker.controller || readyRegistration.active;
+                        if (worker) worker.postMessage({ type: 'OFFLINE_VARIANT', variant });
+                    });
+                }
+            }
 
             // Detect when a new service worker version is waiting.
             registration.addEventListener('updatefound', () => {
@@ -1150,7 +1175,8 @@ async function fetchAPI(endpoint, options) {
                     }
                 });
             });
-            if (btn.dataset.copyTarget === 'created-owner-token-value') {
+            if (btn.dataset.copyTarget === 'created-owner-token-value' ||
+                btn.dataset.copyTarget.startsWith('revealed-owner-token-')) {
                 btn.hidden = false;
             }
         });

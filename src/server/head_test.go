@@ -99,6 +99,12 @@ func TestPublicPageOfflineCacheHeadersAreVariantSafe(t *testing.T) {
 	if public.Code != http.StatusOK || public.Header().Get("X-Offline-Cache") != "public" {
 		t.Fatalf("public page response status=%d offline=%q", public.Code, public.Header().Get("X-Offline-Cache"))
 	}
+	if got := public.Header().Get("X-Offline-Variant"); got != "dark.en.none" {
+		t.Fatalf("public page offline variant = %q, want dark.en.none", got)
+	}
+	if !strings.Contains(public.Body.String(), `<meta name="offline-variant" content="dark.en.none">`) {
+		t.Fatal("public page omitted its offline variant meta tag")
+	}
 	for _, expected := range []string{"Cookie", "Accept-Language"} {
 		if !strings.Contains(public.Header().Get("Vary"), expected) {
 			t.Errorf("public page Vary = %q, missing %q", public.Header().Get("Vary"), expected)
@@ -126,9 +132,14 @@ func TestServiceWorkerCachesOnlyPublicNavigations(t *testing.T) {
 	script := rec.Body.String()
 	for _, required := range []string{
 		"response.headers.get('X-Offline-Cache') === 'public'",
-		"cache.match(request)",
+		"offlineKey(variant, url)",
+		"OFFLINE_VARIANT",
+		"storeOfflineVariant(offlineVariant)",
+		"readOfflineVariant()",
 		"cache.keys()",
 		"cache.delete(key)",
+		"X-Offline-Variant",
+		"else {\n      await deleteCachedURL(request);\n    }",
 		"return response;",
 	} {
 		if !strings.Contains(script, required) {

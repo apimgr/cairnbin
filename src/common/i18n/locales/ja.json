@@ -423,7 +423,6 @@
     "page_lead": "API とサービスの利用方法。",
     "custom_content": "追加情報",
     "mcp_tool": "ツール",
-
     "install_title": "アプリをインストール",
     "install_why": "Cairnbinをよりすばやく、集中して開きたい場合はアプリとしてインストールできます。",
     "install_reason_window": "ブラウザーのタブやアドレスバーのない専用ウィンドウで開きます。",
@@ -1898,7 +1897,23 @@
       "maintenance_recovered": {
         "subject": "メンテナンス復旧 - {app_name}",
         "body": "オペレーターによる再起動後、サーバーはメンテナンスモードから復旧しました。\n原因: {cause}\n期間: {duration}\n復旧時刻: {recovered_at}\n状態: {status}\n\n{app_url}"
+      },
+      "update_failed": {
+        "subject": "アップデートに失敗しました - {app_name}",
+        "body": "アップデートに失敗しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\nバージョン {version} をインストールできませんでした。\n以前のバージョン: {previous_version}\n失敗した段階: {failure_stage}\n理由: {reason}\n以前のバイナリは引き続き利用できます。\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "アップデートを準備しました - {app_name}",
+        "body": "アップデートを準備しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\nバージョン {version} を準備しました。サービスの再起動時に適用されます。\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "2006/01/02 15:04:05 MST",
+    "digits": "0123456789",
+    "am": "午前",
+    "pm": "午後"
   }
 }

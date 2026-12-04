@@ -20,8 +20,8 @@
         {{if eq .kind "primary"}}
         <p><code class="copy-value">{{.token_masked}}</code></p>
         {{if $.RevealedOwnerToken}}
-        <p><code class="copy-value">{{$.RevealedOwnerToken}}</code></p>
-        <button type="button" class="copy-btn" data-copy="{{$.RevealedOwnerToken}}" aria-label="{{t $.Lang "preferences.owner_copy"}}" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
+        <p><code id="revealed-owner-token-primary" class="copy-value">{{$.RevealedOwnerToken}}</code></p>
+        <button type="button" class="copy-btn" data-copy-target="revealed-owner-token-primary" aria-label="{{t $.Lang "preferences.owner_copy"}}" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
         <p>{{t $.Lang "preferences.owner_shown_once"}}</p>
         {{end}}
         {{end}}
@@ -55,8 +55,8 @@
             <span class="badge {{if eq .status "active"}}badge-enabled{{else}}badge-disabled{{end}}">{{t $.Lang (print "preferences.owner_" .status)}}</span>
             <p><code class="copy-value">{{.token_masked}}</code></p>
             {{if and $.RevealedLinkedToken (eq $.RevealedLinkedTokenID .id)}}
-            <p><code class="copy-value">{{$.RevealedLinkedToken}}</code></p>
-            <button type="button" class="copy-btn" data-copy="{{$.RevealedLinkedToken}}" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
+            <p><code id="revealed-owner-token-{{.id}}" class="copy-value">{{$.RevealedLinkedToken}}</code></p>
+            <button type="button" class="copy-btn" data-copy-target="revealed-owner-token-{{.id}}" aria-label="{{t $.Lang "preferences.owner_copy"}}" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
             <p>{{t $.Lang "preferences.owner_shown_once"}}</p>
             {{end}}
             <dl class="token-metadata">

@@ -261,8 +261,8 @@ func assertChromeStylesConform(t *testing.T) {
 	if !regexp.MustCompile(`(?s)body\s*\{[^}]*margin:\s*0;[^}]*min-height:\s*100dvh;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;`).MatchString(css) {
 		t.Error("body must use the required zero-margin flex-column layout")
 	}
-	if !regexp.MustCompile(`(?s)#main-content\s*\{[^}]*flex:\s*1 0 auto;`).MatchString(css) {
-		t.Error("#main-content must fill available page height")
+	if !regexp.MustCompile(`(?s)\.site-main\s*\{[^}]*flex:\s*1 0 auto;`).MatchString(css) {
+		t.Error(".site-main must fill available page height")
 	}
 }
 
@@ -373,7 +373,9 @@ func assertBodyConformance(t *testing.T, name string, root *html.Node) {
 		index++
 	}
 	match("site header", func(n *html.Node) bool { return n.Data == "header" && hasClass(n, "site-header") })
-	match("main content", func(n *html.Node) bool { return n.Data == "main" && attr(n, "id") == "main-content" })
+	match("main content", func(n *html.Node) bool {
+		return n.Data == "main" && attr(n, "id") == "main-content" && hasClass(n, "site-main")
+	})
 	match("site footer", func(n *html.Node) bool { return n.Data == "footer" && hasClass(n, "site-footer") })
 	if index < len(children) && hasClass(children[index], "nav-panel") {
 		if attr(children[index], "id") != "nav-panel" {

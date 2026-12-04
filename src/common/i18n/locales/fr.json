@@ -423,7 +423,6 @@
     "page_lead": "Aide sur l’utilisation de l’API et du service.",
     "custom_content": "Informations complémentaires",
     "mcp_tool": "Outil",
-
     "install_title": "Installer l’application",
     "install_why": "Installez l’application pour ouvrir Cairnbin plus rapidement et avec moins de distractions.",
     "install_reason_window": "Elle s’ouvre dans sa propre fenêtre, sans onglets ni barre d’adresse.",
@@ -1898,7 +1897,23 @@
       "maintenance_recovered": {
         "subject": "Maintenance rétablie - {app_name}",
         "body": "Le serveur a quitté le mode maintenance après un redémarrage par l’opérateur.\nCause : {cause}\nDurée : {duration}\nRétabli le : {recovered_at}\nÉtat : {status}\n\n{app_url}"
+      },
+      "update_failed": {
+        "subject": "Échec de la mise à jour - {app_name}",
+        "body": "ÉCHEC DE LA MISE À JOUR\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLa mise à jour {version} n’a pas pu être installée.\nVersion précédente : {previous_version}\nÉtape de l’échec : {failure_stage}\nRaison : {reason}\nLe binaire précédent reste disponible.\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "Mise à jour préparée - {app_name}",
+        "body": "MISE À JOUR PRÉPARÉE\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLa version {version} est préparée. Un redémarrage du service l’appliquera.\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "02/01/2006",
+    "time": "15:04",
+    "datetime": "02/01/2006 15:04:05 MST",
+    "digits": "0123456789",
+    "am": "AM",
+    "pm": "PM"
   }
 }

@@ -64,7 +64,7 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - Prometheus metrics (`cairnbin_` namespace); internal-only, never exposed publicly — see PART 20 for HOW
 - Built-in task scheduler (no external cron): the PART 18 mandated task set plus a project-specific `expire-pastes` task that removes expired and burned pastes
 - Backup and restore: encrypted when a backup password is set, integrity-verified before any restore, scheduled hourly and daily, CLI-triggerable — see PART 21 for HOW
-- Self-update: checks GitHub Releases for new versions and installs a checksum-verified binary — see PART 22 for HOW
+- Self-update: checks GitHub Releases for new versions, verifies checksums, applies updates through the privileged staging flow, and rolls back an update that does not pass startup readiness — see PART 22 for HOW
 - Service lifecycle management: `--install`/`--uninstall` (requires root privilege; uninstall prompts interactive `[y/N]` confirmation before data purge); `--start`/`--stop`/`--restart`/`--reload`/`--disable`/`--enable`; systemd unit (Linux), launchd plist (macOS), SCM service (Windows)
 - Rate limiting: per-endpoint, IP-based, configurable; proxy-aware (`X-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP`)
 - IP/CIDR/domain/country blocklists: operator-managed IP and domain sources are loaded from a URL or local file; refreshed by the daily `blocklist_update` task. Domain checks use submitted Origin/Referer, email domains and URL fields, never request Host or reverse DNS
@@ -109,7 +109,7 @@ tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, ha
 - **Prometheus metrics** — internal-only, never exposed publicly (see PART 20)
 - **Built-in task scheduler** — no external cron; expiry/burn cleanup, backups, SSL renewal, GeoIP/blocklist/CVE updates, health checks
 - **Encrypted backup and restore** — AES-256-GCM + Argon2id, manifest-verified before extraction
-- **Self-update** — checksum-verified binary swap from GitHub Releases
+- **Self-update** — checksum-verified updates from GitHub Releases, with privileged staging and startup-readiness rollback
 - **Service lifecycle management** — install/uninstall/start/stop/restart across systemd, launchd, and Windows SCM
 
 ### Homepage Content
@@ -391,7 +391,7 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 | Owner token (inbound) | **Untrusted** | Hashed before comparison; constant-time compare enforced |
 | Operator token (inbound) | **Untrusted** | Hashed; constant-time compare against cached hash |
 | Compat delete token (inbound) | **Untrusted** | Hashed before comparison |
-| GitHub Releases API | **Untrusted network source** | Used by self-update; SHA-256 checksum verified before applying the downloaded binary; update is operator-initiated, not automatic |
+| GitHub Releases API | **Untrusted network source** | Used by self-update; release checksums are independently verified before installation, and candidate startup readiness gates finalization |
 | Tor binary (host-installed) | Trusted — operator-controlled binary | Forked as subprocess via `github.com/cretz/bine`; hidden service declared via torrc `HiddenServiceDir`; non-fatal when absent |
 | I2P provider (i2pd binary or local SAM bridge) | Trusted — operator-controlled binary/service, enabled by default in containers and opt-in elsewhere | i2pd forked as subprocess, or raw SAMv3 session against `sam_address`; non-fatal when neither is available |
 | SMTP server (operator-configured) | Semi-trusted — operator-controlled | Used for email notifications; credentials in `server.yml`; silently disabled when unconfigured |
@@ -416,7 +416,7 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 | Malicious backup restore (corrupted or tampered archive) | `VerifyBackup()` validates the archive manifest's canonical `sha256` checksum and any incremental base before extraction; restore aborts if verification fails |
 | Backup key compromise via weak derivation | Backup encryption password derives key via Argon2id (not bcrypt, not PBKDF2) |
 | Unauthorized service install / data purge | `Install()` and `Uninstall()` require root privilege; `Uninstall()` requires interactive `[y/N]` confirmation |
-| Self-update supply-chain attack (tampered release binary) | SHA-256 checksum verified against the release asset list before `os.Rename`; update aborted on mismatch |
+| Self-update supply-chain attack (tampered release binary) | SHA-256 checksum verified against the official release manifest before replacement; a candidate that fails startup readiness is rolled back |
 | Country-based abuse or legal/regulatory blocking requirement | Country denylist via GeoIP middleware; allowlist mode also supported; bypassed for RFC1918 and loopback |
 | Open-redirect / phishing abuse of `is_link` short URLs | Scheme allow-list (`http`/`https` only) enforced on create; same rate limiting, GeoIP, and blocklist middleware as paste creation; operator token can delete any abusive link unconditionally |
 

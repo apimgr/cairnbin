@@ -567,7 +567,6 @@
     "page_lead": "Aiuto sull’uso dell’API e del servizio.",
     "custom_content": "Informazioni aggiuntive",
     "mcp_tool": "Strumento",
-
     "install_title": "Installa l’app",
     "install_why": "Installa l’app se vuoi aprire Cairnbin più velocemente e senza distrazioni.",
     "install_reason_window": "Si apre in una finestra propria, senza schede o barra degli indirizzi.",
@@ -1898,7 +1897,23 @@
       "maintenance_recovered": {
         "subject": "Manutenzione ripristinata - {app_name}",
         "body": "Il server è uscito dalla modalità di manutenzione dopo il riavvio dell’operatore.\nCausa: {cause}\nDurata: {duration}\nRipristino: {recovered_at}\nStato: {status}\n\n{app_url}"
+      },
+      "update_failed": {
+        "subject": "Aggiornamento non riuscito - {app_name}",
+        "body": "AGGIORNAMENTO NON RIUSCITO\n\nDa: {app_name} ({fqdn})\nOrario: {timestamp}\n\nImpossibile installare l’aggiornamento {version}.\nVersione precedente: {previous_version}\nFase dell’errore: {failure_stage}\nMotivo: {reason}\nIl binario precedente è ancora disponibile.\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "Aggiornamento predisposto - {app_name}",
+        "body": "AGGIORNAMENTO PREDISPOSTO\n\nDa: {app_name} ({fqdn})\nOrario: {timestamp}\n\nLa versione {version} è predisposta. Un riavvio del servizio la applicherà.\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "02/01/2006",
+    "time": "15:04",
+    "datetime": "02/01/2006 15:04:05 MST",
+    "digits": "0123456789",
+    "am": "AM",
+    "pm": "PM"
   }
 }

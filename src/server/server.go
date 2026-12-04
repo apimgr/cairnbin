@@ -23,6 +23,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptest"
 
 	"net/http/pprof"
 	"net/url"
@@ -325,6 +326,7 @@ type Server struct {
 	version            string
 	commitID           string
 	buildDate          string
+	updateReadyFn      func()
 	configDir          string
 	dataDir            string
 	// logDir is the runtime logs directory, set by main via SetLogDir. Used by
@@ -534,6 +536,24 @@ func (s *Server) SetStartupBannerFn(fn func()) {
 // scheduler and initial retention sweep.
 func (s *Server) SetAfterPrivilegeDropFn(fn func()) {
 	s.afterPrivilegeDropFn = fn
+}
+
+// SetUpdateReadyFn registers the callback that runs after listener binding and
+// a local health-route check succeed.
+func (s *Server) SetUpdateReadyFn(fn func()) { s.updateReadyFn = fn }
+
+func (s *Server) signalUpdateReady() {
+	if s.updateReadyFn == nil {
+		return
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/"+s.apiVersion()+"/server/healthz", nil)
+	request.Header.Set("Accept", "application/json")
+	recorder := httptest.NewRecorder()
+	s.router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		return
+	}
+	s.updateReadyFn()
 }
 
 func (s *Server) afterPrivilegeDrop(ctx context.Context, cfg *config.Config) {
@@ -1214,8 +1234,14 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		// browser never serves a stale file after an update (AI.md PART 9,
 		// line 13285 — hand-written bare /static/... URLs are a bug).
 		"asset":   assetURL,
-		"fmtTime": fmtUserTime,
-		"fmtDate": fmtUserDate,
+		"fmtTime": func(value time.Time, lang, zone string) string { return fmtUserTime(value, lang, zone) },
+		"fmtDate": func(value time.Time, lang, zone string) string { return fmtUserDate(value, lang, zone) },
+		"fmtISOTime": func(value time.Time) string {
+			if value.IsZero() {
+				return ""
+			}
+			return value.UTC().Format(time.RFC3339)
+		},
 		// "list" builds a []string from its arguments so a template can range
 		// over a fixed set of literal values (option lists, button rows).
 		//
@@ -1278,15 +1304,6 @@ func healthCheckLabel(lang, key string) string {
 	}
 }
 
-// userTimeLayout is the canonical user-facing timestamp format (AI.md 19714):
-// "December 4, 2025 at 13:05:13 EST". RFC 3339 is reserved for machine-readable
-// surfaces (API responses, logs, health endpoints).
-const userTimeLayout = "January 2, 2006 at 15:04:05 MST"
-
-// userDateLayout is the date-only variant for surfaces that show a day without a
-// wall-clock time (e.g. a compact "recent pastes" list).
-const userDateLayout = "January 2, 2006"
-
 // ownerTokenCookieName is the project-unique browser cookie name for the
 // resource-owner token, recorded in IDEA.md per AI.md PART 11 "Naming".
 const ownerTokenCookieName = ownerCookieName
@@ -1294,19 +1311,54 @@ const ownerTokenCookieName = ownerCookieName
 // fmtUserTime renders t in the canonical user-facing timestamp format in the
 // server's local timezone. The zero time renders as an empty string so callers
 // can omit unset timestamps without a template guard.
-func fmtUserTime(t time.Time) string {
+func fmtUserTime(t time.Time, lang, zone string) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Local().Format(userTimeLayout)
+	return i18n.FormatTimeInZone(t, lang, zone)
 }
 
-// fmtUserDate renders t as a date-only string in the server's local timezone.
-func fmtUserDate(t time.Time) string {
+// fmtUserDate renders t as a locale-formatted date in the selected timezone.
+func fmtUserDate(t time.Time, lang, zone string) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Local().Format(userDateLayout)
+	return i18n.FormatDateInZone(t, lang, zone)
+}
+
+func (s *Server) requestTimeZone(r *http.Request) string {
+	if s.torRequestOnion(r) != "" {
+		return "UTC"
+	}
+	return configuredServerTimeZone(os.Getenv("TZ"), time.Local.String())
+}
+
+func configuredServerTimeZone(tz, systemZone string) string {
+	for _, zone := range []string{strings.TrimSpace(tz), strings.TrimSpace(systemZone)} {
+		if zone == "" || zone == "Local" {
+			continue
+		}
+		if _, err := time.LoadLocation(zone); err == nil {
+			return zone
+		}
+	}
+	return "America/New_York"
+}
+
+func (s *Server) formattedBuildDate(r *http.Request, lang string) string {
+	buildTime, err := time.Parse(time.RFC3339, s.buildDate)
+	if err != nil {
+		return s.buildDate
+	}
+	return i18n.FormatTimeInZone(buildTime, lang, s.requestTimeZone(r))
+}
+
+func (s *Server) buildDateISO() string {
+	buildTime, err := time.Parse(time.RFC3339, s.buildDate)
+	if err != nil {
+		return ""
+	}
+	return buildTime.UTC().Format(time.RFC3339)
 }
 
 // OnConfigChange is called by the ConfigManager after each successful hot-reload.
@@ -3821,6 +3873,7 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 			}()
 			s.printStartupBanner()
 			s.serverStarted(cfg, addr)
+			s.signalUpdateReady()
 
 			select {
 			case <-ctx.Done():
@@ -3855,6 +3908,7 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 	}()
 	s.printStartupBanner()
 	s.serverStarted(cfg, addr)
+	s.signalUpdateReady()
 
 	select {
 	case <-ctx.Done():
@@ -3963,6 +4017,7 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	}()
 	s.printStartupBanner()
 	s.serverStarted(cfg, httpAddr+","+httpsAddr)
+	s.signalUpdateReady()
 
 	select {
 	case <-ctx.Done():
@@ -4013,6 +4068,7 @@ func (s *Server) runHTTPOnly(ctx context.Context, cfg *config.Config, host, port
 	}()
 	s.printStartupBanner()
 	s.serverStarted(cfg, addr)
+	s.signalUpdateReady()
 	select {
 	case <-ctx.Done():
 		s.shuttingDown.Store(true)
@@ -4807,7 +4863,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 //     then text/html, then text/plain (PART 16 Smart Content Detection).
 //  2. Our CLI client (cairnbin-cli/) → "json" (INTERACTIVE, renders its own TUI).
 //  3. Text browsers (lynx, w3m, etc.) → "html" (INTERACTIVE, no JavaScript).
-//  4. HTTP tools (curl, wget, empty UA) → "text" (NON-INTERACTIVE, dump output).
+//  4. Recognized HTTP tools (curl, wget, etc.) → "text" (NON-INTERACTIVE, dump output).
 //  5. Anything else (regular browsers) → "html".
 func acceptsExplicit(accept, mediaType string) bool {
 	for _, part := range strings.Split(accept, ",") {
@@ -6031,6 +6087,20 @@ func hasConsentCookie(r *http.Request) bool {
 	return err == nil && strings.TrimSpace(c.Value) != ""
 }
 
+func offlineVariant(theme, lang string, r *http.Request) string {
+	consent := "none"
+	if state, ok := priorConsentState(r); ok {
+		flag := func(value bool) byte {
+			if value {
+				return '1'
+			}
+			return '0'
+		}
+		consent = string([]byte{'e', flag(state.Essential), 'p', flag(state.Preferences), 'a', flag(state.Analytics)})
+	}
+	return theme + "." + lang + "." + consent
+}
+
 // checkTrackingAllowed reports whether analytics may be injected for this
 // request: the cookie_consent cookie grants analytics AND tracking is configured.
 func (s *Server) checkTrackingAllowed(r *http.Request) bool {
@@ -6447,7 +6517,7 @@ func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) bool {
 	for name := range seen {
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), Secure: s.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 	}
-	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: "/server/preferences/tokens", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: s.tokenPagePath(r), MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	s.auditConsentUpdate(r, consentState{Essential: true, Timestamp: time.Now().Unix()})
 	return visibilityResetFailed
 }
@@ -6537,6 +6607,7 @@ const CACHE_PREFIX = BASE_PATH
   ? 'cairnbin-cache-' + encodeURIComponent(BASE_PATH) + '-'
   : 'cairnbin-cache-root-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
+const OFFLINE_VARIANT_KEY = new Request(self.location.origin + appPath('/__offline-variant'));
 function appPath(path) { return BASE_PATH + path; }
 function belongsToAppCache(key) {
   if (BASE_PATH) return key.startsWith(CACHE_PREFIX);
@@ -6588,9 +6659,16 @@ self.addEventListener('activate', event => {
 });
 
 // MESSAGE — allow clients to trigger skipWaiting for instant updates
+let offlineVariant = '';
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  }
+  if (event.data && event.data.type === 'OFFLINE_VARIANT'
+      && typeof event.data.variant === 'string'
+      && /^[a-z0-9_-]+\.[a-z0-9-]+\.[a-z0-9_-]+$/.test(event.data.variant)) {
+    offlineVariant = event.data.variant;
+    event.waitUntil(storeOfflineVariant(offlineVariant));
   }
 });
 
@@ -6606,6 +6684,31 @@ function withTimeout(promise, ms) {
       error => { clearTimeout(timer); reject(error); }
     );
   });
+}
+
+async function storeOfflineVariant(variant) {
+  try {
+    const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
+    await withTimeout(cache.put(OFFLINE_VARIANT_KEY, new Response(variant)), CACHE_OPERATION_TIMEOUT_MS);
+  } catch (_) {
+    // A failed preference write falls back to the current worker's memory.
+  }
+}
+
+async function readOfflineVariant() {
+  if (offlineVariant) return offlineVariant;
+  try {
+    const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
+    const response = await withTimeout(cache.match(OFFLINE_VARIANT_KEY), CACHE_OPERATION_TIMEOUT_MS);
+    const variant = response ? await response.text() : '';
+    if (/^[a-z0-9_-]+\.[a-z0-9-]+\.[a-z0-9_-]+$/.test(variant)) {
+      offlineVariant = variant;
+      return variant;
+    }
+  } catch (_) {
+    // Missing cached preference falls through to the synthesized offline page.
+  }
+  return '';
 }
 
 async function cachedResponse(request) {
@@ -6633,17 +6736,51 @@ async function deleteCachedURL(request) {
   try {
     const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
     const keys = await withTimeout(cache.keys(), CACHE_OPERATION_TIMEOUT_MS);
-    await Promise.all(keys.filter(key => key.url === request.url)
+    const source = new URL(request.url);
+    await Promise.all(keys.filter(key => {
+      const keyURL = new URL(key.url);
+      const sourcePath = keyURL.pathname.startsWith('/__offline/')
+        ? keyURL.pathname.replace(/^\/__offline\/[^/]+/, '') : '';
+      return key.url === request.url
+        || (sourcePath === source.pathname && keyURL.search === source.search);
+    })
       .map(key => withTimeout(cache.delete(key), CACHE_OPERATION_TIMEOUT_MS).catch(() => false)));
   } catch (_) {
     // Cache cleanup must never prevent the network response from reaching the page.
   }
 }
 
+function offlineKey(variant, url) {
+  const source = new URL(url, self.location.origin);
+  return new Request(self.location.origin + '/__offline/' + variant + source.pathname + source.search);
+}
+
+async function cachedNavigationResponse(request, variant) {
+  if (!variant) return null;
+  try {
+    const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
+    const response = await withTimeout(cache.match(offlineKey(variant, request.url)), CACHE_OPERATION_TIMEOUT_MS);
+    if (response && response.ok && !response.redirected) return response;
+  } catch (_) {
+    // Cache failures fall through to the synthesized offline page.
+  }
+  return null;
+}
+
 async function cacheNavigationResponse(request, response) {
   if (response.ok && !response.redirected
       && response.headers.get('X-Offline-Cache') === 'public') {
-    await cacheResponse(request, response);
+    const variant = response.headers.get('X-Offline-Variant');
+    if (variant && /^[a-z0-9_-]+\.[a-z0-9-]+\.[a-z0-9_-]+$/.test(variant)) {
+      try {
+        const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
+        await withTimeout(cache.put(offlineKey(variant, request.url), response.clone()), CACHE_OPERATION_TIMEOUT_MS);
+      } catch (_) {
+        // Cache failures must never prevent the network response from reaching the page.
+      }
+    } else {
+      await deleteCachedURL(request);
+    }
     return;
   }
   await deleteCachedURL(request);
@@ -6673,7 +6810,7 @@ self.addEventListener('fetch', event => {
           event.waitUntil(cacheNavigationResponse(request, response));
           return response;
         })
-        .catch(async () => (await cachedResponse(request)) || offlineFallbackResponse(request.url))
+        .catch(async () => (await cachedNavigationResponse(request, await readOfflineVariant())) || offlineFallbackResponse(request.url))
     );
     return;
   }
@@ -6951,6 +7088,8 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	// Inject language for i18n — templates access it as .Lang
 	lang := i18n.LangFromRequest(r)
 	data["Lang"] = lang
+	data["TimeZone"] = s.requestTimeZone(r)
+	data["TorRequest"] = s.torRequestOnion(r) != ""
 	data["LangName"] = nativeLanguageName(lang)
 	// Inject text direction for RTL languages (Arabic) — templates access it as .Dir
 	data["Dir"] = i18n.Direction(lang)
@@ -6959,6 +7098,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	// <html> renders class="theme-{{.Theme}}" with no init JS and no FOUC (AI.md 23474, 24552)
 	theme := s.themeFromRequest(r)
 	data["Theme"] = theme
+	data["OfflineVariant"] = offlineVariant(theme, lang, r)
 	data["ThemeColor"] = themeColorFor(theme)
 	data["APIBase"] = "/api/" + s.apiVersion()
 	toastConfig := s.liveCfg().Server.Notifications.WebUI
@@ -6989,7 +7129,8 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	data["CSRFToken"] = s.csrfTokenFromRequest(r)
 	// Inject build metadata for the footer — templates access them as .Version and .BuildDate
 	data["Version"] = s.version
-	data["BuildDate"] = s.buildDate
+	data["BuildDate"] = s.formattedBuildDate(r, lang)
+	data["BuildDateISO"] = s.buildDateISO()
 	data["CommitID"] = s.commitID
 	data["RepoURL"] = s.liveCfg().RepositoryURL()
 	// Inject the request-resolved absolute base URL ({proto}://{fqdn}[:{port}][{baseurl}])
@@ -7047,6 +7188,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if s.offlineCacheEligible(r, name) {
 		w.Header().Set("X-Offline-Cache", "public")
+		w.Header().Set("X-Offline-Variant", offlineVariant(s.themeFromRequest(r), i18n.LangFromRequest(r), r))
 		addVaryHeader(w.Header(), "Cookie")
 		addVaryHeader(w.Header(), "Accept-Language")
 	}
@@ -7086,17 +7228,21 @@ func (s *Server) renderTemplateToString(r *http.Request, name string, data map[s
 	data["PreferencesConsentRequired"] = r.URL.Query().Get("consent_required") == "1"
 	lang := i18n.LangFromRequest(r)
 	data["Lang"] = lang
+	data["TimeZone"] = s.requestTimeZone(r)
+	data["TorRequest"] = s.torRequestOnion(r) != ""
 	data["LangName"] = nativeLanguageName(lang)
 	data["Dir"] = i18n.Direction(lang)
 	data["AvailableLanguages"] = i18n.Languages()
 	// Inject the theme resolved from the server-readable `theme` cookie (AI.md 23474)
 	theme := s.themeFromRequest(r)
 	data["Theme"] = theme
+	data["OfflineVariant"] = offlineVariant(theme, lang, r)
 	data["ThemeColor"] = themeColorFor(theme)
 	data["NextTheme"] = nextTheme(theme)
 	// Inject build metadata for the footer — templates access them as .Version and .BuildDate
 	data["Version"] = s.version
-	data["BuildDate"] = s.buildDate
+	data["BuildDate"] = s.formattedBuildDate(r, lang)
+	data["BuildDateISO"] = s.buildDateISO()
 	data["CommitID"] = s.commitID
 	data["RepoURL"] = s.liveCfg().RepositoryURL()
 	if _, ok := data["BaseURL"]; !ok {
@@ -7367,16 +7513,20 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, status 
 	data["CurrentPath"] = r.URL.Path
 	lang := i18n.LangFromRequest(r)
 	data["Lang"] = lang
+	data["TimeZone"] = s.requestTimeZone(r)
+	data["TorRequest"] = s.torRequestOnion(r) != ""
 	data["LangName"] = nativeLanguageName(lang)
 	data["Dir"] = i18n.Direction(lang)
 	data["AvailableLanguages"] = i18n.Languages()
 	theme := s.themeFromRequest(r)
 	data["Theme"] = theme
+	data["OfflineVariant"] = offlineVariant(theme, lang, r)
 	data["ThemeColor"] = themeColorFor(theme)
 	data["NextTheme"] = nextTheme(theme)
 	data["CSRFToken"] = s.csrfTokenFromRequest(r)
 	data["Version"] = s.version
-	data["BuildDate"] = s.buildDate
+	data["BuildDate"] = s.formattedBuildDate(r, lang)
+	data["BuildDateISO"] = s.buildDateISO()
 	data["CommitID"] = s.commitID
 	data["RepoURL"] = s.liveCfg().RepositoryURL()
 	if _, ok := data["BaseURL"]; !ok {

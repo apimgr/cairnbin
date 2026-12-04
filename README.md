@@ -47,7 +47,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Full route compatibility with pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (sprunge/0x0/ix.io), and termbin/fiche (raw TCP on port 9999, enabled by default)
 - Built-in scheduler for expiry cleanup, backups, database health probes, low-disk alerts, security-database updates, and self-update checks (no external cron)
 - Backup and restore with optional AES-256-GCM encryption (Argon2id key derivation)
-- Self-update with SHA-256 checksum verification (stable/beta/devel channels)
+- Self-update with SHA-256 verification, privileged staging, and startup-readiness rollback (stable/beta/devel channels)
 - Internal metrics services at `/server/metrics`; the `/metrics[/{service}]` root aliases are gated by `server.metrics.root.enabled` (enabled by default)
 - Always-on GeoIP request classification and country blocking
 - Rate limiting per read/write/health class

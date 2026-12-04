@@ -94,7 +94,7 @@ func TestRenderErrorPageHTML(t *testing.T) {
 		"\n  <meta charset=\"UTF-8\">",
 		"\n  <title>404 Not Found",
 		"\n  <a href=\"#main-content\"",
-		"\n  <main id=\"main-content\">",
+		"\n  <main id=\"main-content\" class=\"site-main\">",
 		"class=\"container container-sm\"",
 		"class=\"page-title\"",
 		"class=\"section-card\" aria-labelledby=\"error-actions\"",

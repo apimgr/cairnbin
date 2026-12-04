@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	// Embed the IANA timezone database so time.LoadLocation works in CGO_ENABLED=0 static binaries.
@@ -66,6 +67,28 @@ func buildEpoch() int64 {
 		return 0
 	}
 	return epoch
+}
+
+func cliTimezone() string {
+	if zone := strings.TrimSpace(os.Getenv("TZ")); zone != "" {
+		if _, err := time.LoadLocation(zone); err == nil {
+			return zone
+		}
+	}
+	if zone := time.Local.String(); zone != "" && zone != "Local" {
+		if _, err := time.LoadLocation(zone); err == nil {
+			return zone
+		}
+	}
+	return "America/New_York"
+}
+
+func formatCLIBuildDate(raw, lang string) string {
+	value, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	return i18n.FormatTimeInZone(value, lang, cliTimezone())
 }
 
 // ExitError preserves the command exit status across the app.Run boundary.
@@ -121,6 +144,7 @@ func runWithConfig(parent context.Context, cfg config.ServerConfig, stdout, stde
 
 func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConfig, stdout, stderr io.Writer, runErr *error) int {
 	binaryName := filepath.Base(os.Args[0])
+	startedElevated := svcmgr.IsElevated()
 	options := runtimeCfg.Command
 	portFlag, addressFlag, modeFlag := options.Port, options.Address, options.Mode
 	configFlag, dataFlag, logFlag := options.Config, options.Data, options.Log
@@ -152,7 +176,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	if showVersion {
 		// Same format as the CLI (PART 32): name version (commit) built date.
-		_, _ = fmt.Fprintf(stdout, "%s %s (%s) built %s\n", binaryName, Version, CommitID, BuildDate)
+		_, _ = fmt.Fprintf(stdout, "%s %s (%s) built %s\n", binaryName, Version, CommitID, formatCLIBuildDate(BuildDate, earlyLang))
 		_, _ = fmt.Fprintf(stdout, "\n%s\n", cliMessage(earlyLang, "build_info"))
 		_, _ = fmt.Fprintf(stdout, "  %s %s\n", cliMessage(earlyLang, "go_label"), runtime.Version())
 		_, _ = fmt.Fprintf(stdout, "  %s %s/%s\n", cliMessage(earlyLang, "os_arch_label"), runtime.GOOS, runtime.GOARCH)
@@ -520,9 +544,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 						}
 						lastUsed := cliMessage(earlyLang, "token_never_used")
 						if t.LastUsedAt != nil {
-							lastUsed = t.LastUsedAt.Format("2006-01-02 15:04:05")
+							lastUsed = i18n.FormatTimeInZone(*t.LastUsedAt, earlyLang, cliTimezone())
 						}
-						_, _ = fmt.Fprintf(stdout, "%-14s %-8s %-14s %-18s %-24s %-24s %-10s\n", t.TokenPrefix, t.Kind, t.OwnerID, t.Name, t.CreatedAt.Format("2006-01-02 15:04:05"), lastUsed, status)
+						_, _ = fmt.Fprintf(stdout, "%-14s %-8s %-14s %-18s %-24s %-24s %-10s\n", t.TokenPrefix, t.Kind, t.OwnerID, t.Name, i18n.FormatTimeInZone(t.CreatedAt, earlyLang, cliTimezone()), lastUsed, status)
 					}
 				}
 			case "revoke":
@@ -725,19 +749,23 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				return 0
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(updateLang, "update_downloading", "binary", binaryName, "version", rel.TagName))
-			if err := updater.DoUpdate(ctx, rel); err != nil {
+			executable, err := os.Executable()
+			if err != nil {
+				_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", "could not resolve executable"))
+				return 1
+			}
+			if err := updater.ValidateManualUpdate(executable); err != nil {
 				_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", err.Error()))
 				return 1
 			}
-			_, _ = fmt.Fprintln(stdout, cliMessage(updateLang, "update_installed"))
-			maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{
-				ConfigDir: paths.GetConfigDir(appName),
-				DataDir:   paths.GetDataDir(appName),
-				LogDir:    paths.GetLogsDir(appName),
-			}, "server.updated", map[string]any{
-				"old_version": Version,
-				"new_version": rel.TagName,
-			})
+			if err := updater.ClearReadyMarker(paths.GetDataDir(appName), strings.TrimPrefix(rel.TagName, "v")); err != nil {
+				_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", "could not prepare update readiness state"))
+				return 1
+			}
+			if err := updater.DoUpdateVersionWithClient(ctx, rel, Version, nil); err != nil {
+				_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", err.Error()))
+				return 1
+			}
 			// PART 22: restart through the service manager when a system
 			// service is running; otherwise re-exec the new binary in place.
 			if restarted, svcErr := svcmgr.RestartAfterUpdate(); restarted {
@@ -915,6 +943,78 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		_, _ = fmt.Fprintf(stdout, "%s: %s (port %s)\n", binaryName, health.Status, port)
 		_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", detail))
 		return 1
+	}
+
+	var pendingAttempt, pendingFinalized *updater.PendingUpdate
+	var startupUpdateFailure error
+	executable, err := os.Executable()
+	if err != nil {
+		log.Printf("update: cannot resolve installed binary")
+		return 78
+	}
+	canManagePending := startedElevated || updater.CanManagePendingUpdate(executable)
+	if canManagePending {
+		recovery, err := updater.RecoverPendingUpdateWithCallback(executable, dataDir, Version, runtime.GOOS == "windows", func(pending *updater.PendingUpdate) {
+			maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{ConfigDir: configDir, DataDir: dataDir, LogDir: logsDir}, "update.rollback_started", map[string]any{
+				"previous_version": pending.PreviousVersion, "attempted_version": pending.AttemptedVersion,
+				"failure_stage": "readiness", "reason": "candidate did not report readiness",
+			})
+		})
+		if err != nil {
+			log.Printf("update: pending transaction recovery failed; manual recovery is required")
+			if pending, pendingErr := updater.ReadPendingUpdate(executable); pendingErr == nil {
+				if rollbackCfg, cfgErr := config.LoadFile(filepath.Join(configDir, "server.yml")); cfgErr == nil {
+					rollbackMailer := email.New(&rollbackCfg.Server.Notifications.Email, rollbackCfg.Web.SiteTitle, startupBaseURL(rollbackCfg), rollbackCfg.ResolveFQDN(), rollbackCfg.Server.Lang)
+					if rollbackCfg.Server.Notifications.Email.Events.UpdateFailed && rollbackMailer.Enabled() && strings.TrimSpace(rollbackCfg.AdminEmail()) != "" {
+						if sendErr := rollbackMailer.Send(rollbackCfg.AdminEmail(), "update_failed", map[string]string{
+						"version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
+						"failure_stage": "rollback", "reason": "previous binary could not be restored; manual recovery is required",
+						}); sendErr != nil {
+							log.Printf("update: failed to send recovery failure notification: %v", sendErr)
+						}
+					}
+				}
+			}
+			return 78
+		}
+		if recovery.RolledBack != nil {
+			pending := recovery.RolledBack
+			maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{ConfigDir: configDir, DataDir: dataDir, LogDir: logsDir}, "update.rolled_back", map[string]any{
+				"previous_version": pending.PreviousVersion, "attempted_version": pending.AttemptedVersion,
+				"failure_stage": "readiness", "reason": "candidate did not report readiness",
+			})
+			if rollbackCfg, cfgErr := config.LoadFile(filepath.Join(configDir, "server.yml")); cfgErr == nil {
+				rollbackMailer := email.New(&rollbackCfg.Server.Notifications.Email, rollbackCfg.Web.SiteTitle, startupBaseURL(rollbackCfg), rollbackCfg.ResolveFQDN(), rollbackCfg.Server.Lang)
+				if rollbackCfg.Server.Notifications.Email.Events.UpdateFailed && rollbackMailer.Enabled() && strings.TrimSpace(rollbackCfg.AdminEmail()) != "" {
+					if err := rollbackMailer.Send(rollbackCfg.AdminEmail(), "update_failed", map[string]string{
+					"version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
+					"failure_stage": "readiness", "reason": "candidate did not report readiness",
+					}); err != nil {
+						log.Printf("update: failed to send rollback notification: %v", err)
+					}
+				}
+			}
+			if err := updater.RestartSelf(); err != nil {
+				log.Printf("update: previous binary restored but restart failed")
+				return 1
+			}
+			return 0
+		}
+		pendingAttempt = recovery.Attempted
+		pendingFinalized = recovery.Finalized
+	}
+	if startedElevated && pendingAttempt == nil {
+		applied, applyErr := updater.ApplyStagedUpdate(parent, executable, dataDir, Version, buildEpoch(), nil)
+		if applyErr != nil {
+			startupUpdateFailure = applyErr
+			log.Printf("update: staged update was rejected; previous binary remains active: %v", applyErr)
+		} else if applied {
+			if err := updater.RestartSelf(); err != nil {
+				log.Printf("update: candidate installed but restart failed")
+				return 1
+			}
+			return 0
+		}
 	}
 
 	for _, dir := range []string{configDir, dataDir, logsDir, cacheDir, backupDir} {
@@ -1205,6 +1305,16 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// Construct the server before registering background tasks that use its
 	// Tor-aware outbound client and GeoIP controls.
 	srv := server.New(db, cfg, cfgMgr, Version, CommitID, BuildDate, configDir, dataDir)
+	if pendingAttempt != nil {
+		ready := updater.StartReadinessWatchdog(60*time.Second, os.Exit)
+		srv.SetUpdateReadyFn(func() {
+			if err := updater.MarkReady(dataDir, pendingAttempt.AttemptedVersion); err != nil {
+				log.Printf("update: could not write readiness marker")
+				return
+			}
+			ready()
+		})
+	}
 	srv.SetPreparedListeners(preparedListeners)
 
 	// ── Background scheduler ──────────────────────────────────────────────────
@@ -1278,6 +1388,23 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	})
 	if mirror, ok := db.(audit.Mirror); ok {
 		auditW.SetMirror(mirror)
+	}
+	if pendingFinalized != nil {
+		task.AuditUpdateInstalled(auditW, pendingFinalized.PreviousVersion, pendingFinalized.AttemptedVersion)
+		task.NotifyUpdateInstalled(taskMailer, taskOperatorEmail, cfg.Server.Notifications.Email.Events.UpdateInstalled,
+			pendingFinalized.PreviousVersion, pendingFinalized.AttemptedVersion, cfg.Server.Update.Branch)
+	}
+	if startupUpdateFailure != nil {
+		details := map[string]any{"version": "unknown", "failure_stage": "verification", "reason": "staged update could not be verified or installed"}
+		auditW.Log(audit.Entry{Event: "update.failed", Severity: audit.SeverityError, Result: audit.ResultFailure, Details: details})
+		if cfg.Server.Notifications.Email.Events.UpdateFailed && taskMailer.Enabled() && taskOperatorEmail != "" {
+			if err := taskMailer.Send(taskOperatorEmail, "update_failed", map[string]string{
+				"version": "unknown", "previous_version": Version,
+				"failure_stage": "verification", "reason": "staged update could not be verified or installed",
+			}); err != nil {
+				log.Printf("update: failed to send update failure notification: %v", err)
+			}
+		}
 	}
 	for _, key := range []string{
 		"server.token",
@@ -1637,9 +1764,20 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// Daily update check (PART 18/22): runs at 06:00, notify-only by default;
 	// auto-installs when server.update.auto_install is true (default false).
+	var updateExit atomic.Bool
+	stagedUpdate := make(chan struct{}, 1)
+	requestUpdateRestart := func() {
+		updateExit.Store(true)
+		select {
+		case stagedUpdate <- struct{}{}:
+		default:
+		}
+	}
 	logSchedErr(sched.Register("update_check", "Update Check", "0 6 * * *", true,
 		task.UpdateCheck(Version, cfg.Server.Update.Branch, buildEpoch(), taskOperatorEmail, cfg.Server.Update.AutoInstall, cfg.Server.Update.DeferDays,
-			cfg.Server.Notifications.Email.Events.UpdateAvailable, cfg.Server.Notifications.Email.Events.UpdateInstalled, taskMailer, auditW, srv.OutboundHTTPClient())))
+			cfg.Server.Notifications.Email.Events.UpdateAvailable, cfg.Server.Notifications.Email.Events.UpdateStaged,
+			cfg.Server.Notifications.Email.Events.UpdateFailed,
+			taskMailer, auditW, dataDir, startedElevated, requestUpdateRestart, srv.OutboundHTTPClient())))
 
 	// Retry policy (PART 18). Network-dependent tasks retry on failure by
 	// default with a 1h base delay; operators override per task in server.yml.
@@ -1895,6 +2033,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				if svcmgr.ConsumeUpdateRestartMarker() {
 					reason = "update restart"
 				}
+			case <-stagedUpdate:
+				reason = "update restart"
 			}
 			log.Printf("shutting down…")
 			logMgr.Server("info", "server shutting down")
@@ -1968,6 +2108,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			if runErr != nil {
 				*runErr = fmt.Errorf("server run failed: %w", err)
 			}
+		}
+		if updateExit.Load() && runErr != nil {
+			*runErr = &ExitError{Code: 75}
 		}
 	}
 
@@ -2916,7 +3059,7 @@ func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.Notif
 		if err := m.Send(to, "scheduler_error", map[string]string{
 			"task_name": o.TaskName,
 			"error":     o.Err,
-			"next_run":  o.NextRun.Format("2006-01-02 15:04:05 MST"),
+			"next_run":  i18n.FormatTimeInZone(o.NextRun, cfg.Server.Lang, cliTimezone()),
 		}); err != nil {
 			log.Printf("scheduler: failed to send scheduler_error email: %v", err)
 		}

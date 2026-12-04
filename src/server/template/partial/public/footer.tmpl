@@ -35,7 +35,7 @@
     <span class="footer-version">{{.Version}}</span>
   </p>
   <p class="footer-meta">
-    <a href="{{.AssetPrefix}}/server/healthz" class="footer-update">{{t .Lang "footer.last_update"}}: {{.BuildDate}}</a>
+    <a href="{{.AssetPrefix}}/server/healthz" class="footer-update">{{t .Lang "footer.last_update"}}: <time data-local-time data-local-format="datetime" data-locale="{{.Lang}}"{{if .TorRequest}} data-local-timezone="UTC"{{end}} datetime="{{.BuildDateISO}}">{{.BuildDate}}</time></a>
   </p>
 </footer>
 {{end}}

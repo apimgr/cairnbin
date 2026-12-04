@@ -423,7 +423,6 @@
     "page_lead": "API 使用和服务帮助。",
     "custom_content": "其他信息",
     "mcp_tool": "工具",
-
     "install_title": "安装应用",
     "install_why": "如果希望更快捷、专注地打开 Cairnbin，可以安装此应用。",
     "install_reason_window": "应用会在独立窗口中打开，不显示浏览器标签页或地址栏。",
@@ -1898,7 +1897,23 @@
       "maintenance_recovered": {
         "subject": "维护已恢复 - {app_name}",
         "body": "操作员重启后，服务器已从维护模式恢复。\n原因：{cause}\n持续时间：{duration}\n恢复时间：{recovered_at}\n状态：{status}\n\n{app_url}"
+      },
+      "update_failed": {
+        "subject": "更新失败 - {app_name}",
+        "body": "更新失败\n\n来自：{app_name}（{fqdn}）\n时间：{timestamp}\n\n无法安装更新 {version}。\n先前版本：{previous_version}\n失败阶段：{failure_stage}\n原因：{reason}\n先前的二进制文件仍可用。\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "更新已准备 - {app_name}",
+        "body": "更新已准备\n\n来自：{app_name}（{fqdn}）\n时间：{timestamp}\n\n版本 {version} 已准备。重启服务后将应用此更新。\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "2006/01/02 15:04:05 MST",
+    "digits": "0123456789",
+    "am": "上午",
+    "pm": "下午"
   }
 }

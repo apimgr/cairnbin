@@ -121,16 +121,16 @@ func TestExtractPort(t *testing.T) {
 func TestStartupDatetime(t *testing.T) {
 	t.Setenv("TZ", "")
 	ts := time.Date(2025, time.December, 4, 13, 5, 13, 0, time.UTC)
-	got := startupDatetime(ts)
+	got := startupDatetime(ts, "en")
 	want := "December 04, 2025 at 08:05:13 EST"
 	if got != want {
 		t.Errorf("startupDatetime() = %q, want %q", got, want)
 	}
 	t.Setenv("TZ", "UTC")
-	if got, want := startupDatetime(ts), "December 04, 2025 at 13:05:13 UTC"; got != want {
+	if got, want := startupDatetime(ts, "en"), "December 04, 2025 at 13:05:13 UTC"; got != want {
 		t.Errorf("startupDatetime() with TZ=UTC = %q, want %q", got, want)
 	}
-	if startupDatetime(time.Time{}) == "" {
+	if startupDatetime(time.Time{}, "en") == "" {
 		t.Error("startupDatetime(zero) returned empty string")
 	}
 }

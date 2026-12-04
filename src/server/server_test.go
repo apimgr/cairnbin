@@ -189,7 +189,9 @@ func TestCSRFMiddleware(t *testing.T) {
 	}
 
 	newReq := func(method, target string) *http.Request {
-		return httptest.NewRequest(method, target, nil)
+		r := httptest.NewRequest(method, target, nil)
+		r.Header.Set("Accept", "application/json")
+		return r
 	}
 
 	cases := []struct {
@@ -624,10 +626,10 @@ func TestDetectClientType(t *testing.T) {
 		{"mozilla browser ua", "", "Mozilla/5.0 (X11; Linux x86_64)", "html"},
 		{"chrome browser ua", "", "Chrome/113.0", "html"},
 		{"unrecognized user-agent treated as browser", "", "CairnbinMonitor/1.0", "html"},
-		{"empty ua and accept", "", "", "text"},
+		{"empty ua and accept", "", "", "html"},
 		{"cairnbin-cli ua", "", "cairnbin-cli/1.0.0", "json"},
 		{"go http client ua", "", "Go-http-client/1.1", "text"},
-		{"accept star-star", "*/*", "", "text"},
+		{"accept star-star", "*/*", "", "html"},
 		{"accept json beats ua", "application/json", "Mozilla/5.0", "json"},
 		{"accept html beats ua", "text/html", "curl/7.88.1", "html"},
 		{"accept json beats html", "application/json, text/html", "", "json"},
@@ -3269,7 +3271,7 @@ func TestHandleAboutVersionSection(t *testing.T) {
 	cfg.Web.Theme = "dark"
 	s := newMinimalServer(cfg)
 	s.version = "1.2.3"
-	s.buildDate = "2026-07-18"
+	s.buildDate = "2026-07-18T00:00:00Z"
 	tmpl, err := s.buildTemplates()
 	if err != nil {
 		t.Fatalf("build templates: %v", err)
@@ -3290,6 +3292,9 @@ func TestHandleAboutVersionSection(t *testing.T) {
 	}
 	if !strings.Contains(body, "2026-07-18") {
 		t.Errorf("about page missing BuildDate value %q", s.buildDate)
+	}
+	if !strings.Contains(body, `data-local-time`) || !strings.Contains(body, `datetime="2026-07-18T00:00:00Z"`) {
+		t.Error("footer build date lacks its UTC instant for browser-local enhancement")
 	}
 }
 
@@ -3442,7 +3447,13 @@ func newRecentTestServer(t *testing.T) *Server {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return newServerWithDB(&config.Config{Web: config.WebConfig{SiteTitle: "Cairnbin", Theme: "dark"}}, db)
+	s := newServerWithDB(&config.Config{Web: config.WebConfig{SiteTitle: "Cairnbin", Theme: "dark"}}, db)
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	return s
 }
 
 // seedRecentPaste creates a public, non-expired paste for handleRecent tests.
@@ -3463,6 +3474,23 @@ func seedRecentPaste(t *testing.T, s *Server, id, title, content string) {
 // TestHandleRecentSearchAndSort verifies handleRecent's ?search=/?sort=/?order=
 // query params against a real SQLite-backed search.
 func TestHandleRecentSearchAndSort(t *testing.T) {
+	t.Run("html renders localized timestamps for paste rows", func(t *testing.T) {
+		s := newRecentTestServer(t)
+		seedRecentPaste(t, s, "id-timestamp", "Timestamp row", "recent timestamp content")
+
+		r := httptest.NewRequest(http.MethodGet, "/recent", nil)
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		s.handleRecent(w, r)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\nbody: %s", w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), `data-local-format="date"`) {
+			t.Fatalf("recent page omitted the localized paste timestamp: %s", w.Body.String())
+		}
+	})
+
 	t.Run("search filters by title", func(t *testing.T) {
 		s := newRecentTestServer(t)
 		seedRecentPaste(t, s, "id-zebra", "Zebra notes", "unique-alpha-content")
@@ -5649,7 +5677,8 @@ func TestOwnerCredentialStrictRateLimiterIsPerIP(t *testing.T) {
 }
 
 func TestOwnerRestoreFailuresAreCountedPerIP(t *testing.T) {
-	s := &Server{restoreFailLimiter: newRateLimiter(2, time.Minute)}
+	s := newMinimalServer(config.DefaultConfig())
+	s.restoreFailLimiter = newRateLimiter(2, time.Minute)
 	for i, remoteAddr := range []string{"192.0.2.20:1000", "192.0.2.20:1001", "192.0.2.20:1002", "192.0.2.21:1000"} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/server/preferences/token/restore", nil)

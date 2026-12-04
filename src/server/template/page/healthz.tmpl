@@ -80,7 +80,7 @@
           </dd>
 
           <dt>🕐 {{t .Lang "health.timestamp"}}</dt>
-          <dd><time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z"}}">{{.Health.Timestamp.Format "2006-01-02 15:04:05 UTC"}}</time></dd>
+          <dd><time data-local-time data-local-format="datetime" data-locale="{{.Lang}}"{{if .TorRequest}} data-local-timezone="UTC"{{end}} datetime="{{fmtISOTime .Health.Timestamp}}">{{fmtTime .Health.Timestamp .Lang .TimeZone}}</time></dd>
         </dl>
       </section>
 

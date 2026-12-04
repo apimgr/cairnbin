@@ -8,7 +8,21 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestFormatTimeInZoneUsesLocaleLayoutAndExplicitZone(t *testing.T) {
+	value := time.Date(2025, time.January, 2, 15, 4, 5, 0, time.UTC)
+	if got, want := FormatTimeInZone(value, "en", "America/New_York"), "January 02, 2025 at 10:04:05 EST"; got != want {
+		t.Fatalf("English timestamp = %q, want %q", got, want)
+	}
+	if got, want := FormatDateInZone(value, "de", "UTC"), "02.01.2025"; got != want {
+		t.Fatalf("German date = %q, want %q", got, want)
+	}
+	if got := FormatTimeInZone(value, "ar", "UTC"); !strings.Contains(got, "٠٢") || !strings.Contains(got, "٠٥") {
+		t.Fatalf("Arabic timestamp did not localize digits: %q", got)
+	}
+}
 
 // TestIsSupported covers all supported language codes, unsupported codes,
 // and normalization (mixed case, whitespace).

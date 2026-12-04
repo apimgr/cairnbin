@@ -12,7 +12,7 @@
             <div class="paste-meta">
               <span class="language">{{.ContentLabel}}</span>
               <span>{{.Paste.Views}} {{t .Lang "paste.views"}}</span>
-              <span>{{t .Lang "paste.created"}} {{fmtTime .Paste.CreatedAt}}</span>
+              <span>{{t .Lang "paste.created"}} <time data-local-time data-local-format="datetime" data-locale="{{.Lang}}"{{if .TorRequest}} data-local-timezone="UTC"{{end}} datetime="{{fmtISOTime .Paste.CreatedAt}}">{{fmtTime .Paste.CreatedAt .Lang .TimeZone}}</time></span>
             </div>
             <div class="paste-actions">
               <a href="{{.AssetPrefix}}/raw/{{.ID}}" class="btn btn-secondary">{{t .Lang "paste.raw"}}</a>

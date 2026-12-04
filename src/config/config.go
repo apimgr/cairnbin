@@ -911,10 +911,12 @@ type DatabaseConfig struct {
 	// Path is the database connection string: a SQLite file path, or a
 	// libsql:// URL for remote Turso/libsql (AI.md PART 5/10).
 	Path string `yaml:"url"`
-	// Token is the libsql/Turso auth token, used when the URL does not already
-	// carry an authToken query parameter (AI.md PART 3 "libSQL Driver").
+	// Token is the libSQL/Turso auth token. The database URL never carries it.
 	// Ignored by the sqlite driver.
-	Token string              `yaml:"token"`
+	Token string `yaml:"token"`
+	// TLSCA is retained for configuration compatibility; libSQL uses the host
+	// system trust store and cannot apply a per-connection CA.
+	TLSCA string              `yaml:"tls_ca"`
 	Cache DatabaseCacheConfig `yaml:"cache"`
 	// Pool holds the connection pool settings applied to every database handle
 	// (AI.md PART 10 "Pool Configuration").
@@ -1329,6 +1331,8 @@ type EmailEventsConfig struct {
 	SchedulerError   bool `yaml:"scheduler_error"`
 	UpdateAvailable  bool `yaml:"update_available"`
 	UpdateInstalled  bool `yaml:"update_installed"`
+	UpdateFailed     bool `yaml:"update_failed"`
+	UpdateStaged     bool `yaml:"update_staged"`
 }
 
 // SMTPConfig holds connection settings for the outbound SMTP server.
@@ -2234,6 +2238,8 @@ func DefaultConfig() *Config {
 						SchedulerError:   true,
 						UpdateAvailable:  false,
 						UpdateInstalled:  true,
+						UpdateFailed:     true,
+						UpdateStaged:     true,
 					},
 				},
 			},
@@ -2653,9 +2659,12 @@ func LoadFile(path string) (*Config, error) {
 	}
 	cfg.loadEnv()
 	seedDatabaseEnvironment(cfg, missing)
+	if (strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso")) && strings.TrimSpace(cfg.Server.Database.TLSCA) != "" {
+		log.Printf("config: server.database.tls_ca is ignored for libSQL; install the CA in the host system trust store")
+	}
 	Validate(cfg)
 	if err := validateLibSQLHTTPURL(cfg.Server.Database.Type, cfg.Server.Database.Path); err != nil {
-		return cfg, err
+		log.Printf("config: %v; database will remain unavailable until the URL is corrected", err)
 	}
 	if provider := cfg.Server.Pages.Contact.Captcha; provider == "recaptcha" || provider == "hcaptcha" {
 		if strings.TrimSpace(cfg.Server.Pages.Contact.CaptchaSiteKey) == "" || strings.TrimSpace(cfg.Server.Pages.Contact.CaptchaSecretKey) == "" {
@@ -2783,12 +2792,20 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 		return
 	}
 	if databaseURL != "" {
-		cfg.Server.Database.Path = databaseURL
+		cleanURL, urlToken := normalizeLibSQLURL(databaseURL)
+		cfg.Server.Database.Path = cleanURL
+		if urlToken != "" && cfg.Server.Database.Token == "" {
+			cfg.Server.Database.Token = urlToken
+			if cfg.fieldSources == nil {
+				cfg.fieldSources = make(map[string]string)
+			}
+			cfg.fieldSources["server.database.token"] = "generated"
+		}
 		if cfg.fieldSources == nil {
 			cfg.fieldSources = make(map[string]string)
 		}
 		cfg.fieldSources["server.database.url"] = cfg.configPath
-		if urlHasCredential(databaseURL) {
+		if urlHasCredential(cleanURL) {
 			cfg.fieldSources["server.database.url"] = "secrets.yml"
 		}
 		if parsed, err := url.Parse(databaseURL); err == nil {
@@ -4424,6 +4441,12 @@ func persistGeneratedSecrets(configPath string, cfg *Config) error {
 	if cfg.Data.CVE.APIKey != "" {
 		values["data.cve.api_key"] = cfg.Data.CVE.APIKey
 	}
+	if cfg.Server.Database.Token != "" {
+		source := cfg.SourceFile("server.database.token")
+		if source == "" || source == "generated" {
+			values["server.database.token"] = cfg.Server.Database.Token
+		}
+	}
 	for _, key := range []string{"server.token", "server.security.encryption_key", "server.security.encryption_key_version"} {
 		source := cfg.SourceFile(key)
 		if source == "" || source == "generated" {
@@ -4566,6 +4589,29 @@ func migrateRuntimeSecrets(configPath string) error {
 			continue
 		}
 		changed := false
+		if databaseURL := yamlPathValue(doc.Content[0], []string{"server", "database", "url"}); databaseURL != nil && databaseURL.Kind == yaml.ScalarNode {
+			cleanURL, urlToken := normalizeLibSQLURL(databaseURL.Value)
+			if cleanURL != databaseURL.Value {
+				databaseURL.Value = cleanURL
+				changed = true
+			}
+			if urlToken != "" {
+				tokenPath := []string{"server", "database", "token"}
+				existing := yamlPathValue(originalSecrets, tokenPath)
+				if existing == nil || strings.TrimSpace(existing.Value) == "" {
+					existing = yamlPathValue(doc.Content[0], tokenPath)
+				}
+				if existing == nil || strings.TrimSpace(existing.Value) == "" {
+					if err := setYAMLScalarPath(secretsDoc.Content[0], tokenPath, urlToken); err != nil {
+						return err
+					}
+					secretChanged = true
+					originalSecrets = cloneYAMLNode(secretsDoc.Content[0])
+				} else if existing.Value != urlToken {
+					log.Printf("config: server.database.token from URL was discarded because secrets.yml already defines server.database.token")
+				}
+			}
+		}
 		for _, key := range secretPaths {
 			value := yamlPathValue(doc.Content[0], key)
 			if value == nil || value.Kind == yaml.ScalarNode && value.Value == "" {
@@ -4663,7 +4709,7 @@ func urlHasCredential(raw string) bool {
 	}
 	for key, values := range parsed.Query() {
 		switch strings.ToLower(key) {
-		case "password", "pwd", "token", "authtoken":
+		case "password", "pwd", "token", "authtoken", "auth_token", "jwt":
 			for _, value := range values {
 				if strings.TrimSpace(value) != "" {
 					return true
@@ -4672,6 +4718,31 @@ func urlHasCredential(raw string) bool {
 		}
 	}
 	return false
+}
+
+func normalizeLibSQLURL(raw string) (string, string) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw, ""
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "libsql", "libsqls", "turso", "https", "http":
+	default:
+		return raw, ""
+	}
+	query := parsed.Query()
+	token := ""
+	for key, values := range query {
+		switch strings.ToLower(key) {
+		case "token", "authtoken", "auth_token", "jwt":
+			if token == "" && len(values) > 0 {
+				token = values[0]
+			}
+			query.Del(key)
+		}
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), token
 }
 
 func setYAMLNodePath(node *yaml.Node, path []string, value *yaml.Node) error {

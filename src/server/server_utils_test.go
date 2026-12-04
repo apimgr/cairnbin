@@ -18,39 +18,52 @@ import (
 // ─── fmtUserDate / fmtUserTime ───────────────────────────────────────────────
 
 func TestFmtUserDate_Zero(t *testing.T) {
-	if got := fmtUserDate(time.Time{}); got != "" {
+	if got := fmtUserDate(time.Time{}, "en", "UTC"); got != "" {
 		t.Errorf("fmtUserDate(zero) = %q, want empty", got)
 	}
 }
 
 func TestFmtUserDate_NonZero(t *testing.T) {
 	ts := time.Date(2024, 3, 15, 10, 30, 0, 0, time.UTC)
-	got := fmtUserDate(ts)
+	got := fmtUserDate(ts, "en", "UTC")
 	if !strings.Contains(got, "2024") {
 		t.Errorf("fmtUserDate(%v) = %q, expected year 2024", ts, got)
 	}
-	if !strings.Contains(got, "March") {
-		t.Errorf("fmtUserDate(%v) = %q, expected month March", ts, got)
-	}
-	if !strings.Contains(got, "15") {
-		t.Errorf("fmtUserDate(%v) = %q, expected day 15", ts, got)
+	if got != "03/15/2024" {
+		t.Errorf("fmtUserDate(%v) = %q, expected 03/15/2024", ts, got)
 	}
 }
 
 func TestFmtUserTime_Zero(t *testing.T) {
-	if got := fmtUserTime(time.Time{}); got != "" {
+	if got := fmtUserTime(time.Time{}, "en", "UTC"); got != "" {
 		t.Errorf("fmtUserTime(zero) = %q, want empty", got)
 	}
 }
 
 func TestFmtUserTime_NonZero(t *testing.T) {
 	ts := time.Date(2024, 6, 1, 14, 5, 30, 0, time.UTC)
-	got := fmtUserTime(ts)
+	got := fmtUserTime(ts, "en", "UTC")
 	if got == "" {
 		t.Errorf("fmtUserTime(%v) = empty, want non-empty", ts)
 	}
 	if !strings.Contains(got, "2024") {
 		t.Errorf("fmtUserTime(%v) = %q, expected year 2024", ts, got)
+	}
+}
+
+func TestConfiguredServerTimeZone(t *testing.T) {
+	for _, tc := range []struct {
+		name, tz, systemZone, want string
+	}{
+		{"environment", "Asia/Tokyo", "Europe/Berlin", "Asia/Tokyo"},
+		{"system", "invalid-zone", "Europe/Berlin", "Europe/Berlin"},
+		{"default", "invalid-zone", "Local", "America/New_York"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := configuredServerTimeZone(tc.tz, tc.systemZone); got != tc.want {
+				t.Errorf("configuredServerTimeZone(%q, %q) = %q, want %q", tc.tz, tc.systemZone, got, tc.want)
+			}
+		})
 	}
 }
 

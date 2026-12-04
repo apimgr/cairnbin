@@ -67,7 +67,7 @@
             <div class="paste-item-meta">
               <span class="language">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span>
               <span>{{.Views}} {{t $.Lang "recent.views"}}</span>
-              <span>{{fmtDate .CreatedAt}}</span>
+              <time data-local-time data-local-format="date" data-locale="{{$.Lang}}"{{if $.TorRequest}} data-local-timezone="UTC"{{end}} datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time>
             </div>
           </div>
           {{end}}

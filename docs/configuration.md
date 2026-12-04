@@ -348,7 +348,9 @@ never fails. Rotation is checked on every write (size) and by the
 
 Channels are cumulative: `beta` also sees stable releases, and `devel` also
 sees beta and stable. `--update branch {name}` writes `server.update.branch`.
-Updates are verified against the release's `sha256.txt` before install.
+Updates are verified against the release's `sha256.txt` before install. Automatic
+updates are staged for the privileged restart; the candidate is retained only
+after listener readiness succeeds, otherwise the previous binary is restored.
 
 ### CLI distribution (`server.cli`)
 

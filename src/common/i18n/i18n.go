@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // localeFS embeds all locale JSON files at compile time
@@ -322,6 +323,52 @@ func TranslatePlural(lang, key string, count int) string {
 	k = key + ".other"
 	val := Translate(lang, k)
 	return strings.ReplaceAll(val, "{count}", toString(count))
+}
+
+// FormatTimeInZone formats a timestamp with a locale layout and explicit IANA
+// timezone. Invalid zones fall back to UTC; the host's implicit timezone is
+// never consulted.
+func FormatTimeInZone(value time.Time, lang, zone string) string {
+	return formatTimeInZone(value, lang, zone, "format.datetime")
+}
+
+// FormatDateInZone formats a date with the locale's date layout and an explicit
+// IANA timezone.
+func FormatDateInZone(value time.Time, lang, zone string) string {
+	return formatTimeInZone(value, lang, zone, "format.date")
+}
+
+func formatTimeInZone(value time.Time, lang, zone, key string) string {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if !IsSupported(lang) {
+		lang = "en"
+	}
+	location, err := time.LoadLocation(strings.TrimSpace(zone))
+	if err != nil {
+		location = time.UTC
+	}
+	layout := Translate(lang, key)
+	if layout == key {
+		layout = "January 02, 2006 at 15:04:05 MST"
+	}
+	formatted := value.In(location).Format(layout)
+	if am, pm := Translate(lang, "format.am"), Translate(lang, "format.pm"); am != "format.am" && pm != "format.pm" {
+		formatted = strings.ReplaceAll(formatted, "AM", am)
+		formatted = strings.ReplaceAll(formatted, "PM", pm)
+	}
+	digits := Translate(lang, "format.digits")
+	if len([]rune(digits)) == 10 {
+		var b strings.Builder
+		for _, r := range formatted {
+			if r >= '0' && r <= '9' {
+				b.WriteRune([]rune(digits)[r-'0'])
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		formatted = b.String()
+	}
+	return formatted
 }
 
 // pluralForm returns the CLDR plural category for a count in a given language.

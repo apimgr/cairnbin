@@ -7,10 +7,210 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+func preserveFileOwner(sourcePath string, target *os.File) error {
+	descriptor, err := windows.GetNamedSecurityInfo(sourcePath, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read installed binary ACL")
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return fmt.Errorf("read installed binary owner")
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil {
+		return fmt.Errorf("read installed binary ACL")
+	}
+	targetPath, err := windows.UTF16PtrFromString(target.Name())
+	if err != nil {
+		return fmt.Errorf("open temporary binary for ACL preservation")
+	}
+	handle, err := windows.CreateFile(targetPath, windows.WRITE_DAC|windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return fmt.Errorf("open temporary binary for ACL preservation")
+	}
+	securityErr := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION, owner, nil, dacl, nil)
+	closeErr := windows.CloseHandle(handle)
+	if securityErr != nil {
+		return fmt.Errorf("preserve installed binary ACL")
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close temporary binary ACL handle")
+	}
+	return nil
+}
+
+func validatePendingOwner(binaryPath, recordPath string) error {
+	ownerOf := func(path string) (*windows.SID, error) {
+		descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			return nil, err
+		}
+		owner, _, err := descriptor.Owner()
+		return owner, err
+	}
+	binaryOwner, err := ownerOf(binaryPath)
+	if err != nil {
+		return fmt.Errorf("read installed binary owner")
+	}
+	recordOwner, err := ownerOf(recordPath)
+	if err != nil || !windows.EqualSid(binaryOwner, recordOwner) {
+		return fmt.Errorf("pending update record owner does not match installation")
+	}
+	return nil
+}
+
+func ValidateManualUpdate(binary string) error {
+	resolved, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return fmt.Errorf("resolve executable")
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("executable must be a regular file")
+	}
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return nil
+	}
+	currentUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return fmt.Errorf("identify current Windows user")
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(resolved, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read executable owner")
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil || !windows.EqualSid(owner, currentUser.User.Sid) {
+		return fmt.Errorf("manual update requires ownership of the executable")
+	}
+	temp, err := os.CreateTemp(filepath.Dir(resolved), ".update-write-check-*")
+	if err != nil {
+		return fmt.Errorf("manual update requires a user-writable install directory")
+	}
+	tempPath := temp.Name()
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("check install directory write access")
+	}
+	if err := os.Remove(tempPath); err != nil {
+		return fmt.Errorf("remove install directory write check")
+	}
+	return nil
+}
+
+func CanManagePendingUpdate(binary string) bool {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return false
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(resolved, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return false
+	}
+	currentUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	return err == nil && windows.EqualSid(owner, currentUser.User.Sid)
+}
+
+func restorePreviousBinary(currentPath string) error {
+	failed := currentPath + ".failed"
+	if _, err := os.Lstat(failed); err == nil {
+		return fmt.Errorf("failed candidate cleanup is pending")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(currentPath, failed); err != nil {
+		return err
+	}
+	if err := copyRecoveryBinary(currentPath+".previous", currentPath); err != nil {
+		_ = os.Rename(failed, currentPath)
+		return err
+	}
+	return nil
+}
+
+func cleanupFailedBinary(currentPath string) error {
+	failed := currentPath + ".failed"
+	path, err := windows.UTF16PtrFromString(failed)
+	if err != nil {
+		return err
+	}
+	if err := windows.MoveFileEx(path, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT); err != nil {
+		return fmt.Errorf("schedule failed candidate cleanup")
+	}
+	return nil
+}
+
+func replaceStateFile(source, target string) error {
+	sourcePath, err := windows.UTF16PtrFromString(source)
+	if err != nil {
+		return err
+	}
+	targetPath, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(sourcePath, targetPath, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+}
+
+func secureStateFile(tempPath, targetPath string) error {
+	const suffix = ".update-pending.json"
+	if !strings.HasSuffix(targetPath, suffix) {
+		return nil
+	}
+	sourcePath := strings.TrimSuffix(targetPath, suffix)
+	if _, err := os.Stat(targetPath); err == nil {
+		sourcePath = targetPath
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(sourcePath, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read update state ACL")
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return fmt.Errorf("read update state owner")
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil {
+		return fmt.Errorf("read update state ACL")
+	}
+	handle, err := windows.CreateFile(windows.StringToUTF16Ptr(tempPath), windows.WRITE_DAC|windows.WRITE_OWNER, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return fmt.Errorf("open update state for ACL protection")
+	}
+	defer windows.CloseHandle(handle)
+	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION, owner, nil, dacl, nil); err != nil {
+		return fmt.Errorf("protect update state ACL")
+	}
+	return nil
+}
+
+func pendingModeSafe(os.FileInfo) bool { return true }
+
+func openStagedCandidate(string) (*os.File, error) {
+	return nil, fmt.Errorf("staged automatic updates are unavailable on Windows")
+}
+
+func validateStagedOwner(os.FileInfo) error {
+	return fmt.Errorf("staged automatic updates are unavailable on Windows")
+}
 
 // replaceBinary replaces the running binary on Windows.
 // Windows cannot rename over a running executable, so we rename the current

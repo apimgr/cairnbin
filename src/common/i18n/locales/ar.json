@@ -567,7 +567,6 @@
     "page_lead": "مساعدة استخدام واجهة API والخدمة.",
     "custom_content": "معلومات إضافية",
     "mcp_tool": "أداة",
-
     "install_title": "تثبيت التطبيق",
     "install_why": "ثبّت التطبيق إذا أردت فتح Cairnbin بسرعة أكبر وبتركيز أفضل.",
     "install_reason_window": "يفتح في نافذة مستقلة بلا علامات تبويب أو شريط عنوان المتصفح.",
@@ -1898,7 +1897,23 @@
       "maintenance_recovered": {
         "subject": "تم استرداد الصيانة - {app_name}",
         "body": "تم استرداد الخدمة من وضع الصيانة.\nالسبب: {cause}\nالمدة: {duration}\nوقت الاسترداد: {recovered_at}\nالحالة: {status}\n\n{app_url}"
+      },
+      "update_failed": {
+        "subject": "فشل التحديث - {app_name}",
+        "body": "فشل التحديث\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتعذر تثبيت التحديث {version}.\nالإصدار السابق: {previous_version}\nمرحلة الفشل: {failure_stage}\nالسبب: {reason}\nلا يزال الملف التنفيذي السابق متاحًا.\n{app_url}"
+      },
+      "update_staged": {
+        "subject": "تم تجهيز التحديث - {app_name}",
+        "body": "تم تجهيز التحديث\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتم تجهيز الإصدار {version}. سيؤدي إعادة تشغيل الخدمة إلى تطبيقه.\n{app_url}"
       }
     }
+  },
+  "format": {
+    "date": "02/01/2006",
+    "time": "3:04 PM",
+    "datetime": "02/01/2006 15:04:05 MST",
+    "digits": "٠١٢٣٤٥٦٧٨٩",
+    "am": "ص",
+    "pm": "م"
   }
 }

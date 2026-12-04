@@ -430,6 +430,16 @@ func DoUpdate(ctx context.Context, release *Release) error {
 // DoUpdateWithClient downloads and verifies a release through the supplied
 // shared outbound client when present.
 func DoUpdateWithClient(ctx context.Context, release *Release, sharedClient *http.Client) error {
+	return doUpdateWithClient(ctx, release, "", sharedClient)
+}
+
+// DoUpdateVersionWithClient installs release as a readiness-gated transaction
+// whose rollback record includes the currently running version.
+func DoUpdateVersionWithClient(ctx context.Context, release *Release, currentVersion string, sharedClient *http.Client) error {
+	return doUpdateWithClient(ctx, release, currentVersion, sharedClient)
+}
+
+func doUpdateWithClient(ctx context.Context, release *Release, currentVersion string, sharedClient *http.Client) error {
 	assetName := binaryAssetName()
 	var downloadURL string
 	for _, a := range release.Assets {
@@ -509,7 +519,24 @@ func DoUpdateWithClient(ctx context.Context, release *Release, sharedClient *htt
 		}
 	}
 
-	return replaceBinary(currentPath, tmpPath)
+	if strings.TrimSpace(currentVersion) == "" {
+		return replaceBinary(currentPath, tmpPath)
+	}
+	attemptedVersion := strings.TrimPrefix(release.TagName, "v")
+	if err := PreserveCurrentAndWritePending(currentPath, currentVersion, attemptedVersion); err != nil {
+		return fmt.Errorf("prepare update transaction: %w", err)
+	}
+	if err := replaceBinary(currentPath, tmpPath); err != nil {
+		_ = os.Remove(PendingUpdatePath(currentPath))
+		_ = os.Remove(currentPath + ".previous")
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Setenv(updateAttemptEnv, attemptedVersion); err != nil {
+			return fmt.Errorf("set update attempt marker")
+		}
+	}
+	return nil
 }
 
 // fetchExpectedChecksum downloads the release's sha256.txt asset and

@@ -149,14 +149,14 @@ func TestUpdateSendAvailable_NilMailer(t *testing.T) {
 	updateSendAvailable(nil, "admin@example.com", true, "1.2.3", "1.3.0", "stable")
 }
 
-// ─── updateSendInstalled ────────────────────────────────────────────────────
+// ─── NotifyUpdateInstalled ─────────────────────────────────────────────────
 
 // TestUpdateSendInstalled_Sends verifies the function sends an
 // update_installed email with snake_case vars when notify, Mailer, and
 // operatorEmail preconditions are met.
-func TestUpdateSendInstalled_Sends(t *testing.T) {
+func TestNotifyUpdateInstalled_Sends(t *testing.T) {
 	m := &mockMailer{enabled: true}
-	updateSendInstalled(m, "admin@example.com", true, "1.2.3", "1.3.0", "beta")
+	NotifyUpdateInstalled(m, "admin@example.com", true, "1.2.3", "1.3.0", "beta")
 	if len(m.calls) != 1 {
 		t.Fatalf("expected 1 email call, got %d", len(m.calls))
 	}
@@ -176,9 +176,9 @@ func TestUpdateSendInstalled_Sends(t *testing.T) {
 
 // TestUpdateSendInstalled_NotifyFalse verifies no email is sent when notify
 // is false, even with a valid Mailer and operatorEmail.
-func TestUpdateSendInstalled_NotifyFalse(t *testing.T) {
+func TestNotifyUpdateInstalled_NotifyFalse(t *testing.T) {
 	m := &mockMailer{enabled: true}
-	updateSendInstalled(m, "admin@example.com", false, "1.2.3", "1.3.0", "stable")
+	NotifyUpdateInstalled(m, "admin@example.com", false, "1.2.3", "1.3.0", "stable")
 	if len(m.calls) != 0 {
 		t.Errorf("expected no email when notify=false, got %d", len(m.calls))
 	}
@@ -186,17 +186,17 @@ func TestUpdateSendInstalled_NotifyFalse(t *testing.T) {
 
 // TestUpdateSendInstalled_SendErr verifies the send error is swallowed (only
 // logged) so the caller can continue toward RestartSelf.
-func TestUpdateSendInstalled_SendErr(t *testing.T) {
+func TestNotifyUpdateInstalled_SendErr(t *testing.T) {
 	m := &mockMailer{enabled: true, sendErr: errors.New("smtp down")}
-	updateSendInstalled(m, "admin@example.com", true, "1.2.3", "1.3.0", "stable")
+	NotifyUpdateInstalled(m, "admin@example.com", true, "1.2.3", "1.3.0", "stable")
 	if len(m.calls) != 1 {
 		t.Fatalf("expected 1 email call attempt, got %d", len(m.calls))
 	}
 }
 
 // TestUpdateSendInstalled_NilMailer verifies no panic when Mailer is nil.
-func TestUpdateSendInstalled_NilMailer(t *testing.T) {
-	updateSendInstalled(nil, "admin@example.com", true, "1.2.3", "1.3.0", "stable")
+func TestNotifyUpdateInstalled_NilMailer(t *testing.T) {
+	NotifyUpdateInstalled(nil, "admin@example.com", true, "1.2.3", "1.3.0", "stable")
 }
 
 // TestBackupSendFailed_MailerDisabled verifies no email when Enabled() returns false.

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -28,7 +29,6 @@ import (
 	"github.com/apimgr/cairnbin/src/common/retry"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/maintenance"
-	"github.com/apimgr/cairnbin/src/svcmgr"
 	"github.com/apimgr/cairnbin/src/updater"
 )
 
@@ -1051,14 +1051,11 @@ func applyRetention(cfg BackupConfig) error {
 // UpdateCheck returns a task that checks for a newer release on the configured
 // channel (PART 18/22, daily at 06:00, skippable). When autoInstall is false
 // the task only logs and, if notifyAvailable is true, fires an update_available
-// email. When autoInstall is true and an eligible release exists, the full
-// --update yes flow runs; on success, if notifyInstalled is true, an
-// update_installed email is sent before the process restarts. deferDays delays
+// email. When autoInstall is true and an eligible release exists, a root-started
+// Unix server stages it and requests a supervised restart. deferDays delays
 // eligibility: a release must be at least that many days old before the task
-// acts on it. A nil mailer or empty operatorEmail silently skips email. A
-// successful auto-install records the server.updated audit event on auditW
-// (nil disables audit logging), matching the manual --update yes path.
-func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail string, autoInstall bool, deferDays int, notifyAvailable, notifyInstalled bool, mailer Mailer, auditW *audit.Writer, httpClients ...*http.Client) func(ctx context.Context) error {
+// acts on it. A nil mailer or empty operatorEmail skips email.
+func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail string, autoInstall bool, deferDays int, notifyAvailable, notifyStaged, notifyFailed bool, mailer Mailer, auditW *audit.Writer, dataDir string, startedElevated bool, onStaged func(), httpClients ...*http.Client) func(ctx context.Context) error {
 	var httpClient *http.Client
 	if len(httpClients) > 0 {
 		httpClient = httpClients[0]
@@ -1099,45 +1096,44 @@ func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail 
 		if !autoInstall {
 			return nil
 		}
-		log.Printf("update_check: auto_install enabled — installing %s", rel.TagName)
-		installCtx, installCancel := context.WithTimeout(ctx, 5*time.Minute)
-		defer installCancel()
-		if err := updater.DoUpdateWithClient(installCtx, rel, httpClient); err != nil {
-			return fmt.Errorf("update_check: auto-install failed: %w", err)
-		}
-		log.Printf("update_check: installed %s — restarting", rel.TagName)
-		auditServerUpdated(auditW, currentVersion, rel.TagName)
-		updateSendInstalled(mailer, operatorEmail, notifyInstalled, currentVersion, rel.TagName, branch)
-		// PART 22: prefer a service-manager restart when a system service is
-		// running; fall back to re-exec'ing the new binary in place.
-		if restarted, svcErr := svcmgr.RestartAfterUpdate(); restarted {
-			if svcErr != nil {
-				return fmt.Errorf("update_check: service restart failed: %w", svcErr)
+		if !startedElevated || runtime.GOOS == "windows" {
+			log.Printf("update_check: install skipped for %s because this server did not start with system privileges", rel.TagName)
+			if auditW != nil {
+				auditW.Log(audit.Entry{Event: "update.install_skipped", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Details: map[string]any{"reason": "not_elevated", "version": rel.TagName}})
 			}
 			return nil
 		}
-		if restartErr := updater.RestartSelf(); restartErr != nil {
-			return fmt.Errorf("update_check: restart failed: %w", restartErr)
+		log.Printf("update_check: auto_install enabled — staging %s", rel.TagName)
+		installCtx, installCancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer installCancel()
+		if err := updater.StageUpdateForBranch(installCtx, rel, branch, dataDir, httpClient); err != nil {
+			if auditW != nil {
+				auditW.Log(audit.Entry{Event: "update.failed", Severity: audit.SeverityError, Result: audit.ResultFailure, Details: map[string]any{"version": rel.TagName, "failure_stage": "staging", "reason": "release download or checksum verification failed"}})
+			}
+			if notifyFailed && mailer != nil && mailer.Enabled() && strings.TrimSpace(operatorEmail) != "" {
+				if sendErr := mailer.Send(operatorEmail, "update_failed", map[string]string{
+					"version": rel.TagName, "previous_version": currentVersion,
+					"failure_stage": "staging", "reason": "release download or checksum verification failed",
+				}); sendErr != nil {
+					log.Printf("update_check: failed to send update_failed email: %v", sendErr)
+				}
+			}
+			return fmt.Errorf("update_check: staging failed: %w", err)
+		}
+		log.Printf("update_check: staged %s; service will restart to apply it", rel.TagName)
+		if auditW != nil {
+			auditW.Log(audit.Entry{Event: "update.staged", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Details: map[string]any{"version": rel.TagName}})
+		}
+		if notifyStaged && mailer != nil && mailer.Enabled() && strings.TrimSpace(operatorEmail) != "" {
+			if err := mailer.Send(operatorEmail, "update_staged", map[string]string{"version": rel.TagName, "new_version": rel.TagName}); err != nil {
+				log.Printf("update_check: failed to send update_staged email: %v", err)
+			}
+		}
+		if onStaged != nil {
+			onStaged()
 		}
 		return nil
 	}
-}
-
-// auditServerUpdated records the server.updated audit event (old and new
-// version) after the scheduled auto-install path replaces the binary.
-func auditServerUpdated(w *audit.Writer, oldVersion, newVersion string) {
-	if w == nil {
-		return
-	}
-	w.Log(audit.Entry{
-		Event:    "server.updated",
-		Severity: audit.SeverityInfo,
-		Result:   audit.ResultSuccess,
-		Details: map[string]any{
-			"old_version": oldVersion,
-			"new_version": newVersion,
-		},
-	})
 }
 
 // updateSendAvailable sends an update_available email when notify is true and
@@ -1155,18 +1151,35 @@ func updateSendAvailable(mailer Mailer, operatorEmail string, notify bool, curre
 	}
 }
 
-// updateSendInstalled sends an update_installed email when notify is true and
-// the Mailer, OperatorEmail preconditions are met (PART 17/18).
-func updateSendInstalled(mailer Mailer, operatorEmail string, notify bool, currentVersion, newVersion, branch string) {
+// AuditUpdateInstalled records the successful installation only after the
+// replacement server has reported readiness.
+func AuditUpdateInstalled(w *audit.Writer, previousVersion, newVersion string) {
+	if w == nil {
+		return
+	}
+	w.Log(audit.Entry{
+		Event:    "update.installed",
+		Severity: audit.SeverityInfo,
+		Result:   audit.ResultSuccess,
+		Details: map[string]any{
+			"previous_version": previousVersion,
+			"new_version":      newVersion,
+		},
+	})
+}
+
+// NotifyUpdateInstalled sends the configured operator notification after the
+// replacement server has passed its readiness check.
+func NotifyUpdateInstalled(mailer Mailer, operatorEmail string, notify bool, previousVersion, newVersion, branch string) {
 	if !notify || mailer == nil || !mailer.Enabled() || operatorEmail == "" {
 		return
 	}
 	if err := mailer.Send(operatorEmail, "update_installed", map[string]string{
-		"current_version": currentVersion,
+		"current_version": previousVersion,
 		"new_version":     newVersion,
 		"branch":          branch,
 	}); err != nil {
-		log.Printf("update_check: failed to send update_installed email: %v", err)
+		log.Printf("update: failed to send update_installed email: %v", err)
 	}
 }
 

@@ -379,6 +379,17 @@ func TestPurgeData_RootBranches(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix path test")
 	}
+	tempRoot := t.TempDir()
+	for name, path := range map[string]string{
+		"CONFIG_DIR": filepath.Join(tempRoot, "config"),
+		"DATA_DIR":   filepath.Join(tempRoot, "data"),
+		"CACHE_DIR":  filepath.Join(tempRoot, "cache"),
+		"LOG_DIR":    filepath.Join(tempRoot, "log"),
+		"BACKUP_DIR": filepath.Join(tempRoot, "backup"),
+		"PID_FILE":   filepath.Join(tempRoot, "data", "cairnbin.pid"),
+	} {
+		t.Setenv(name, path)
+	}
 
 	// Create the paths-derived directories purgeData is expected to remove
 	dirs := purgeDirs()

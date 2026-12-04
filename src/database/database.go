@@ -332,7 +332,7 @@ func NewDatabaseWithPool(dbType, path string, pool PoolConfig) (DB, error) {
 
 // NewDatabaseWithToken creates a database connection, passing token through to
 // drivers that authenticate against a remote server. The sqlite driver ignores
-// it; the libsql driver uses it when the URL carries no authToken parameter.
+// it; the libsql driver passes it as a connector option, never in the URL.
 // Driver aliases follow AI.md PART 3: sqlite/sqlite2/sqlite3 and libsql/turso.
 func NewDatabaseWithToken(dbType, path, token string, pool PoolConfig) (DB, error) {
 	db, err := newDatabaseWithToken(dbType, path, token, pool)

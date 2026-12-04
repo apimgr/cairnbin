@@ -377,11 +377,19 @@ func (m *Mailer) renderTemplate(name string, vars map[string]string) (string, er
 		return "", err
 	}
 
+	lang := "en"
+	if current := m.lang.Load(); current != nil {
+		lang = *current
+	}
+	zone := strings.TrimSpace(os.Getenv("TZ"))
+	if zone == "" {
+		zone = "America/New_York"
+	}
 	global := map[string]string{
 		"app_name":  m.appName,
 		"app_url":   m.appURL,
 		"fqdn":      m.fqdn,
-		"timestamp": time.Now().UTC().Format("2006-01-02 15:04:05 UTC"),
+		"timestamp": i18n.FormatTimeInZone(time.Now(), lang, zone),
 		"year":      time.Now().UTC().Format("2006"),
 	}
 	localizedDefault := strings.Contains(raw, "{email_subject}") || strings.Contains(raw, "{email_body}")
@@ -394,10 +402,6 @@ func (m *Mailer) renderTemplate(name string, vars map[string]string) (string, er
 			values[k] = v
 		}
 		prefix := "email.templates." + name + "."
-		lang := "en"
-		if current := m.lang.Load(); current != nil {
-			lang = *current
-		}
 		global["email_subject"] = i18n.TranslateFormat(lang, prefix+"subject", values)
 		global["email_body"] = i18n.TranslateFormat(lang, prefix+"body", values)
 	}

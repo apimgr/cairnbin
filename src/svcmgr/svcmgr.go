@@ -16,6 +16,10 @@ import (
 	"github.com/apimgr/cairnbin/src/pid"
 )
 
+// IsElevated reports whether the current process has root or administrator
+// privileges on the current platform.
+func IsElevated() bool { return isElevated() }
+
 const (
 	appName     = "cairnbin"
 	orgName     = "apimgr"

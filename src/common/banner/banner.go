@@ -175,7 +175,7 @@ func extractPort(url string) string {
 
 // startupDatetime formats the startup timestamp in the server timezone, using
 // America/New_York when TZ is unset and the required padded date format.
-func startupDatetime(t time.Time) string {
+func startupDatetime(t time.Time, lang string) string {
 	if t.IsZero() {
 		t = time.Now()
 	}
@@ -190,7 +190,7 @@ func startupDatetime(t time.Time) string {
 	if location == nil {
 		location = time.UTC
 	}
-	return t.In(location).Format("January 02, 2006 at 15:04:05 MST")
+	return i18n.FormatTimeInZone(t, lang, location.String())
 }
 
 // bannerURLs builds the ordered list of overlay/extra rows — Tor, I2P, SMTP,
@@ -280,7 +280,7 @@ func printStartupBannerFull(w io.Writer, cfg BannerConfig, size terminal.Termina
 	if url := listeningURL(cfg); url != "" {
 		wrappedRow(fmt.Sprintf("  📡 Listening on %s", url))
 	}
-	wrappedRow(fmt.Sprintf("  ✅ Server started on %s", startupDatetime(cfg.StartedAt)))
+	wrappedRow(fmt.Sprintf("  ✅ Server started on %s", startupDatetime(cfg.StartedAt, cfg.Lang)))
 	_, _ = fmt.Fprintln(w, colorize("╰"+line+"╯", "36"))
 }
 
@@ -295,7 +295,7 @@ func printStartupBannerCompact(w io.Writer, cfg BannerConfig, width int) {
 	if url := listeningURL(cfg); url != "" {
 		writeCompactLines(w, fmt.Sprintf("📡 Listening: %s", url), width, "32")
 	}
-	writeCompactLines(w, fmt.Sprintf("✅ Started: %s", startupDatetime(cfg.StartedAt)), width, "")
+	writeCompactLines(w, fmt.Sprintf("✅ Started: %s", startupDatetime(cfg.StartedAt, cfg.Lang)), width, "")
 }
 
 // printStartupBannerMinimal prints the abbreviated banner for 40-59 cols:
@@ -337,7 +337,7 @@ func printStartupBannerPlain(w io.Writer, cfg BannerConfig, width int) {
 	if url := listeningURL(cfg); url != "" {
 		writeCompactLines(w, "Listening: "+url, width, "")
 	}
-	writeCompactLines(w, "Started: "+startupDatetime(cfg.StartedAt), width, "")
+	writeCompactLines(w, "Started: "+startupDatetime(cfg.StartedAt, cfg.Lang), width, "")
 }
 
 func writeCompactLines(w io.Writer, text string, width int, color string) {
