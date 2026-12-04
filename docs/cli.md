@@ -244,7 +244,7 @@ cairnbin --maintenance scheduler enable <id>
 cairnbin --maintenance scheduler disable <id>
 ```
 
-Task state and history are read from the configured database. Enable/disable changes are stored in `yaml.d/maintenance.yml`; manual runs use the same registered task function and persistence path as scheduled runs.
+Task state and history are read from the configured database. Enable/disable changes are stored in the file currently supplying the scheduler setting; manual runs use the same registered task function and persistence path as scheduled runs.
 
 ## Shell Pipeline Examples
 

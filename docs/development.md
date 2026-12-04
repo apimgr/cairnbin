@@ -134,7 +134,7 @@ The built-in scheduler runs the following tasks automatically:
 
 Configurable cron schedules use `server.scheduler.timezone` (default
 `America/New_York`) and can be overridden under `server.scheduler.tasks` in
-`yaml.d/maintenance.yml`. `log_rotation` always uses UTC, and
+`server.yml` or the file supplying the scheduler setting. `log_rotation` always uses UTC, and
 `public_ip_refresh` is fixed at startup and every 12 hours. Task state and
 execution history persist in the configured database; inspect or run tasks
 with the server binary's `--maintenance scheduler` commands.

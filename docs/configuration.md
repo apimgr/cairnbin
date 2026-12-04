@@ -1,16 +1,58 @@
 # Configuration
 
-The server reads `server.yml`, ordered `yaml.d/*.yml` area files, and `secrets.yml` from the config directory. First run creates the node-specific `server.yml`; the rest use built-in defaults until an area file is present. `secrets.yml` is merged last. CLI flags and runtime environment variables override file values, except `DATABASE_DRIVER`, `DATABASE_URL`, and `CACHE_URL`, which seed saved connections only on first run.
+The server uses built-in defaults and merges optional configuration files with process settings and command-line flags.
 
-## Config File Location
+## Files
 
 | Platform | Path |
 |----------|------|
-| Linux    | `/etc/apimgr/cairnbin/server.yml` |
-| macOS    | `/Library/Application Support/apimgr/cairnbin/server.yml` |
-| Docker   | `/config/cairnbin/server.yml` |
+| Platform | Config directory |
+|----------|------------------|
+| Linux system install | `/etc/apimgr/cairnbin/` |
+| Linux user install | `~/.config/apimgr/cairnbin/` |
+| macOS | `/Library/Application Support/apimgr/cairnbin/` (system) or `~/Library/Application Support/apimgr/cairnbin/` (user) |
+| Container | `/config/cairnbin/` |
 
-Override the directory with: `--config /path/to/config-dir` (the file inside is always `server.yml`)
+`--config /path/to/config-dir` overrides the directory. `server.yml` is the base and is created on first run. Optional `server.d/*.yml` and `server.d/*.yaml` files override it in byte-wise filename order; hidden files, backups, other extensions and subdirectories are ignored. `secrets.yml` is the single credentials file and is merged after the drop-ins. The server never creates files in `server.d/`.
+
+## Precedence (lowest to highest)
+
+Built-in defaults → `server.yml` → `server.d/` drop-ins in byte-wise filename order → `secrets.yml` → every-start environment variables → command-line flags.
+
+Maps merge recursively by key; a scalar or list replaces the lower value. For example, if `server.yml` sets `server.port: 8080`, `server.d/20-listener.yml` sets it to `9090`, and `PORT=7000` is present, the effective port is `7000`. Removing `PORT` makes the drop-in's `9090` effective.
+
+## Missing, empty and invalid values
+
+Missing and `null` values do not override lower layers. Empty values (`""`, `[]`, `{}`), invalid types, out-of-range values and values rejected by validation fall through to the next lower layer; invalid values produce one warning naming the file, line and key. An unparseable file is skipped at startup and retains its last good copy during reload. The empty-value exceptions are setting-specific; consult each setting's reference entry for its documented empty meaning.
+
+## Where changes are saved
+
+Server-generated changes and CLI-managed settings are saved to the file that currently supplies the setting. When only a built-in default supplies it, the server uses `server.yml`. Credentials are written to `secrets.yml`. The server preserves unrelated keys and comments, writes atomically with mode `0600`, and refuses a change when its supplying file is read-only. It does not move settings between files, except that credentials found outside `secrets.yml` are moved there.
+
+## Environment variables
+
+Every-start variables override files and are never stored. Init-only variables are read on first run only; later changes have no effect.
+
+| Every-start variable | Effect |
+|----------------------|--------|
+| `CONFIG_DIR`, `DATA_DIR`, `LOG_DIR`, `DATABASE_DIR`, `BACKUP_DIR`, `CACHE_DIR` | Locate application files and directories |
+| `PORT`, `LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ` | Configure listener, hostname, run mode, debug mode, PID file or server time zone |
+| `NO_COLOR`, `TERM` | Shape terminal output |
+
+| Init-only variable | Seeds |
+|--------------------|-------|
+| `APPLICATION_NAME`, `APPLICATION_TAGLINE` | `server.branding.title`, `server.branding.tagline` |
+| `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL` | Saved database or cache connection |
+| `I2P_ENABLED` | `server.i2p.enabled` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS`, `SMTP_PASSWORD`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | SMTP settings; password goes to `secrets.yml` |
+
+## Upgrading
+
+If `server.d/` is absent and legacy `yaml.d/` exists, startup renames it to `server.d/`. If both exist, `server.d/` wins and the legacy directory is ignored with one warning. A read-only config directory leaves `yaml.d/` in place and reads it as the drop-in directory. Legacy setting names are renamed in place in the file where they occur, with a byte-for-byte `.bak` copy beside that file.
+
+## Reference
+
+The sections below document Cairnbin's settings, defaults, behavior, and reload requirements. There are no well-known settings defined by this project. Public health endpoint toggles are listed under [Health checks](#health-checks).
 
 ## CLI Flags
 
@@ -127,7 +169,7 @@ and fall back to the defaults above.
 
 ## Complete Settings Index
 
-The following settings use these dotted paths in the merged configuration. The area-file table below shows their home; runtime-generated addresses are maintained by the server.
+The following settings use these dotted paths in the merged configuration. Runtime-generated addresses are maintained by the server. Operators may place any setting in `server.yml` or a drop-in.
 
 | Path | Settings | Purpose |
 |------|----------|---------|
@@ -135,7 +177,7 @@ The following settings use these dotted paths in the merged configuration. The a
 | `server.tokens` | `max_linked`, `cookie_max_age`, `idle_purge_days` | Owner-token limits and cleanup. |
 | `server.contact.{admin,security,abuse,general}` | `email`, `webhooks` | Admin email is required for operator email alerts and has no generated default. Empty security email falls back to admin for internal delivery, while public security pages omit the email; abuse/general follow their documented delivery fallback and never publish admin. Webhook URLs and signing secrets are private and live in `secrets.yml`. |
 | `server.contact.dpo` | `name`, `email` | Public data-protection contact. An empty email falls back to the general contact address; the administrator address is never shown on the public DPO page. |
-| `server.pages.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, `antispam.*`, `success_message` | Contact form behavior. Help content remains configuration-driven; other page content is in `yaml.d/branding.yml`. |
+| `server.pages.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, `antispam.*`, `success_message` | Contact form behavior. Help content remains configuration-driven; other page content uses `server.branding.content`. |
 | `server.database` | `driver`, `url`, `token`, `ssl_ca`, `pool.max_open`, `pool.max_idle`, `pool.max_lifetime`, `pool.max_idle_time` | SQLite or remote libSQL/Turso storage and connection pooling. SQLite is the local default. `ssl_ca` is ignored by libSQL, which uses the host trust store. |
 | `paste` | `max_size`, `default_expiry`, `default_language`, `max_burn_after`, `allow_unlisted` | Paste size, expiry, language, burn-after-read, and whether unlisted visibility is allowed. Per-owner default visibility is managed in Preferences. `max_size` defaults to `10mb`, hot-reloads from config files, and accepts `0` for unlimited native pastes. |
 | `server.cache` | `type`, `url`, `host`, `port`, `username`, `password`, `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl` | In-memory or remote Redis/Valkey cache. `url` takes precedence over individual connection fields. TLS file paths are resolved inside `{config_dir}/ssl/`; referenced CA and client-certificate files are included in backups automatically, even without `--include-ssl`. |
@@ -178,21 +220,7 @@ paste:
 
 Size suffixes are binary (`kb`, `mb`, `gb`, or `tb`). Bare numbers mean MiB. The limit applies to JSON, raw, URL-encoded, and multipart create requests. Compatibility endpoints use the lower of `paste.max_size` and their fixed 10 MiB request-body cap.
 
-The generated first-run `server.yml` contains node settings only. Area files are created when migration or an explicit configuration writer moves or saves those settings. The area-file homes are:
-
-| File | Sections |
-|------|----------|
-| `yaml.d/branding.yml` | `server.branding`, `server.seo`, `web.ui` |
-| `yaml.d/web.yml` | `web.*` except `web.ui`; CORS, CSRF, compression, health alias, i18n, and URL detection |
-| `yaml.d/pages.yml` | `server.pages` |
-| `yaml.d/contact.yml` | `server.contact` |
-| `yaml.d/privacy.yml` | `server.privacy`, compliance, tracking |
-| `yaml.d/security.yml` | security, rate limits, GeoIP, limits, tokens, `data.*` |
-| `yaml.d/logs.yml`, `metrics.yml`, `notifications.yml` | corresponding `server.*` sections |
-| `yaml.d/tor.yml`, `i2p.yml` | overlay networking settings |
-| `yaml.d/maintenance.yml` | maintenance, scheduler, update, backup, restore |
-| `yaml.d/accounts.yml` | auth and account settings |
-| `yaml.d/app.yml` | other project-defined settings |
+A first run creates only `server.yml` and `secrets.yml`. Existing values remain in the file where the operator placed them; the server does not assign sections to named drop-in files. Any setting may appear in `server.yml` or any `server.d/*.yml` file.
 
 Credentials live in private `secrets.yml` and override the same key from other files. The server automatically migrates legacy monolithic settings at startup. For fields with special
 validation or privacy behavior, see the relevant section above and the
@@ -201,16 +229,20 @@ references.
 
 `server.cors.allowed_origins` defaults to `*`; configured origins are checked against the list. An explicit origin may receive `Access-Control-Allow-Credentials: true`; wildcard origins never do. Preflight responses list the exact supported content, authorization, CSRF, and fetch headers.
 
-Operator page content lives under `server.branding.content` in `yaml.d/branding.yml`; see [Branding and SEO](#branding-and-seo-serverbranding-serverseo) for formats and language selection.
+Operator page content lives under `server.branding.content` in `server.yml` or a `server.d/` drop-in; see [Branding and SEO](#branding-and-seo-serverbranding-serverseo) for formats and language selection.
 
 `server.pages.contact` configures the contact form. Its antispam settings control signed form tokens, rate limits, blocked content, strikes, and duplicate detection. About, privacy, terms, header, and footer content use `server.branding.content`; help Markdown remains under `server.pages.help.content` and may be one string for every language or a language map. A map selects the resolved request language, then `default`, then the built-in help content; it never falls back to an arbitrary map entry.
 
-Configuration may be split between `server.yml` and the optional `yaml.d/`
+Configuration may be split between `server.yml` and the optional `server.d/`
 directory beside it. The server loads `server.yml` first, then regular `*.yml`
-and `*.yaml` drop-ins in byte-wise filename order. Maps merge recursively;
-later scalars and lists replace earlier values. `secrets.yml` loads last. Hidden files, backups, other
-extensions and subdirectories are ignored. Explicit nulls and duplicate scalar
-keys are invalid; invalid values fall back to defaults, and an unreadable YAML file keeps its last good copy. The migration writes a private backup and moves area sections to their assigned files. Backups include `yaml.d/`, `secrets.yml`, and `assets/` when present.
+and `*.yaml` drop-ins in byte-wise filename order, then `secrets.yml`, runtime
+environment overrides and command-line flags. Maps merge recursively; later
+scalars and lists replace earlier values. Hidden files, backups, other
+extensions and subdirectories are ignored. Invalid values fall through to the
+next lower layer with a warning naming the source, line and key. An unreadable
+YAML file is skipped at startup and keeps its last good copy during reload.
+The server never splits settings between files. Backups include `server.d/`,
+`secrets.yml`, and `assets/` when present.
 
 Unknown keys and invalid field types are ignored with one sanitized warning per entry naming its file, line, and key. Invalid values use the configured default, and the source file is left unchanged; these entries do not block startup or maintenance commands.
 
@@ -393,7 +425,7 @@ is skipped (with a `backup.skipped_disk_full` audit event) when free
 space is less than 2x the last backup size or disk usage exceeds
 `maintenance.cleanup.disk_threshold` (default 90%).
 
-`--maintenance backup` archives `server.yml`, `yaml.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the local read-cache snapshot as `server.db` only when `server.database.cache.enabled` is true. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target host's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
+`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the local read-cache snapshot as `server.db` only when `server.database.cache.enabled` is true. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target host's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
 
 The individual files referenced by `server.cache.tls_ca`, `server.cache.tls_cert`, and `server.cache.tls_key` are always included from `{config_dir}/ssl/`, whether or not `--include-ssl` is set. When `server.ssl.cert` or `server.ssl.key` points outside that directory, only the referenced file is included under `ssl-external/`; restore places it in `{config_dir}/ssl/external/`, keeps the key owner-only, and rewrites the restored setting to that path. Files inside `{config_dir}/ssl/` are covered by `--include-ssl` instead.
 
@@ -458,9 +490,9 @@ both the dark and light themes.
 ## Environment Variables
 
 Environment variables are read individually; no `.env` file is loaded.
-Runtime overrides apply at every startup. `DATABASE_DRIVER`, `DATABASE_URL`,
-and `CACHE_URL` seed the saved database/cache connection on first run and are
-ignored after that, so later file or CLI changes remain authoritative.
+Only deployment-scoped variables override configuration at every startup.
+Identity, connection, mail and I2P variables seed configuration on first run
+only and are ignored on later starts.
 
 ### Server
 
@@ -473,24 +505,20 @@ than substituting `localhost`.
 | Variable | Description |
 |----------|-------------|
 | `PORT`   | Override listen port (dual format `"8090,8443"` supported) |
-| `CAIRNBIN_PORT` | Alias for `PORT` |
 | `LISTEN` | Listen address (default `[::]`, dual-stack; falls back only if IPv6 is unsupported; `0.0.0.0` is IPv4-only) |
-| `BASE_URL` | URL path prefix (for example, `/cairnbin`); request origin and trusted proxy headers supply the scheme and host |
 | `DOMAIN` | Optional comma-separated host list for public URLs and certificates; the first valid entry is primary. Without it, the server detects a host from the request, machine hostname, `HOSTNAME`, or a public IP. |
 | `MODE`   | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG`  | Enable debug endpoints when truthy |
+| `PID_FILE` | PID file path |
 | `TZ`     | Timezone (default: `America/New_York`) |
 
 ### Identity and limits
 
 | Variable | Description |
 |----------|-------------|
-| `SITE_TITLE` | Site title shown in the web UI |
 | `APPLICATION_NAME` | Application name (About/Help pages) |
 | `APPLICATION_TAGLINE` | Application tagline |
-| `MAX_SIZE` | Maximum paste size; accepts `kb`/`mb`/`gb`/`tb` suffixes (e.g. `100kb`, `20mb`, `1gb`), a bare number defaulting to MB (`5` = `5mb`), or `0`/negative for unlimited (default `10mb`) |
-| `MAX_SIZE_BYTES` | Deprecated alias for `MAX_SIZE` in raw bytes |
-| `THEME` | Default theme (`dark`, `light`, or `auto`) |
+| `I2P_ENABLED` | First-run value for `server.i2p.enabled` |
 | `NO_COLOR` | Disable all ANSI color output when set |
 
 ### Database and cache
