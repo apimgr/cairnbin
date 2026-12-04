@@ -52,7 +52,7 @@ If `server.d/` is absent and legacy `yaml.d/` exists, startup renames it to `ser
 
 ## Reference
 
-The sections below document Cairnbin's settings, defaults, behavior, and reload requirements. There are no well-known settings defined by this project. Public health endpoint toggles are listed under [Health checks](#health-checks).
+The sections below document Cairnbin's settings, defaults, behavior, and reload requirements. This project defines no well-known settings. Public health endpoint toggles are listed under [Health checks](#health-checks).
 
 ## CLI Flags
 
@@ -510,6 +510,14 @@ than substituting `localhost`.
 | `MODE`   | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG`  | Enable debug endpoints when truthy |
 | `PID_FILE` | PID file path |
+| `NO_COLOR` | Disable ANSI color when set and non-empty |
+| `TERM` | Terminal behavior; `dumb` disables control sequences and forces CLI mode |
+| `CONFIG_DIR` | Config directory (`--config` overrides it) |
+| `DATA_DIR` | Data directory (`--data` overrides it) |
+| `LOG_DIR` | Log directory (`--log` overrides it) |
+| `DATABASE_DIR` | Directory for SQLite database files |
+| `CACHE_DIR` | Cache directory |
+| `BACKUP_DIR` | Backup directory (`--backup` overrides it) |
 | `TZ`     | Timezone (default: `America/New_York`) |
 
 ### Identity and limits
@@ -519,7 +527,6 @@ than substituting `localhost`.
 | `APPLICATION_NAME` | Application name (About/Help pages) |
 | `APPLICATION_TAGLINE` | Application tagline |
 | `I2P_ENABLED` | First-run value for `server.i2p.enabled` |
-| `NO_COLOR` | Disable all ANSI color output when set |
 
 ### Database and cache
 
@@ -527,7 +534,6 @@ than substituting `localhost`.
 |----------|-------------|
 | `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`) |
 | `DATABASE_URL` | First-run database connection string; its scheme selects the driver |
-| `DATABASE_DIR` | Directory holding the SQLite DB |
 | `CACHE_URL` | First-run cache connection string (`valkey://` or `redis://`); its scheme selects the type |
 
 ### SMTP (email notifications)
@@ -550,28 +556,14 @@ Built-in email subjects and bodies use the server's configured `server.lang`;
 when it is empty or `auto`, the server locale fallback applies (`LC_ALL`, then
 `LANG`, then English). Custom templates remain operator-authored text.
 
-### Directory overrides
+### Command-scoped variables
 
-| Variable | Description |
-|----------|-------------|
-| `CONFIG_DIR` | Configuration directory |
-| `DATA_DIR` | Data directory |
-| `CACHE_DIR` | Cache directory |
-| `LOG_DIR` / `LOGS_DIR` | Log directory |
-| `BACKUP_DIR` | Backup directory |
-| `PID_FILE` | PID file path |
+These variables are read only by the named command. They are not applied to
+the running server and are never written to configuration files.
 
-### termbin compatibility listener
-
-| Variable | Description |
-|----------|-------------|
-| `TERMBIN_ENABLED` | Enable the raw-TCP termbin/fiche compat listener (default: `true`) |
-| `TERMBIN_PORT`    | termbin listener port (default: `9999`) |
-| `TERMBIN_MAX_SIZE`| Max termbin payload in bytes (default: `32768`) |
-| `TERMBIN_TIMEOUT` | termbin idle/read timeout (default: `5s`) |
-
-### I2P compatibility listener
-
-| Variable | Description |
-|----------|-------------|
-| `I2P_ENABLED` | Override I2P enablement (built-in default: `true` in containers, `false` elsewhere) |
+| Variable | Read by | Effect |
+|----------|---------|--------|
+| `CAIRNBIN_BACKUP_PASSWORD` | `--maintenance restore`, `--maintenance backup test` | Archive password; never logged |
+| `CAIRNBIN_BACKUP_PASSWORD_NEW` | `--maintenance restore` | New scheduled-backup password after restoring an encrypted archive; never logged |
+| `CAIRNBIN_OUTPUT_COLOR` | Binary terminal output | Sets `output.color` |
+| `CAIRNBIN_OUTPUT_EMOJI` | Binary terminal output | Sets `output.emoji` |
