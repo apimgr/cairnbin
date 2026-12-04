@@ -199,7 +199,7 @@ Native capabilities, exposed on both the API surface and the browser frontend:
 - View a paste embedded — iframe-embeddable rendering of a paste
 - Get a paste's QR code — as a page and as a PNG image
 - Delete a paste — requires the paste's owner token, or the operator token which may delete any paste
-- List recent public pastes anonymously, or list the authenticated owner's non-expired pastes (including unlisted) with `scope=owned` — paginated (max 250/page), searchable by ID/title/content, filterable by content type, sortable by date/name/views/id in either order
+- List recent public pastes anonymously, or list the authenticated owner's non-expired pastes (including unlisted) in the browser frontend and API with `scope=owned` — paginated (max 250/page), searchable by ID/title/content, filterable by content type, sortable by date/name/views/id in either order
 - Scheduler status and manual task control through the server binary's `--maintenance scheduler` commands
 - API documentation UIs — Swagger and GraphQL browsers
 
