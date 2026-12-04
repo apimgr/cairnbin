@@ -150,7 +150,9 @@ treated as Tor hidden-service traffic:
 - `/.well-known/security.txt` serves a Tor variant: onion URLs only,
   `Contact: mailto:` uses `server.tor.contact_email` (omitted entirely when
   unset — never the clearnet email), and `Preferred-Languages` is
-  omitted to reduce fingerprinting
+  omitted to reduce fingerprinting; on clearnet it is derived from the
+  configured available languages with the default first, and omitted when
+  only one language is available
 - CORS headers answer with the onion origin; the clearnet or
   operator-configured origin is never emitted on Tor responses
 - Contact, abuse, and security emails shown on Tor pages come from

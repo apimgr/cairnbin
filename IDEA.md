@@ -19,8 +19,8 @@ license: MIT
 binary: cairnbin
 client_binary: cairnbin-cli
 api_version: v1
-owner_token: cairnbin_owner_token_karmassz
-owner_token_legacy: cairnbin_owner_token_rU3uW5Ze
+owner_token: xxxxx
+owner_token_legacy: xxxxx
 tagline: Drop-in compatibility for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche.
 
 ## Business logic
@@ -292,6 +292,24 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | `/u/{id}` | GET | Redirect a short link through the Microbin alias. |
 | `/view/{id}` | GET | Render a Stikked-compatible paste view without redirecting links. |
 | `/view/raw/{id}` | GET | Return literal content through the Stikked-compatible raw route. |
+| `/.well-known/llms.txt` | GET | Return the service's machine-readable description. |
+| `/server/about` | GET | Render server information. |
+| `/server/auth/login` | GET | Redirect the unsupported login route to the homepage. |
+| `/server/auth/login` | POST | Redirect the unsupported login action to the homepage. |
+| `/server/auth/logout` | GET | Redirect the unsupported logout route to the homepage. |
+| `/server/auth/logout` | POST | Redirect the unsupported logout action to the homepage. |
+| `/server/auth/register` | GET | Redirect the unsupported registration route to the homepage. |
+| `/server/auth/register` | POST | Redirect the unsupported registration action to the homepage. |
+| `/server/auth/settings` | GET | Redirect the unsupported account settings route to the homepage. |
+| `/server/auth/settings` | POST | Redirect the unsupported account settings action to the homepage. |
+| `/server/contact` | GET | Render the public contact form. |
+| `/server/contact` | POST | Submit a public contact message. |
+| `/server/help` | GET | Render help and compatibility guidance. |
+| `/server/terms` | GET | Render the terms of service. |
+| `/login` | POST | Redirect the unsupported login action to the homepage. |
+| `/logout` | POST | Redirect the unsupported logout action to the homepage. |
+| `/register` | POST | Redirect the unsupported registration action to the homepage. |
+| `/settings` | POST | Redirect the unsupported settings action to the homepage. |
 | `/auth/{id}` | GET | Redirect the unsupported legacy authentication route to the homepage. |
 | `/auth_raw/{id}` | GET | Redirect the unsupported legacy raw-authentication route to the homepage. |
 | `/auth_remove_private/{id}` | GET | Redirect the unsupported legacy private-delete route to the homepage. |

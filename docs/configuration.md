@@ -101,10 +101,12 @@ server:
         review_max_seconds: 900
         duplicate_window_hours: 24
 
-database:
-  driver: "sqlite"
-  # Default: {data_dir}/db/server.db.
-  url: ""
+  database:
+    driver: "sqlite"
+    # Default: {data_dir}/db/server.db.
+    url: ""
+    # libSQL uses the host trust store instead of a per-connection CA.
+    ssl_ca: ""
 
 web:
   csp:
@@ -134,7 +136,7 @@ The following settings use these dotted paths in the merged configuration. The a
 | `server.contact.{admin,security,abuse,general}` | `email`, `webhooks` | Admin email is required for operator email alerts and has no generated default. Empty security email falls back to admin for internal delivery, while public security pages omit the email; abuse/general follow their documented delivery fallback and never publish admin. Webhook URLs and signing secrets are private and live in `secrets.yml`. |
 | `server.contact.dpo` | `name`, `email` | Public data-protection contact. An empty email falls back to the general contact address; the administrator address is never shown on the public DPO page. |
 | `server.pages.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, `antispam.*`, `success_message` | Contact form behavior. Help content remains configuration-driven; other page content is in `yaml.d/branding.yml`. |
-| `database` | `driver`, `url`, `token`, `pool.max_open`, `pool.max_idle`, `pool.max_lifetime`, `pool.max_idle_time` | SQLite or remote libSQL/Turso storage and connection pooling. SQLite is the local default. |
+| `server.database` | `driver`, `url`, `token`, `ssl_ca`, `pool.max_open`, `pool.max_idle`, `pool.max_lifetime`, `pool.max_idle_time` | SQLite or remote libSQL/Turso storage and connection pooling. SQLite is the local default. `ssl_ca` is ignored by libSQL, which uses the host trust store. |
 | `paste` | `max_size`, `default_expiry`, `default_language`, `max_burn_after`, `allow_unlisted` | Paste size, expiry, language, burn-after-read, and whether unlisted visibility is allowed. Per-owner default visibility is managed in Preferences. `max_size` defaults to `10mb`, hot-reloads from config files, and accepts `0` for unlimited native pastes. |
 | `server.cache` | `type`, `url`, `host`, `port`, `username`, `password`, `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl` | In-memory or remote Redis/Valkey cache. `url` takes precedence over individual connection fields. TLS file paths are resolved inside `{config_dir}/ssl/`; referenced CA and client-certificate files are included in backups automatically, even without `--include-ssl`. |
 | `server.metrics` | `enabled`, `include_system`, `include_runtime`, `token` (legacy Prometheus token), `auth.allow_unauthenticated`, `auth.tokens.{prometheus,grafana}`, `root.enabled`, `duration_buckets`, `size_buckets` | Prometheus and Grafana metrics services, their credentials, and optional `/metrics` alias. Empty per-service tokens are generated at startup and saved in owner-only `secrets.yml`. |
@@ -219,8 +221,9 @@ server:
   branding:
     # display name; empty falls back to the project name
     title: "cairnbin"
-    tagline: ""
-    description: ""
+    # One string applies to every language; a map is resolved per request.
+    tagline: {en: "Share pastes quickly", de: "Pastes schnell teilen"}
+    description: {en: "A public paste service", de: "Ein öffentlicher Paste-Dienst"}
   seo:
     keywords: []
     author: ""
