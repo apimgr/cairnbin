@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -2851,19 +2852,65 @@ func LoadFile(path string) (*Config, error) {
 // new configuration. Existing saved connection settings remain authoritative.
 func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
-	databaseDriver := strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))
+	databaseType := strings.TrimSpace(os.Getenv("DB_TYPE"))
+	legacyDatabaseDriver := strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))
+	databaseHost := strings.TrimSpace(os.Getenv("DB_HOST"))
+	databaseToken := os.Getenv("DB_TOKEN")
 	cacheURL := strings.TrimSpace(os.Getenv("CACHE_URL"))
+	ignoredDatabaseVars := []string{}
+	for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			ignoredDatabaseVars = append(ignoredDatabaseVars, name)
+		}
+	}
+	if databaseType != "" && legacyDatabaseDriver != "" && !strings.EqualFold(databaseType, legacyDatabaseDriver) {
+		log.Printf("config: DATABASE_DRIVER is ignored because DB_TYPE takes precedence")
+	}
+	if databaseType == "" {
+		databaseType = legacyDatabaseDriver
+	}
+	setDatabaseURL := databaseURL != ""
+	databaseEnvNames := make([]string, 0, 8)
+	for name, value := range map[string]string{
+		"DB_TYPE": os.Getenv("DB_TYPE"), "DATABASE_DRIVER": legacyDatabaseDriver,
+		"DB_HOST": databaseHost, "DB_TOKEN": databaseToken,
+		"DB_PORT": os.Getenv("DB_PORT"), "DB_NAME": os.Getenv("DB_NAME"),
+		"DB_USER": os.Getenv("DB_USER"), "DB_PASSWORD": os.Getenv("DB_PASSWORD"),
+	} {
+		if strings.TrimSpace(value) != "" {
+			databaseEnvNames = append(databaseEnvNames, name)
+		}
+	}
+	sort.Strings(databaseEnvNames)
+	if databaseURL != "" {
+		parsed, err := url.Parse(databaseURL)
+		if err == nil && (strings.EqualFold(parsed.Scheme, "libsql") || strings.EqualFold(parsed.Scheme, "libsqls") || strings.EqualFold(parsed.Scheme, "turso")) {
+			filtered := databaseEnvNames[:0]
+			for _, name := range databaseEnvNames {
+				if name != "DB_TOKEN" {
+					filtered = append(filtered, name)
+				}
+			}
+			databaseEnvNames = filtered
+		}
+	}
 	if !firstRun {
 		if databaseURL != "" && cfg.Server.Database.Path != "" && databaseURL != cfg.Server.Database.Path {
 			log.Printf("config: DATABASE_URL is ignored because saved server.database.url is authoritative")
 		}
-		if databaseURL == "" && databaseDriver != "" && !strings.EqualFold(databaseDriver, cfg.Server.Database.Type) {
-			log.Printf("config: DATABASE_DRIVER is ignored because saved server.database.driver is authoritative")
+		if !setDatabaseURL && len(databaseEnvNames) > 0 {
+			log.Printf("config: %s is ignored because database environment is init-only", strings.Join(databaseEnvNames, ", "))
 		}
 		if cacheURL != "" && cfg.Server.Cache.URL != "" && cacheURL != cfg.Server.Cache.URL {
 			log.Printf("config: CACHE_URL is ignored because saved server.cache.url is authoritative")
 		}
 		return
+	}
+	if setDatabaseURL && len(databaseEnvNames) > 0 {
+		log.Printf("config: DATABASE_URL takes precedence; ignoring %s", strings.Join(databaseEnvNames, ", "))
+	}
+	if !setDatabaseURL && len(ignoredDatabaseVars) > 0 {
+		log.Printf("config: %s are ignored because SQLite and libSQL do not use them", strings.Join(ignoredDatabaseVars, ", "))
 	}
 	if databaseURL != "" {
 		cleanURL, urlToken := normalizeLibSQLURL(databaseURL)
@@ -2885,13 +2932,33 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 		if parsed, err := url.Parse(databaseURL); err == nil {
 			switch strings.ToLower(parsed.Scheme) {
 			case "libsql", "libsqls", "turso":
+				if databaseType != "" && !strings.EqualFold(databaseType, "libsql") && !strings.EqualFold(databaseType, "turso") {
+					log.Printf("config: DATABASE_URL scheme selects libSQL; DB_TYPE and DATABASE_DRIVER are ignored")
+				}
 				cfg.Server.Database.Type = "libsql"
+				if urlToken == "" && databaseToken != "" {
+					cfg.Server.Database.Token = databaseToken
+					cfg.setFieldSource("server.database.token", "generated")
+				}
 			case "sqlite", "sqlite2", "sqlite3", "file":
+				if databaseType != "" && !strings.EqualFold(databaseType, "sqlite") && !strings.EqualFold(databaseType, "sqlite2") && !strings.EqualFold(databaseType, "sqlite3") {
+					log.Printf("config: DATABASE_URL scheme selects SQLite; DB_TYPE and DATABASE_DRIVER are ignored")
+				}
 				cfg.Server.Database.Type = "sqlite"
 			}
 		}
-	} else if databaseDriver != "" {
-		cfg.Server.Database.Type = databaseDriver
+	} else {
+		seedDatabaseHost(cfg, databaseType, databaseHost)
+		if databaseToken != "" {
+			if strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso") {
+				if cfg.Server.Database.Token == "" {
+					cfg.Server.Database.Token = databaseToken
+					cfg.setFieldSource("server.database.token", "generated")
+				}
+			} else {
+				log.Printf("config: DB_TOKEN is ignored because it is used only by libSQL")
+			}
+		}
 	}
 	if cacheURL != "" {
 		cfg.Server.Cache.URL = cacheURL
@@ -2913,6 +2980,56 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 			}
 		}
 	}
+}
+
+func seedDatabaseHost(cfg *Config, databaseType, databaseHost string) {
+	databaseType = strings.ToLower(strings.TrimSpace(databaseType))
+	switch databaseType {
+	case "sqlite2", "sqlite3":
+		databaseType = "sqlite"
+	case "turso":
+		databaseType = "libsql"
+	}
+	if databaseType != "" {
+		cfg.Server.Database.Type = databaseType
+	}
+	if databaseHost == "" {
+		if databaseType == "libsql" {
+			log.Printf("config: DB_HOST is required when DB_TYPE is libsql")
+			cfg.Server.Database.Path = ""
+		}
+		return
+	}
+	parsed, parseErr := url.Parse(databaseHost)
+	fileURL := parseErr == nil && strings.EqualFold(parsed.Scheme, "file")
+	absolutePath := filepath.IsAbs(databaseHost)
+	if fileURL || absolutePath {
+		if databaseType != "" && databaseType != "sqlite" {
+			log.Printf("config: DB_HOST identifies SQLite; it takes precedence over DB_TYPE")
+		}
+		cfg.Server.Database.Type = "sqlite"
+		cfg.Server.Database.Path = databaseHost
+		cfg.setFieldSource("server.database.url", cfg.configPath)
+		return
+	}
+	if databaseType == "" {
+		log.Printf("config: DB_HOST needs DB_TYPE for a non-file host; database remains unavailable until corrected")
+		cfg.Server.Database.Type = "libsql"
+		cfg.Server.Database.Path = ""
+		return
+	}
+	if databaseType != "libsql" {
+		log.Printf("config: DB_HOST must be an absolute SQLite file path or a libSQL hostname")
+		cfg.Server.Database.Path = ""
+		return
+	}
+	if !strings.Contains(databaseHost, "://") {
+		databaseHost = "libsql://" + databaseHost
+	}
+	cleanURL, _ := normalizeLibSQLURL(databaseHost)
+	cfg.Server.Database.Type = "libsql"
+	cfg.Server.Database.Path = cleanURL
+	cfg.setFieldSource("server.database.url", cfg.configPath)
 }
 
 // ReadLanguage reads only server.lang without creating a missing config file or

@@ -25,22 +25,22 @@
 
           <section id="data-collection" class="section-card" aria-labelledby="data-collection-heading">
           <h2 id="data-collection-heading">{{t .Lang "privacy.data_we_collect"}}</h2>
-          <div class="markdown-content">{{markdown (privacyText .Lang "data_collection" .Privacy.Content.DataCollection)}}</div>
+          <div>{{markdown (privacyText .Lang "data_collection" .Privacy.Content.DataCollection)}}</div>
           </section>
 
           <section id="data-usage" class="section-card" aria-labelledby="data-usage-heading">
           <h2 id="data-usage-heading">{{t .Lang "privacy.how_we_use"}}</h2>
           {{$usage := .Privacy.GetDataUsageContent}}
           {{if .Privacy.Data.Sold}}
-          <div class="markdown-content">{{markdown (privacyText .Lang "data_usage_if_sold" $usage)}}</div>
+          <div>{{markdown (privacyText .Lang "data_usage_if_sold" $usage)}}</div>
           {{else}}
-          <div class="markdown-content">{{markdown (privacyText .Lang "data_usage" $usage)}}</div>
+          <div>{{markdown (privacyText .Lang "data_usage" $usage)}}</div>
           {{end}}
           </section>
 
           <section id="data-security" class="section-card" aria-labelledby="data-security-heading">
           <h2 id="data-security-heading">{{t .Lang "privacy.how_we_protect"}}</h2>
-          <div class="markdown-content">{{markdown (privacyText .Lang "data_security" .Privacy.Content.DataSecurity)}}</div>
+          <div>{{markdown (privacyText .Lang "data_security" .Privacy.Content.DataSecurity)}}</div>
           </section>
 
           <section id="data-retention" class="section-card" aria-labelledby="data-retention-heading">
@@ -126,10 +126,10 @@
           {{if .Privacy.Consent.ShowPreferences}}
           {{$consent := consentInfo .Lang}}
           <p>
-            <a href="{{.AssetPrefix}}/server/preferences" class="btn btn-secondary" data-action="cookie-preferences">{{$consent.PreferencesText}}</a>
+            <a href="{{ path "/server/preferences" }}" class="btn btn-secondary" data-js-cookie-preferences>{{$consent.PreferencesText}}</a>
           </p>
           <noscript>
-            <form id="cookie-preferences" method="post" action="{{.AssetPrefix}}/server/consent">
+            <form id="cookie-preferences" method="post" action="{{ path "/server/consent" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <input type="hidden" name="choice" value="save">
               <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$consent.Descriptions.Essential}}</span></label>
@@ -146,17 +146,17 @@
           {{if .Privacy.IsCCPAApplicable}}
             {{if .CCPAOptedOut}}
             <p>{{t .Lang "privacy.ccpa_opted_out_full"}}</p>
-            <form method="POST" action="{{.AssetPrefix}}/server/ccpa">
+            <form method="POST" action="{{ path "/server/ccpa" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <input type="hidden" name="choice" value="opt-in">
-              <button type="submit" class="btn btn-secondary" data-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_opt_back_in"}}</button>
+              <button type="submit" class="btn btn-secondary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_opt_back_in"}}</button>
             </form>
             {{else}}
             <p>{{t .Lang "privacy.ccpa_intro"}}</p>
-            <form method="POST" action="{{.AssetPrefix}}/server/ccpa">
+            <form method="POST" action="{{ path "/server/ccpa" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <input type="hidden" name="choice" value="opt-out">
-              <button type="submit" class="btn btn-primary" data-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_do_not_sell"}}</button>
+              <button type="submit" class="btn btn-primary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_do_not_sell"}}</button>
             </form>
             {{end}}
           {{else}}
@@ -164,7 +164,7 @@
           {{end}}
           </section>
 
-          {{if .OperatorPrivacyHTML}}<section class="section-card" aria-labelledby="operator-privacy-heading"><h2 id="operator-privacy-heading">{{t .Lang "help.custom_content"}}</h2><div class="markdown-content">{{.OperatorPrivacyHTML}}</div></section>{{end}}
+          {{if .OperatorPrivacyHTML}}<section class="section-card" aria-labelledby="operator-privacy-heading"><h2 id="operator-privacy-heading">{{t .Lang "help.custom_content"}}</h2><div>{{.OperatorPrivacyHTML}}</div></section>{{end}}
           <section id="contact" class="section-card" aria-labelledby="contact-heading">
           <h2 id="contact-heading">{{t .Lang "privacy.contact_us"}}</h2>
           {{if .DPOEmail}}
@@ -174,7 +174,7 @@
             <a class="long-string" href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a>.
           </p>
           {{else}}
-          <p>{{t .Lang "privacy.contact_intro"}} <a href="{{.AssetPrefix}}/server/security">{{t .Lang "privacy.contact_page_link"}}</a>.</p>
+          <p>{{t .Lang "privacy.contact_intro"}} <a href="{{ path "/server/security" }}">{{t .Lang "privacy.contact_page_link"}}</a>.</p>
           {{end}}
           </section>
     </div>

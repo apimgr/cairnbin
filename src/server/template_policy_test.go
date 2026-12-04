@@ -152,11 +152,11 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 		t.Error("app.js must not navigate to a static offline page")
 	}
 
-	header := read("template/partial/public/header.tmpl")
-	announcements := strings.Index(header, `class="site-banner site-banner-`)
-	dockStart := strings.Index(header, `class="banner-dock"`)
-	consent := strings.Index(header, `id="cookie-consent"`)
-	update := strings.Index(header, `id="pwa-update-banner-slot"`)
+	banners := read("template/partial/banner_dock.tmpl")
+	announcements := strings.Index(banners, `class="site-banner site-banner-`)
+	dockStart := strings.Index(banners, `class="banner-dock"`)
+	consent := strings.Index(banners, `id="cookie-consent"`)
+	update := strings.Index(banners, `id="pwa-update-banner-slot"`)
 	if dockStart < 0 || consent < dockStart || update < consent {
 		t.Errorf("banner dock must contain consent followed by the update slot; positions: %d, %d, %d", dockStart, consent, update)
 	}
@@ -188,19 +188,20 @@ func TestTemplatesAccessibilityBasics(t *testing.T) {
 		}
 		return string(data)
 	}
-	header := read("template/partial/public/header.tmpl")
 	nav := read("template/partial/public/nav.tmpl")
 	layout := read("template/layout/public.tmpl")
+	base := read("template/layout/base.tmpl")
+	skipLinks := read("template/partial/skip_links.tmpl")
 	footer := read("template/partial/public/footer.tmpl")
 
-	if !strings.Contains(header, `href="#main-content"`) || !strings.Contains(layout, `id="main-content"`) {
+	if !strings.Contains(skipLinks, `href="#main-content"`) || !strings.Contains(layout, `id="main-content"`) {
 		t.Error("skip link to #main-content or its <main id=main-content> target is missing")
 	}
-	if !strings.Contains(header, `href="#navigation"`) || !strings.Contains(nav, `id="navigation"`) {
+	if !strings.Contains(skipLinks, `href="#navigation"`) || !strings.Contains(nav, `id="navigation"`) {
 		t.Error("skip link to #navigation or its id=navigation target is missing")
 	}
-	if strings.Index(layout, `template "header"`) > strings.Index(layout, `<main`) {
-		t.Error("header (skip links) must precede <main> so the skip links are the first focusable elements")
+	if strings.Index(base, `template "skipLinks"`) > strings.Index(base, `block "body"`) || strings.Index(layout, `template "header"`) > strings.Index(layout, `<main`) {
+		t.Error("skip links and header must precede the main content")
 	}
 	for name, body := range map[string]string{"<main": layout, "<nav": nav, "<footer": footer} {
 		if !strings.Contains(body, name) {

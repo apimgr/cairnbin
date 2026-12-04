@@ -1,33 +1,41 @@
 {{define "footer"}}
 <footer class="site-footer">
+  {{template "footerBrand" .}}
   {{if and .TorEnabled .TorRunning .OnionAddress}}
-  <div class="cluster">
-    <a href="{{.AssetPrefix}}/server/help#tor-access" aria-label="{{t .Lang "footer.tor_support"}}">🧅</a>
+  <p class="footer-onion">
+    <a href="{{ path "/server/help#tor-access" }}" aria-label="{{t .Lang "footer.tor_support"}}">🧅</a>
     <code class="onion-address">{{.OnionAddress}}</code>
     <button type="button" class="btn btn-icon copy-btn" data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">📋</button>
-  </div>
+  </p>
   {{end}}
   {{if and .I2PEnabled .I2PRunning .I2PAddress}}
-  <div class="cluster">
-    <a href="{{.AssetPrefix}}/server/help#i2p-access" aria-label="{{t .Lang "footer.i2p_support"}}">🔗</a>
+  <p class="footer-i2p">
+    <a href="{{ path "/server/help#i2p-access" }}" aria-label="{{t .Lang "footer.i2p_support"}}">🔗</a>
     <code class="i2p-address">{{.I2PAddress}}</code>
     <button type="button" class="btn btn-icon copy-btn" data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">📋</button>
-  </div>
+  </p>
   {{end}}
-  <nav class="cluster" aria-label="{{t .Lang "nav.main_navigation"}}">
-    <a href="{{.AssetPrefix}}/server/about">{{t .Lang "nav.about"}}</a>
-    <a href="{{.AssetPrefix}}/server/privacy">{{t .Lang "nav.privacy"}}</a>
-    <a href="{{.AssetPrefix}}/server/terms">{{t .Lang "nav.terms"}}</a>
-    <a href="{{.AssetPrefix}}/server/help">{{t .Lang "nav.help"}}</a>
-    <a href="{{.AssetPrefix}}/server/docs/swagger">{{t .Lang "nav.api"}}</a>
-    <a href="{{.AssetPrefix}}/server/preferences">{{t .Lang "footer.preferences"}}</a>
-    <a href="{{.AssetPrefix}}/server/preferences#language" lang="{{.Lang}}">{{.LangName}}</a>
+  <nav aria-label="{{t .Lang "footer.navigation"}}">
+    <a href="{{ path "/server/about" }}">{{t .Lang "nav.about"}}</a>
+    <span aria-hidden="true">•</span>
+    <a href="{{ path "/server/privacy" }}">{{t .Lang "nav.privacy"}}</a>
+    <span aria-hidden="true">•</span>
+    <a href="{{ path "/server/terms" }}">{{t .Lang "nav.terms"}}</a>
+    <span aria-hidden="true">•</span>
+    <a href="{{ path "/server/help" }}">{{t .Lang "nav.help"}}</a>
+    <span aria-hidden="true">•</span>
+    <a href="{{ path "/server/docs/swagger" }}">{{t .Lang "nav.api"}}</a>
+    <span aria-hidden="true">•</span>
+    <a href="{{ path "/server/preferences" }}">{{t .Lang "footer.preferences"}}</a>
+    <span aria-hidden="true">•</span>
+    <a href="{{ path "/server/preferences#language" }}" lang="{{.Lang}}">{{.LangName}}</a>
   </nav>
-  <div class="cluster">
+  <p>
     <a href="{{.RepoURL}}" target="_blank" rel="noopener noreferrer">{{t .Lang "footer.made_with"}}</a> ❤️
+    <span aria-hidden="true">•</span>
     <span>{{.Version}}</span>
-    <a href="{{.AssetPrefix}}/server/healthz">{{t .Lang "footer.last_update"}}: <time datetime="{{.BuildDateISO}}">{{.BuildDate}}</time></a>
-  </div>
+  </p>
+  <p><a href="{{ path "/server/healthz" }}">{{t .Lang "footer.last_update"}}: <time datetime="{{.BuildDateISO}}">{{.BuildDate}}</time></a></p>
 </footer>
 {{end}}
 {{define "footerBrand"}}

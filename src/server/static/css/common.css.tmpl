@@ -45,7 +45,8 @@
   --color-error: {{.Dark.Error}};
   --color-info: {{.Dark.Info}};
 
-  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border: {{.Dark.Border}};
+  --color-border-strong: #abb3c8;
   --color-border-focus: var(--color-accent-primary);
   --color-backdrop: rgba(0, 0, 0, 0.6);
   --color-backdrop-subtle: rgba(0, 0, 0, 0.5);
@@ -193,7 +194,13 @@
   --color-info-bg: rgba(139, 233, 253, 0.15);
   --color-secondary: {{.Dark.Secondary}};
   --color-accent: {{.Dark.Accent}};
-  --color-on-error: #ffffff;
+  --color-on-error: #282a36;
+  --color-error-text: {{.Dark.Error}};
+  --color-success-text: {{.Dark.Success}};
+  --color-warning-text: {{.Dark.Warning}};
+  --color-info-text: {{.Dark.Info}};
+  --color-on-primary: #282a36;
+  --color-overlay: rgba(0, 0, 0, 0.6);
   --color-text: {{.Dark.Foreground}};
   --color-muted: {{.Dark.Muted}};
   --color-primary: {{.Dark.Primary}};
@@ -212,7 +219,7 @@
     --accent: {{.Light.Primary}};
 
     --color-bg-primary: {{.Light.Background}};
-    --color-bg-secondary: {{.Light.Surface}};
+    --color-bg-secondary: {{.Light.SurfaceAlt}};
     --color-bg-tertiary: {{.Light.Background}};
     --color-bg-elevated: {{.Light.Surface}};
     --color-bg-hover: {{.Light.SurfaceAlt}};
@@ -232,7 +239,8 @@
     --color-error: {{.Light.Error}};
     --color-info: {{.Light.Info}};
 
-    --color-border: rgba(0, 0, 0, 0.08);
+    --color-border: {{.Light.Border}};
+    --color-border-strong: #59636e;
     --color-border-hover: #818b98;
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
@@ -249,6 +257,12 @@
     --color-secondary: {{.Light.Secondary}};
     --color-accent: {{.Light.Accent}};
     --color-on-error: #ffffff;
+    --color-error-text: #a40e26;
+    --color-success-text: #116329;
+    --color-warning-text: #7d4e00;
+    --color-info-text: #0550ae;
+    --color-on-primary: #ffffff;
+    --color-overlay: rgba(0, 0, 0, 0.4);
     --color-code-bg: rgba(0, 0, 0, 0.05);
     --color-text: {{.Light.Foreground}};
     --color-muted: {{.Light.Muted}};
@@ -267,7 +281,7 @@ html.theme-light {
   --accent: {{.Light.Primary}};
 
   --color-bg-primary: {{.Light.Background}};
-  --color-bg-secondary: {{.Light.Surface}};
+  --color-bg-secondary: {{.Light.SurfaceAlt}};
   --color-bg-tertiary: {{.Light.Background}};
   --color-bg-elevated: {{.Light.Surface}};
   --color-bg-hover: {{.Light.SurfaceAlt}};
@@ -287,7 +301,8 @@ html.theme-light {
   --color-error: {{.Light.Error}};
   --color-info: {{.Light.Info}};
 
-  --color-border: rgba(0, 0, 0, 0.08);
+  --color-border: {{.Light.Border}};
+  --color-border-strong: #59636e;
   --color-border-hover: #818b98;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
@@ -304,6 +319,12 @@ html.theme-light {
   --color-secondary: {{.Light.Secondary}};
   --color-accent: {{.Light.Accent}};
   --color-on-error: #ffffff;
+  --color-error-text: #a40e26;
+  --color-success-text: #116329;
+  --color-warning-text: #7d4e00;
+  --color-info-text: #0550ae;
+  --color-on-primary: #ffffff;
+  --color-overlay: rgba(0, 0, 0, 0.4);
   --color-code-bg: rgba(0, 0, 0, 0.05);
   --color-text: {{.Light.Foreground}};
   --color-muted: {{.Light.Muted}};

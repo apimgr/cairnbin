@@ -16,9 +16,9 @@
         {{if .DPOEmail}}
         <p><strong>{{t .Lang "dpo.email_label"}}:</strong> <a class="long-string" href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>
         {{else}}
-        <p>{{t .Lang "dpo.no_email"}} <a href="{{.AssetPrefix}}/server/security">{{t .Lang "dpo.security_link"}}</a>.</p>
+        <p>{{t .Lang "dpo.no_email"}} <a href="{{ path "/server/security" }}">{{t .Lang "dpo.security_link"}}</a>.</p>
         {{end}}
-        <p><a href="{{.AssetPrefix}}/server/privacy">{{t .Lang "dpo.privacy_link"}}</a></p>
+        <p><a href="{{ path "/server/privacy" }}">{{t .Lang "dpo.privacy_link"}}</a></p>
       </section>
     </div>
 {{end}}

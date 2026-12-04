@@ -164,9 +164,19 @@ type BuildInfo struct {
 
 // FeaturesInfo reports which optional features are active.
 type FeaturesInfo struct {
-	Tor   TorInfo `json:"tor"`
-	I2P   I2PInfo `json:"i2p"`
-	GeoIP string  `json:"geoip"`
+	Tor      TorInfo              `json:"tor"`
+	I2P      I2PInfo              `json:"i2p"`
+	GeoIP    string               `json:"geoip"`
+	Cache    CacheFeatureInfo     `json:"cache"`
+	Database *DatabaseFeatureInfo `json:"database,omitempty"`
+}
+
+type CacheFeatureInfo struct {
+	Fallback bool `json:"fallback"`
+}
+
+type DatabaseFeatureInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // TorInfo reports Tor hidden service status.
@@ -1172,20 +1182,9 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	return s
 }
 
-// buildTemplates parses every embedded template with the server's FuncMap.
-// Isolating parsing here keeps New readable and ensures the FuncMap used at
-// startup is the single source of truth for template rendering.
-//
-// The layout and partials are parsed once into a shared base tree, then each
-// page under template/page/*.tmpl is parsed into its own clone of that base.
-// This is required because every page defines {{define "meta"}} and
-// {{define "content"}} with the same names — a single shared *template.Template
-// has one flat namespace, so parsing all pages together would collide. Cloning
-// per page keeps each page's "meta"/"content" (and, for emb.tmpl, "layout")
-// definitions isolated from every other page.
-//
-// Map keys retain the legacy "{name}.html" form (e.g. "about.html") so the
-// ~40 existing renderTemplate(w, r, "about.html", data) call sites are unchanged.
+// buildTemplates parses the shared shell, public layout, partials and one page
+// into each independent template set, preserving the page-local meta/content
+// definitions required by the shared base layout.
 func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 	funcMap := template.FuncMap{
 		"t": func(lang, key string) string {
@@ -1236,6 +1235,9 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		// browser never serves a stale file after an update (AI.md PART 9,
 		// line 13285 — hand-written bare /static/... URLs are a bug).
 		"asset": assetURL,
+		// path adds the request's mount prefix to a same-origin URL. The request-
+		// scoped implementation is installed on a cloned template before rendering.
+		"path": func(target string) string { return target },
 		"runtimeAsset": func(prefix, path string) string {
 			return s.runtimeCSSAssetURL(prefix, path)
 		},
@@ -1262,30 +1264,24 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		// that legitimately wants a real slice expression.
 		"list": func(values ...string) []string { return values },
 	}
-	base, err := template.New("").Funcs(funcMap).ParseFS(templatesFS,
-		"template/layout/*.tmpl",
-		"template/partial/*.tmpl",
-		"template/partial/public/*.tmpl",
-	)
-	if err != nil {
-		return nil, err
-	}
 	entries, err := fs.Glob(templatesFS, "template/page/*.tmpl")
 	if err != nil {
 		return nil, err
 	}
 	pages := make(map[string]*template.Template, len(entries))
 	for _, entry := range entries {
-		clone, err := base.Clone()
-		if err != nil {
-			return nil, err
-		}
-		clone, err = clone.ParseFS(templatesFS, entry)
+		parsed, err := template.New("").Funcs(funcMap).ParseFS(templatesFS,
+			"template/layout/base.tmpl",
+			"template/layout/public.tmpl",
+			"template/partial/*.tmpl",
+			"template/partial/public/*.tmpl",
+			entry,
+		)
 		if err != nil {
 			return nil, err
 		}
 		name := strings.TrimSuffix(filepath.Base(entry), ".tmpl") + ".html"
-		pages[name] = clone
+		pages[name] = parsed
 	}
 	return pages, nil
 }
@@ -4124,11 +4120,19 @@ func (s *Server) RefreshCoreHealthChecks() {
 	if probe, ok := s.db.(database.ConnectionProbe); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := probe.CheckConnection(ctx); err != nil {
-			checks.Database = "error"
+			if fallback, ok := s.db.(interface{ OfflineFallbackAvailable() bool }); ok && fallback.OfflineFallbackAvailable() {
+				checks.Database = "degraded"
+			} else {
+				checks.Database = "error"
+			}
 		}
 		cancel()
 	} else if s.db == nil || s.db.Ping() != nil {
-		checks.Database = "error"
+		if fallback, ok := s.db.(interface{ OfflineFallbackAvailable() bool }); ok && fallback.OfflineFallbackAvailable() {
+			checks.Database = "degraded"
+		} else {
+			checks.Database = "error"
+		}
 	}
 	if s.cacheStore != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -4216,7 +4220,7 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	status := "healthy"
 	if checks.Database == "error" || checks.Disk == "error" {
 		status = "unhealthy"
-	} else if checks.Config == "degraded" || checks.Cache == "error" || checks.Cache == "degraded" || checks.Scheduler == "error" || checks.Tor == "error" || checks.I2P == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" {
+	} else if checks.Database == "degraded" || checks.Config == "degraded" || checks.Cache == "error" || checks.Cache == "degraded" || checks.Scheduler == "error" || checks.Tor == "error" || checks.I2P == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" {
 		status = "degraded"
 	}
 	for _, check := range checks.Datasets {
@@ -4282,6 +4286,16 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	}
 
 	cfg := s.liveCfg()
+	cacheFallback := s.cacheDegraded
+	if checks.Cache == "error" && (strings.EqualFold(cfg.Server.Cache.Type, "redis") || strings.EqualFold(cfg.Server.Cache.Type, "valkey")) {
+		cacheFallback = true
+	}
+	var databaseFeature *DatabaseFeatureInfo
+	if strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso") {
+		databaseFeature = &DatabaseFeatureInfo{
+			Fallback: checks.Database == "degraded",
+		}
+	}
 	hr := HealthResponse{
 		Project: ProjectInfo{
 			Name:        cfg.Server.Branding.EffectiveTitle(),
@@ -4302,9 +4316,11 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		Timestamp:   time.Now().UTC(),
 		Maintenance: maint,
 		Features: FeaturesInfo{
-			Tor:   torInfo,
-			I2P:   i2pInfo,
-			GeoIP: "active",
+			Tor:      torInfo,
+			I2P:      i2pInfo,
+			GeoIP:    "active",
+			Cache:    CacheFeatureInfo{Fallback: cacheFallback},
+			Database: databaseFeature,
 		},
 		Checks: checks,
 		Stats: StatsInfo{
@@ -6698,6 +6714,15 @@ function withTimeout(promise, ms) {
   });
 }
 
+// A failed or timed-out navigation is retried once before any cached or synthesized fallback.
+async function fetchNavigation(request) {
+  try {
+    return await withTimeout(fetch(request), NAV_TIMEOUT_MS);
+  } catch (_) {
+    return withTimeout(fetch(request), NAV_TIMEOUT_MS);
+  }
+}
+
 async function storeOfflineVariant(variant) {
   try {
     const cache = await withTimeout(caches.open(CACHE_NAME), CACHE_OPERATION_TIMEOUT_MS);
@@ -6817,7 +6842,7 @@ self.addEventListener('fetch', event => {
   // page, never net::ERR_FAILED
   if (request.mode === 'navigate') {
     event.respondWith(
-      withTimeout(fetch(request), NAV_TIMEOUT_MS)
+      fetchNavigation(request)
         .then(response => {
           event.waitUntil(cacheNavigationResponse(request, response));
           return response;
@@ -6877,6 +6902,8 @@ async function offlineFallbackResponse(requestURL) {
   const defaults = {
     lang: 'en', dir: 'ltr', title: 'Offline', heading: 'You are offline',
     message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+    unavailable_title: 'Unavailable', unavailable_heading: 'This page could not be loaded',
+    unavailable_message: 'The site did not respond. It may be restarting; this page tries again automatically.',
     reload: 'Reload'
   };
   let copy = defaults;
@@ -6890,15 +6917,21 @@ async function offlineFallbackResponse(requestURL) {
   if (!/^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(copy.lang)) copy.lang = 'en';
   if (copy.dir !== 'rtl') copy.dir = 'ltr';
   const retryURL = new URL(requestURL, self.location.origin);
+  const offline = self.navigator.onLine === false;
+  const title = offline ? copy.title : copy.unavailable_title;
+  const heading = offline ? copy.heading : copy.unavailable_heading;
+  const message = offline ? copy.message : copy.unavailable_message;
+  const target = retryURL.pathname + retryURL.search;
   const escapeHTML = value => String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
   return new Response(
     '<!doctype html><html lang="' + escapeHTML(copy.lang) + '" dir="' + escapeHTML(copy.dir) + '"><head><meta charset="utf-8">'
       + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<title>' + escapeHTML(copy.title) + '</title></head><body><main>'
-      + '<h1>' + escapeHTML(copy.heading) + '</h1><p>' + escapeHTML(copy.message) + '</p>'
-      + '<a href="' + escapeHTML(retryURL.href) + '">' + escapeHTML(copy.reload) + '</a>'
+      + '<meta name="color-scheme" content="dark light"><meta http-equiv="refresh" content="10">'
+      + '<title>' + escapeHTML(title) + '</title></head><body><main>'
+      + '<h1>' + escapeHTML(heading) + '</h1><p>' + escapeHTML(message) + '</p>'
+      + '<p><a href="' + escapeHTML(target) + '">' + escapeHTML(copy.reload) + '</a></p>'
       + '</main></body></html>',
     { status: 503, statusText: 'Service Unavailable',
       headers: { 'Content-Type': 'text/html; charset=utf-8' } }
@@ -7107,8 +7140,8 @@ func (s *Server) maxPasteSizeDisplay(lang string) string {
 // ─── Template helpers ─────────────────────────────────────────────────────────
 
 func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name string, data map[string]interface{}, status ...int) {
-	tmpl := s.templates[name]
-	if tmpl == nil {
+	tmpl, err := s.templateForRequest(name, r)
+	if err != nil {
 		log.Printf("template %s not loaded", name)
 		s.renderErrorPage(w, r, http.StatusInternalServerError, "internal server error")
 		return
@@ -7118,6 +7151,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	}
 	// Inject the request path so nav.tmpl can mark the active nav-link
 	data["CurrentPath"] = r.URL.Path
+	s.addPublicNavData(data)
 	data["PreferencesConsentRequired"] = r.URL.Query().Get("consent_required") == "1"
 	// Inject language for i18n — templates access it as .Lang
 	lang := i18n.LangFromRequest(r)
@@ -7214,7 +7248,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	// JSON envelope for API/non-interactive clients) instead of always
 	// writing a JSON body (AI.md PART 16, Error Pages).
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
+	if err := tmpl.ExecuteTemplate(&buf, "base", data); err != nil {
 		log.Printf("template %s error: %v", name, err)
 		s.renderErrorPage(w, r, http.StatusInternalServerError, "internal server error")
 		return
@@ -7251,14 +7285,15 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 // renderTemplateToString renders a named template to a string instead of writing to a ResponseWriter.
 // Used by handlers that need to apply HTML2TextConverter for plain-text clients.
 func (s *Server) renderTemplateToString(r *http.Request, name string, data map[string]interface{}) (string, error) {
-	tmpl := s.templates[name]
-	if tmpl == nil {
-		return "", fmt.Errorf("templates not loaded")
+	tmpl, err := s.templateForRequest(name, r)
+	if err != nil {
+		return "", err
 	}
 	if data == nil {
 		data = make(map[string]interface{})
 	}
 	data["CurrentPath"] = r.URL.Path
+	s.addPublicNavData(data)
 	data["PreferencesConsentRequired"] = r.URL.Query().Get("consent_required") == "1"
 	lang := i18n.LangFromRequest(r)
 	data["Lang"] = lang
@@ -7302,7 +7337,7 @@ func (s *Server) renderTemplateToString(r *http.Request, name string, data map[s
 	s.injectI2PData(data)
 	s.injectOwnerTokenData(r, data)
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
+	if err := tmpl.ExecuteTemplate(&buf, "base", data); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
@@ -7401,6 +7436,7 @@ func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface
 		data["OwnerTokenSaved"] = false
 	}
 	data["OwnedResourceURL"] = ""
+	data["OwnedResourceID"] = ""
 	data["ResourceLabel"] = ""
 	for _, c := range s.ownerTokenCookies(r) {
 		tokenHash := sha256.Sum256([]byte(c.Value))
@@ -7419,6 +7455,7 @@ func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface
 		if err == nil && resourceID != "" {
 			data["HasOwnerToken"] = true
 			data["OwnedResourceURL"] = s.assetPrefix(r) + "/" + resourceID
+			data["OwnedResourceID"] = resourceID
 			data["ResourceLabel"] = "paste"
 			return
 		}
@@ -7537,14 +7574,15 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, status 
 	data["StatusCode"] = status
 	data["StatusText"] = statusText
 	data["Message"] = message
-	tmpl := s.templates["error.html"]
-	if tmpl == nil {
+	tmpl, err := s.templateForRequest("error.html", r)
+	if err != nil {
 		// The themed template is unavailable. Preserve browser/API content
 		// negotiation with the hardcoded last-resort response.
 		renderFallbackError(w, r, status)
 		return
 	}
 	data["CurrentPath"] = r.URL.Path
+	s.addPublicNavData(data)
 	lang := i18n.LangFromRequest(r)
 	data["Lang"] = lang
 	data["TimeZone"] = s.requestTimeZone(r)
@@ -7580,7 +7618,7 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, status 
 	// Render to a buffer first so a template failure can fall back to the
 	// hardcoded response instead of leaving a truncated page behind.
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
+	if err := tmpl.ExecuteTemplate(&buf, "base", data); err != nil {
 		log.Printf("error template render failed: %v", err)
 		renderFallbackError(w, r, status)
 		return
@@ -7588,6 +7626,48 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, status 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
+}
+
+func (s *Server) templateForRequest(name string, r *http.Request) (*template.Template, error) {
+	base := s.templates[name]
+	if base == nil {
+		return nil, fmt.Errorf("template %s not loaded", name)
+	}
+	tmpl, err := base.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("clone template %s: %w", name, err)
+	}
+	prefix := s.assetPrefix(r)
+	tmpl.Funcs(template.FuncMap{
+		"path": func(target string) string { return requestPath(prefix, target) },
+	})
+	return tmpl, nil
+}
+
+type templateNavLink struct {
+	Path     string
+	LabelKey string
+}
+
+func (s *Server) addPublicNavData(data map[string]interface{}) {
+	links := []templateNavLink{
+		{Path: "/", LabelKey: "nav.home"},
+		{Path: "/create", LabelKey: "nav.create"},
+		{Path: "/recent", LabelKey: "nav.recent"},
+	}
+	data["NavLinks"] = links
+	data["ShowNavDrawer"] = len(links) > 1
+}
+
+func requestPath(prefix, target string) string {
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.ContainsAny(target, "\\\\\r\n") {
+		return ""
+	}
+	prefix = strings.TrimRight(prefix, "/")
+	if prefix != "" && (target == prefix || strings.HasPrefix(target, prefix+"/")) {
+		return target
+	}
+	return prefix + target
 }
 
 // renderFallbackError is the last-resort error response used when the themed

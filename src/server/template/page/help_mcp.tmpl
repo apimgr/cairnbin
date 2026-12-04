@@ -6,7 +6,7 @@
 {{define "content"}}
   <div class="container container-md">
     <header class="page-header">
-      <nav class="breadcrumb" aria-label="{{t .Lang "common.breadcrumb"}}"><a href="{{.AssetPrefix}}/server/help">← {{t .Lang "help.title"}}</a></nav>
+      <nav class="breadcrumb" aria-label="{{t .Lang "common.breadcrumb"}}"><a href="{{ path "/server/help" }}">← {{t .Lang "help.title"}}</a></nav>
       <h1 class="page-title">{{t .Lang "help.mcp_page_title"}}</h1>
       <p>{{tf .Lang "help.mcp_meta_description" "site" .SiteTitle}}</p>
     </header>
@@ -25,7 +25,7 @@
 
     <section id="authentication" class="section-card" aria-labelledby="authentication-heading">
       <h2 id="authentication-heading">{{t .Lang "help.mcp_auth_heading"}}</h2>
-      <p>{{tfh .Lang "help.mcp_auth_body" "token" "{token}" "tokens_url" (printf "%s/server/preferences/tokens" .AssetPrefix)}}</p>
+      <p>{{tfh .Lang "help.mcp_auth_body" "token" "{token}" "tokens_url" (path "/server/preferences/tokens")}}</p>
     </section>
 
     <section id="connect" class="section-card" aria-labelledby="connect-heading">

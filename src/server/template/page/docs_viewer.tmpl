@@ -18,8 +18,8 @@
         <h2 id="docs-javascript-heading">{{t .Lang "docs.javascript_required"}}</h2>
         <p>{{t .Lang "docs.javascript_fallback"}}</p>
         <ul>
-          <li><a href="{{.AssetPrefix}}{{.APIBase}}/server/swagger">{{t .Lang "docs.openapi_json"}}</a></li>
-          <li><a href="{{.AssetPrefix}}{{.APIBase}}/server/graphql">{{t .Lang "docs.graphql_endpoint"}}</a></li>
+          <li><a href="{{ path (printf "%s/server/swagger" .APIBase) }}">{{t .Lang "docs.openapi_json"}}</a></li>
+          <li><a href="{{ path (printf "%s/server/graphql" .APIBase) }}">{{t .Lang "docs.graphql_endpoint"}}</a></li>
         </ul>
       </section>
     </noscript>

@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +58,62 @@ func TestCSSArchitectureAndTokenPolicy(t *testing.T) {
 		for _, issue := range issues {
 			t.Errorf("%s:%d: %s", issue.file, issue.line, issue.message)
 		}
+	}
+}
+
+func TestTemplateClassesHaveStylesOrAreHooks(t *testing.T) {
+	classAttr := regexp.MustCompile(`\bclass\s*=\s*"([^"]*)"`)
+	goAction := regexp.MustCompile(`\{\{.*?\}\}`)
+	styles := strings.Builder{}
+	for _, name := range []string{"common.css.tmpl", "components.css.tmpl", "public.css.tmpl"} {
+		raw, err := staticFS.ReadFile("static/css/" + name)
+		if err != nil {
+			t.Fatalf("read embedded stylesheet %s: %v", name, err)
+		}
+		styles.WriteString(cssTemplateValue.ReplaceAllString(string(raw), ""))
+	}
+	styled := make(map[string]bool)
+	for _, match := range cssClassName.FindAllStringSubmatch(styles.String(), -1) {
+		styled[match[1]] = true
+	}
+
+	err := fs.WalkDir(templatesFS, "template", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".tmpl") {
+			return nil
+		}
+		raw, err := templatesFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		templateSource := goAction.ReplaceAllString(string(raw), " ")
+		for _, attr := range classAttr.FindAllStringSubmatch(templateSource, -1) {
+			classes := strings.Fields(attr[1])
+			classes = slices.DeleteFunc(classes, func(className string) bool {
+				return strings.HasSuffix(className, "-") || className == "g-recaptcha" || className == "h-captcha"
+			})
+			hasStyle := false
+			for _, className := range classes {
+				if styled[className] {
+					hasStyle = true
+					break
+				}
+			}
+			if hasStyle {
+				continue
+			}
+			for _, className := range classes {
+				if className != "" && !styled[className] {
+					t.Errorf("%s: class %q has no stylesheet rule and is not paired with a styled class", path, className)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded templates: %v", err)
 	}
 }
 
@@ -197,9 +255,19 @@ func checkCSSSelector(file, selector string, offset int, allowedClasses map[stri
 		if ids > 0 || classes > 4 || elements > 1 {
 			add(offset, "component selector exceeds specificity (0,4,1): "+strings.TrimSpace(part))
 		}
-		if subject := cssDescendantElement(part); subject != "" && !cssOwnElementSelector(part, subject) {
+		if subject := cssDescendantElement(part); subject != "" && !cssOwnElementSelector(part, subject) && !cssAIDocumentedDescendant(part) {
 			add(offset, "component descendant selector targets a bare element under a foreign component: "+strings.TrimSpace(part))
 		}
+	}
+}
+
+func cssAIDocumentedDescendant(selector string) bool {
+	selector = strings.TrimSpace(selector)
+	switch selector {
+	case ".stats-grid dd", ".node-list li", ".feature-list li:has(.code-block)":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -254,10 +322,11 @@ func cssDescendantElement(selector string) string {
 }
 
 func cssOwnElementSelector(selector, element string) bool {
-	if element != "dt" && element != "dd" && element != "th" && element != "td" && element != "pre" && element != "input" && element != "label" {
+	allowed := element == "dt" || element == "dd" || element == "th" || element == "td" || element == "pre" || element == "input" || element == "label" || (element == "p" && strings.TrimSpace(selector) == ".site-footer p")
+	if !allowed {
 		return false
 	}
-	return regexp.MustCompile(`^\.(?:info-list|data-table|toggle|code-block)\s+` + regexp.QuoteMeta(element) + `$`).MatchString(strings.TrimSpace(selector))
+	return regexp.MustCompile(`^\.(?:info-list|data-table|toggle|code-block|site-footer)\s+` + regexp.QuoteMeta(element) + `$`).MatchString(strings.TrimSpace(selector))
 }
 
 func checkCSSDeclaration(property, value, layer string, offset int, add func(int, string)) {

@@ -701,6 +701,9 @@
     "offline_title": "Hors ligne",
     "offline_heading": "Vous êtes hors ligne",
     "offline_body": "Cette page n'est pas disponible hors ligne. Vérifiez votre connexion internet et réessayez.",
+    "offline_unavailable_title": "Indisponible",
+    "offline_unavailable_heading": "Cette page n'a pas pu être chargée",
+    "offline_unavailable_body": "Le site n'a pas répondu. Il est peut-être en cours de redémarrage ; cette page réessaiera automatiquement.",
     "retry": "Réessayer"
   },
   "errors": {

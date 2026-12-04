@@ -845,6 +845,9 @@
     "offline_title": "offline",
     "offline_heading": "sei offline",
     "offline_body": "questa pagina non è disponibile mentre sei offline. Controlla la connessione Internet e riprova.",
+    "offline_unavailable_title": "Non disponibile",
+    "offline_unavailable_heading": "Impossibile caricare questa pagina",
+    "offline_unavailable_body": "Il sito non ha risposto. Potrebbe essere in riavvio; questa pagina riproverà automaticamente.",
     "retry": "riprova"
   },
   "errors": {

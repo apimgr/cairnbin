@@ -701,6 +701,9 @@
     "offline_title": "オフライン",
     "offline_heading": "オフラインです",
     "offline_body": "オフラインではこのページを利用できません。インターネット接続を確認して、もう一度お試しください。",
+    "offline_unavailable_title": "利用できません",
+    "offline_unavailable_heading": "このページを読み込めませんでした",
+    "offline_unavailable_body": "サイトから応答がありませんでした。再起動中の可能性があります。このページは自動的に再試行します。",
     "retry": "再試行"
   },
   "errors": {

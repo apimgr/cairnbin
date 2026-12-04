@@ -46,7 +46,7 @@
           <h3>{{t .Lang "security.encryption"}}</h3>
           <p>
             {{t .Lang "security.encryption_text"}}
-            <a href="{{.AssetPrefix}}/.well-known/pgp-key.asc">/.well-known/pgp-key.asc</a>
+            <a href="{{ path "/.well-known/pgp-key.asc" }}">/.well-known/pgp-key.asc</a>
           </p>
           {{end}}
 
@@ -58,12 +58,12 @@
 
           <h3>{{t .Lang "security.more_info"}}</h3>
           <ul class="feature-list">
-            <li><a href="{{.AssetPrefix}}/server/security/policy">{{t .Lang "security.link_policy"}}</a> — {{t .Lang "security.link_policy_desc"}}</li>
-            <li><a href="{{.AssetPrefix}}/server/security/thanks">{{t .Lang "security.link_thanks"}}</a> — {{t .Lang "security.link_thanks_desc"}}</li>
+            <li><a href="{{ path "/server/security/policy" }}">{{t .Lang "security.link_policy"}}</a> — {{t .Lang "security.link_policy_desc"}}</li>
+            <li><a href="{{ path "/server/security/thanks" }}">{{t .Lang "security.link_thanks"}}</a> — {{t .Lang "security.link_thanks_desc"}}</li>
             {{if .HasPGPKey}}
-            <li><a href="{{.AssetPrefix}}/.well-known/pgp-key.asc">{{t .Lang "security.link_pgp"}}</a></li>
+            <li><a href="{{ path "/.well-known/pgp-key.asc" }}">{{t .Lang "security.link_pgp"}}</a></li>
             {{end}}
-            <li><a href="{{.AssetPrefix}}/.well-known/security.txt">security.txt</a> — {{t .Lang "security.link_txt_desc"}}</li>
+            <li><a href="{{ path "/.well-known/security.txt" }}">security.txt</a> — {{t .Lang "security.link_txt_desc"}}</li>
           </ul>
         </section>
     </div>

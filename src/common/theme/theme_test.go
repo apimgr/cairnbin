@@ -101,7 +101,17 @@ func TestThemePaletteDark_Fields(t *testing.T) {
 	}{
 		{"Background", p.Background, "#282a36"},
 		{"Foreground", p.Foreground, "#f8f8f2"},
-		{"Primary", p.Primary, "#bd93f9"},
+		{"Primary", p.Primary, "#e0c7ff"},
+		{"Secondary", p.Secondary, "#50fa7b"},
+		{"Accent", p.Accent, "#ffb3d9"},
+		{"Success", p.Success, "#50fa7b"},
+		{"Warning", p.Warning, "#ffb86c"},
+		{"Error", p.Error, "#ffb3b3"},
+		{"Info", p.Info, "#8be9fd"},
+		{"Surface", p.Surface, "#2b2d3a"},
+		{"SurfaceAlt", p.SurfaceAlt, "#21222c"},
+		{"Border", p.Border, "#959bad"},
+		{"Muted", p.Muted, "#b8c0e0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,6 +132,16 @@ func TestThemePaletteLight_Fields(t *testing.T) {
 		{"Background", p.Background, "#ffffff"},
 		{"Foreground", p.Foreground, "#1f2328"},
 		{"Primary", p.Primary, "#0969da"},
+		{"Secondary", p.Secondary, "#1a7f37"},
+		{"Accent", p.Accent, "#8250df"},
+		{"Success", p.Success, "#1a7f37"},
+		{"Warning", p.Warning, "#7d4e00"},
+		{"Error", p.Error, "#d1242f"},
+		{"Info", p.Info, "#0969da"},
+		{"Surface", p.Surface, "#ffffff"},
+		{"SurfaceAlt", p.SurfaceAlt, "#f6f8fa"},
+		{"Border", p.Border, "#818b98"},
+		{"Muted", p.Muted, "#59636e"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

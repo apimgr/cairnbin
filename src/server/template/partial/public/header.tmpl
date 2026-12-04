@@ -1,51 +1,11 @@
 {{define "header"}}
-  <a href="#main-content" class="skip-link">{{t .Lang "nav.skip_to_content"}}</a>
-  <a href="#navigation" class="skip-link">{{t .Lang "nav.skip_to_navigation"}}</a>
-  {{$c := consentInfo .Lang}}
-  {{if ne .CurrentPath "/server/preferences"}}{{range .Announcements}}
-  <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-announcement-id="{{.ID}}">
-    <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
-    <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}:</strong> {{end}}{{.Message}}</span>
-    {{if .Dismissible}}
-    <form method="post" action="{{$.AssetPrefix}}/server/announcements/dismiss" class="site-banner-dismiss">
-      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-      <input type="hidden" name="id" value="{{.ID}}">
-      <input type="hidden" name="return_to" value="{{$.CurrentPath}}">
-      <button type="submit" class="site-banner-close" aria-label="{{t $.Lang "announcements.dismiss"}}">&times;</button>
-    </form>
-    {{end}}
-  </div>
-  {{end}}{{end}}
-  <div id="banner-dock" class="banner-dock">
-  {{if and (not .HasConsented) (ne .CurrentPath "/server/preferences")}}
-  <div id="cookie-consent" class="cookie-banner" data-sold="{{if $c.DataSold}}true{{else}}false{{end}}">
-    <div class="cookie-banner-content">
-      <span class="cookie-message">{{$c.Message}} - <a href="{{$c.PolicyURL}}" class="btn btn-ghost">{{$c.PolicyText}}</a></span>
-      <div class="cluster">
-        {{if $c.ShowPreferences}}<a href="{{.AssetPrefix}}/server/preferences" class="btn btn-ghost">{{$c.PreferencesText}}</a>{{end}}
-        <form method="post" action="{{.AssetPrefix}}/server/consent">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="choice" value="decline">
-          <button type="submit" class="btn btn-secondary">{{$c.DeclineText}}</button>
-        </form>
-        <form method="post" action="{{.AssetPrefix}}/server/consent">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="choice" value="accept">
-          <button type="submit" class="btn btn-primary">{{$c.AcceptText}}</button>
-        </form>
-      </div>
-    </div>
-  </div>
-  {{end}}
-  <div id="pwa-update-banner-slot" aria-live="polite"></div>
-  </div>
-  <input type="checkbox" id="nav-toggle" class="nav-checkbox" data-js-nav-toggle aria-label="{{t .Lang "nav.toggle_menu"}}">
   <header class="site-header" data-js-nav-header>
-    <a href="{{.AssetPrefix}}/" class="site-brand" data-js-nav-brand>
+    <a href="{{ path "/" }}" class="site-brand" data-js-nav-brand>
       <img src="{{asset .AssetPrefix "/static/branding/logo-50.png"}}" alt="{{.SiteTitle}}" class="icon-xl">
       <span>{{.SiteTitle}}</span>
     </a>
-  {{template "nav" .}}
+    {{template "nav" .}}
+    {{template "actionsGuest" .}}
   {{.OperatorHeader}}
   </header>
 {{end}}

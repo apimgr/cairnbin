@@ -1876,6 +1876,167 @@ func TestDatabaseEnvironmentSeedsOnlyFirstRunAndStoresCredentialURLAsSecret(t *t
 	}
 }
 
+func TestDatabaseSeparateEnvironmentSeedsLibSQLHostAndToken(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_DRIVER", "")
+	t.Setenv("DB_TYPE", "libsql")
+	t.Setenv("DB_HOST", "db.example.test")
+	t.Setenv("DB_TOKEN", "separate-token-secret")
+	for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		t.Setenv(name, "")
+	}
+	path := tempConfigPath(t)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Type != "libsql" || cfg.Server.Database.Path != "libsql://db.example.test" || cfg.Server.Database.Token != "separate-token-secret" {
+		t.Fatalf("seeded database = driver %q, URL %q, token_present %t", cfg.Server.Database.Type, cfg.Server.Database.Path, cfg.Server.Database.Token != "")
+	}
+	serverConfig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serverConfig), "separate-token-secret") || !strings.Contains(string(secrets), "separate-token-secret") {
+		t.Fatal("DB_TOKEN was not stored only in secrets.yml")
+	}
+}
+
+func TestDatabaseHostRequiresTypeUnlessItIsSQLiteFile(t *testing.T) {
+	t.Run("remote host requires DB_TYPE", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("DATABASE_DRIVER", "")
+		t.Setenv("DB_TYPE", "")
+		t.Setenv("DB_HOST", "db.example.test")
+		t.Setenv("DB_TOKEN", "")
+		var logs bytes.Buffer
+		old := log.Writer()
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(old) })
+		cfg, err := config.LoadFile(tempConfigPath(t))
+		if err != nil {
+			t.Fatalf("LoadFile: %v", err)
+		}
+		if cfg.Server.Database.Type != "libsql" || cfg.Server.Database.Path != "" {
+			t.Fatalf("untyped DB_HOST fell back to a working database: driver=%q URL=%q", cfg.Server.Database.Type, cfg.Server.Database.Path)
+		}
+		if !strings.Contains(logs.String(), "DB_TYPE") || strings.Contains(logs.String(), "db.example.test") {
+			t.Fatalf("missing safe DB_TYPE diagnostic: %q", logs.String())
+		}
+	})
+
+	t.Run("absolute path implies SQLite", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("DATABASE_DRIVER", "")
+		t.Setenv("DB_TYPE", "")
+		t.Setenv("DB_HOST", "/var/lib/cairnbin.db")
+		t.Setenv("DB_TOKEN", "")
+		cfg, err := config.LoadFile(tempConfigPath(t))
+		if err != nil {
+			t.Fatalf("LoadFile: %v", err)
+		}
+		if cfg.Server.Database.Type != "sqlite" || cfg.Server.Database.Path != "/var/lib/cairnbin.db" {
+			t.Fatalf("SQLite DB_HOST = %q %q", cfg.Server.Database.Type, cfg.Server.Database.Path)
+		}
+	})
+
+	t.Run("SQLite file syntax wins over DB_TYPE", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("DATABASE_DRIVER", "")
+		t.Setenv("DB_TYPE", "libsql")
+		t.Setenv("DB_HOST", "/var/lib/cairnbin.db")
+		t.Setenv("DB_TOKEN", "")
+		var logs bytes.Buffer
+		old := log.Writer()
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(old) })
+		cfg, err := config.LoadFile(tempConfigPath(t))
+		if err != nil {
+			t.Fatalf("LoadFile: %v", err)
+		}
+		if cfg.Server.Database.Type != "sqlite" || cfg.Server.Database.Path != "/var/lib/cairnbin.db" {
+			t.Fatalf("file syntax did not select SQLite: driver=%q URL=%q", cfg.Server.Database.Type, cfg.Server.Database.Path)
+		}
+		if !strings.Contains(logs.String(), "DB_HOST identifies SQLite") {
+			t.Fatalf("missing driver mismatch warning: %q", logs.String())
+		}
+	})
+}
+
+func TestLibSQLTypeWithoutHostDoesNotKeepSQLiteDefaultURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DB_TYPE", "libsql")
+	t.Setenv("DATABASE_DRIVER", "")
+	t.Setenv("DB_HOST", "")
+	t.Setenv("DB_TOKEN", "")
+	cfg, err := config.LoadFile(tempConfigPath(t))
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Type != "libsql" || cfg.Server.Database.Path != "" {
+		t.Fatalf("libSQL without DB_HOST retained a usable URL: type=%q path=%q", cfg.Server.Database.Type, cfg.Server.Database.Path)
+	}
+}
+
+func TestDatabaseURLWinsOverSeparateEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "libsql://url.example.test")
+	t.Setenv("DB_TYPE", "sqlite")
+	t.Setenv("DATABASE_DRIVER", "")
+	t.Setenv("DB_HOST", "/tmp/ignored.db")
+	t.Setenv("DB_TOKEN", "ignored-secret")
+	for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		t.Setenv(name, "")
+	}
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	path := tempConfigPath(t)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Type != "libsql" || cfg.Server.Database.Path != "libsql://url.example.test" || cfg.Server.Database.Token != "ignored-secret" {
+		t.Fatalf("DATABASE_URL and its separate token were not applied: driver=%q URL=%q token_present=%t", cfg.Server.Database.Type, cfg.Server.Database.Path, cfg.Server.Database.Token != "")
+	}
+	if got := logs.String(); strings.Count(got, "DATABASE_URL takes precedence") != 1 || !strings.Contains(got, "DB_HOST") || strings.Contains(got, "DB_TOKEN") || strings.Contains(got, "ignored-secret") {
+		t.Fatalf("DATABASE_URL precedence warning = %q", got)
+	}
+	secrets, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read secrets.yml: %v", err)
+	}
+	if !strings.Contains(string(secrets), "ignored-secret") {
+		t.Fatal("DB_TOKEN for the libSQL URL was not saved to secrets.yml")
+	}
+}
+
+func TestUnsupportedDatabaseEnvironmentIsIgnoredWithoutLoggingValues(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_DRIVER", "")
+	t.Setenv("DB_TYPE", "sqlite")
+	t.Setenv("DB_HOST", "/tmp/cairnbin.db")
+	t.Setenv("DB_TOKEN", "")
+	t.Setenv("DB_PORT", "1234")
+	t.Setenv("DB_NAME", "private-db-name")
+	t.Setenv("DB_USER", "private-user")
+	t.Setenv("DB_PASSWORD", "private-password")
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	if _, err := config.LoadFile(tempConfigPath(t)); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "DB_PORT, DB_NAME, DB_USER, DB_PASSWORD") || strings.Contains(got, "private-db-name") || strings.Contains(got, "private-user") || strings.Contains(got, "private-password") || strings.Count(got, "SQLite and libSQL do not use them") != 1 {
+		t.Fatalf("unsupported DB_* warning = %q", got)
+	}
+}
+
 func TestCacheUnixURLSelectsValkeyOnFirstRun(t *testing.T) {
 	t.Setenv("CACHE_URL", "unix:///run/valkey/valkey.sock?db=0")
 	path := tempConfigPath(t)

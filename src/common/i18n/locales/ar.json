@@ -845,6 +845,9 @@
     "offline_title": "غير متصل",
     "offline_heading": "أنت غير متصل",
     "offline_body": "هذه الصفحة غير متوفرة أثناء عدم الاتصال. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.",
+    "offline_unavailable_title": "غير متاح",
+    "offline_unavailable_heading": "تعذر تحميل هذه الصفحة",
+    "offline_unavailable_body": "لم يستجب الموقع. قد يكون قيد إعادة التشغيل؛ ستعيد هذه الصفحة المحاولة تلقائيًا.",
     "retry": "حاول مرة أخرى"
   },
   "errors": {

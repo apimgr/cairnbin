@@ -227,7 +227,7 @@ func JSBundle(lang string) string {
 			out[k[len(prefix):]] = v
 		}
 	}
-	for _, key := range []string{"title", "heading", "body", "retry"} {
+	for _, key := range []string{"title", "heading", "body", "unavailable_title", "unavailable_heading", "unavailable_body", "retry"} {
 		translationKey := "pwa.offline_" + key
 		if key == "retry" {
 			translationKey = "pwa.retry"

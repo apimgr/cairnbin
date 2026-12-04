@@ -1530,6 +1530,8 @@ func TestHandleServiceWorker(t *testing.T) {
 				"const NAV_TIMEOUT_MS = 8000;",
 				"const CACHE_OPERATION_TIMEOUT_MS = 1000;",
 				"withTimeout(fetch(request), NAV_TIMEOUT_MS)",
+				"async function fetchNavigation(request)",
+				"return withTimeout(fetch(request), NAV_TIMEOUT_MS);",
 				"withTimeout(cache.match(request), CACHE_OPERATION_TIMEOUT_MS)",
 				"withTimeout(cache.put(request, response.clone()), CACHE_OPERATION_TIMEOUT_MS)",
 				"if (response.ok && !response.redirected)",
@@ -1538,6 +1540,9 @@ func TestHandleServiceWorker(t *testing.T) {
 				"stringsCache.match('/offline-strings.json')",
 				"offlineFallbackResponse(request.url)",
 				"message: 'This page could not be loaded and no cached copy is available.",
+				"self.navigator.onLine === false",
+				"unavailable_heading: 'This page could not be loaded'",
+				"<meta name=\"color-scheme\" content=\"dark light\"><meta http-equiv=\"refresh\" content=\"10\">",
 				"appPath('/static/js/app.js?v=' + CACHE_VERSION)",
 			} {
 				if !strings.Contains(body, required) {
@@ -2854,6 +2859,7 @@ func TestSecurityHeadersHSTS(t *testing.T) {
 type stubDB struct {
 	pingErr           error
 	pingCount         int
+	fallbackAvailable bool
 	pastesCount       int64
 	taskHistory       []*database.TaskHistory
 	historyErr        error
@@ -2862,10 +2868,11 @@ type stubDB struct {
 	apiTokenPrefixes  map[string]bool
 }
 
-func (d *stubDB) Close() error                { return nil }
-func (d *stubDB) Type() string                { return "stub" }
-func (d *stubDB) Ping() error                 { d.pingCount++; return d.pingErr }
-func (d *stubDB) CountPastes() (int64, error) { return d.pastesCount, nil }
+func (d *stubDB) Close() error                   { return nil }
+func (d *stubDB) Type() string                   { return "stub" }
+func (d *stubDB) Ping() error                    { d.pingCount++; return d.pingErr }
+func (d *stubDB) OfflineFallbackAvailable() bool { return d.fallbackAvailable }
+func (d *stubDB) CountPastes() (int64, error)    { return d.pastesCount, nil }
 
 func (d *stubDB) CreatePaste(p *model.Paste) error { return nil }
 func (d *stubDB) GetPasteByID(id string) (*model.Paste, error) {
@@ -2968,6 +2975,38 @@ func TestBuildHealthResponse(t *testing.T) {
 		hr := s.buildHealthResponse("en")
 		if hr.Checks.Database != "error" {
 			t.Errorf("database check = %q, want error", hr.Checks.Database)
+		}
+	})
+
+	t.Run("fallback features follow configured backends", func(t *testing.T) {
+		cfg := &config.Config{}
+		s := newServerWithDB(cfg, &stubDB{})
+		s.RefreshCoreHealthChecks()
+		s.cacheDegraded = true
+		hr := s.buildHealthResponse("en")
+		if !hr.Features.Cache.Fallback {
+			t.Fatal("cache fallback must be reported while local counters serve")
+		}
+		if hr.Features.Database != nil {
+			t.Fatal("local database must omit database fallback")
+		}
+
+		cfg.Server.Cache.Type = "redis"
+		s.coreHealthMu.Lock()
+		s.coreHealthChecks.Cache = "error"
+		s.coreHealthMu.Unlock()
+		if !s.buildHealthResponse("en").Features.Cache.Fallback {
+			t.Fatal("runtime cache outage must report local counter fallback")
+		}
+
+		cfg.Server.Database.Type = "libsql"
+		cfg.Server.Database.Cache.Enabled = true
+		cfg.Server.Database.Cache.OfflineMode = true
+		failed := newServerWithDB(cfg, &stubDB{pingErr: os.ErrClosed, fallbackAvailable: true})
+		failed.RefreshCoreHealthChecks()
+		remote := failed.buildHealthResponse("en")
+		if remote.Features.Database == nil || !remote.Features.Database.Fallback || remote.Checks.Database != "degraded" || remote.Status != "degraded" {
+			t.Fatal("remote database must report its enabled offline mirror when the probe fails")
 		}
 	})
 }
@@ -4590,7 +4629,7 @@ func TestNewHandlersWithTemplates(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Errorf("image paste HTML status = %d, want 200; body: %q", w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])
 		}
-		if !strings.Contains(w.Body.String(), `<span class="language">PNG image</span>`) || strings.Contains(w.Body.String(), `<span class="language">text</span>`) {
+		if !strings.Contains(w.Body.String(), `<span class="badge badge-neutral">PNG image</span>`) || strings.Contains(w.Body.String(), `<span class="badge badge-neutral">text</span>`) {
 			t.Errorf("image paste metadata should show its detected image label instead of the text language label")
 		}
 	})

@@ -1,21 +1,6 @@
-{{define "layout"}}
-<!DOCTYPE html>
-<html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="csrf-token" content="{{.CSRFToken}}">
-  <meta name="asset-prefix" content="{{.AssetPrefix}}">
-  <meta name="offline-variant" content="{{.OfflineVariant}}">
-  {{block "meta" .}}<title>{{.SiteTitle}}</title>{{end}}
-{{template "headAssets" .}}
-</head>
-<body>
+{{define "body"}}
 {{template "header" .}}
-  <main id="main-content" class="site-main">{{block "content" .}}{{end}}{{template "footerBrand" .}}</main>
+<main id="main-content" class="site-main">{{block "content" .}}{{end}}</main>
 {{template "footer" .}}
 {{template "navdrawer" .}}
-{{template "scripts" .}}
-</body>
-</html>
 {{end}}

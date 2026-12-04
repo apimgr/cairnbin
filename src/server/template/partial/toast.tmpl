@@ -1,0 +1,15 @@
+{{define "toast"}}
+  <div id="toast-container" class="toast-container" data-js-toast-container aria-label="{{t .Lang "common.notifications"}}" data-position="{{.ToastPosition}}" data-duration="{{.ToastDuration}}" data-warning-duration="{{.ToastWarningDuration}}">
+    {{if .Flash}}
+    <div class="alert alert-{{.Flash.Kind}}" role="status" data-toast-kind="{{.Flash.Kind}}" data-toast-message="{{.Flash.Message}}">{{.Flash.Message}}</div>
+    {{end}}
+    {{if .PreferencesConsentRequired}}
+    <div class="toast toast-warning" role="status">{{t .Lang "preferences.consent_required_notice"}} <a href="{{ path "/server/preferences#preferences-privacy" }}">{{t .Lang "preferences.consent_title"}}</a></div>
+    {{end}}
+    <template id="pb-i18n-data">{{i18njs .Lang}}</template>
+    {{if .TrackingAllowed}}
+    <template id="pb-tracking-snippet">{{trackingScript}}</template>
+    {{end}}
+    <template id="pb-consent-data">{{consentConfig .Lang}}</template>
+  </div>
+{{end}}

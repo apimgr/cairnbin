@@ -11,8 +11,8 @@
       <section class="section-card" aria-labelledby="error-actions">
         <h2 id="error-actions">{{t .Lang "common.actions"}}</h2>
         <div class="form-actions">
-        <a href="{{.AssetPrefix}}/" class="btn btn-primary">{{t .Lang "nav.home"}}</a>
-        <a href="{{.AssetPrefix}}/server/help" class="btn btn-secondary">{{t .Lang "footer.help"}}</a>
+        <a href="{{ path "/" }}" class="btn btn-primary">{{t .Lang "nav.home"}}</a>
+        <a href="{{ path "/server/help" }}" class="btn btn-secondary">{{t .Lang "footer.help"}}</a>
         </div>
       </section>
       </div>

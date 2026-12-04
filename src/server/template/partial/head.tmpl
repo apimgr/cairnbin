@@ -1,17 +1,26 @@
-{{define "headAssets"}}
+{{define "head"}}
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{.CSRFToken}}">
   <meta name="app-baseurl" content="{{.AssetPrefix}}">
+  <meta name="asset-prefix" content="{{.AssetPrefix}}">
+  <meta name="offline-variant" content="{{.OfflineVariant}}">
   <meta name="theme-color" content="{{.ThemeColor}}">
+  {{block "meta" .}}<title>{{.SiteTitle}}</title>{{end}}
   {{.SEOMeta}}
-  <link rel="manifest" href="{{.AssetPrefix}}/manifest.json">
+  <link rel="manifest" href="{{ path "/manifest.json" }}">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="{{.SiteTitle}}">
   <link rel="icon" type="image/svg+xml" href="{{asset .AssetPrefix "/static/icons/cairnbin-mark.svg"}}">
-  <link rel="icon" type="image/png" sizes="32x32" href="{{.AssetPrefix}}/static/branding/favicon-32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="{{.AssetPrefix}}/static/branding/favicon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ path "/static/branding/favicon-32.png" }}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{{ path "/static/branding/favicon-16.png" }}">
   <link rel="apple-touch-icon" href="{{asset .AssetPrefix "/static/icons/icon-180.png"}}">
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/common.css"}}">
   {{if hasRuntimeCSS}}<link rel="stylesheet" href="{{runtimeAsset .AssetPrefix "/static/css/runtime.css"}}">{{end}}
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/components.css"}}">
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/public.css"}}">
+  {{if .CSPNonce}}<meta name="csp-nonce" content="{{.CSPNonce}}">{{end}}
+</head>
 {{end}}

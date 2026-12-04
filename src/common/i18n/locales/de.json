@@ -701,6 +701,9 @@
     "offline_title": "Offline",
     "offline_heading": "Sie sind offline",
     "offline_body": "Diese Seite ist offline nicht verfügbar. Überprüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
+    "offline_unavailable_title": "Nicht verfügbar",
+    "offline_unavailable_heading": "Diese Seite konnte nicht geladen werden",
+    "offline_unavailable_body": "Die Website hat nicht geantwortet. Möglicherweise wird sie neu gestartet; diese Seite versucht es automatisch erneut.",
     "retry": "Erneut versuchen"
   },
   "errors": {

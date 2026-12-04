@@ -20,7 +20,7 @@
           <div class="alert alert-success" role="status">{{.ContactSuccess}}</div>
           {{end}}
           {{if .ContactError}}
-          <div class="alert alert-danger" role="alert">{{.ContactError}}</div>
+          <div class="alert alert-error" role="alert">{{.ContactError}}</div>
           {{end}}
 
           {{if .ContactReview}}
@@ -32,7 +32,7 @@
                 <dt>{{t .Lang "contact.review_type"}}</dt><dd>{{if .ReviewType}}{{t .Lang (printf "contact.type_%s" .ReviewType)}}{{else}}{{t .Lang "contact.type_security"}}{{end}}</dd>
                 <dt>{{t .Lang "contact.review_subject"}}</dt><dd>{{.ReviewSubject}}</dd>
               </dl>
-              <form method="POST" action="{{.AssetPrefix}}/server/contact{{if .SecurityMode}}?security_id={{.SecurityID}}{{end}}">
+              <form method="POST" action="{{ path "/server/contact" }}{{if .SecurityMode}}?security_id={{.SecurityID}}{{end}}">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
                 <input type="hidden" name="website" value="">
@@ -48,7 +48,7 @@
           </div>
           {{else if and .FormEnabled .SecurityMode}}
           <div class="alert alert-info" role="status">{{t .Lang "contact.security_mode"}}</div>
-          <form method="POST" action="{{.AssetPrefix}}/server/contact?security_id={{.SecurityID}}">
+          <form method="POST" action="{{ path "/server/contact" }}?security_id={{.SecurityID}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
             <input type="hidden" name="step" value="submit">
@@ -202,10 +202,10 @@
             {{if eq .CaptchaType "recaptcha"}}<script src="{{.CaptchaScript}}" async defer></script><div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div><noscript><label for="contact-captcha-fallback">{{.CaptchaQuestion}}</label><input id="contact-captcha-fallback" name="captcha_answer" inputmode="numeric" autocomplete="off"><input type="hidden" name="captcha_id" value="{{.CaptchaToken}}"></noscript>{{end}}
             {{if eq .CaptchaType "hcaptcha"}}<script src="{{.CaptchaScript}}" async defer></script><div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div><noscript><label for="contact-captcha-fallback">{{.CaptchaQuestion}}</label><input id="contact-captcha-fallback" name="captcha_answer" inputmode="numeric" autocomplete="off"><input type="hidden" name="captcha_id" value="{{.CaptchaToken}}"></noscript>{{end}}
 
-            <button type="submit" class="btn btn-primary" data-action="submit-loading" data-loading-text="{{t .Lang "js.sending"}}">{{t .Lang "contact.sec_send"}}</button>
+            <button type="submit" class="btn btn-primary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.sending"}}">{{t .Lang "contact.sec_send"}}</button>
           </form>
           {{else if .FormEnabled}}
-          <form method="POST" action="{{.AssetPrefix}}/server/contact">
+          <form method="POST" action="{{ path "/server/contact" }}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
             <input type="hidden" name="step" value="submit">
@@ -311,7 +311,7 @@
             {{if eq .CaptchaType "recaptcha"}}<script src="{{.CaptchaScript}}" async defer></script><div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div><noscript><label for="contact-captcha-fallback">{{.CaptchaQuestion}}</label><input id="contact-captcha-fallback" name="captcha_answer" inputmode="numeric" autocomplete="off"><input type="hidden" name="captcha_id" value="{{.CaptchaToken}}"></noscript>{{end}}
             {{if eq .CaptchaType "hcaptcha"}}<script src="{{.CaptchaScript}}" async defer></script><div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div><noscript><label for="contact-captcha-fallback">{{.CaptchaQuestion}}</label><input id="contact-captcha-fallback" name="captcha_answer" inputmode="numeric" autocomplete="off"><input type="hidden" name="captcha_id" value="{{.CaptchaToken}}"></noscript>{{end}}
 
-            <button type="submit" class="btn btn-primary" data-action="submit-loading" data-loading-text="{{t .Lang "js.sending"}}">{{t .Lang "contact.send"}}</button>
+            <button type="submit" class="btn btn-primary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.sending"}}">{{t .Lang "contact.send"}}</button>
           </form>
           {{else if .Contact}}
           <p>
@@ -323,7 +323,7 @@
           <h3>{{t .Lang "contact.security"}}</h3>
           <p>
             {{t .Lang "contact.security_desc"}}
-            <a href="{{.AssetPrefix}}/server/security" class="long-string">/server/security</a>.
+            <a href="{{ path "/server/security" }}" class="long-string">/server/security</a>.
           </p>
 
           <h3>{{t .Lang "contact.abuse"}}</h3>

@@ -7,7 +7,7 @@
     <div class="container container-sm">
       <header class="page-header">
         <h1 class="page-title">{{t .Lang "about.title"}} {{.SiteTitle}}</h1>
-        <p>{{.Tagline}}</p>
+        <p class="page-lead">{{.Tagline}}</p>
       </header>
 
         <section class="section-card" aria-labelledby="about-overview-heading">
@@ -24,7 +24,7 @@
           <p class="long-string">{{.Version}} ({{.BuildDate}})</p>
 
           <h3>{{t .Lang "about.source"}}</h3>
-          <p class="about-links">
+          <p class="cluster">
             {{range .Links}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Label}}</a>
             {{end}}
           </p>
@@ -33,7 +33,7 @@
           <h3>{{t .Lang "about.attribution"}}</h3>
           <p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p>
           <p>{{t .Lang "about.attribution_chroma"}} <a href="https://github.com/apimgr/cairnbin/blob/main/LICENSE.md">LICENSE.md</a></p>
-          {{if .OperatorAboutHTML}}<div class="markdown-content">{{.OperatorAboutHTML}}</div>{{end}}
+          {{if .OperatorAboutHTML}}<div>{{.OperatorAboutHTML}}</div>{{end}}
         </section>
     </div>
 {{end}}

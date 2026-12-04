@@ -15,7 +15,7 @@
     <section class="section-card" aria-labelledby="preferences-visibility-default">
       <h2 id="preferences-visibility-default">{{t .Lang "preferences.visibility_default_title"}}</h2>
       <p>{{t .Lang "preferences.visibility_default_desc"}}</p>
-      <form method="post" action="{{.AssetPrefix}}/server/preferences">
+      <form method="post" action="{{ path "/server/preferences" }}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <label class="form-group-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
         <select id="default-visibility" name="default_visibility" class="input">
@@ -26,7 +26,7 @@
       </form>
     </section>
     {{end}}
-    <form method="post" action="{{.AssetPrefix}}/server/preferences">
+    <form method="post" action="{{ path "/server/preferences" }}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="consent_form" value="1">
       <input type="hidden" name="redirect" value="{{.CancelURL}}">
@@ -105,7 +105,7 @@
       <h2 id="more-preferences">{{t .Lang "preferences.more"}}</h2>
       <ul class="hub-list">
         {{range .RegisteredPreferences}}
-        <li class="hub-item"><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>
+        <li><a class="hub-link hub-item" href="{{.Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>
         {{end}}
       </ul>
     </section>

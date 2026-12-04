@@ -7,7 +7,7 @@
 
       <header class="page-header">
         <h1 class="page-title">{{.Health.Project.Name}}</h1>
-        <p>{{.Health.Project.Tagline}}</p>
+        <p class="page-lead">{{.Health.Project.Tagline}}</p>
         <p>{{.Health.Project.Description}}</p>
       </header>
 
@@ -211,13 +211,13 @@
         <h2 id="health-statistics-heading">{{t .Lang "health.server_statistics"}}</h2>
         <dl class="info-list">
           <dt>{{t .Lang "health.total_requests"}}</dt>
-          <dd class="stat-number">{{.Health.Stats.RequestsTotal}}</dd>
+          <dd>{{.Health.Stats.RequestsTotal}}</dd>
 
           <dt>{{t .Lang "health.requests_24h"}}</dt>
-          <dd class="stat-number">{{.Health.Stats.Requests24h}}</dd>
+          <dd>{{.Health.Stats.Requests24h}}</dd>
 
           <dt>{{t .Lang "health.active_connections"}}</dt>
-          <dd class="stat-number">{{.Health.Stats.ActiveConns}}</dd>
+          <dd>{{.Health.Stats.ActiveConns}}</dd>
         </dl>
       </section>
 

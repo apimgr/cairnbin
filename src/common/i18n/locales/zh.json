@@ -701,6 +701,9 @@
     "offline_title": "离线",
     "offline_heading": "您已离线",
     "offline_body": "离线时无法访问此页面。请检查您的网络连接后重试。",
+    "offline_unavailable_title": "暂不可用",
+    "offline_unavailable_heading": "无法加载此页面",
+    "offline_unavailable_body": "网站没有响应。它可能正在重启；此页面会自动重试。",
     "retry": "重试"
   },
   "errors": {

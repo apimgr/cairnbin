@@ -5,6 +5,8 @@ package server
 // txtExtensionMiddleware.
 
 import (
+	"bytes"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -437,5 +439,45 @@ func TestAssetPrefix_BaseURLRootPath_Empty(t *testing.T) {
 	got := s.assetPrefix(r)
 	if got != "" {
 		t.Errorf("assetPrefix (root path) = %q, want empty", got)
+	}
+}
+
+func TestRequestPathAddsPrefixToOriginRelativeTargets(t *testing.T) {
+	for _, test := range []struct {
+		prefix string
+		target string
+		want   string
+	}{
+		{prefix: "", target: "/create", want: "/create"},
+		{prefix: "/paste", target: "/server/preferences#language", want: "/paste/server/preferences#language"},
+		{prefix: "/paste/", target: "/api/v1/pastes?limit=10", want: "/paste/api/v1/pastes?limit=10"},
+		{prefix: "/paste", target: "https://example.test/path", want: ""},
+		{prefix: "/paste", target: "//example.test/path", want: ""},
+		{prefix: "/paste", target: "/paste/server/preferences", want: "/paste/server/preferences"},
+	} {
+		if got := requestPath(test.prefix, test.target); got != test.want {
+			t.Errorf("requestPath(%q, %q) = %q, want %q", test.prefix, test.target, got, test.want)
+		}
+	}
+}
+
+func TestTemplateForRequestScopesPathPrefixToClone(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.BaseURL = "/paste"
+	base := template.Must(template.New("test").Funcs(template.FuncMap{
+		"path": func(target string) string { return target },
+	}).Parse(`{{path "/server/preferences"}}`))
+	s := &Server{cfg: cfg, templates: map[string]*template.Template{"test": base}}
+
+	tmpl, err := s.templateForRequest("test", httptest.NewRequest(http.MethodGet, "http://example.test/paste/server/preferences", nil))
+	if err != nil {
+		t.Fatalf("templateForRequest: %v", err)
+	}
+	var rendered bytes.Buffer
+	if err := tmpl.Execute(&rendered, nil); err != nil {
+		t.Fatalf("execute request template: %v", err)
+	}
+	if got, want := rendered.String(), "/paste/server/preferences"; got != want {
+		t.Errorf("rendered request path = %q, want %q", got, want)
 	}
 }

@@ -4,82 +4,50 @@
 {{end}}
 
 {{define "content"}}
-    <!-- Hero Section -->
-    <section class="hero">
-      <div class="container">
-        <div class="hero-content">
-          <div class="hero-badge">
-            <span class="hero-badge-dot"></span>
-            <span>{{t .Lang "home.hero_badge"}}</span>
-          </div>
-          <h1 class="page-title">{{.Homepage.Title}}</h1>
-          <p class="hero-description">{{.Homepage.Description}}</p>
-          <div class="hero-actions">
-            <a href="{{.AssetPrefix}}/create" class="btn btn-primary btn-lg">
+    <div class="container container-md stack">
+      <header class="page-header">
+        <h1 class="page-title">{{.Homepage.Title}}</h1>
+        <p class="page-lead">{{.Homepage.Description}}</p>
+        <div class="form-actions">
+            <a href="{{ path "/create" }}" class="btn btn-primary btn-lg">
               {{t .Lang "home.create_paste"}}
             </a>
-            <a href="{{.AssetPrefix}}/recent" class="btn btn-secondary btn-lg">
+            <a href="{{ path "/recent" }}" class="btn btn-secondary btn-lg">
               {{t .Lang "home.browse_recent"}}
             </a>
-          </div>
-          <div class="hero-stats">
-            <div class="hero-stat">
-              <div class="hero-stat-value">15+</div>
-              <div class="hero-stat-label">{{t .Lang "home.stat_languages"}}</div>
-            </div>
-            <div class="hero-stat">
-              <div class="hero-stat-value">REST</div>
-              <div class="hero-stat-label">{{t .Lang "home.stat_api"}}</div>
-            </div>
-            <div class="hero-stat">
-              <div class="hero-stat-value">100%</div>
-              <div class="hero-stat-label">{{t .Lang "home.stat_free"}}</div>
-            </div>
-          </div>
         </div>
-      </div>
-    </section>
+      </header>
 
     {{range .Homepage.Sections}}
-    <section class="features" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
-      <div class="container">
-        <div class="section-header">
-          <h2 class="section-title" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
-          {{if .Description}}<p class="section-description">{{.Description}}</p>{{end}}
-        </div>
+    <section class="section-card stack" aria-labelledby="homepage-section-title-{{.ID}}">
+          <h2 id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+          {{if .Description}}<p>{{.Description}}</p>{{end}}
         {{if .Items}}
-        <div class="features-grid">
-          {{$section := .}}
+        <ul class="hub-list">
           {{range .Items}}
           {{if .URL}}
-          <a href="{{.URL}}" class="feature-card" id="homepage-item-{{$section.ID}}-{{.ID}}">
-            <h3 class="feature-title">{{.Label}}</h3>
-            {{if .Description}}<p class="feature-description">{{.Description}}</p>{{end}}
-          </a>
+          <li><a href="{{.URL}}" class="hub-link">
+            <span class="hub-title">{{.Label}}</span>
+            {{if .Description}}<span class="hub-desc">{{.Description}}</span>{{end}}
+          </a></li>
           {{else}}
-          <article class="feature-card" id="homepage-item-{{$section.ID}}-{{.ID}}">
-            <h3 class="feature-title">{{.Label}}</h3>
-            {{if .Description}}<p class="feature-description">{{.Description}}</p>{{end}}
-          </article>
+          <li><span class="hub-title">{{.Label}}</span>
+            {{if .Description}}<span class="hub-desc">{{.Description}}</span>{{end}}
+          </li>
           {{end}}
           {{end}}
-        </div>
         {{end}}
-      </div>
     </section>
     {{end}}
 
     <!-- Quick Start Section -->
-    <section class="search-section">
-      <div class="container container-sm">
-        <div class="section-header">
-          <h2 class="section-title">{{t .Lang "home.quickstart_title"}}</h2>
-          <p class="section-description">{{t .Lang "home.quickstart_desc"}}</p>
-        </div>
+    <section class="section-card stack" aria-labelledby="quickstart-title">
+          <h2 id="quickstart-title">{{t .Lang "home.quickstart_title"}}</h2>
+          <p>{{t .Lang "home.quickstart_desc"}}</p>
 
-        <div class="code-block-multi">
-          <div class="code-header">
-            <span class="code-lang">Bash</span>
+        <div class="code-block">
+          <div class="cluster">
+            <span>Bash</span>
             <button type="button" class="copy-btn" data-copy-target="quickstart-upload-file" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
@@ -87,9 +55,9 @@
           <pre><code id="quickstart-upload-file">curl -q -LSsf -X POST --data-binary @file.txt {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
 
-        <div class="code-block-multi">
-          <div class="code-header">
-            <span class="code-lang">Bash</span>
+        <div class="code-block">
+          <div class="cluster">
+            <span>Bash</span>
             <button type="button" class="copy-btn" data-copy-target="quickstart-upload-form" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
@@ -97,9 +65,9 @@
           <pre><code id="quickstart-upload-form">curl -q -LSsf -X POST -F "files=@code.py" {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
 
-        <div class="code-block-multi">
-          <div class="code-header">
-            <span class="code-lang">Bash</span>
+        <div class="code-block">
+          <div class="cluster">
+            <span>Bash</span>
             <button type="button" class="copy-btn" data-copy-target="quickstart-json-api" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
@@ -110,15 +78,15 @@
   {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
 
-        <div class="code-block-multi">
-          <div class="code-header">
-            <span class="code-lang">Bash</span>
+        <div class="code-block">
+          <div class="cluster">
+            <span>Bash</span>
             <button type="button" class="copy-btn" data-copy-target="quickstart-pipe" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
               <span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
           </div>
           <pre><code id="quickstart-pipe">echo "Hello World" | curl -q -LSsf -X POST --data-binary @- {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
         </div>
-      </div>
     </section>
+    </div>
 {{end}}

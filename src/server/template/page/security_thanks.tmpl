@@ -6,7 +6,7 @@
 {{define "content"}}
     <div class="container container-lg">
       <header class="page-header">
-        <nav class="breadcrumb" aria-label="{{t .Lang "common.breadcrumb"}}"><a href="{{.AssetPrefix}}/server/security">← {{t .Lang "security.title"}}</a></nav>
+        <nav class="breadcrumb" aria-label="{{t .Lang "common.breadcrumb"}}"><a href="{{ path "/server/security" }}">← {{t .Lang "security.title"}}</a></nav>
         <h1 class="page-title">{{t .Lang "security.thanks_title"}}</h1>
         <p>{{tf .Lang "security.thanks_subtitle" "site" .SiteTitle}}</p>
       </header>
@@ -16,7 +16,7 @@
           {{if .Entries}}
           <p>
             {{t .Lang "security.thanks_intro"}}
-            <a href="{{.AssetPrefix}}/server/security/policy">{{t .Lang "security.policy_title"}}</a>
+            <a href="{{ path "/server/security/policy" }}">{{t .Lang "security.policy_title"}}</a>
           </p>
           <div class="table-wrapper">
           <table class="data-table">
@@ -41,10 +41,10 @@
             </table>
           </div>
           {{else}}
-          <p class="empty-state">
-            {{t .Lang "security.thanks_empty"}}
-            <a href="{{.AssetPrefix}}/server/security/policy">{{t .Lang "security.policy_title"}}</a>
-          </p>
+          <div class="empty-state">
+            <p class="empty-state-message">{{t .Lang "security.thanks_empty"}}</p>
+            <a href="{{ path "/server/security/policy" }}">{{t .Lang "security.policy_title"}}</a>
+          </div>
           {{end}}
         </section>
     </div>

@@ -4,14 +4,14 @@
 {{end}}
 
 {{define "content"}}
-    <section class="search-section">
+    <section>
       <div class="container container-sm">
-        <div class="section-header">
+        <header class="page-header">
           <h1 class="page-title">{{t .Lang "recent.title"}}</h1>
-          <p class="section-description">{{t .Lang "recent.description"}}</p>
-        </div>
+          <p class="page-lead">{{t .Lang "recent.description"}}</p>
+        </header>
 
-        <form method="get" action="{{.CurrentPath}}" class="grid">
+        <form method="get" action="{{ path .CurrentPath }}" class="grid">
           <div class="form-group">
             <label class="form-group-label visually-hidden" for="recent-search">{{t .Lang "recent.search_label"}}</label>
             <input type="text" id="recent-search" name="search" class="input" placeholder="{{t .Lang "recent.search_placeholder"}}" value="{{.Search}}">
@@ -54,34 +54,34 @@
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">{{t .Lang "recent.search_button"}}</button>
             {{if or .Search .Type (ne .Sort "date") (ne .Order "desc") (ne .Limit 20)}}
-            <a href="{{.CurrentPath}}" class="btn btn-secondary">{{t .Lang "recent.clear_filters"}}</a>
+            <a href="{{ path .CurrentPath }}" class="btn btn-secondary">{{t .Lang "recent.clear_filters"}}</a>
             {{end}}
           </div>
         </form>
 
         {{if .Pastes}}
-        <div class="pastes-list">
+        <div class="stack">
           {{range .Pastes}}
-          <div class="paste-item">
-            <a href="{{$.AssetPrefix}}/{{.ID}}" class="paste-title">{{.Title}}</a>
-            <div class="paste-item-meta">
-              <span class="language">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span>
-              <span>{{.Views}} {{t $.Lang "recent.views"}}</span>
-              <time datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time>
+          <article class="section-card stack">
+            <h2><a href="{{ path (printf "/%s" .ID) }}">{{.Title}}</a></h2>
+            <div class="cluster">
+              <span class="badge badge-neutral">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span>
+              <span class="text-muted">{{.Views}} {{t $.Lang "recent.views"}}</span>
+              <time class="text-muted" datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time>
             </div>
-          </div>
+          </article>
           {{end}}
         </div>
 
         <nav class="cluster mt-8" aria-label="{{t .Lang "recent.title"}}">
           {{if .HasPrev}}
-          <a class="btn btn-secondary" href="{{.CurrentPath}}?page={{.PrevPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}">{{t .Lang "recent.previous"}}</a>
+          <a class="btn btn-secondary" href="{{ path .CurrentPath }}?page={{.PrevPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}">{{t .Lang "recent.previous"}}</a>
           {{else}}
           <span class="btn btn-secondary" aria-disabled="true">{{t .Lang "recent.previous"}}</span>
           {{end}}
           <span class="text-muted">{{tf .Lang "common.page_x_of_y" "current" .Page "total" .Pages}}</span>
           {{if .HasNext}}
-          <a class="btn btn-secondary" href="{{.CurrentPath}}?page={{.NextPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}">{{t .Lang "recent.next"}}</a>
+          <a class="btn btn-secondary" href="{{ path .CurrentPath }}?page={{.NextPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}">{{t .Lang "recent.next"}}</a>
           {{else}}
           <span class="btn btn-secondary" aria-disabled="true">{{t .Lang "recent.next"}}</span>
           {{end}}
@@ -91,14 +91,14 @@
           <div class="empty-state-icon" aria-hidden="true">🔍</div>
           <h3 class="empty-state-title">{{t .Lang "recent.no_results_title"}}</h3>
           <p class="empty-state-message">{{t .Lang "recent.no_results_desc"}}</p>
-          <a href="{{.CurrentPath}}" class="btn btn-primary">{{t .Lang "recent.clear_filters"}}</a>
+          <a href="{{ path .CurrentPath }}" class="btn btn-primary">{{t .Lang "recent.clear_filters"}}</a>
         </div>
         {{else}}
         <div class="empty-state">
           <div class="empty-state-icon" aria-hidden="true">📋</div>
           <h3 class="empty-state-title">{{t .Lang "recent.empty_title"}}</h3>
           <p class="empty-state-message">{{t .Lang "recent.empty_desc"}}</p>
-          <a href="{{.AssetPrefix}}/create" class="btn btn-primary">{{t .Lang "recent.create_paste"}}</a>
+          <a href="{{ path "/create" }}" class="btn btn-primary">{{t .Lang "recent.create_paste"}}</a>
         </div>
         {{end}}
       </div>

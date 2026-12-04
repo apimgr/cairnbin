@@ -4,26 +4,26 @@
 {{end}}
 
 {{define "content"}}
-    <section class="search-section">
-      <div class="container container-sm page-centered">
-        <div class="section-header">
+    <section>
+      <div class="container container-sm text-center">
+        <header class="page-header">
           <h1 class="page-title">{{t .Lang "qr.title"}}</h1>
-          <p class="section-description">{{tf .Lang "qr.scan_to_open" "id" .ID}}</p>
-        </div>
+          <p class="page-lead">{{tf .Lang "qr.scan_to_open" "id" .ID}}</p>
+        </header>
 
-        <div class="paste-view qr-container">
+        <div class="stack">
           <img
-            class="qr-image"
-            src="{{.AssetPrefix}}/qr/{{.ID}}/image"
+            class="illustration"
+            src="{{ path (printf "/qr/%s/image" .ID) }}"
             alt="{{tf .Lang "qr.image_alt" "link" .Link}}"
             width="300"
             height="300"
           >
-          <p class="qr-link-text">{{.Link}}</p>
-          <div class="form-actions qr-actions">
-            <a href="{{.AssetPrefix}}/{{.ID}}" class="btn btn-primary">{{t .Lang "qr.view_paste"}}</a>
+          <p class="long-string">{{.Link}}</p>
+          <div class="cluster">
+            <a href="{{ path (printf "/%s" .ID) }}" class="btn btn-primary">{{t .Lang "qr.view_paste"}}</a>
             <a
-              href="{{.AssetPrefix}}/qr/{{.ID}}/image?download=1"
+              href="{{ path (printf "/qr/%s/image?download=1" .ID) }}"
               class="btn btn-secondary"
               download="paste-{{.ID}}-qr.png"
             >{{t .Lang "qr.download_qr"}}</a>

@@ -77,6 +77,9 @@ const I18N_FALLBACK = {
     pwa_offline_title: 'Offline',
     pwa_offline_heading: 'You are offline',
     pwa_offline_body: 'This page is not available while you are offline. Check your internet connection and try again.',
+    pwa_offline_unavailable_title: 'Unavailable',
+    pwa_offline_unavailable_heading: 'This page could not be loaded',
+    pwa_offline_unavailable_body: 'The site did not respond. It may be restarting; this page tries again automatically.',
     pwa_offline_retry: 'Try Again',
     copied: 'Copied!',
     copy: 'Copy',
@@ -148,6 +151,9 @@ function storeOfflineCopy() {
         title: t('pwa_offline_title'),
         heading: t('pwa_offline_heading'),
         message: t('pwa_offline_body'),
+        unavailable_title: t('pwa_offline_unavailable_title'),
+        unavailable_heading: t('pwa_offline_unavailable_heading'),
+        unavailable_message: t('pwa_offline_unavailable_body'),
         reload: t('pwa_offline_retry')
     };
     caches.open('cairnbin-offline-strings').then(cache => cache.put(
@@ -596,10 +602,10 @@ function copyToClipboard(elementId, btn) {
         if (btn) {
             const orig = btn.textContent;
             btn.textContent = '✓ ' + (btn.getAttribute('data-copied-label') || t('copied'));
-            btn.classList.add('copied');
+            btn.classList.add('is-copied');
             setTimeout(() => {
                 btn.textContent = orig;
-                btn.classList.remove('copied');
+                btn.classList.remove('is-copied');
             }, 2000);
         }
     }).catch(() => {
@@ -652,11 +658,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     btn.textContent = '✓ ' + copiedLabel;
                 }
 
-                btn.classList.add('copied');
+                btn.classList.add('is-copied');
 
                 setTimeout(() => {
                     restore.forEach(([el, val]) => { el.textContent = val; });
-                    btn.classList.remove('copied');
+                    btn.classList.remove('is-copied');
                 }, 2000);
             }).catch(() => {
                 // Fallback: select the adjacent code element
@@ -710,10 +716,10 @@ document.addEventListener('DOMContentLoaded', () => {
 // ─── Submit button loading state ─────────────────────────────────────────────
 
 // Per PART 16: disable submit on click, show loading text, re-enable on
-// response. Only buttons opting in via data-action="submit-loading" are
+// response. Only buttons opting in via data-js-action="submit-loading" are
 // bound; the server renders the loading text via data-loading-text.
 document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-action="submit-loading"]').forEach(btn => {
+    document.querySelectorAll('[data-js-action="submit-loading"]').forEach(btn => {
         const form = btn.closest('form');
         if (!form) return;
 
@@ -1006,8 +1012,11 @@ async function fetchAPI(endpoint, options) {
     // <dialog>: showModal() supplies the focus trap, Escape-to-close and
     // backdrop; focus returns to the trigger on close.
     function openPreferences() {
+        if (!window.HTMLDialogElement || !HTMLDialogElement.prototype.showModal) {
+            return false;
+        }
         if (modalEl) {
-            return;
+            return true;
         }
         var current = readConsent() || {
             preferences: !!cfg.defaultPreferences,
@@ -1069,6 +1078,7 @@ async function fetchAPI(endpoint, options) {
         document.body.appendChild(dialog);
         dialog.showModal();
         saveBtn.focus();
+        return true;
     }
 
     // ─── Init ────────────────────────────────────────────────────────────────
@@ -1104,11 +1114,10 @@ async function fetchAPI(endpoint, options) {
         }
 
         // Wire any server-rendered "Manage Preferences" trigger.
-        var triggers = document.querySelectorAll('[data-action="cookie-preferences"]');
+        var triggers = document.querySelectorAll('[data-js-cookie-preferences]');
         for (var i = 0; i < triggers.length; i++) {
             triggers[i].addEventListener('click', function (ev) {
-                ev.preventDefault();
-                openPreferences();
+                if (openPreferences()) ev.preventDefault();
             });
         }
     }
@@ -1144,19 +1153,19 @@ async function fetchAPI(endpoint, options) {
                         const restoreLabel = label ? label.textContent : null;
                         if (icon) icon.textContent = '✓';
                         if (label) label.textContent = copiedLabel;
-                        this.classList.add('copied');
+                        this.classList.add('is-copied');
                         setTimeout(() => {
                             if (icon) icon.textContent = restoreIcon;
                             if (label) label.textContent = restoreLabel;
-                            this.classList.remove('copied');
+                            this.classList.remove('is-copied');
                         }, 2000);
                     } else {
                         const original = this.textContent;
                         this.textContent = '✓ ' + copiedLabel;
-                        this.classList.add('copied');
+                        this.classList.add('is-copied');
                         setTimeout(() => {
                             this.textContent = original;
-                            this.classList.remove('copied');
+                            this.classList.remove('is-copied');
                         }, 2000);
                     }
                 });
@@ -1301,7 +1310,7 @@ document.addEventListener('DOMContentLoaded', () => {
             Object.keys(responses).sort().map(function (c) { return renderResponse(c, responses[c]); }).join('');
 
         return '<div class="opblock" id="' + id + '">' +
-            '<div class="opblock-summary" data-action="toggle-opblock" data-target="' + id + '">' +
+            '<div class="opblock-summary" data-js-action="toggle-opblock" data-target="' + id + '">' +
             '<span class="method method-' + method.toLowerCase() + '">' + esc(method) + '</span>' +
             '<span class="opblock-path">' + esc(path) + '</span>' +
             '<span class="opblock-summary-desc">' + esc(op.summary || '') + '</span>' +
@@ -1315,7 +1324,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Event delegation for opblock expand/collapse — avoids per-row
     // addEventListener calls and inline onclick attributes (PART 16).
     app.addEventListener('click', function (e) {
-        const summary = e.target.closest('[data-action="toggle-opblock"]');
+        const summary = e.target.closest('[data-js-action="toggle-opblock"]');
         if (!summary) return;
         const block = document.getElementById(summary.dataset.target);
         if (block) {
@@ -1414,7 +1423,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .catch(function (e) { showResult({ errors: [{ message: String(e) }] }, true); });
     }
 
-    const runBtn = document.querySelector('[data-action="run-graphql-query"]');
+    const runBtn = document.querySelector('[data-js-action="run-graphql-query"]');
     if (runBtn) {
         runBtn.addEventListener('click', runQuery);
     }
@@ -1566,7 +1575,7 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
         links.removeAttribute('data-js-nav-measure');
         if (!desktop.matches) {
             setNavCollapsed(false);
-            const menu = document.querySelector('[data-js-nav-toggle]');
+            const menu = document.querySelector('#nav-toggle');
             if (menu) menu.checked = false;
             return;
         }
@@ -1582,19 +1591,13 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
         const fits = needed <= available;
         setNavCollapsed(!fits);
         if (fits) {
-            const menu = document.querySelector('[data-js-nav-toggle]');
+            const menu = document.querySelector('#nav-toggle');
             if (menu) menu.checked = false;
         }
     }
 
     function setNavCollapsed(collapsed) {
-        document.querySelectorAll('[data-js-nav-toggle], [data-js-nav-links], [data-js-nav-panel], [data-js-nav-overlay], [data-js-nav-toggle-label]').forEach((element) => {
-            if (collapsed) {
-                element.setAttribute('data-js-nav-collapsed', '');
-            } else {
-                element.removeAttribute('data-js-nav-collapsed');
-            }
-        });
+        document.documentElement.classList.toggle('nav-collapsed', collapsed);
     }
 
     let pending = 0;
@@ -1613,7 +1616,7 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
 
 document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const menu = document.querySelector('[data-js-nav-toggle]');
+    const menu = document.querySelector('#nav-toggle');
     if (menu?.checked) {
         menu.checked = false;
         menu.focus();

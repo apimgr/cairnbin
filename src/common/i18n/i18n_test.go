@@ -385,8 +385,8 @@ func TestJSBundle(t *testing.T) {
 	if m["copy"] != "Copy" {
 		t.Errorf("JSBundle(en)[copy] = %q; want Copy", m["copy"])
 	}
-	if m["pwa_offline_heading"] != "You are offline" || m["pwa_offline_retry"] != "Try Again" {
-		t.Errorf("JSBundle(en) offline strings = %q/%q", m["pwa_offline_heading"], m["pwa_offline_retry"])
+	if m["pwa_offline_heading"] != "You are offline" || m["pwa_offline_retry"] != "Try Again" || m["pwa_offline_unavailable_heading"] != "This page could not be loaded" {
+		t.Errorf("JSBundle(en) offline strings = %q/%q/%q", m["pwa_offline_heading"], m["pwa_offline_retry"], m["pwa_offline_unavailable_heading"])
 	}
 
 	de := JSBundle("de")
@@ -397,7 +397,7 @@ func TestJSBundle(t *testing.T) {
 	if dm["update_now"] != "Jetzt aktualisieren" {
 		t.Errorf("JSBundle(de)[update_now] = %q; want German value", dm["update_now"])
 	}
-	if dm["pwa_offline_heading"] == "You are offline" || dm["pwa_offline_retry"] == "Try Again" {
+	if dm["pwa_offline_heading"] == "You are offline" || dm["pwa_offline_retry"] == "Try Again" || dm["pwa_offline_unavailable_heading"] == "This page could not be loaded" {
 		t.Error("JSBundle(de) did not translate the offline fallback strings")
 	}
 

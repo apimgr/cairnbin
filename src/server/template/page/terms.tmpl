@@ -11,7 +11,7 @@
 
         <section class="section-card" aria-labelledby="terms-acceptance-heading">
           <h2 id="terms-acceptance-heading">{{t .Lang "terms.acceptance"}}</h2>
-          {{if .OperatorTermsHTML}}<div class="markdown-content">{{.OperatorTermsHTML}}</div>{{else}}
+          {{if .OperatorTermsHTML}}<div>{{.OperatorTermsHTML}}</div>{{else}}
           <p>{{t .Lang "terms.acceptance_text"}}</p>
 
           <h3>{{t .Lang "terms.acceptable_use"}}</h3>

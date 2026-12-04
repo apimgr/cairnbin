@@ -340,6 +340,12 @@ func (c *CachedDB) offlineReadAllowed() bool {
 	return c.config.OfflineMode && !c.dirty.Load() && c.snapshotAgeValid()
 }
 
+// OfflineFallbackAvailable reports whether the cached mirror is fresh enough
+// to serve requests after the remote connection probe fails.
+func (c *CachedDB) OfflineFallbackAvailable() bool {
+	return c.offlineReadAllowed()
+}
+
 func (c *CachedDB) isInvalidated(id string) bool {
 	c.invalidatedMu.RLock()
 	defer c.invalidatedMu.RUnlock()

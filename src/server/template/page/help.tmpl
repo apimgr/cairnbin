@@ -30,8 +30,8 @@
           </div>
           <p>{{t .Lang "help.interactive_docs"}}</p>
           <ul>
-            <li><a href="{{.AssetPrefix}}/server/docs/swagger">Swagger UI</a> — {{t .Lang "help.docs_swagger_desc"}}</li>
-            <li><a href="{{.AssetPrefix}}/server/docs/graphql">GraphiQL</a> — {{t .Lang "help.docs_graphql_desc"}}</li>
+            <li><a href="{{ path "/server/docs/swagger" }}">Swagger UI</a> — {{t .Lang "help.docs_swagger_desc"}}</li>
+            <li><a href="{{ path "/server/docs/graphql" }}">GraphiQL</a> — {{t .Lang "help.docs_graphql_desc"}}</li>
           </ul>
           <p>{{tfh .Lang "help.graphql_endpoint" "graphql" (print .BaseURL .APIBase "/server/graphql") "swagger" (print .BaseURL .APIBase "/server/swagger")}}</p>
 
@@ -68,7 +68,7 @@
       </section>
       <section class="section-card" aria-labelledby="help-section-2-heading">
           <h2 id="help-section-2-heading">{{t .Lang "help.web_create_title"}}</h2>
-          <p>{{tfh .Lang "help.web_create_body" "url" (print .AssetPrefix "/create")}}</p>
+          <p>{{tfh .Lang "help.web_create_body" "url" (path "/create")}}</p>
 
       </section>
       <section class="section-card" aria-labelledby="help-section-3-heading">
@@ -355,7 +355,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
           <h3>{{t .Lang "help.ts_403_title"}}</h3>
           <p>{{th .Lang "help.ts_403_body"}}</p>
       </section>
-      {{if .PageContent}}<section class="section-card" aria-labelledby="configured-help"><h2 id="configured-help">{{t .Lang "help.custom_content"}}</h2><div class="markdown-content">{{.PageContent}}</div></section>{{end}}
+      {{if .PageContent}}<section class="section-card" aria-labelledby="configured-help"><h2 id="configured-help">{{t .Lang "help.custom_content"}}</h2><div>{{.PageContent}}</div></section>{{end}}
       <section class="section-card" id="install" data-js-install-section aria-labelledby="install-heading">
         <h2 id="install-heading">{{t .Lang "help.install_title"}}</h2>
         <p>{{t .Lang "help.install_why"}}</p>
@@ -367,7 +367,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
         </ul>
         <p>{{t .Lang "help.install_not"}}</p>
         <h3>{{t .Lang "help.install_how"}}</h3>
-        <ul class="install-steps">
+        <ul class="stack">
           <li>{{t .Lang "help.install_chrome_edge"}}</li>
           <li>{{t .Lang "help.install_safari_ios"}}</li>
           <li>{{t .Lang "help.install_safari_macos"}}</li>
@@ -380,7 +380,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
         <h2 id="more-help">{{t .Lang "help.more"}}</h2>
         <ul class="hub-list">
           {{range .MoreHelp}}
-          <li class="hub-item"><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>
+          <li><a class="hub-link hub-item" href="{{.Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>
           {{end}}
         </ul>
       </section>

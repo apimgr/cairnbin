@@ -1,0 +1,15 @@
+{{define "base"}}
+<!DOCTYPE html>
+<html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}">
+{{template "head" .}}
+<body>
+{{template "skipLinks" .}}
+{{template "bannerDock" .}}
+{{template "navCheckbox" .}}
+{{block "body" .}}{{end}}
+{{template "toast" .}}
+{{template "confirmDialog" .}}
+{{template "scripts" .}}
+</body>
+</html>
+{{end}}

@@ -5,7 +5,7 @@
 {{define "content"}}
     <div class="container container-sm">
       <header class="page-header">
-        <nav class="breadcrumb" aria-label="{{t .Lang "common.breadcrumb"}}"><a href="{{.AssetPrefix}}/server/security">← {{t .Lang "security.title"}}</a></nav>
+        <nav class="breadcrumb" aria-label="{{t .Lang "common.breadcrumb"}}"><a href="{{ path "/server/security" }}">← {{t .Lang "security.title"}}</a></nav>
         <h1 class="page-title">{{t .Lang "security.status_title"}}</h1>
         <p class="page-lead long-string">{{t .Lang "security.tracking_id"}}: <code>{{.TrackingID}}</code></p>
       </header>
@@ -18,49 +18,35 @@
           </div>
           {{end}}
 
-          <dl class="detail-list">
-            <div class="detail-row">
+          <dl class="info-list">
               <dt>{{t .Lang "security.current_status"}}</dt>
               <dd><strong>{{.Status}}</strong></dd>
-            </div>
-            <div class="detail-row">
               <dt>{{t .Lang "security.severity"}}</dt>
               <dd>{{if .Severity}}{{.Severity}}{{else}}{{t .Lang "security.pending_triage"}}{{end}}</dd>
-            </div>
-            <div class="detail-row">
               <dt>{{t .Lang "security.component"}}</dt>
               <dd>{{if .Component}}{{.Component}}{{else}}—{{end}}</dd>
-            </div>
-            <div class="detail-row">
               <dt>{{t .Lang "security.received"}}</dt>
               <dd>{{.ReceivedAt}}</dd>
-            </div>
-            <div class="detail-row">
               <dt>{{t .Lang "security.last_updated"}}</dt>
               <dd>{{.UpdatedAt}}</dd>
-            </div>
-            <div class="detail-row">
               <dt>{{t .Lang "security.expected_disclosure"}}</dt>
               <dd>{{.ExpectedDate}}</dd>
-            </div>
             {{if .DisclosedAt}}
-            <div class="detail-row">
               <dt>{{t .Lang "security.disclosed"}}</dt>
               <dd>{{.DisclosedAt}}</dd>
-            </div>
             {{end}}
           </dl>
 
           <h3>{{t .Lang "security.progress"}}</h3>
-          <ol class="progress-stages">
+          <ol class="stack">
             {{range .Stages}}
-            <li class="progress-stage{{if eq . $.CurrentStage}} progress-stage-current{{end}}">{{.}}</li>
+            <li{{if eq . $.CurrentStage}} class="status status-info" aria-current="step"{{end}}>{{.}}</li>
             {{end}}
           </ol>
 
           {{if .Comment}}
           <h3>{{t .Lang "security.maintainer_note"}}</h3>
-          <blockquote class="maintainer-comment">{{.Comment}}</blockquote>
+          <blockquote>{{.Comment}}</blockquote>
           {{end}}
 
           <h3>{{t .Lang "security.contact"}}</h3>
