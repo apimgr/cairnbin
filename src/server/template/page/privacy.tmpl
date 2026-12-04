@@ -7,7 +7,7 @@
     <div class="container container-sm">
       <header class="page-header">
         <h1 class="page-title">{{t .Lang "privacy.title"}}</h1>
-        <p class="page-lead">{{t .Lang "privacy.last_updated"}} {{.BuildDate}}</p>
+        <p>{{t .Lang "privacy.last_updated"}} {{.BuildDate}}</p>
       </header>
 
           <section id="summary" class="section-card" aria-labelledby="summary-heading">
@@ -132,9 +132,9 @@
             <form id="cookie-preferences" method="post" action="{{.AssetPrefix}}/server/consent">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <input type="hidden" name="choice" value="save">
-              <label class="form-option"><input type="checkbox" checked disabled><span>{{$consent.Descriptions.Essential}}</span></label>
-              <label class="form-option"><input type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span>{{$consent.Descriptions.Preferences}}</span></label>
-              {{if .ConsentAnalyticsConfigured}}<label class="form-option"><input type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span>{{$consent.Descriptions.Analytics}}</span></label>{{end}}
+              <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$consent.Descriptions.Essential}}</span></label>
+              <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Preferences}}</span></label>
+              {{if .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Analytics}}</span></label>{{end}}
               <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
             </form>
           </noscript>

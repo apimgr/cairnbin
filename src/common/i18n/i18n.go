@@ -329,23 +329,35 @@ func TranslatePlural(lang, key string, count int) string {
 // timezone. Invalid zones fall back to UTC; the host's implicit timezone is
 // never consulted.
 func FormatTimeInZone(value time.Time, lang, zone string) string {
-	return formatTimeInZone(value, lang, zone, "format.datetime")
+	location, err := time.LoadLocation(strings.TrimSpace(zone))
+	if err != nil {
+		location = time.UTC
+	}
+	return formatTimeInLocation(value, lang, location, "format.datetime")
+}
+
+// FormatTimeInLocation formats a timestamp using a caller-selected location.
+func FormatTimeInLocation(value time.Time, lang string, location *time.Location) string {
+	if location == nil {
+		location = time.Local
+	}
+	return formatTimeInLocation(value, lang, location, "format.datetime")
 }
 
 // FormatDateInZone formats a date with the locale's date layout and an explicit
 // IANA timezone.
 func FormatDateInZone(value time.Time, lang, zone string) string {
-	return formatTimeInZone(value, lang, zone, "format.date")
-}
-
-func formatTimeInZone(value time.Time, lang, zone, key string) string {
-	lang = strings.ToLower(strings.TrimSpace(lang))
-	if !IsSupported(lang) {
-		lang = "en"
-	}
 	location, err := time.LoadLocation(strings.TrimSpace(zone))
 	if err != nil {
 		location = time.UTC
+	}
+	return formatTimeInLocation(value, lang, location, "format.date")
+}
+
+func formatTimeInLocation(value time.Time, lang string, location *time.Location, key string) string {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if !IsSupported(lang) {
+		lang = "en"
 	}
 	layout := Translate(lang, key)
 	if layout == key {

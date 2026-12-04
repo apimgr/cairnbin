@@ -31,6 +31,8 @@ type Handler struct {
 	// assetPrefixFn resolves the {baseurl} path prefix (PART 12) for
 	// static asset links (CSS/JS); returns "" when unset.
 	assetPrefixFn func(*http.Request) string
+	// runtimeCSSURLFn resolves runtime.css with the live configuration stamp.
+	runtimeCSSURLFn func(string, string) string
 	// themeFn resolves the project-wide theme (dark/light/auto) for the
 	// current request so the viewer renders class="theme-{mode}" in sync
 	// with the rest of the site; returns "dark" when unset.
@@ -63,6 +65,18 @@ func (h *Handler) SetBaseURLResolver(fn func(*http.Request) string) {
 // build the CSS/JS asset links emitted by the UI (PART 12 baseurl resolution).
 func (h *Handler) SetAssetPrefixResolver(fn func(*http.Request) string) {
 	h.assetPrefixFn = fn
+}
+
+// SetRuntimeCSSURLResolver registers the configuration-aware runtime.css URL.
+func (h *Handler) SetRuntimeCSSURLResolver(fn func(string, string) string) {
+	h.runtimeCSSURLFn = fn
+}
+
+func (h *Handler) runtimeCSSURL(prefix, path string) string {
+	if h.runtimeCSSURLFn != nil {
+		return h.runtimeCSSURLFn(prefix, path)
+	}
+	return buildinfo.AssetURL(prefix, path)
 }
 
 // assetPrefix returns the resolved baseurl path prefix, or "" when unset.
@@ -319,7 +333,9 @@ func (h *Handler) renderUI(r *http.Request, specURL string) string {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>` + title + ` — ` + t("swagger.ui_title") + `</title>
     <link rel="stylesheet" href="` + html.EscapeString(buildinfo.AssetURL(rawAssetPrefix, "/static/css/common.css")) + `">
+    <link rel="stylesheet" href="` + html.EscapeString(h.runtimeCSSURL(rawAssetPrefix, "/static/css/runtime.css")) + `">
     <link rel="stylesheet" href="` + html.EscapeString(buildinfo.AssetURL(rawAssetPrefix, "/static/css/components.css")) + `">
+    <link rel="stylesheet" href="` + html.EscapeString(buildinfo.AssetURL(rawAssetPrefix, "/static/css/swagger-theme.css")) + `">
   </head>
   <body class="swagger-page">
     <a href="#app" class="skip-link">` + t("nav.skip_to_content") + `</a>

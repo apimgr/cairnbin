@@ -48,6 +48,18 @@ func TestBrandingEffectiveTagline_Custom(t *testing.T) {
 	}
 }
 
+func TestBrandingLocalizedTextFallbackOrder(t *testing.T) {
+	branding := config.BrandingConfig{
+		Tagline: map[string]string{"de": "Schnell", "fr": "Rapide"},
+	}
+	if got := branding.EffectiveTaglineForLanguage("fr", "de"); got != "Rapide" {
+		t.Errorf("request language tagline = %q, want localized value", got)
+	}
+	if got := branding.EffectiveTaglineForLanguage("ja", "de"); got != "Schnell" {
+		t.Errorf("default language tagline = %q, want default value", got)
+	}
+}
+
 func TestBrandingEffectiveDescription_Default(t *testing.T) {
 	var b config.BrandingConfig
 	got := b.EffectiveDescription()
@@ -148,17 +160,18 @@ func TestRepositoryURL(t *testing.T) {
 func TestSecurityPreferredLanguages_Default(t *testing.T) {
 	cfg := config.DefaultConfig()
 	got := cfg.SecurityPreferredLanguages()
-	if got != "en" {
-		t.Errorf("SecurityPreferredLanguages() = %q, want %q", got, "en")
+	if got == "" || !strings.HasPrefix(got, cfg.Server.I18n.DefaultLanguage) || len(strings.Split(got, ", ")) != len(cfg.Server.I18n.AvailableLanguages) {
+		t.Errorf("SecurityPreferredLanguages() = %q, want available languages with the default first", got)
 	}
 }
 
-func TestSecurityPreferredLanguages_Custom(t *testing.T) {
+func TestSecurityPreferredLanguagesDerivedFromI18n(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.Web.Security.PreferredLanguages = "en, fr, de"
+	cfg.Server.I18n.DefaultLanguage = "fr"
+	cfg.Server.I18n.AvailableLanguages = []string{"de", "fr", "en"}
 	got := cfg.SecurityPreferredLanguages()
-	if got != "en, fr, de" {
-		t.Errorf("SecurityPreferredLanguages() = %q, want custom", got)
+	if got != "fr, de, en" {
+		t.Errorf("SecurityPreferredLanguages() = %q, want derived value", got)
 	}
 }
 

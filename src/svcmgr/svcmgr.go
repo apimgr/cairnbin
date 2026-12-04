@@ -20,6 +20,18 @@ import (
 // privileges on the current platform.
 func IsElevated() bool { return isElevated() }
 
+// WindowsServiceName returns the fixed service account name used by the
+// Windows SCM integration.
+func WindowsServiceName() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	return appName
+}
+
+// WindowsServiceInstalled reports whether the project service is registered.
+func WindowsServiceInstalled() bool { return isWindowsServiceInstalled() }
+
 const (
 	appName     = "cairnbin"
 	orgName     = "apimgr"
@@ -1429,10 +1441,10 @@ func RestartAfterUpdate() (bool, error) {
 	case ServiceLaunchd:
 		return true, exec.Command("launchctl", "kickstart", "-k", "system/"+launchdLabel).Run()
 	case ServiceWindows:
-		if err := exec.Command("sc.exe", "stop", appName).Run(); err != nil {
-			fmt.Printf("%s\n", outputText("service_warning", "error", err.Error()))
+		if err := StopWindowsServiceForUpdate(); err != nil {
+			return true, err
 		}
-		return true, exec.Command("sc.exe", "start", appName).Run()
+		return true, StartWindowsServiceForUpdate()
 	case ServiceBSDRC:
 		return true, exec.Command("service", appName, "restart").Run()
 	default:

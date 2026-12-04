@@ -27,7 +27,7 @@
           <div>
             <section aria-labelledby="contact-review-title">
               <h3 id="contact-review-title">{{t .Lang "contact.review_title"}}</h3>
-              <dl>
+              <dl class="info-list">
                 <dt>{{t .Lang "contact.review_email"}}</dt><dd>{{.ReviewEmail}}</dd>
                 <dt>{{t .Lang "contact.review_type"}}</dt><dd>{{if .ReviewType}}{{t .Lang (printf "contact.type_%s" .ReviewType)}}{{else}}{{t .Lang "contact.type_security"}}{{end}}</dd>
                 <dt>{{t .Lang "contact.review_subject"}}</dt><dd>{{.ReviewSubject}}</dd>
@@ -39,7 +39,7 @@
                 <input type="hidden" name="review_token" value="{{.ReviewToken}}">
                 {{range $name, $value := .ReviewFields}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}
                 <label class="form-group"><input type="checkbox" name="confirmed" value="1" required> {{t .Lang "contact.review_confirm"}}</label>
-                <div>
+              <div class="form-actions">
                   <button type="submit" name="step" value="confirm" class="btn btn-primary">{{t .Lang "contact.review_confirm_button"}}</button>
                   <button type="submit" name="step" value="edit" class="btn btn-secondary" formnovalidate>{{t .Lang "contact.review_edit_button"}}</button>
                 </div>
@@ -61,53 +61,53 @@
 
             <div class="form-group">
               <label for="contact-name">{{t .Lang "contact.name"}}</label>
-              <input type="text" id="contact-name" name="name" class="form-input"
+              <input type="text" id="contact-name" name="name" class="input"
                   value="{{.FormName}}" required autocomplete="name" maxlength="100"
                   aria-describedby="contact-name-error" aria-invalid="false">
-              <span id="contact-name-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-name-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="contact-email">{{t .Lang "contact.email"}}</label>
-              <input type="email" id="contact-email" name="email" class="form-input"
+              <input type="email" id="contact-email" name="email" class="input"
                   value="{{.FormEmail}}" required autocomplete="email" maxlength="254"
                   aria-describedby="contact-email-error" aria-invalid="false">
-              <span id="contact-email-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-email-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-gpg">{{t .Lang "contact.sec_gpg"}}</label>
-              <textarea id="sec-gpg" name="researcher_gpg" class="form-input long-string" rows="3"
+              <textarea id="sec-gpg" name="researcher_gpg" class="input long-string" rows="3"
                     maxlength="16384" placeholder="{{t .Lang "contact.sec_gpg_placeholder"}}"
                     aria-describedby="sec-gpg-error" aria-invalid="false">{{.FormGPG}}</textarea>
-              <span id="sec-gpg-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-gpg-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-component">{{t .Lang "contact.sec_component"}}</label>
-              <select id="sec-component" name="component" class="form-input" required
+              <select id="sec-component" name="component" class="input" required
                   aria-describedby="sec-component-error" aria-invalid="false">
                 {{range .Components}}<option value="{{.}}">{{.}}</option>{{end}}
               </select>
-              <span id="sec-component-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-component-error" class="form-group-error" role="alert" hidden></span>
               <label for="sec-component-other">{{t .Lang "contact.sec_component_other"}}</label>
-              <input type="text" id="sec-component-other" name="component_other" class="form-input"
+              <input type="text" id="sec-component-other" name="component_other" class="input"
                   value="{{.FormComponentOther}}" maxlength="255" placeholder="{{t .Lang "contact.sec_component_other"}}"
                   aria-describedby="sec-component-other-error" aria-invalid="false">
-              <span id="sec-component-other-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-component-other-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-endpoint">{{t .Lang "contact.sec_endpoint"}}</label>
-              <input type="text" id="sec-endpoint" name="endpoint" class="form-input long-string"
+              <input type="text" id="sec-endpoint" name="endpoint" class="input long-string"
                   value="{{.FormEndpoint}}" maxlength="2048"
                   aria-describedby="sec-endpoint-error" aria-invalid="false">
-              <span id="sec-endpoint-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-endpoint-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-severity">{{t .Lang "contact.sec_severity"}}</label>
-              <select id="sec-severity" name="severity" class="form-input" required
+              <select id="sec-severity" name="severity" class="input" required
                   aria-describedby="sec-severity-error" aria-invalid="false">
                 <option value="Critical">{{t .Lang "contact.severity_critical"}}</option>
                 <option value="High">{{t .Lang "contact.severity_high"}}</option>
@@ -115,39 +115,39 @@
                 <option value="Low">{{t .Lang "contact.severity_low"}}</option>
                 <option value="Informational">{{t .Lang "contact.severity_informational"}}</option>
               </select>
-              <span id="sec-severity-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-severity-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-summary">{{t .Lang "contact.sec_summary"}}</label>
-              <input type="text" id="sec-summary" name="summary" class="form-input"
+              <input type="text" id="sec-summary" name="summary" class="input"
                   value="{{.FormSummary}}" required maxlength="200"
                   aria-describedby="sec-summary-error" aria-invalid="false">
-              <span id="sec-summary-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-summary-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-steps">{{t .Lang "contact.sec_steps"}}</label>
-              <textarea id="sec-steps" name="steps" class="form-input" rows="6"
+              <textarea id="sec-steps" name="steps" class="input" rows="6"
                     required maxlength="10000"
                     aria-describedby="sec-steps-error" aria-invalid="false">{{.FormSteps}}</textarea>
-              <span id="sec-steps-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-steps-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-impact">{{t .Lang "contact.sec_impact"}}</label>
-              <textarea id="sec-impact" name="impact" class="form-input" rows="4"
+              <textarea id="sec-impact" name="impact" class="input" rows="4"
                     required maxlength="5000"
                     aria-describedby="sec-impact-error" aria-invalid="false">{{.FormImpact}}</textarea>
-              <span id="sec-impact-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-impact-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-fix">{{t .Lang "contact.sec_fix"}}</label>
-              <textarea id="sec-fix" name="suggested_fix" class="form-input" rows="4"
+              <textarea id="sec-fix" name="suggested_fix" class="input" rows="4"
                     maxlength="5000"
                     aria-describedby="sec-fix-error" aria-invalid="false">{{.FormSuggestedFix}}</textarea>
-              <span id="sec-fix-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-fix-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
@@ -158,27 +158,27 @@
 
             <div class="form-group">
               <label for="sec-days">{{t .Lang "contact.sec_days"}}</label>
-              <input type="number" id="sec-days" name="disclosure_days" class="form-input"
+              <input type="number" id="sec-days" name="disclosure_days" class="input"
                   value="{{.FormDisclosureDays}}" min="1" max="365"
                   aria-describedby="sec-days-error" aria-invalid="false">
-              <span id="sec-days-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-days-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="sec-credit">{{t .Lang "contact.sec_credit"}}</label>
-              <select id="sec-credit" name="credit_preference" class="form-input" required
+              <select id="sec-credit" name="credit_preference" class="input" required
                   aria-describedby="sec-credit-error" aria-invalid="false">
                 <option value="name">{{t .Lang "contact.sec_credit_name"}}</option>
                 <option value="handle">{{t .Lang "contact.sec_credit_handle"}}</option>
                 <option value="no">{{t .Lang "contact.sec_credit_no"}}</option>
                 <option value="anonymous">{{t .Lang "contact.sec_credit_anon"}}</option>
               </select>
-              <span id="sec-credit-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-credit-error" class="form-group-error" role="alert" hidden></span>
               <label for="sec-credit-name">{{t .Lang "contact.sec_credit_display"}}</label>
-              <input type="text" id="sec-credit-name" name="credit_name" class="form-input"
+              <input type="text" id="sec-credit-name" name="credit_name" class="input"
                   value="{{.FormCreditName}}" maxlength="100" placeholder="{{t .Lang "contact.sec_credit_display"}}"
                   aria-describedby="sec-credit-name-error" aria-invalid="false">
-              <span id="sec-credit-name-error" class="field-error" role="alert" hidden></span>
+              <span id="sec-credit-name-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
@@ -186,16 +186,16 @@
                 <input type="checkbox" id="contact-agreement" name="agreement" value="1" required
                     aria-describedby="contact-agreement-error" aria-invalid="false"> {{t .Lang "contact.sec_agreement"}}
               </label>
-              <span id="contact-agreement-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-agreement-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             {{if and (eq .CaptchaType "simple") .CaptchaQuestion}}
             <div class="form-group">
               <label for="contact-captcha">{{.CaptchaQuestion}}</label>
-              <input type="text" id="contact-captcha" name="captcha_answer" class="form-input"
+              <input type="text" id="contact-captcha" name="captcha_answer" class="input"
                   inputmode="numeric" autocomplete="off" required
                   aria-describedby="contact-captcha-error" aria-invalid="false">
-              <span id="contact-captcha-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-captcha-error" class="form-group-error" role="alert" hidden></span>
               <input type="hidden" name="captcha_id" value="{{.CaptchaToken}}">
             </div>
             {{end}}
@@ -216,23 +216,23 @@
 
             <div class="form-group">
               <label for="contact-name">{{t .Lang "contact.name"}}</label>
-              <input type="text" id="contact-name" name="name" class="form-input"
+              <input type="text" id="contact-name" name="name" class="input"
                   value="{{.FormName}}" required autocomplete="name" maxlength="100"
                   aria-describedby="contact-name-error" aria-invalid="false">
-              <span id="contact-name-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-name-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="contact-email">{{t .Lang "contact.email"}}</label>
-              <input type="email" id="contact-email" name="email" class="form-input"
+              <input type="email" id="contact-email" name="email" class="input"
                   value="{{.FormEmail}}" required autocomplete="email" maxlength="254"
                   aria-describedby="contact-email-error" aria-invalid="false">
-              <span id="contact-email-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-email-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="contact-type">{{t .Lang "contact.type_label"}}</label>
-              <select id="contact-type" name="type" class="form-input" required>
+              <select id="contact-type" name="type" class="input" required>
                 <option value="">{{t .Lang "contact.type_choose"}}</option>
                 <option value="abuse" {{if eq .FormType "abuse"}}selected{{end}}>{{t .Lang "contact.type_abuse"}}</option>
                 <option value="dmca" {{if eq .FormType "dmca"}}selected{{end}}>{{t .Lang "contact.type_dmca"}}</option>
@@ -242,12 +242,12 @@
 
             <div class="form-group">
               <label for="contact-reported-url">{{t .Lang "contact.reported_url"}}</label>
-              <input id="contact-reported-url" name="reported_url" class="form-input" maxlength="2048" value="{{.FormReportedURL}}">
+              <input id="contact-reported-url" name="reported_url" class="input" maxlength="2048" value="{{.FormReportedURL}}">
             </div>
 
             <div class="form-group">
               <label for="contact-reason">{{t .Lang "contact.abuse_reason"}}</label>
-              <select id="contact-reason" name="reason" class="form-input">
+              <select id="contact-reason" name="reason" class="input">
                 <option value="">{{t .Lang "contact.reason_choose"}}</option>
                 <option value="illegal_content" {{if eq .FormReason "illegal_content"}}selected{{end}}>{{t .Lang "contact.reason_illegal"}}</option>
                 <option value="terms_violation" {{if eq .FormReason "terms_violation"}}selected{{end}}>{{t .Lang "contact.reason_terms"}}</option>
@@ -259,19 +259,19 @@
 
             <div class="form-group">
               <label for="contact-copyrighted-work">{{t .Lang "contact.copyrighted_work"}}</label>
-              <textarea id="contact-copyrighted-work" name="copyrighted_work" class="form-input" maxlength="2000">{{.FormCopyrightedWork}}</textarea>
+              <textarea id="contact-copyrighted-work" name="copyrighted_work" class="input" maxlength="2000">{{.FormCopyrightedWork}}</textarea>
             </div>
 
             <div class="form-group">
               <label><input type="checkbox" name="good_faith" value="1" {{if .FormGoodFaith}}checked{{end}}> {{t .Lang "contact.dmca_good_faith"}}</label>
               <label><input type="checkbox" name="accuracy" value="1" {{if .FormAccuracy}}checked{{end}}> {{t .Lang "contact.dmca_accuracy"}}</label>
               <label for="contact-signature">{{t .Lang "contact.signature"}}</label>
-              <input id="contact-signature" name="signature" class="form-input" maxlength="100" value="{{.FormSignature}}">
+              <input id="contact-signature" name="signature" class="input" maxlength="100" value="{{.FormSignature}}">
             </div>
 
             <div class="form-group">
               <label for="contact-request-kind">{{t .Lang "contact.privacy_request"}}</label>
-              <select id="contact-request-kind" name="request_kind" class="form-input">
+              <select id="contact-request-kind" name="request_kind" class="input">
                 <option value="">{{t .Lang "contact.request_choose"}}</option>
                 <option value="access" {{if eq .FormRequestKind "access"}}selected{{end}}>{{t .Lang "contact.request_access"}}</option>
                 <option value="export" {{if eq .FormRequestKind "export"}}selected{{end}}>{{t .Lang "contact.request_export"}}</option>
@@ -284,27 +284,27 @@
 
             <div class="form-group">
               <label for="contact-subject">{{t .Lang "contact.subject"}}</label>
-              <input type="text" id="contact-subject" name="subject" class="form-input"
+              <input type="text" id="contact-subject" name="subject" class="input"
                   value="{{.FormSubject}}" required maxlength="200"
                   aria-describedby="contact-subject-error" aria-invalid="false">
-              <span id="contact-subject-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-subject-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             <div class="form-group">
               <label for="contact-message">{{t .Lang "contact.message"}}</label>
-              <textarea id="contact-message" name="message" class="form-input" rows="8"
+              <textarea id="contact-message" name="message" class="input" rows="8"
                     required maxlength="5000"
                     aria-describedby="contact-message-error" aria-invalid="false">{{.FormMessage}}</textarea>
-              <span id="contact-message-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-message-error" class="form-group-error" role="alert" hidden></span>
             </div>
 
             {{if and (eq .CaptchaType "simple") .CaptchaQuestion}}
             <div class="form-group">
               <label for="contact-captcha">{{.CaptchaQuestion}}</label>
-              <input type="text" id="contact-captcha" name="captcha_answer" class="form-input"
+              <input type="text" id="contact-captcha" name="captcha_answer" class="input"
                   inputmode="numeric" autocomplete="off" required
                   aria-describedby="contact-captcha-error" aria-invalid="false">
-              <span id="contact-captcha-error" class="field-error" role="alert" hidden></span>
+              <span id="contact-captcha-error" class="form-group-error" role="alert" hidden></span>
               <input type="hidden" name="captcha_id" value="{{.CaptchaToken}}">
             </div>
             {{end}}

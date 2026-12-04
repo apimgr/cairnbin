@@ -47,7 +47,8 @@ func stagedAssetURL(path string) string {
 }
 
 func TestPendingUpdateAttemptIsConsumedOnce(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "cairnbin")
+	root := t.TempDir()
+	binary := filepath.Join(root, "cairnbin")
 	if err := os.WriteFile(binary, []byte("candidate"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,14 @@ func TestPendingUpdateAttemptIsConsumedOnce(t *testing.T) {
 	}
 	if err := WritePendingUpdate(binary, "1.0.0", "1.1.0"); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "update"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{UpdateAttemptMarkerPath(root, "1.1.0"), UpdateAttemptConsumedPath(root, "1.1.0")} {
+		if err := os.WriteFile(path, []byte("1.1.0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	consumed, err := ConsumeUpdateAttempt(binary, "1.1.0")
 	if err != nil || !consumed {
@@ -89,6 +98,52 @@ func TestRecoverPendingUpdateAcceptsOneServiceStart(t *testing.T) {
 	}
 }
 
+func TestWindowsAttemptMarkerIsConsumedByOneRename(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "cairnbin")
+	if err := os.WriteFile(binary, []byte("candidate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary+".previous", []byte("previous"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePendingUpdate(binary, "1.0.0", "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "update"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(UpdateAttemptMarkerPath(root, "1.1.0"), []byte("1.1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pending, consumed, err := ConsumeWindowsUpdateAttempt(binary, root, "1.1.0")
+	if err != nil || !consumed || pending == nil {
+		t.Fatalf("first service consume = (%+v, %v, %v), want matching pending and true", pending, consumed, err)
+	}
+	if _, err := os.Stat(UpdateAttemptMarkerPath(root, "1.1.0")); !os.IsNotExist(err) {
+		t.Fatalf("attempt marker still exists after consume (err=%v)", err)
+	}
+	if _, err := os.Stat(UpdateAttemptConsumedPath(root, "1.1.0")); err != nil {
+		t.Fatalf("consumed marker missing: %v", err)
+	}
+	_, consumed, err = ConsumeWindowsUpdateAttempt(binary, root, "1.1.0")
+	if err != nil || consumed {
+		t.Fatalf("replay consume = (%v, %v), want false, nil", consumed, err)
+	}
+	stored, err := ReadPendingUpdate(binary)
+	if err != nil || stored.AttemptConsumed {
+		t.Fatalf("protected pending record changed during consume = (%+v, %v)", stored, err)
+	}
+}
+
+func TestWindowsAttemptMarkerRejectsUnsafeVersions(t *testing.T) {
+	for _, version := range []string{"", ".", "..", "../outside", `..\outside`, "1.0.0:stream"} {
+		if err := WriteWindowsUpdateAttempt(t.TempDir(), version, "cairnbin"); err == nil {
+			t.Errorf("WriteWindowsUpdateAttempt accepted unsafe version %q", version)
+		}
+	}
+}
+
 func TestFinalizePendingUpdateRequiresMatchingReadyMarker(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "cairnbin")
@@ -107,13 +162,94 @@ func TestFinalizePendingUpdateRequiresMatchingReadyMarker(t *testing.T) {
 	if err := MarkReady(root, "1.1.0"); err != nil {
 		t.Fatal(err)
 	}
+	for _, path := range []string{UpdateAttemptMarkerPath(root, "1.1.0"), UpdateAttemptConsumedPath(root, "1.1.0")} {
+		if err := os.WriteFile(path, []byte("1.1.0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := FinalizePendingUpdate(binary, root, "1.1.0"); err != nil {
 		t.Fatalf("FinalizePendingUpdate: %v", err)
 	}
-	for _, path := range []string{PendingUpdatePath(binary), binary + ".previous", ReadyMarkerPath(root, "1.1.0")} {
+	for _, path := range []string{PendingUpdatePath(binary), binary + ".previous", ReadyMarkerPath(root, "1.1.0"), UpdateAttemptMarkerPath(root, "1.1.0"), UpdateAttemptConsumedPath(root, "1.1.0")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("transaction artifact %q still exists (err=%v)", path, err)
 		}
+	}
+}
+
+func TestWaitForReadyMarkerAcceptsTimestampedMarker(t *testing.T) {
+	root := t.TempDir()
+	if err := MarkReady(root, "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := WaitForReadyMarker(context.Background(), root, "1.1.0"); err != nil {
+		t.Fatalf("WaitForReadyMarker: %v", err)
+	}
+}
+
+func TestWaitForReadyMarkerHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := WaitForReadyMarker(ctx, t.TempDir(), "1.1.0"); err == nil {
+		t.Fatal("WaitForReadyMarker accepted a missing marker with a canceled deadline")
+	}
+}
+
+func TestRollbackRemovesWindowsAttemptMarkers(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "cairnbin")
+	if err := os.WriteFile(binary, []byte("candidate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary+".previous", []byte("previous"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePendingUpdate(binary, "1.0.0", "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "update"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{UpdateAttemptMarkerPath(root, "1.1.0"), UpdateAttemptConsumedPath(root, "1.1.0")} {
+		if err := os.WriteFile(path, []byte("1.1.0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recovery, err := RecoverPendingUpdate(binary, root, "1.0.0", true)
+	if err != nil || recovery.RolledBack == nil {
+		t.Fatalf("RecoverPendingUpdate = (%+v, %v), want rollback", recovery, err)
+	}
+	for _, path := range []string{UpdateAttemptMarkerPath(root, "1.1.0"), UpdateAttemptConsumedPath(root, "1.1.0")} {
+		if _, err := os.Lstat(path); err == nil || !os.IsNotExist(err) {
+			t.Errorf("attempt marker remains after rollback: path=%s err=%v", path, err)
+		}
+	}
+}
+
+func TestNeverStartedWindowsCandidateCanBeRolledBack(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "cairnbin")
+	if err := os.WriteFile(binary, []byte("candidate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary+".previous", []byte("previous"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePendingUpdate(binary, "1.0.0", "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "update"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(UpdateAttemptMarkerPath(root, "1.1.0"), []byte("1.1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearWindowsUpdateAttemptMarkers(root, "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	recovery, err := RecoverPendingUpdate(binary, root, "1.0.0", true)
+	if err != nil || recovery.RolledBack == nil {
+		t.Fatalf("RecoverPendingUpdate = (%+v, %v), want rollback for unstarted candidate", recovery, err)
 	}
 }
 

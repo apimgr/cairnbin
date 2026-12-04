@@ -59,21 +59,6 @@ document.addEventListener('DOMContentLoaded', function () {
         currentURL.searchParams.delete(bootRecoveryQueryKey);
         window.history.replaceState(window.history.state, '', currentURL.pathname + currentURL.search + currentURL.hash);
     }
-    // Keep server-zone text as the no-JavaScript and offline fallback, then
-    // enhance timestamps locally without adding timezone state to cache keys.
-    document.querySelectorAll('time[data-local-time][datetime]').forEach(function (element) {
-        const instant = new Date(element.dateTime);
-        if (Number.isNaN(instant.getTime())) return;
-        const options = element.dataset.localFormat === 'date'
-            ? { dateStyle: 'medium' }
-            : { dateStyle: 'long', timeStyle: 'medium' };
-        if (element.dataset.localTimezone) options.timeZone = element.dataset.localTimezone;
-        try {
-            element.textContent = new Intl.DateTimeFormat(element.dataset.locale || document.documentElement.lang || 'en', options).format(instant);
-        } catch (_) {
-            // Keep the server-rendered value if this browser lacks the locale.
-        }
-    });
 }, { once: true });
 
 const APP_BASE_PATH = (document.querySelector('meta[name="app-baseurl"]')?.content || '').replace(/\/$/, '');
@@ -175,12 +160,13 @@ storeOfflineCopy();
 
 // ─── Toast Notifications ─────────────────────────────────────────────────────
 
-// getToastContainer returns the #toast-container element, creating it if missing.
+// getToastContainer returns the shared notification container, creating it if missing.
 function getToastContainer() {
-    var container = document.getElementById('toast-container');
+    var container = document.querySelector('[data-js-toast-container]');
     if (!container) {
         container = document.createElement('div');
-        container.id = 'toast-container';
+        container.className = 'toast-container';
+        container.setAttribute('data-js-toast-container', '');
         document.body.appendChild(container);
     }
     return container;
@@ -188,7 +174,7 @@ function getToastContainer() {
 
 // Auto-dismiss durations are rendered from server.notifications.webui.
 function configuredToastDuration(attribute, fallback) {
-    var container = document.getElementById('toast-container');
+    var container = document.querySelector('[data-js-toast-container]');
     if (!container || container.dataset[attribute] === undefined) return fallback;
     var seconds = Number(container.dataset[attribute]);
     return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : fallback;
@@ -213,7 +199,7 @@ var formFieldErrorID = 0;
 // entries like the SW update banner and offline indicator are excluded —
 // they are not marked data-toast).
 function visibleToastCount() {
-    return getToastContainer().querySelectorAll('.toast[data-toast="true"]:not(.toast-dismissing)').length;
+    return getToastContainer().querySelectorAll('.toast[data-toast="true"]:not(.toast-removing)').length;
 }
 
 // processToastQueue renders the next queued toast once a slot frees up.
@@ -264,8 +250,8 @@ function resumeToastTimer(toast) {
 function dismissToast(toast) {
     if (toast.__toastTimer) clearTimeout(toast.__toastTimer);
     if (toast.__toastProgressFrame) cancelAnimationFrame(toast.__toastProgressFrame);
-    if (toast.classList.contains('toast-dismissing')) return;
-    toast.classList.add('toast-dismissing');
+    if (toast.classList.contains('toast-removing')) return;
+    toast.classList.add('toast-removing');
     toast.addEventListener('animationend', function onEnd() {
         toast.removeEventListener('animationend', onEnd);
         if (toast.parentNode) toast.parentNode.removeChild(toast);
@@ -336,7 +322,7 @@ document.querySelectorAll('.flash[data-toast-message]').forEach(function (flash)
 // Escape dismisses the topmost (newest, first-rendered) toast.
 document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
-    var topmost = document.querySelector('#toast-container .toast[data-toast="true"]:not(.toast-dismissing)');
+    var topmost = document.querySelector('[data-js-toast-container] .toast[data-toast="true"]:not(.toast-removing)');
     if (topmost) dismissToast(topmost);
 });
 
@@ -406,7 +392,7 @@ function showUpdateBanner(registration) {
     if (document.getElementById('sw-update-banner')) return;
     const banner = document.createElement('div');
     banner.id = 'sw-update-banner';
-    banner.className = 'site-banner site-banner-info sw-update-banner';
+    banner.className = 'site-banner site-banner-info';
     banner.setAttribute('role', 'status');
     banner.setAttribute('aria-live', 'polite');
 
@@ -414,12 +400,12 @@ function showUpdateBanner(registration) {
     msg.textContent = t('update_available');
 
     const applyBtn = document.createElement('button');
-    applyBtn.className = 'sw-update-banner__btn-apply';
+    applyBtn.className = 'btn btn-primary';
     applyBtn.textContent = t('update_now');
     applyBtn.addEventListener('click', applyUpdate);
 
     const dismissBtn = document.createElement('button');
-    dismissBtn.className = 'sw-update-banner__btn-dismiss';
+    dismissBtn.className = 'btn btn-secondary';
     dismissBtn.textContent = '✕';
     dismissBtn.setAttribute('aria-label', t('dismiss'));
     dismissBtn.addEventListener('click', () => banner.remove());
@@ -455,7 +441,7 @@ let deferredInstallPrompt = null;
 let installAction = null;
 
 document.addEventListener('DOMContentLoaded', function () {
-    installAction = document.querySelector('#install [data-install-action]');
+    installAction = document.querySelector('[data-js-install-section] [data-install-action]');
     if (!installAction) return;
     installAction.addEventListener('click', function () {
         if (!deferredInstallPrompt) return;
@@ -531,10 +517,10 @@ document.addEventListener('click', function (event) {
 
 // Capture the install prompt; never show the browser default automatically.
 window.addEventListener('beforeinstallprompt', function (event) {
-    if (!document.querySelector('#install [data-install-action]')) return;
+    if (!document.querySelector('[data-js-install-section] [data-install-action]')) return;
     event.preventDefault();
     deferredInstallPrompt = event;
-    const button = document.querySelector('#install [data-install-action]');
+    const button = document.querySelector('[data-js-install-section] [data-install-action]');
     button.hidden = false;
 });
 
@@ -546,19 +532,19 @@ window.addEventListener('appinstalled', function () {
 
 // ─── Offline Detection ───────────────────────────────────────────────────────
 
-// Toggle a persistent #offline-indicator entry inside #toast-container based on
+// Toggle a persistent offline-indicator entry inside the notification container based on
 // network connectivity, so it shares the single fixed-position notification slot
 // rather than pinning its own element to the viewport.
 function updateOfflineIndicator() {
-    const existing = document.getElementById('offline-indicator');
+    const existing = document.querySelector('[data-js-offline-indicator]');
     if (navigator.onLine) {
         if (existing) existing.remove();
         return;
     }
     if (existing) return;
     const indicator = document.createElement('div');
-    indicator.id = 'offline-indicator';
-    indicator.className = 'toast toast-warning';
+    indicator.className = 'toast toast-warning offline-indicator';
+    indicator.setAttribute('data-js-offline-indicator', '');
     indicator.setAttribute('role', 'status');
     indicator.setAttribute('aria-live', 'polite');
     indicator.textContent = t('offline');
@@ -994,9 +980,9 @@ async function fetchAPI(endpoint, options) {
 
     // categoryRow builds one cookie-category toggle row.
     function categoryRow(id, label, description, checked, locked) {
-        var row = el('div', { class: 'cookie-category' });
-        var head = el('label', { class: 'cookie-category-head', for: id });
-        var input = el('input', { type: 'checkbox', id: id });
+        var row = el('div', { class: 'form-group' });
+        var head = el('label', { class: 'check', for: id });
+        var input = el('input', { type: 'checkbox', id: id, class: 'check-box' });
         if (id === 'pref-preferences') input.name = 'consent_preferences';
         if (id === 'pref-analytics') input.name = 'consent_analytics';
         input.value = 'on';
@@ -1008,10 +994,10 @@ async function fetchAPI(endpoint, options) {
             input.disabled = true;
         }
         head.appendChild(input);
-        head.appendChild(el('span', { class: 'cookie-category-label' }, label));
+        head.appendChild(el('span', { class: 'check-label' }, label));
         row.appendChild(head);
         if (description) {
-            row.appendChild(el('p', { class: 'cookie-category-desc' }, description));
+            row.appendChild(el('p', { class: 'form-group-help' }, description));
         }
         return row;
     }
@@ -1034,10 +1020,10 @@ async function fetchAPI(endpoint, options) {
         modalTrigger = document.activeElement;
         var dialog = el('dialog', {
             id: 'cookie-preferences-modal',
-            class: 'cookie-modal',
+            class: 'modal',
             'aria-labelledby': 'cookie-preferences-title'
         });
-        dialog.appendChild(el('h2', { class: 'cookie-modal-title', id: 'cookie-preferences-title' }, title));
+        dialog.appendChild(el('h2', { id: 'cookie-preferences-title' }, title));
 
         var csrfMeta = document.querySelector('meta[name="csrf-token"]');
         var prefixMeta = document.querySelector('meta[name="asset-prefix"]');
@@ -1057,10 +1043,10 @@ async function fetchAPI(endpoint, options) {
                 desc.analytics || t('cookie_desc_analytics'), !!current.analytics, false));
         }
 
-        var actions = el('div', { class: 'cookie-modal-actions' });
-        var cancelBtn = el('button', { type: 'button', class: 'btn-decline' }, t('cancel'));
+        var actions = el('div', { class: 'modal-actions' });
+        var cancelBtn = el('button', { type: 'button', class: 'btn btn-secondary' }, t('cancel'));
         cancelBtn.addEventListener('click', requestClosePreferences);
-        var saveBtn = el('button', { type: 'submit', class: 'btn-accept' }, t('save'));
+        var saveBtn = el('button', { type: 'submit', class: 'btn btn-primary' }, t('save'));
         actions.appendChild(cancelBtn);
         actions.appendChild(saveBtn);
         form.appendChild(actions);
@@ -1475,7 +1461,7 @@ function initFormValidation() {
         if (!error) {
             error = document.createElement('span');
             error.id = el.id + '-error';
-            error.className = 'field-error';
+            error.className = 'form-group-error';
             error.setAttribute('role', 'alert');
             error.hidden = true;
             el.insertAdjacentElement('afterend', error);
@@ -1567,38 +1553,48 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
 // hamburger otherwise; re-evaluated on load, font load, and resize. Without JS
 // the width-based CSS defaults apply.
 (function () {
-    const header = document.querySelector('.site-header');
+    const header = document.querySelector('[data-js-nav-header]');
     if (!header) return;
     const root = document.documentElement;
     const desktop = window.matchMedia('(min-width: 768px)');
-    const links = header.querySelector('.nav-links');
-    const brand = header.querySelector('.site-brand');
-    const actions = header.querySelector('.site-header-actions');
+    const links = header.querySelector('[data-js-nav-links]');
+    const brand = header.querySelector('[data-js-nav-brand]');
+    const actions = header.querySelector('[data-js-nav-actions]');
     if (!links || !brand || !actions) return;
 
     function update() {
-        header.classList.remove('nav-measure');
+        links.removeAttribute('data-js-nav-measure');
         if (!desktop.matches) {
-            root.classList.remove('nav-collapsed');
-            const menu = document.getElementById('nav-toggle');
+            setNavCollapsed(false);
+            const menu = document.querySelector('[data-js-nav-toggle]');
             if (menu) menu.checked = false;
             return;
         }
 
-        root.classList.remove('nav-collapsed');
-        header.classList.add('nav-measure');
+        setNavCollapsed(false);
+        links.setAttribute('data-js-nav-measure', '');
         const needed = links.offsetWidth;
-        header.classList.remove('nav-measure');
+        links.removeAttribute('data-js-nav-measure');
         const cs = getComputedStyle(header);
         const gap = parseFloat(cs.columnGap) || 0;
         const padding = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
         const available = header.clientWidth - padding - brand.offsetWidth - actions.offsetWidth - gap * 2;
         const fits = needed <= available;
-        root.classList.toggle('nav-collapsed', !fits);
+        setNavCollapsed(!fits);
         if (fits) {
-            const menu = document.getElementById('nav-toggle');
+            const menu = document.querySelector('[data-js-nav-toggle]');
             if (menu) menu.checked = false;
         }
+    }
+
+    function setNavCollapsed(collapsed) {
+        document.querySelectorAll('[data-js-nav-toggle], [data-js-nav-links], [data-js-nav-panel], [data-js-nav-overlay], [data-js-nav-toggle-label]').forEach((element) => {
+            if (collapsed) {
+                element.setAttribute('data-js-nav-collapsed', '');
+            } else {
+                element.removeAttribute('data-js-nav-collapsed');
+            }
+        });
     }
 
     let pending = 0;
@@ -1617,7 +1613,7 @@ document.addEventListener('DOMContentLoaded', initFormValidation);
 
 document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const menu = document.getElementById('nav-toggle');
+    const menu = document.querySelector('[data-js-nav-toggle]');
     if (menu?.checked) {
         menu.checked = false;
         menu.focus();

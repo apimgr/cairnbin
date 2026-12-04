@@ -177,6 +177,8 @@ docker run --rm --detach --name "${DOCKER_CONTAINER_NAME}" \
   --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+# The server drops privileges to UID 899 and needs access to both mount roots.
+docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
@@ -687,6 +689,7 @@ docker run --rm --detach --name "${DOCKER_TORMIG_NAME}" \
   --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_TORMIG_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+docker exec "${DOCKER_TORMIG_NAME}" chown -R 899:899 /config /data
 docker exec --detach "${DOCKER_TORMIG_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --address 0.0.0.0 --port 80 --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}"
 

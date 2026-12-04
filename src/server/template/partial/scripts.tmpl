@@ -1,7 +1,7 @@
 {{define "scripts"}}
-  <div id="toast-container" aria-label="{{t .Lang "common.notifications"}}" data-position="{{.ToastPosition}}" data-duration="{{.ToastDuration}}" data-warning-duration="{{.ToastWarningDuration}}">
+  <div id="toast-container" class="toast-container" data-js-toast-container aria-label="{{t .Lang "common.notifications"}}" data-position="{{.ToastPosition}}" data-duration="{{.ToastDuration}}" data-warning-duration="{{.ToastWarningDuration}}">
     {{if .Flash}}
-    <div class="flash flash-{{.Flash.Kind}}" role="status" data-toast-kind="{{.Flash.Kind}}" data-toast-message="{{.Flash.Message}}">{{.Flash.Message}}</div>
+    <div class="alert alert-{{.Flash.Kind}}" role="status" data-toast-kind="{{.Flash.Kind}}" data-toast-message="{{.Flash.Message}}">{{.Flash.Message}}</div>
     {{end}}
     {{if .PreferencesConsentRequired}}
     <div class="toast toast-warning" role="status">{{t .Lang "preferences.consent_required_notice"}} <a href="{{.AssetPrefix}}/server/preferences#preferences-privacy">{{t .Lang "preferences.consent_title"}}</a></div>
@@ -13,10 +13,10 @@
     <template id="pb-consent-data">{{consentConfig .Lang}}</template>
   </div>
 
-  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
-    <h2 id="confirm-dialog-title" class="confirm-dialog-title">{{t .Lang "confirm.action_title"}}</h2>
-    <p id="confirm-dialog-message" class="confirm-dialog-message"></p>
-    <form method="dialog" class="confirm-dialog-actions">
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
+    <h2 id="confirm-dialog-title">{{t .Lang "confirm.action_title"}}</h2>
+    <p id="confirm-dialog-message"></p>
+    <form method="dialog" class="modal-actions">
       <button type="submit" value="cancel" class="btn btn-secondary">{{t .Lang "common.cancel"}}</button>
       <button type="submit" value="confirm" class="btn btn-danger">{{t .Lang "common.confirm"}}</button>
     </form>

@@ -1,12 +1,388 @@
 package server
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tdewolff/parse/v2"
+	"github.com/tdewolff/parse/v2/css"
 )
+
+type cssPolicyScope struct {
+	kind      css.GrammarType
+	layer     string
+	printMode bool
+}
+
+type cssPolicyIssue struct {
+	file    string
+	line    int
+	message string
+}
+
+var (
+	cssTemplateValue = regexp.MustCompile(`\{\{[^}]+\}\}`)
+	cssClassName     = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_-]*)`)
+	cssIDSelector    = regexp.MustCompile(`#([a-zA-Z_][a-zA-Z0-9_-]*)`)
+	cssHexColor      = regexp.MustCompile(`(?i)#[0-9a-f]{3,8}(?:\b|$)`)
+	cssColorFunc     = regexp.MustCompile(`(?i)\b(?:rgb|rgba|hsl|hsla|oklch|color)\s*\(`)
+	cssLengthValue   = regexp.MustCompile(`(?:^|\s)(?:-?\d+(?:\.\d+)?)(?:px|rem|em|vh|vw|%|ms|s)\b`)
+	cssTypeSelector  = regexp.MustCompile(`(?:^|[\s>+~])([a-zA-Z][a-zA-Z0-9_-]*)(?:$|[\s>+~.#:[\]])`)
+)
+
+func TestCSSArchitectureAndTokenPolicy(t *testing.T) {
+	files := []string{"common.css.tmpl", "components.css.tmpl", "public.css.tmpl"}
+	allowedClasses := cssCatalogClasses(t)
+	for _, name := range files {
+		raw, err := staticFS.ReadFile("static/css/" + name)
+		if err != nil {
+			t.Fatalf("read embedded stylesheet %s: %v", name, err)
+		}
+		source := string(cssTemplateValue.ReplaceAll(raw, []byte("#345678")))
+		firstLayer := map[string]string{
+			"common.css.tmpl":     "@layer reset, tokens, base, components, pages, utilities;\n",
+			"components.css.tmpl": "@layer components {\n",
+			"public.css.tmpl":     "@layer pages {\n",
+		}[name]
+		if !strings.HasPrefix(source, firstLayer) {
+			t.Errorf("%s must begin with %s", name, strings.TrimSpace(firstLayer))
+		}
+		issues := inspectCSSPolicy(name, source, allowedClasses)
+		for _, issue := range issues {
+			t.Errorf("%s:%d: %s", issue.file, issue.line, issue.message)
+		}
+	}
+}
+
+func inspectCSSPolicy(name, source string, allowedClasses map[string]bool) []cssPolicyIssue {
+	var issues []cssPolicyIssue
+	add := func(offset int, message string) {
+		line := 1 + strings.Count(source[:min(offset, len(source))], "\n")
+		issues = append(issues, cssPolicyIssue{file: name, line: line, message: message})
+	}
+	if name == "common.css.tmpl" && !strings.HasPrefix(source, "@layer reset, tokens, base, components, pages, utilities;\n") {
+		add(0, "common.css must begin with the single cascade layer-order statement")
+	}
+	if name == "common.css.tmpl" && strings.Count(source, "@layer reset, tokens, base, components, pages, utilities;") != 1 {
+		add(0, "common.css must declare cascade layer order exactly once")
+	}
+	input := parse.NewInput(bytes.NewBufferString(source))
+	parser := css.NewParser(input, false)
+	var scopes []cssPolicyScope
+	for {
+		grammar, _, data := parser.Next()
+		offset := parser.Offset()
+		if grammar == css.ErrorGrammar {
+			if err := parser.Err(); err != io.EOF {
+				add(offset, "stylesheet parse failed: "+err.Error())
+			}
+			break
+		}
+		switch grammar {
+		case css.BeginAtRuleGrammar:
+			atName := strings.ToLower(strings.TrimSpace(string(data)))
+			value := cssParserValues(parser.Values())
+			layer := ""
+			if strings.HasPrefix(atName, "@layer") {
+				layer = strings.TrimSpace(strings.TrimPrefix(atName, "@layer"))
+				if layer == "" {
+					layer = strings.TrimSpace(value)
+				}
+			}
+			scopes = append(scopes, cssPolicyScope{
+				kind:      grammar,
+				layer:     layer,
+				printMode: strings.Contains(atName+" "+value, "print") || strings.Contains(atName+" "+value, "prefers-reduced-motion"),
+			})
+		case css.EndAtRuleGrammar, css.EndRulesetGrammar:
+			if len(scopes) > 0 {
+				scopes = scopes[:len(scopes)-1]
+			}
+		case css.BeginRulesetGrammar:
+			selector := string(data) + cssParserValues(parser.Values())
+			layer := cssActiveLayer(scopes)
+			if layer == "" {
+				add(offset, "rule is outside a cascade layer")
+			} else if !cssLayerAllowed(name, layer) {
+				add(offset, "rule belongs in the "+cssExpectedLayer(name)+" layer, not "+layer)
+			}
+			checkCSSSelector(name, selector, offset, allowedClasses, add)
+			scopes = append(scopes, cssPolicyScope{kind: grammar})
+		case css.DeclarationGrammar, css.CustomPropertyGrammar:
+			property := strings.ToLower(strings.TrimSpace(string(data)))
+			value := cssParserValues(parser.Values())
+			layer := cssActiveLayer(scopes)
+			if strings.Contains(strings.ToLower(value), "!important") && !cssImportantAllowed(scopes) {
+				add(offset, "!important is permitted only inside print or reduced-motion utilities")
+			}
+			if property == "" || layer == "tokens" {
+				continue
+			}
+			checkCSSDeclaration(property, value, layer, offset, add)
+		}
+	}
+	return issues
+}
+
+func cssParserValues(values []css.Token) string {
+	var result strings.Builder
+	for _, value := range values {
+		result.Write(value.Data)
+	}
+	return result.String()
+}
+
+func cssActiveLayer(scopes []cssPolicyScope) string {
+	for index := len(scopes) - 1; index >= 0; index-- {
+		if scopes[index].layer != "" {
+			return scopes[index].layer
+		}
+	}
+	return ""
+}
+
+func cssImportantAllowed(scopes []cssPolicyScope) bool {
+	for _, scope := range scopes {
+		if scope.printMode {
+			return true
+		}
+	}
+	return false
+}
+
+func cssExpectedLayer(file string) string {
+	switch file {
+	case "common.css.tmpl":
+		return "reset, tokens, base or utilities"
+	case "components.css.tmpl":
+		return "components"
+	default:
+		return "pages"
+	}
+}
+
+func cssLayerAllowed(file, layer string) bool {
+	switch file {
+	case "common.css.tmpl":
+		return layer == "reset" || layer == "tokens" || layer == "base" || layer == "utilities"
+	case "components.css.tmpl":
+		return layer == "components"
+	case "public.css.tmpl":
+		return layer == "pages"
+	default:
+		return false
+	}
+}
+
+func checkCSSSelector(file, selector string, offset int, allowedClasses map[string]bool, add func(int, string)) {
+	if cssIDSelector.MatchString(selector) {
+		add(offset, "ID selectors are forbidden in project stylesheets")
+	}
+	for _, match := range cssClassName.FindAllStringSubmatch(selector, -1) {
+		name := match[1]
+		if !allowedClasses[name] && !strings.HasPrefix(name, "theme-") && !strings.HasPrefix(name, "page-") {
+			add(offset, "class ."+name+" is not in the AI.md/IDEA.md component or utility catalog")
+		}
+	}
+	if file != "components.css.tmpl" {
+		return
+	}
+	for _, part := range splitCSSSelectorList(selector) {
+		ids, classes, elements := cssSelectorSpecificity(part)
+		if ids > 0 || classes > 4 || elements > 1 {
+			add(offset, "component selector exceeds specificity (0,4,1): "+strings.TrimSpace(part))
+		}
+		if subject := cssDescendantElement(part); subject != "" && !cssOwnElementSelector(part, subject) {
+			add(offset, "component descendant selector targets a bare element under a foreign component: "+strings.TrimSpace(part))
+		}
+	}
+}
+
+func splitCSSSelectorList(selector string) []string {
+	var parts []string
+	start, depth := 0, 0
+	for index, character := range selector {
+		switch character {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, selector[start:index])
+				start = index + 1
+			}
+		}
+	}
+	return append(parts, selector[start:])
+}
+
+func cssSelectorSpecificity(selector string) (ids, classes, elements int) {
+	selector = regexp.MustCompile(`:where\([^)]*\)`).ReplaceAllString(selector, "")
+	ids = len(cssIDSelector.FindAllString(selector, -1))
+	classes = len(cssClassName.FindAllString(selector, -1)) + strings.Count(selector, "[")
+	for _, pseudo := range regexp.MustCompile(`:{1,2}[a-zA-Z_-][a-zA-Z0-9_-]*`).FindAllString(selector, -1) {
+		if strings.HasPrefix(pseudo, "::") {
+			elements++
+		} else {
+			classes++
+		}
+	}
+	clean := cssClassName.ReplaceAllString(selector, " ")
+	clean = cssIDSelector.ReplaceAllString(clean, " ")
+	clean = regexp.MustCompile(`\[[^]]*\]|:{1,2}[a-zA-Z_-][a-zA-Z0-9_-]*(?:\([^)]*\))?`).ReplaceAllString(clean, " ")
+	for _, match := range cssTypeSelector.FindAllStringSubmatch(clean, -1) {
+		if match[1] != "from" && match[1] != "to" {
+			elements++
+		}
+	}
+	return ids, classes, elements
+}
+
+func cssDescendantElement(selector string) string {
+	clean := regexp.MustCompile(`\[[^]]*\]|:{1,2}[a-zA-Z_-][a-zA-Z0-9_-]*(?:\([^)]*\))?`).ReplaceAllString(selector, " ")
+	match := regexp.MustCompile(`[[:space:]>+~]([a-zA-Z][a-zA-Z0-9_-]*)$`).FindStringSubmatch(strings.TrimSpace(clean))
+	if match == nil {
+		return ""
+	}
+	return strings.ToLower(match[1])
+}
+
+func cssOwnElementSelector(selector, element string) bool {
+	if element != "dt" && element != "dd" && element != "th" && element != "td" && element != "pre" && element != "input" && element != "label" {
+		return false
+	}
+	return regexp.MustCompile(`^\.(?:info-list|data-table|toggle|code-block)\s+` + regexp.QuoteMeta(element) + `$`).MatchString(strings.TrimSpace(selector))
+}
+
+func checkCSSDeclaration(property, value, layer string, offset int, add func(int, string)) {
+	value = strings.TrimSpace(value)
+	lower := strings.ToLower(value)
+	physicalProperty := regexp.MustCompile(`^(?:margin|padding|border)-(?:left|right)(?:-|$)|^(?:left|right)$`).MatchString(property)
+	if physicalProperty || ((property == "text-align" || property == "float" || property == "clear") && regexp.MustCompile(`\b(?:left|right)\b`).MatchString(lower)) {
+		add(offset, "physical direction property must use its logical equivalent: "+property)
+	}
+	if cssHexColor.MatchString(value) || cssColorFunc.MatchString(value) || cssNamedColor(value) {
+		add(offset, "literal color must use a CSS color token: "+property)
+	}
+	if layer != "reset" && (property == "font-size" || property == "margin" || strings.HasPrefix(property, "margin-") || property == "padding" || strings.HasPrefix(property, "padding-") || property == "gap" || property == "row-gap" || property == "column-gap" || property == "border-radius" || strings.HasPrefix(property, "border-") && strings.HasSuffix(property, "-radius")) {
+		unbound := regexp.MustCompile(`var\([^)]*\)`).ReplaceAllString(value, " ")
+		if cssLengthValue.MatchString(unbound) || regexp.MustCompile(`(?:^|\s)0(?:\s|$)`).MatchString(unbound) {
+			add(offset, "literal size or spacing value must use a design token: "+property)
+		}
+	}
+	if property == "animation" || property == "animation-duration" || property == "transition" || property == "transition-duration" {
+		if !strings.Contains(lower, "var(") && cssLengthValue.MatchString(value) {
+			add(offset, "literal duration must use a duration token: "+property)
+		}
+	}
+}
+
+func cssNamedColor(value string) bool {
+	return regexp.MustCompile(`(?i)^\s*(?:black|white|red|green|blue|gray|grey|orange|purple|yellow|pink|transparent)\s*$`).MatchString(value)
+}
+
+func cssCatalogClasses(t *testing.T) map[string]bool {
+	t.Helper()
+	ai, err := os.ReadFile(filepath.Join("..", "..", "AI.md"))
+	if err != nil {
+		t.Fatalf("read AI.md CSS catalog: %v", err)
+	}
+	start := strings.LastIndex(string(ai), "### Layout primitives")
+	if start < 0 {
+		t.Fatal("AI.md is missing its CSS Layout primitives catalog")
+	}
+	section := string(ai[start:])
+	if end := strings.Index(section, "**Exempt from the class, token and lint rules"); end >= 0 {
+		section = section[:end]
+	}
+	classes := make(map[string]bool)
+	for _, match := range cssClassName.FindAllStringSubmatch(section, -1) {
+		classes[match[1]] = true
+	}
+	aiText := string(ai)
+	for _, heading := range []string{
+		"### Long Strings (IPv6, Tor, Tokens, Hashes)",
+		"### Icons and SVG (every SVG has a size)",
+	} {
+		start := strings.LastIndex(aiText, heading)
+		if start < 0 {
+			continue
+		}
+		part := aiText[start+len(heading):]
+		if end := strings.Index(part, "\n### "); end >= 0 {
+			part = part[:end]
+		}
+		for _, match := range cssClassName.FindAllStringSubmatch(part, -1) {
+			classes[match[1]] = true
+		}
+	}
+	for _, name := range []string{"no-print", "print-include", "print-only"} {
+		classes[name] = true
+	}
+	classes["page-title"] = true
+	for base, variants := range map[string][]string{
+		"btn":         {"primary", "secondary", "danger", "ghost", "icon"},
+		"badge":       {"ok", "warning", "error", "info", "neutral", "production", "development", "debug"},
+		"alert":       {"info", "success", "warning", "error"},
+		"toast":       {"success", "info", "warning", "error"},
+		"site-banner": {"info", "warning", "error", "success"},
+	} {
+		for _, variant := range variants {
+			classes[base+"-"+variant] = true
+		}
+	}
+	for base, sizes := range map[string][]string{
+		"btn":        {"sm", "lg", "xl"},
+		"input":      {"sm", "lg"},
+		"toggle":     {"sm", "lg"},
+		"tile":       {"sm", "lg", "xl"},
+		"badge":      {"sm", "lg"},
+		"data-table": {"sm"},
+		"icon":       {"sm", "lg", "xl", "hero"},
+	} {
+		for _, size := range sizes {
+			classes[base+"-"+size] = true
+		}
+	}
+	classes["btn--block"] = true
+	classes["form-group--error"] = true
+	classes["form-group--success"] = true
+	for _, index := range []int{0, 1, 2, 3, 4, 6, 8} {
+		classes["mt-"+string(rune('0'+index))] = true
+		classes["mb-"+string(rune('0'+index))] = true
+	}
+	for _, index := range []int{1, 2, 3, 4, 6} {
+		classes["gap-"+string(rune('0'+index))] = true
+	}
+	idea, err := os.ReadFile(filepath.Join("..", "..", "IDEA.md"))
+	if err != nil {
+		t.Fatalf("read IDEA.md project component catalog: %v", err)
+	}
+	if section := sectionAfterHeading(string(idea), "### UI components"); section != "" {
+		for _, match := range cssClassName.FindAllStringSubmatch(section, -1) {
+			classes[match[1]] = true
+		}
+	}
+	return classes
+}
+
+func sectionAfterHeading(document, heading string) string {
+	start := strings.Index(document, heading)
+	if start < 0 {
+		return ""
+	}
+	section := document[start+len(heading):]
+	if end := strings.Index(section, "\n### "); end >= 0 {
+		section = section[:end]
+	}
+	return section
+}
 
 // TestCSSPolicy enforces PART 16: no !important outside print styles and
 // logical properties instead of physical left/right ones (RTL support).
@@ -69,9 +445,9 @@ func TestPageShellContainerWidthsUseSharedTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, declaration := range []string{
-		".container-sm { max-width: 40rem; }",
-		".container-md { max-width: 56rem; }",
-		".container-lg { max-width: 72rem; }",
+		".container-sm { max-width: var(--container-sm); }",
+		".container-md { max-width: var(--container-md); }",
+		".container-lg { max-width: var(--container-lg); }",
 	} {
 		if !strings.Contains(string(components), declaration) {
 			t.Errorf("shared container stylesheet is missing %q", declaration)

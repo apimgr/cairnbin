@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/terminal"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -322,20 +323,24 @@ func TestColumnsForMode(t *testing.T) {
 }
 
 func TestFormatExpiry(t *testing.T) {
+	setUILang("en")
 	tests := []struct {
 		name string
 		time time.Time
-		want string
 	}{
-		{"zero time", time.Time{}, "never"},
-		{"valid time", time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), "2024-06-15"},
+		{"zero time", time.Time{}},
+		{"valid time", time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := formatExpiry(tc.time)
-			if got != tc.want {
-				t.Errorf("formatExpiry = %q, want %q", got, tc.want)
+			want := "never"
+			if !tc.time.IsZero() {
+				want = i18n.FormatTimeInLocation(tc.time, "en", time.Local)
+			}
+			if got != want {
+				t.Errorf("formatExpiry = %q, want %q", got, want)
 			}
 		})
 	}

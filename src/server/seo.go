@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
 )
 
@@ -183,7 +184,7 @@ func (s *Server) seoMetaTags(r *http.Request) template.HTML {
 	seo := cfg.Server.SEO
 
 	title := html.EscapeString(b.EffectiveTitle())
-	description := html.EscapeString(b.EffectiveDescription())
+	description := html.EscapeString(b.EffectiveDescriptionForLanguage(i18n.LangFromRequest(r), cfg.Server.I18n.DefaultLanguage))
 	canonicalBase := strings.TrimRight(seo.Canonical, "/")
 	if canonicalBase == "" {
 		canonicalBase = strings.TrimRight(s.baseURL(r), "/")
@@ -330,7 +331,7 @@ func (s *Server) seoMetaTags(r *http.Request) template.HTML {
 		"@context":    "https://schema.org",
 		"@type":       "WebSite",
 		"name":        b.EffectiveTitle(),
-		"description": b.EffectiveDescription(),
+		"description": b.EffectiveDescriptionForLanguage(i18n.LangFromRequest(r), s.liveCfg().Server.I18n.DefaultLanguage),
 		"url":         canonicalBase + canonicalPath,
 	})
 	if err == nil {

@@ -1,27 +1,26 @@
 {{define "navlinklist"}}
-  <a href="{{.AssetPrefix}}/" {{if eq .CurrentPath (print .AssetPrefix "/")}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
-  <a href="{{.AssetPrefix}}/create" {{if eq .CurrentPath (print .AssetPrefix "/create")}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.create"}}</a>
-  <a href="{{.AssetPrefix}}/recent" {{if eq .CurrentPath (print .AssetPrefix "/recent")}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.recent"}}</a>
+  <a class="nav-link" href="{{.AssetPrefix}}/" {{if eq .CurrentPath (print .AssetPrefix "/")}}aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
+  <a class="nav-link" href="{{.AssetPrefix}}/create" {{if eq .CurrentPath (print .AssetPrefix "/create")}}aria-current="page"{{end}}>{{t .Lang "nav.create"}}</a>
+  <a class="nav-link" href="{{.AssetPrefix}}/recent" {{if eq .CurrentPath (print .AssetPrefix "/recent")}}aria-current="page"{{end}}>{{t .Lang "nav.recent"}}</a>
 {{end}}
 {{define "nav"}}
-  <nav id="navigation" class="nav-links" aria-label="{{t .Lang "nav.main_navigation"}}">
+  <nav id="navigation" class="nav-links" data-js-nav-links aria-label="{{t .Lang "nav.main_navigation"}}">
     {{template "navlinklist" .}}
   </nav>
 
-  <label for="nav-toggle" class="nav-toggle" aria-label="{{t .Lang "nav.toggle_menu"}}">☰</label>
+  <label for="nav-toggle" class="nav-toggle" data-js-nav-toggle-label aria-label="{{t .Lang "nav.toggle_menu"}}">☰</label>
 
-  <div class="site-header-actions">
+  <div class="site-header-actions" data-js-nav-actions>
     {{if .HasOwnerToken}}
-    <div class="dropdown">
-      <button type="button" class="site-header-link" aria-label="{{t .Lang "nav.preferences_and_resources"}}" aria-haspopup="true">
+    <details class="stack">
+      <summary class="site-header-link" aria-label="{{t .Lang "nav.preferences_and_resources"}}">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v3m0 14v3m10-10h-3M5 12H2m17.07-7.07-2.12 2.12M7.05 16.95l-2.12 2.12m14.14 0-2.12-2.12M7.05 7.05 4.93 4.93"/></svg>
-      </button>
-      <div class="dropdown-menu">
-        <a href="{{.OwnedResourceURL}}" class="dropdown-item" role="menuitem">{{t .Lang "nav.manage_my_paste"}}</a>
-        <div class="dropdown-divider" role="separator"></div>
-        <a href="{{.AssetPrefix}}/server/preferences" class="dropdown-item" role="menuitem">{{t .Lang "common.preferences"}}</a>
+      </summary>
+      <div class="stack">
+        <a href="{{.OwnedResourceURL}}" class="nav-link">{{t .Lang "nav.manage_my_paste"}}</a>
+        <a href="{{.AssetPrefix}}/server/preferences" class="nav-link">{{t .Lang "common.preferences"}}</a>
       </div>
-    </div>
+    </details>
     {{else}}
     <a href="{{.AssetPrefix}}/server/preferences" class="site-header-link" aria-label="{{t .Lang "common.preferences"}}" title="{{t .Lang "common.preferences"}}">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v3m0 14v3m10-10h-3M5 12H2m17.07-7.07-2.12 2.12M7.05 16.95l-2.12 2.12m14.14 0-2.12-2.12M7.05 7.05 4.93 4.93"/></svg>
@@ -39,9 +38,9 @@
   </div>
 {{end}}
 {{define "navdrawer"}}
-  <nav class="nav-panel" id="nav-panel" aria-label="{{t .Lang "nav.main_navigation"}}">
+  <nav class="nav-panel" id="nav-panel" data-js-nav-panel aria-label="{{t .Lang "nav.main_navigation"}}">
     <label for="nav-toggle" class="nav-close" aria-label="{{t .Lang "nav.close_menu"}}">×</label>
     {{template "navlinklist" .}}
   </nav>
-  <label for="nav-toggle" class="nav-overlay" aria-label="{{t .Lang "nav.close_menu"}}"></label>
+  <label for="nav-toggle" class="nav-overlay" data-js-nav-overlay aria-label="{{t .Lang "nav.close_menu"}}"></label>
 {{end}}

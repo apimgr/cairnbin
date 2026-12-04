@@ -120,6 +120,20 @@ func TestSeoMetaTags_AlwaysPresent(t *testing.T) {
 	}
 }
 
+func TestSeoMetaTagsLocalizeStructuredDataDescription(t *testing.T) {
+	s, cfg := newSEOTestServer(t)
+	cfg.Server.Branding.Description = map[string]string{
+		"en": "English description",
+		"fr": "Description française",
+	}
+	r := httptest.NewRequest("GET", "http://example.com/", nil)
+	r.Header.Set("Accept-Language", "fr")
+	out := string(s.seoMetaTags(r))
+	if !strings.Contains(out, `content="Description française"`) || !strings.Contains(out, `"description": "Description française"`) {
+		t.Errorf("SEO metadata did not resolve the description for French: %s", out)
+	}
+}
+
 // TestSeoMetaTags_Conditional verifies keywords/author/twitter_handle are
 // only rendered when configured, and omitted when blank. og:image/
 // twitter:image always render, pointing at the cached branding endpoint

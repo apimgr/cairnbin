@@ -7,7 +7,7 @@
 
       <header class="page-header">
         <h1 class="page-title">{{.Health.Project.Name}}</h1>
-        <p class="page-lead">{{.Health.Project.Tagline}}</p>
+        <p>{{.Health.Project.Tagline}}</p>
         <p>{{.Health.Project.Description}}</p>
       </header>
 
@@ -80,7 +80,7 @@
           </dd>
 
           <dt>🕐 {{t .Lang "health.timestamp"}}</dt>
-          <dd><time data-local-time data-local-format="datetime" data-locale="{{.Lang}}"{{if .TorRequest}} data-local-timezone="UTC"{{end}} datetime="{{fmtISOTime .Health.Timestamp}}">{{fmtTime .Health.Timestamp .Lang .TimeZone}}</time></dd>
+          <dd><time datetime="{{fmtISOTime .Health.Timestamp}}">{{fmtTime .Health.Timestamp .Lang .TimeZone}}</time></dd>
         </dl>
       </section>
 

@@ -571,6 +571,47 @@ func TestServeUI_CacheControlHeader(t *testing.T) {
 	}
 }
 
+func TestServeUIUsesRuntimeAndGeneratedThemeStylesheets(t *testing.T) {
+	h := swagger.New("API", "1.0.0", "https://example.com", "")
+	h.SetRuntimeCSSURLResolver(func(prefix, path string) string {
+		return prefix + path + "?v=build-config"
+	})
+	req := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
+	rec := httptest.NewRecorder()
+	h.ServeUI(rec, req)
+	body := rec.Body.String()
+	common := strings.Index(body, `/static/css/common.css`)
+	runtime := strings.Index(body, `/static/css/runtime.css?v=build-config`)
+	components := strings.Index(body, `/static/css/components.css`)
+	theme := strings.Index(body, `/static/css/swagger-theme.css`)
+	if common < 0 || runtime <= common || components <= runtime || theme <= components {
+		t.Fatalf("Swagger stylesheet links are missing or out of order: %s", body)
+	}
+}
+
+func TestThemeCSSHandlerUsesPaletteAndRevalidates(t *testing.T) {
+	h := swagger.New("API", "1.0.0", "", "")
+	serve := h.ThemeCSSHandler()
+	rec := httptest.NewRecorder()
+	serve.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static/css/swagger-theme.css", nil))
+	if got := rec.Header().Get("Content-Type"); got != "text/css; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	if got := rec.Body.String(); !strings.Contains(got, "#8be9fd") || !strings.Contains(got, "#0969da") {
+		t.Fatalf("generated theme CSS omitted unified dark/light palette colors: %s", got)
+	}
+	conditional := httptest.NewRequest(http.MethodGet, "/static/css/swagger-theme.css", nil)
+	conditional.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	second := httptest.NewRecorder()
+	serve.ServeHTTP(second, conditional)
+	if second.Code != http.StatusNotModified {
+		t.Fatalf("conditional theme CSS status = %d, want 304", second.Code)
+	}
+}
+
 // ─── Routes via mux ───────────────────────────────────────────────────────────
 
 // TestHandlerViaMux confirms that both routes work correctly when served

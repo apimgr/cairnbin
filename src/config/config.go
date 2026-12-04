@@ -336,8 +336,9 @@ type ConsentConfig struct {
 
 // ConsentPolicyLink is the privacy-policy link shown in the consent banner.
 type ConsentPolicyLink struct {
-	Text string `yaml:"text"`
-	URL  string `yaml:"url"`
+	Text    string `yaml:"text"`
+	URL     string `yaml:"url"`
+	Version string `yaml:"version"`
 }
 
 // ConsentButtons holds the accept/decline button labels for the banner.
@@ -914,9 +915,9 @@ type DatabaseConfig struct {
 	// Token is the libSQL/Turso auth token. The database URL never carries it.
 	// Ignored by the sqlite driver.
 	Token string `yaml:"token"`
-	// TLSCA is retained for configuration compatibility; libSQL uses the host
+	// SSLCA is retained for configuration compatibility; libSQL uses the host
 	// system trust store and cannot apply a per-connection CA.
-	TLSCA string              `yaml:"tls_ca"`
+	TLSCA string              `yaml:"ssl_ca"`
 	Cache DatabaseCacheConfig `yaml:"cache"`
 	// Pool holds the connection pool settings applied to every database handle
 	// (AI.md PART 10 "Pool Configuration").
@@ -1427,9 +1428,6 @@ type SecurityConfig struct {
 	// Expires is the security.txt Expires field. Empty → auto-calculated one
 	// year from the time the file is served (RFC 9116 requires this field).
 	Expires string `yaml:"expires"`
-	// PreferredLanguages is the security.txt Preferred-Languages field: a
-	// comma-separated list of RFC 5646 language tags. Empty → "en".
-	PreferredLanguages string `yaml:"preferred_languages"`
 	// ContactEmail is the operator recipient for coordinated-disclosure security
 	// reports (PART 11 → Coordinated Disclosure Pipeline). Empty → falls back to
 	// the canonical server.contact.security.email.
@@ -1627,8 +1625,8 @@ type LetsEncryptConfig struct {
 // the About page is never blank or generic.
 type BrandingConfig struct {
 	Title       string                     `yaml:"title"`
-	Tagline     string                     `yaml:"tagline"`
-	Description string                     `yaml:"description"`
+	Tagline     any                        `yaml:"tagline"`
+	Description any                        `yaml:"description"`
 	Favicon     string                     `yaml:"favicon"`
 	Logo        string                     `yaml:"logo"`
 	Features    []string                   `yaml:"features"`
@@ -1685,18 +1683,83 @@ func (b BrandingConfig) EffectiveTitle() string {
 
 // EffectiveTagline returns the configured tagline or the IDEA.md default.
 func (b BrandingConfig) EffectiveTagline() string {
-	if v := strings.TrimSpace(b.Tagline); v != "" {
-		return v
-	}
-	return defaultBrandingTagline
+	return b.EffectiveTaglineForLanguage("en", "en")
+}
+
+// EffectiveTaglineForLanguage resolves the configured localized tagline.
+func (b BrandingConfig) EffectiveTaglineForLanguage(lang, defaultLang string) string {
+	return resolveBrandingText(b.Tagline, lang, defaultLang, defaultBrandingTagline)
 }
 
 // EffectiveDescription returns the configured description or the IDEA.md default.
 func (b BrandingConfig) EffectiveDescription() string {
-	if v := strings.TrimSpace(b.Description); v != "" {
-		return v
+	return b.EffectiveDescriptionForLanguage("en", "en")
+}
+
+// EffectiveDescriptionForLanguage resolves the configured localized description.
+func (b BrandingConfig) EffectiveDescriptionForLanguage(lang, defaultLang string) string {
+	return resolveBrandingText(b.Description, lang, defaultLang, defaultBrandingDescription)
+}
+
+func resolveBrandingText(value any, lang, defaultLang, fallback string) string {
+	if text, ok := value.(string); ok {
+		if text = strings.TrimSpace(text); text != "" {
+			return text
+		}
+		return fallback
 	}
-	return defaultBrandingDescription
+	entries := brandingTextMap(value)
+	find := func(want string) string {
+		for key, text := range entries {
+			if strings.EqualFold(strings.TrimSpace(key), strings.TrimSpace(want)) {
+				if text = strings.TrimSpace(text); text != "" {
+					return text
+				}
+			}
+		}
+		return ""
+	}
+	for _, candidate := range []string{lang, defaultLang, "en"} {
+		if text := find(candidate); text != "" {
+			return text
+		}
+	}
+	keys := make([]string, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		if text := strings.TrimSpace(entries[key]); text != "" {
+			return text
+		}
+	}
+	return fallback
+}
+
+func brandingTextMap(value any) map[string]string {
+	result := map[string]string{}
+	switch entries := value.(type) {
+	case map[string]string:
+		for key, text := range entries {
+			result[key] = text
+		}
+	case map[string]any:
+		for key, item := range entries {
+			if text, ok := item.(string); ok {
+				result[key] = text
+			}
+		}
+	case map[any]any:
+		for key, item := range entries {
+			name, nameOK := key.(string)
+			text, textOK := item.(string)
+			if nameOK && textOK {
+				result[name] = text
+			}
+		}
+	}
+	return result
 }
 
 // EffectiveFeatures returns the configured feature list or the IDEA.md default.
@@ -2393,8 +2456,9 @@ func DefaultConfig() *Config {
 					Message:               "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold.",
 					MessageIfSold:         "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data may be shared with or sold to third parties as described in our Privacy Policy.",
 					Policy: ConsentPolicyLink{
-						Text: "Privacy Policy",
-						URL:  "/server/privacy",
+						Text:    "Privacy Policy",
+						URL:     "/server/privacy",
+						Version: "1",
 					},
 					Buttons: ConsentButtons{
 						Decline: "Decline",
@@ -2660,7 +2724,7 @@ func LoadFile(path string) (*Config, error) {
 	cfg.loadEnv()
 	seedDatabaseEnvironment(cfg, missing)
 	if (strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso")) && strings.TrimSpace(cfg.Server.Database.TLSCA) != "" {
-		log.Printf("config: server.database.tls_ca is ignored for libSQL; install the CA in the host system trust store")
+		log.Printf("config: server.database.ssl_ca is ignored for libSQL; install the CA in the host system trust store")
 	}
 	Validate(cfg)
 	if err := validateLibSQLHTTPURL(cfg.Server.Database.Type, cfg.Server.Database.Path); err != nil {
@@ -3222,13 +3286,27 @@ func (c *Config) RepositoryURL() string {
 	return strings.TrimRight(u, "/")
 }
 
-// SecurityPreferredLanguages returns the security.txt Preferred-Languages value
-// (RFC 5646 tags, comma-separated). Empty config → "en" (PART 11).
+// SecurityPreferredLanguages derives the security.txt languages from the
+// configured locale list. A single available language produces no field.
 func (c *Config) SecurityPreferredLanguages() string {
-	if l := strings.TrimSpace(c.Web.Security.PreferredLanguages); l != "" {
-		return l
+	languages := slices.Clone(c.Server.I18n.AvailableLanguages)
+	if len(languages) <= 1 {
+		return ""
 	}
-	return "en"
+	preferred := make([]string, 0, len(languages))
+	defaultLanguage := strings.TrimSpace(c.Server.I18n.DefaultLanguage)
+	for _, language := range languages {
+		if strings.EqualFold(language, defaultLanguage) {
+			preferred = append(preferred, language)
+			break
+		}
+	}
+	for _, language := range languages {
+		if !strings.EqualFold(language, defaultLanguage) {
+			preferred = append(preferred, language)
+		}
+	}
+	return strings.Join(preferred, ", ")
 }
 
 // GeneralEmail returns the resolved /server/contact recipient (PART 12).
@@ -3609,6 +3687,11 @@ func validateLogFile(name string, c *LogFileConfig, def LogFileConfig, formats .
 func Validate(cfg *Config) {
 	d := DefaultConfig()
 	validateGeoIPContentRestrictions(&cfg.Server.GeoIP)
+	validateLocalizedBranding(&cfg.Server.Branding, cfg.Server.I18n)
+	if accent := strings.TrimSpace(cfg.Web.UI.Accent); accent != "" && !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(accent) {
+		log.Printf("[config] WARNING: invalid web.ui.accent %q ignored", accent)
+		cfg.Web.UI.Accent = ""
+	}
 	for id, task := range cfg.Server.Scheduler.Tasks {
 		if task.Timeout == "" {
 			continue
@@ -4039,6 +4122,7 @@ func Validate(cfg *Config) {
 		{&cfg.Server.Privacy.Consent.MessageIfSold, d.Server.Privacy.Consent.MessageIfSold},
 		{&cfg.Server.Privacy.Consent.Policy.Text, d.Server.Privacy.Consent.Policy.Text},
 		{&cfg.Server.Privacy.Consent.Policy.URL, d.Server.Privacy.Consent.Policy.URL},
+		{&cfg.Server.Privacy.Consent.Policy.Version, d.Server.Privacy.Consent.Policy.Version},
 		{&cfg.Server.Privacy.Consent.Buttons.Decline, d.Server.Privacy.Consent.Buttons.Decline},
 		{&cfg.Server.Privacy.Consent.Buttons.Accept, d.Server.Privacy.Consent.Buttons.Accept},
 		{&cfg.Server.Privacy.Consent.PreferencesText, d.Server.Privacy.Consent.PreferencesText},
@@ -4063,6 +4147,36 @@ func Validate(cfg *Config) {
 		log.Printf("[config] WARNING: invalid web.footer.custom_html (%v), using default branding", err)
 		cfg.Web.Footer.CustomHTML = d.Web.Footer.CustomHTML
 	}
+}
+
+func validateLocalizedBranding(branding *BrandingConfig, settings I18nConfig) {
+	allowed := make(map[string]bool, len(settings.AvailableLanguages))
+	for _, lang := range settings.AvailableLanguages {
+		allowed[strings.ToLower(strings.TrimSpace(lang))] = true
+	}
+	filter := func(field string, value any) any {
+		if _, ok := value.(string); ok {
+			return value
+		}
+		entries := brandingTextMap(value)
+		keys := make([]string, 0, len(entries))
+		for key := range entries {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		filtered := make(map[string]string, len(entries))
+		for _, key := range keys {
+			language := strings.ToLower(strings.TrimSpace(key))
+			if !allowed[language] {
+				log.Printf("[config] WARNING: unsupported %s language key %q ignored", field, key)
+				continue
+			}
+			filtered[language] = entries[key]
+		}
+		return filtered
+	}
+	branding.Tagline = filter("server.branding.tagline", branding.Tagline)
+	branding.Description = filter("server.branding.description", branding.Description)
 }
 
 func validateLibSQLHTTPURL(driver, rawURL string) error {
@@ -4732,14 +4846,21 @@ func normalizeLibSQLURL(raw string) (string, string) {
 	}
 	query := parsed.Query()
 	token := ""
+	var ignored []string
 	for key, values := range query {
 		switch strings.ToLower(key) {
 		case "token", "authtoken", "auth_token", "jwt":
 			if token == "" && len(values) > 0 {
 				token = values[0]
 			}
-			query.Del(key)
+		default:
+			ignored = append(ignored, key)
 		}
+		query.Del(key)
+	}
+	if len(ignored) > 0 {
+		slices.Sort(ignored)
+		log.Printf("config: unsupported libSQL URL query parameter(s) %q removed", strings.Join(ignored, ", "))
 	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), token
@@ -6167,17 +6288,7 @@ func validateI18n(c *I18nConfig) {
 			avail = append(avail, l)
 		}
 	}
-	missingRequired := false
-	for _, l := range i18n.RequiredCodes() {
-		if !seen[l] {
-			missingRequired = true
-			break
-		}
-	}
-	if len(avail) == 0 || missingRequired {
-		if len(avail) > 0 && missingRequired {
-			log.Printf("[config] WARNING: server.i18n.available_languages cannot exclude a required language; using all embedded languages")
-		}
+	if len(avail) == 0 {
 		avail = i18n.SupportedCodes()
 		seen = map[string]bool{}
 		for _, l := range avail {

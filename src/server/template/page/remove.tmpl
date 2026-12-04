@@ -7,7 +7,7 @@
     <section class="search-section">
       <div class="container container-sm">
         <div class="section-header">
-          <h1 class="section-title">{{t .Lang "paste.delete_title"}}</h1>
+          <h1 class="page-title">{{t .Lang "paste.delete_title"}}</h1>
           <p class="section-description">{{t .Lang "paste.delete_desc"}}</p>
         </div>
 
@@ -33,7 +33,7 @@
           <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
             <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
             <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
-            <span class="badge badge-enabled">{{t .Lang "preferences.token_saved_badge"}}</span>
+            <span class="badge badge-ok">{{t .Lang "preferences.token_saved_badge"}}</span>
             <p><a href="{{.AssetPrefix}}/server/preferences/tokens">{{t .Lang "preferences.token_manage"}}</a></p>
           </section>
           <form action="{{.AssetPrefix}}/remove/{{.ID}}" method="POST" class="paste-form" data-confirm="{{t .Lang "confirm.delete_message"}}">
@@ -50,8 +50,8 @@
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <input type="hidden" name="return_to" value="{{.PageReturnPath}}">
               <div class="form-group">
-                <label for="restore-owner-token" class="form-label">{{t .Lang "preferences.token_restore_label"}}</label>
-                <input id="restore-owner-token" name="owner_token" type="password" class="form-input form-mono" required autocomplete="off">
+                <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
+                <input id="restore-owner-token" name="owner_token" type="password" class="input form-mono" required autocomplete="off">
               </div>
               <button type="submit" class="btn btn-secondary">{{t .Lang "preferences.token_restore_action"}}</button>
             </form>

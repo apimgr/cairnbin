@@ -2,6 +2,8 @@
 
 package svcmgr
 
+import "fmt"
+
 // IsWindowsService always returns false on non-Windows platforms.
 func IsWindowsService() bool { return false }
 
@@ -18,3 +20,16 @@ func RunAsWindowsService(_ string, _ func()) error { return nil }
 
 // RunAsWindowsServiceWithStop is a no-op on non-Windows platforms.
 func RunAsWindowsServiceWithStop(_ string, _ func(<-chan struct{})) error { return nil }
+
+// RunAsWindowsServiceWithStopAndExit is a no-op on non-Windows platforms.
+func RunAsWindowsServiceWithStopAndExit(_ string, _ func(<-chan struct{}) uint32) error { return nil }
+
+// StopWindowsServiceForUpdate is unavailable on non-Windows platforms.
+func StopWindowsServiceForUpdate() error {
+	return fmt.Errorf("windows service control is unavailable")
+}
+
+// StartWindowsServiceForUpdate is unavailable on non-Windows platforms.
+func StartWindowsServiceForUpdate() error {
+	return fmt.Errorf("windows service control is unavailable")
+}

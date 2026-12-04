@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/terminal"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -265,7 +266,7 @@ func formatPasteRow(item PasteListItem, maxCols, width, truncAt int) string {
 		title,
 		item.Language,
 		fmt.Sprintf("%d", item.Views),
-		item.CreatedAt.Format("2006-01-02"),
+		formatClientTimestamp(item.CreatedAt),
 		formatExpiry(item.ExpiresAt),
 	}
 
@@ -282,7 +283,7 @@ func formatRow(cols []string, maxCols, width, _ int) string {
 	}
 
 	// Fixed widths per column index.
-	colWidths := []int{10, 30, 10, 6, 12, 12}
+	colWidths := []int{10, 30, 10, 6, 28, 28}
 	var parts []string
 	for i, c := range cols {
 		w := 10
@@ -302,7 +303,11 @@ func formatExpiry(exp time.Time) string {
 	if exp.IsZero() {
 		return t("list_expiry_never")
 	}
-	return exp.Format("2006-01-02")
+	return formatClientTimestamp(exp)
+}
+
+func formatClientTimestamp(value time.Time) string {
+	return i18n.FormatTimeInLocation(value, uiLang, time.Local)
 }
 
 // min returns the smaller of a and b.

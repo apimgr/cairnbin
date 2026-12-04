@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,98 @@ func PendingUpdatePath(binary string) string { return binary + ".update-pending.
 // readiness succeeds.
 func ReadyMarkerPath(dataDir, version string) string {
 	return filepath.Join(dataDir, "update", version+".ready")
+}
+
+// UpdateAttemptMarkerPath returns the Windows service handoff marker.
+func UpdateAttemptMarkerPath(dataDir, version string) string {
+	return filepath.Join(dataDir, "update", version+".attempt")
+}
+
+// UpdateAttemptConsumedPath returns the atomically consumed Windows marker.
+func UpdateAttemptConsumedPath(dataDir, version string) string {
+	return UpdateAttemptMarkerPath(dataDir, version) + ".consumed"
+}
+
+// ClearWindowsUpdateAttemptMarkers removes the unconsumed and consumed
+// one-shot markers during elevated rollback or finalization.
+func ClearWindowsUpdateAttemptMarkers(dataDir, version string) error {
+	if !validUpdateVersion(version) {
+		return fmt.Errorf("invalid update version")
+	}
+	return removeWindowsAttemptMarkers(dataDir, version)
+}
+
+// WriteWindowsUpdateAttempt creates the one-shot handoff before an SCM restart.
+func WriteWindowsUpdateAttempt(dataDir, version, serviceName string) error {
+	if !validUpdateVersion(version) {
+		return fmt.Errorf("invalid update version")
+	}
+	if strings.TrimSpace(serviceName) == "" {
+		return fmt.Errorf("windows service name is required")
+	}
+	dir := filepath.Join(dataDir, "update")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := ensureServiceAttemptDirectory(dir, serviceName); err != nil {
+		return err
+	}
+	if err := removeWindowsAttemptMarkers(dataDir, version); err != nil {
+		return err
+	}
+	return writeServiceAttemptMarker(dir, UpdateAttemptMarkerPath(dataDir, version), []byte(version+"\n"), serviceName)
+}
+
+// ConsumeWindowsUpdateAttempt consumes the service-writable marker with one rename.
+func ConsumeWindowsUpdateAttempt(binary, dataDir, version string) (*PendingUpdate, bool, error) {
+	if !validUpdateVersion(version) {
+		return nil, false, fmt.Errorf("invalid update version")
+	}
+	pending, err := ReadPendingUpdate(binary)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if pending.Attempt != version || pending.AttemptedVersion != version {
+		return pending, false, nil
+	}
+	marker := UpdateAttemptMarkerPath(dataDir, version)
+	info, err := os.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return pending, false, nil
+	}
+	if err != nil {
+		return pending, false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return pending, false, fmt.Errorf("update attempt marker has unsafe type")
+	}
+	content, err := os.ReadFile(marker)
+	if err != nil {
+		return pending, false, err
+	}
+	if strings.TrimSpace(string(content)) != version {
+		return pending, false, fmt.Errorf("update attempt marker does not match pending version")
+	}
+	if err := os.Rename(marker, UpdateAttemptConsumedPath(dataDir, version)); err != nil {
+		return pending, false, err
+	}
+	return pending, true, nil
+}
+
+func validUpdateVersion(version string) bool {
+	if version == "" || version != strings.TrimSpace(version) || version == "." || version == ".." {
+		return false
+	}
+	for _, char := range version {
+		allowed := char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || strings.ContainsRune("._+-", char)
+		if !allowed {
+			return false
+		}
+	}
+	return true
 }
 
 // ClearReadyMarker removes only the readiness marker for the attempted
@@ -255,6 +348,51 @@ func MarkReady(dataDir, version string) error {
 	return writeAtomicFile(ReadyMarkerPath(dataDir, version), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
 }
 
+// WaitForReadyMarker waits for a regular, timestamped readiness marker for the
+// candidate version. The caller supplies the startup deadline.
+func WaitForReadyMarker(ctx context.Context, dataDir, version string) error {
+	if !validUpdateVersion(version) {
+		return fmt.Errorf("invalid update version")
+	}
+	check := func() (bool, error) {
+		path := ReadyMarkerPath(dataDir, version)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("update readiness marker has unsafe type")
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return false, err
+		}
+		if _, err := time.Parse(time.RFC3339, strings.TrimSpace(string(content))); err != nil {
+			return false, fmt.Errorf("update readiness marker is invalid")
+		}
+		return true, nil
+	}
+	if ready, err := check(); ready || err != nil {
+		return err
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			ready, err := check()
+			if ready || err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // UpdateAttemptVersion returns the attempt marker passed to the replacement
 // process by the Unix updater.
 func UpdateAttemptVersion() string { return strings.TrimSpace(os.Getenv(updateAttemptEnv)) }
@@ -303,6 +441,9 @@ func FinalizePendingUpdate(binary, dataDir, runningVersion string) error {
 	if err := os.Remove(pending.InstallPath + ".previous"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if err := removeWindowsAttemptMarkers(dataDir, runningVersion); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -332,11 +473,16 @@ func RecoverPendingUpdateWithCallback(binary, dataDir, runningVersion string, wi
 		return result, err
 	}
 	if pending.AttemptedVersion == runningVersion {
-		consumed, consumeErr := ConsumeUpdateAttempt(binary, runningVersion)
-		if consumeErr != nil {
-			return result, consumeErr
+		consumed := false
+		if windowsHandoff {
+			_, consumed, err = ConsumeWindowsUpdateAttempt(binary, dataDir, runningVersion)
+		} else {
+			consumed, err = ConsumeUpdateAttempt(binary, runningVersion)
 		}
-		if consumed || (!windowsHandoff && UpdateAttemptVersion() == runningVersion && pending.Attempt == "") {
+		if err != nil {
+			return result, err
+		}
+		if consumed || (!windowsHandoff && UpdateAttemptVersion() == runningVersion) {
 			result.Attempted = pending
 			return result, nil
 		}
@@ -369,8 +515,20 @@ func RecoverPendingUpdateWithCallback(binary, dataDir, runningVersion string, wi
 	if err := os.Remove(readyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
+	if err := removeWindowsAttemptMarkers(dataDir, pending.AttemptedVersion); err != nil {
+		return result, err
+	}
 	result.RolledBack = pending
 	return result, nil
+}
+
+func removeWindowsAttemptMarkers(dataDir, version string) error {
+	for _, path := range []string{UpdateAttemptMarkerPath(dataDir, version), UpdateAttemptConsumedPath(dataDir, version)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeAtomicFile(path string, data []byte, mode os.FileMode) error {

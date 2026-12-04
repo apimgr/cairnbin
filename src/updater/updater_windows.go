@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -200,6 +201,98 @@ func secureStateFile(tempPath, targetPath string) error {
 		return fmt.Errorf("protect update state ACL")
 	}
 	return nil
+}
+
+func writeServiceAttemptMarker(dir, path string, data []byte, serviceName string) (returnErr error) {
+	temp, err := os.CreateTemp(dir, ".update-attempt-*")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read service update directory ACL")
+	}
+	serviceSID, _, _, err := windows.LookupSID("", "NT SERVICE\\"+serviceName)
+	if err != nil {
+		return fmt.Errorf("resolve Windows service account")
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil {
+		return fmt.Errorf("read service update directory ACL")
+	}
+	handle, err := windows.CreateFile(windows.StringToUTF16Ptr(tempPath), windows.WRITE_DAC|windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return fmt.Errorf("open service update marker for ACL assignment")
+	}
+	aclErr := withServiceOwnerPrivilege(func() error {
+		return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION, serviceSID, nil, dacl, nil)
+	})
+	closeErr := windows.CloseHandle(handle)
+	if aclErr != nil {
+		return fmt.Errorf("assign service update marker ACL")
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close service update marker ACL handle")
+	}
+	if err := replaceStateFile(tempPath, path); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureServiceAttemptDirectory(dir, serviceName string) error {
+	serviceSID, _, _, err := windows.LookupSID("", "NT SERVICE\\"+serviceName)
+	if err != nil {
+		return fmt.Errorf("resolve Windows service account")
+	}
+	if err := withServiceOwnerPrivilege(func() error {
+		return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, serviceSID, nil, nil, nil)
+	}); err != nil {
+		return fmt.Errorf("assign service update directory owner")
+	}
+	return nil
+}
+
+func withServiceOwnerPrivilege(action func() error) (returnErr error) {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_ADJUST_PRIVILEGES, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	name, err := windows.UTF16PtrFromString("SeRestorePrivilege")
+	if err != nil {
+		return err
+	}
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, name, &luid); err != nil {
+		return err
+	}
+	previous := windows.Tokenprivileges{PrivilegeCount: 1}
+	previous.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+	var original windows.Tokenprivileges
+	if err := windows.AdjustTokenPrivileges(token, false, &previous, uint32(unsafe.Sizeof(original)), &original, nil); err != nil {
+		return err
+	}
+	defer func() {
+		if err := windows.AdjustTokenPrivileges(token, false, &original, uint32(unsafe.Sizeof(original)), nil, nil); returnErr == nil && err != nil {
+			returnErr = err
+		}
+	}()
+	return action()
 }
 
 func pendingModeSafe(os.FileInfo) bool { return true }

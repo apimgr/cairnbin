@@ -137,6 +137,7 @@ func TestHandleSecurityTorVariant_NoContactEmail(t *testing.T) {
 
 func TestHandleSecurityClearnetUnchanged(t *testing.T) {
 	s := newTorTestServer("tor-contact@example.onion")
+	s.cfg.Server.I18n.AvailableLanguages = []string{"en", "fr"}
 	s.cfg.Server.Contact.Security.Email = "security@clearnet.example.com"
 	r := httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil)
 	r.Host = "paste.example.com"

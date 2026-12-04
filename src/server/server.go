@@ -864,6 +864,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	s.pasteHandler.SetBaseURLResolver(s.baseURL)
 	s.compatHandler = compat.New(s.pasteHandler, db, version)
 	s.swaggerHandler = swagger.New(cfg.Web.SiteTitle+" API", version, cfg.Server.BaseURL, cfg.Server.APIVersion)
+	s.swaggerHandler.SetRuntimeCSSURLResolver(s.runtimeCSSAssetURL)
 	s.swaggerHandler.SetBaseURLResolver(s.baseURL)
 	s.swaggerHandler.SetAssetPrefixResolver(s.assetPrefix)
 	s.swaggerHandler.SetThemeResolver(s.themeFromRequest)
@@ -884,6 +885,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		Scope:         func(r *http.Request) string { return ownerTokenScopeFromContext(r.Context()) },
 	})
 	s.graphqlHandler = graphql.New(db, cfg.Web.SiteTitle)
+	s.graphqlHandler.SetRuntimeCSSURLResolver(s.runtimeCSSAssetURL)
 	s.graphqlHandler.SetContentRestriction(func(r *http.Request, id string) bool {
 		return s.geoipDB != nil && s.geoipDB.ContentRestricted(r, "paste", id)
 	})
@@ -1233,7 +1235,13 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		// asset appends the running build stamp to a static asset path so a
 		// browser never serves a stale file after an update (AI.md PART 9,
 		// line 13285 — hand-written bare /static/... URLs are a bug).
-		"asset":   assetURL,
+		"asset": assetURL,
+		"runtimeAsset": func(prefix, path string) string {
+			return s.runtimeCSSAssetURL(prefix, path)
+		},
+		"hasRuntimeCSS": func() bool {
+			return runtimeCSS(s.liveCfg()) != ""
+		},
 		"fmtTime": func(value time.Time, lang, zone string) string { return fmtUserTime(value, lang, zone) },
 		"fmtDate": func(value time.Time, lang, zone string) string { return fmtUserDate(value, lang, zone) },
 		"fmtISOTime": func(value time.Time) string {
@@ -1473,7 +1481,7 @@ func (s *Server) OnConfigChange(next *config.Config) {
 	if prev.Server.Daemonize != next.Server.Daemonize {
 		s.MarkPendingRestart("server.daemonize")
 	}
-	if prev.Server.Database.Type != next.Server.Database.Type || prev.Server.Database.Path != next.Server.Database.Path {
+	if !reflect.DeepEqual(prev.Server.Database, next.Server.Database) {
 		s.MarkPendingRestart("database")
 	}
 	s.dnsConfigMu.Lock()
@@ -1984,6 +1992,9 @@ func (s *Server) setupRoutes() {
 	// PART 16 §23602-23605, §23619-23620). Load order (common -> components
 	// -> public) is enforced by <link> order in partial/head.tmpl.
 	r.Get("/static/css/common.css", s.handleCSS("common"))
+	r.Get("/static/css/runtime.css", s.handleRuntimeCSS)
+	r.Handle("/static/css/swagger-theme.css", s.swaggerHandler.ThemeCSSHandler())
+	r.Handle("/static/css/graphql-theme.css", s.graphqlHandler.ThemeCSSHandler())
 	r.Get("/static/css/components.css", s.handleCSS("components"))
 	r.Get("/static/css/public.css", s.handleCSS("public"))
 	staticSub, _ := fs.Sub(staticFS, "static")
@@ -4160,7 +4171,7 @@ func (s *Server) RefreshCoreHealthChecks() {
 	s.coreHealthMu.Unlock()
 }
 
-func (s *Server) buildHealthResponse() HealthResponse {
+func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	s.coreHealthMu.RLock()
 	checks := s.coreHealthChecks
 	s.coreHealthMu.RUnlock()
@@ -4276,8 +4287,8 @@ func (s *Server) buildHealthResponse() HealthResponse {
 	hr := HealthResponse{
 		Project: ProjectInfo{
 			Name:        cfg.Server.Branding.EffectiveTitle(),
-			Tagline:     cfg.Server.Branding.EffectiveTagline(),
-			Description: cfg.Server.Branding.EffectiveDescription(),
+			Tagline:     cfg.Server.Branding.EffectiveTaglineForLanguage(lang, cfg.Server.I18n.DefaultLanguage),
+			Description: cfg.Server.Branding.EffectiveDescriptionForLanguage(lang, cfg.Server.I18n.DefaultLanguage),
 		},
 		Status:         status,
 		PendingRestart: len(pendingKeys) > 0,
@@ -4398,13 +4409,13 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		s.handleHealthzJSON(w, r)
 		return
 	case "text":
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse(i18n.LangFromRequest(r))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(httpStatusForHealth(hr.Status))
 		writeHealthText(w, hr)
 		return
 	}
-	hr := s.buildHealthResponse()
+	hr := s.buildHealthResponse(i18n.LangFromRequest(r))
 	s.renderTemplate(w, r, "healthz.html", map[string]interface{}{
 		"Health":    hr,
 		"SiteTitle": s.liveCfg().Web.SiteTitle,
@@ -4475,7 +4486,7 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 }
 
 func (s *Server) handleHealthzJSON(w http.ResponseWriter, r *http.Request) {
-	hr := s.buildHealthResponse()
+	hr := s.buildHealthResponse(i18n.LangFromRequest(r))
 	writeJSON(w, httpStatusForHealth(hr.Status), hr)
 }
 
@@ -4485,7 +4496,7 @@ func (s *Server) handleHealthzJSON(w http.ResponseWriter, r *http.Request) {
 // non-interactive clients.
 func (s *Server) handleHealthzAPI(w http.ResponseWriter, r *http.Request) {
 	if httputil.GetAPIResponseFormat(r) == "text" {
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse(i18n.LangFromRequest(r))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(httpStatusForHealth(hr.Status))
 		writeHealthText(w, hr)
@@ -5418,11 +5429,11 @@ func (s *Server) aboutPageData(r *http.Request) map[string]interface{} {
 	b := s.liveCfg().Server.Branding
 	lang := i18n.LangFromRequest(r)
 	defaults := config.DefaultConfig().Server.Branding
-	tagline := b.EffectiveTagline()
+	tagline := b.EffectiveTaglineForLanguage(lang, s.liveCfg().Server.I18n.DefaultLanguage)
 	if tagline == defaults.EffectiveTagline() {
 		tagline = i18n.Translate(lang, "about.default_tagline")
 	}
-	description := b.EffectiveDescription()
+	description := b.EffectiveDescriptionForLanguage(lang, s.liveCfg().Server.I18n.DefaultLanguage)
 	if description == defaults.EffectiveDescription() {
 		description = i18n.Translate(lang, "about.default_description")
 	}
@@ -6137,10 +6148,11 @@ func priorConsentState(r *http.Request) (consentState, bool) {
 // without creating a server-side preference profile.
 func (s *Server) auditConsentUpdate(r *http.Request, state consentState) {
 	s.auditLog(r, audit.Entry{Event: "compliance.consent_updated", Category: "security", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Details: map[string]any{
-		"essential":   state.Essential,
-		"preferences": state.Preferences,
-		"analytics":   state.Analytics,
-		"timestamp":   state.Timestamp,
+		"essential":      state.Essential,
+		"preferences":    state.Preferences,
+		"analytics":      state.Analytics,
+		"timestamp":      state.Timestamp,
+		"policy_version": s.liveCfg().Server.Privacy.Consent.Policy.Version,
 	}})
 }
 
@@ -6556,10 +6568,12 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("ETag", `"`+buildinfo.AssetStamp()+`"`)
 	basePath := s.assetPrefix(r)
+	cfg := s.liveCfg()
+	lang := i18n.LangFromRequest(r)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"name":             s.liveCfg().Web.SiteTitle,
 		"short_name":       "Paste",
-		"description":      "A fast, public cairnbin service",
+		"description":      cfg.Server.Branding.EffectiveDescriptionForLanguage(lang, cfg.Server.I18n.DefaultLanguage),
 		"start_url":        basePath + "/?source=pwa",
 		"scope":            basePath + "/",
 		"display":          "standalone",
@@ -6815,6 +6829,26 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  // Runtime CSS depends on live configuration, so use its configuration hash
+  // in the URL and refresh it from the network before falling back to cache.
+  const GENERATED_STYLESHEETS = [
+    appPath('/static/css/runtime.css'),
+    appPath('/static/css/swagger-theme.css'),
+    appPath('/static/css/graphql-theme.css'),
+  ];
+  if (GENERATED_STYLESHEETS.includes(url.pathname)) {
+    event.respondWith(
+      withTimeout(fetch(request), NAV_TIMEOUT_MS)
+        .then(response => {
+          event.waitUntil(cacheResponse(request, response));
+          return response;
+        })
+        .catch(async () => (await cachedResponse(request))
+          || new Response('', { status: 504, statusText: 'Gateway Timeout' }))
+    );
+    return;
+  }
+
   // Static assets: cache-first, then network, then a GUARANTEED 504 — a failed
   // subresource must never reject respondWith
   if (url.pathname.startsWith(appPath('/static/'))) {
@@ -6963,7 +6997,9 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	if s.hasPGPKey() {
 		_, _ = fmt.Fprintf(&b, "Encryption: %s/.well-known/pgp-key.asc\n", strings.TrimRight(s.baseURL(r), "/"))
 	}
-	_, _ = fmt.Fprintf(&b, "Preferred-Languages: %s\n", cfg.SecurityPreferredLanguages())
+	if preferred := cfg.SecurityPreferredLanguages(); preferred != "" && s.i2pRequestB32(r) == "" {
+		_, _ = fmt.Fprintf(&b, "Preferred-Languages: %s\n", preferred)
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))
 }

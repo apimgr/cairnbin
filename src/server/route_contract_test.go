@@ -155,9 +155,6 @@ func TestPageRouteContract(t *testing.T) {
 		if containsOperation(projectAPIOperations, operation) {
 			continue
 		}
-		if templatePagePathKnown(aiDocument, operation.path, apiVersion) {
-			continue
-		}
 		t.Errorf("router registers undocumented page/action %s %s; add it to IDEA.md ### Page routes or AI.md", operation.method, operation.path)
 	}
 }
@@ -258,24 +255,19 @@ func parseTemplatePageContract(document, apiVersion string) ([]pageContractPatte
 			continue
 		}
 		path := trimMarkdownCode(pathCell)
-		if !strings.HasPrefix(path, "/") || isTemplateAPIPath(path) || isInternalPagePath(path) {
+		basePath := strings.SplitN(path, "[", 2)[0]
+		if !strings.HasPrefix(path, "/") || isTemplateAPIPath(basePath) || isInternalPagePath(basePath) {
 			continue
 		}
 		if tableExample {
 			continue
 		}
+		methods, ok := parseContractMethods(methodCell, path)
+		if !ok {
+			continue
+		}
 		path = normalizeContractPath(path, apiVersion)
-		for _, method := range strings.FieldsFunc(strings.ToUpper(methodCell), func(r rune) bool { return r == '/' || r == ',' }) {
-			method = strings.TrimSpace(method)
-			if method == "ALL" {
-				if !strings.HasSuffix(path, "/*") {
-					continue
-				}
-				method = "*"
-			}
-			if !isHTTPMethod(method) && method != "*" {
-				continue
-			}
+		for _, method := range methods {
 			for _, expandedPath := range expandOptionalContractPath(path) {
 				operation := contractOperation{method: method, path: expandedPath}
 				if seen[operation] {
@@ -290,6 +282,28 @@ func parseTemplatePageContract(document, apiVersion string) ([]pageContractPatte
 		return nil, fmt.Errorf("AI.md contains no methoded template page routes")
 	}
 	return patterns, nil
+}
+
+func parseContractMethods(cell, path string) ([]string, bool) {
+	value := strings.ToUpper(strings.TrimSpace(cell))
+	if value == "ALL" {
+		if !strings.HasSuffix(path, "/*") {
+			return nil, false
+		}
+		return []string{"*"}, true
+	}
+	value = strings.ReplaceAll(value, " ", "")
+	value = strings.ReplaceAll(value, "\t", "")
+	methods := strings.FieldsFunc(value, func(r rune) bool { return r == '/' || r == ',' })
+	if len(methods) == 0 {
+		return nil, false
+	}
+	for _, method := range methods {
+		if !isHTTPMethod(method) {
+			return nil, false
+		}
+	}
+	return methods, true
 }
 
 func expandOptionalContractPath(path string) []string {
@@ -308,7 +322,7 @@ func routeTableColumns(cells []string) (int, int) {
 	for index, cell := range cells {
 		cell = strings.Trim(strings.TrimSpace(cell), "*`")
 		switch strings.ToLower(cell) {
-		case "endpoint", "path", "route":
+		case "endpoint", "path", "route", "api route":
 			pathIndex = index
 		case "method", "methods":
 			methodIndex = index
@@ -336,7 +350,17 @@ func previousNonEmptyLine(lines []string, index int) string {
 }
 
 func isInternalPagePath(path string) bool {
-	return strings.HasPrefix(path, "/debug/") || strings.HasPrefix(path, "/server/tor/") || strings.HasPrefix(path, "/server/metrics") || strings.HasPrefix(path, "/api/metrics")
+	if strings.HasPrefix(path, "/debug/") || strings.HasPrefix(path, "/server/tor/") || strings.HasPrefix(path, "/server/metrics") || path == "/metrics" || strings.HasPrefix(path, "/metrics/") {
+		return true
+	}
+	if path == "/api/metrics" || strings.HasPrefix(path, "/api/metrics/") {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/") {
+		segments := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
+		return len(segments) >= 2 && (segments[1] == "metrics" || len(segments) >= 3 && segments[1] == "server" && segments[2] == "metrics")
+	}
+	return false
 }
 
 func collectRegisteredPageContract(t *testing.T, router chi.Router, apiVersion string) []contractOperation {
@@ -345,6 +369,12 @@ func collectRegisteredPageContract(t *testing.T, router chi.Router, apiVersion s
 	if err := chi.Walk(router, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		method = strings.ToUpper(method)
 		path = normalizeContractPath(path, apiVersion)
+		if path == "/.well-known" || path == "/.well-known/*" {
+			return nil
+		}
+		if isStaticAssetPath(path) {
+			return nil
+		}
 		if isTemplateAPIPath(path) || isInternalPagePath(path) {
 			return nil
 		}
@@ -356,6 +386,10 @@ func collectRegisteredPageContract(t *testing.T, router chi.Router, apiVersion s
 	return sortedContractOperations(operations)
 }
 
+func isStaticAssetPath(path string) bool {
+	return strings.HasPrefix(path, "/static/") || path == "/static/*" || path == "/favicon.ico" || path == "/robots.txt" || path == "/manifest.json" || path == "/sw.js"
+}
+
 func containsPagePattern(patterns []pageContractPattern, operation contractOperation) bool {
 	for _, pattern := range patterns {
 		if pattern.method != "*" && pattern.method != operation.method {
@@ -363,30 +397,6 @@ func containsPagePattern(patterns []pageContractPattern, operation contractOpera
 		}
 		if contractPathMatches(pattern.path, operation.path) {
 			return true
-		}
-	}
-	return false
-}
-
-func templatePagePathKnown(document, path, apiVersion string) bool {
-	fenced := false
-	inlineCode := regexp.MustCompile("`([^`]+)`")
-	for _, line := range strings.Split(document, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
-			continue
-		}
-		for _, match := range inlineCode.FindAllStringSubmatch(line, -1) {
-			candidate := strings.TrimSpace(match[1])
-			if !strings.HasPrefix(candidate, "/") || isTemplateAPIPath(candidate) || isInternalPagePath(candidate) {
-				continue
-			}
-			if contractPathMatches(normalizeContractPath(candidate, apiVersion), path) {
-				return true
-			}
 		}
 	}
 	return false
@@ -402,9 +412,7 @@ func sortedContractOperations(operations map[contractOperation]struct{}) []contr
 }
 
 func requiresOpenAPIDocumentation(operation contractOperation) bool {
-	return !strings.Contains(operation.path, "/metrics") &&
-		!strings.HasPrefix(operation.path, "/server/tor/") &&
-		!strings.HasPrefix(operation.path, "/debug/")
+	return isTemplateAPIPath(operation.path) && !isInternalPagePath(operation.path)
 }
 
 func routeContractProjectRoot(t *testing.T) string {
@@ -436,27 +444,39 @@ func parseTemplateAPIContract(document, apiVersion string) ([]contractPattern, e
 		section = section[:end]
 	}
 	var patterns []contractPattern
+	headerIndexes := struct{ path, method int }{path: -1, method: -1}
 	for _, line := range strings.Split(section, "\n") {
 		if !strings.HasPrefix(line, "|") {
 			continue
 		}
 		cells := markdownTableCells(line)
-		if len(cells) < 3 || cells[0] == "Endpoint" || strings.HasPrefix(cells[0], "-") {
+		if len(cells) == 0 || isMarkdownTableSeparator(cells) {
 			continue
 		}
-		path := trimMarkdownCode(cells[0])
-		if !isTemplateAPIPath(path) {
+		pathIndex, methodIndex := routeTableColumns(cells)
+		if pathIndex >= 0 && methodIndex >= 0 {
+			headerIndexes.path, headerIndexes.method = pathIndex, methodIndex
 			continue
 		}
-		for _, method := range strings.Split(cells[1], ",") {
-			method = strings.ToUpper(strings.TrimSpace(method))
-			if method == "" {
-				continue
+		if headerIndexes.path < 0 || headerIndexes.path >= len(cells) || headerIndexes.method >= len(cells) {
+			continue
+		}
+		pathCell := strings.TrimSpace(cells[headerIndexes.path])
+		if len(pathCell) < 2 || pathCell[0] != '`' || pathCell[len(pathCell)-1] != '`' {
+			continue
+		}
+		path := trimMarkdownCode(pathCell)
+		if !strings.HasPrefix(path, "/") || (!isTemplateAPIPath(path) && !isInternalPagePath(path)) {
+			continue
+		}
+		methods, ok := parseContractMethods(cells[headerIndexes.method], path)
+		if !ok {
+			continue
+		}
+		for _, method := range methods {
+			for _, expandedPath := range expandOptionalContractPath(path) {
+				patterns = append(patterns, contractPattern{method: method, path: normalizeContractPath(expandedPath, apiVersion)})
 			}
-			if method == "ALL" {
-				method = "*"
-			}
-			patterns = append(patterns, contractPattern{method: method, path: normalizeContractPath(path, apiVersion)})
 		}
 	}
 	if len(patterns) == 0 {
@@ -532,7 +552,7 @@ func isHTTPMethod(method string) bool {
 }
 
 func isTemplateAPIPath(path string) bool {
-	return strings.HasPrefix(path, "/api") || path == "/mcp" || strings.HasPrefix(path, "/server/metrics")
+	return strings.HasPrefix(path, "/api/") || path == "/mcp"
 }
 
 func normalizeContractPath(path, apiVersion string) string {

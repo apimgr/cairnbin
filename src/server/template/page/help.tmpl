@@ -7,7 +7,7 @@
     <div class="container container-lg">
       <header class="page-header">
         <h1 class="page-title">{{t .Lang "help.title"}}</h1>
-        <p class="page-lead">{{t .Lang "help.page_lead"}}</p>
+        <p>{{t .Lang "help.page_lead"}}</p>
       </header>
       <section class="section-card" aria-labelledby="api">
           <h2 id="api">{{t .Lang "help.rest_title"}}</h2>
@@ -356,7 +356,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
           <p>{{th .Lang "help.ts_403_body"}}</p>
       </section>
       {{if .PageContent}}<section class="section-card" aria-labelledby="configured-help"><h2 id="configured-help">{{t .Lang "help.custom_content"}}</h2><div class="markdown-content">{{.PageContent}}</div></section>{{end}}
-      <section class="section-card" id="install" aria-labelledby="install-heading">
+      <section class="section-card" id="install" data-js-install-section aria-labelledby="install-heading">
         <h2 id="install-heading">{{t .Lang "help.install_title"}}</h2>
         <p>{{t .Lang "help.install_why"}}</p>
         <ul>

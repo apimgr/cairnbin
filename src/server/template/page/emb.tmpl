@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{.Paste.Title}}</title>
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/common.css"}}">
+  {{if hasRuntimeCSS}}<link rel="stylesheet" href="{{runtimeAsset .AssetPrefix "/static/css/runtime.css"}}">{{end}}
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/components.css"}}">
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/public.css"}}">
 </head>
@@ -14,7 +15,7 @@
     <div class="emb-header">
       <span class="lang">{{.Paste.Language}}</span>
       <span>{{.Paste.Title}}</span>
-      <span class="ml-auto">{{.Paste.Views}} {{t .Lang "paste.views"}}</span>
+      <span>{{.Paste.Views}} {{t .Lang "paste.views"}}</span>
     </div>
     <div class="emb-body">
       {{if .IsImage}}

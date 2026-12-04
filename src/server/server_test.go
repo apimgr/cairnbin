@@ -1360,6 +1360,7 @@ func TestHandleRobots(t *testing.T) {
 
 func TestHandleSecurity(t *testing.T) {
 	cfg := &config.Config{}
+	cfg.Server.I18n.AvailableLanguages = []string{"en", "fr"}
 	cfg.Server.Contact.Security.Email = "security@example.com"
 	s := newMinimalServer(cfg)
 
@@ -1384,7 +1385,7 @@ func TestHandleSecurity(t *testing.T) {
 	if firstContact < 0 || mailtoContact < 0 || firstContact > mailtoContact {
 		t.Errorf("report_url Contact must precede mailto Contact, got: %q", body)
 	}
-	if !strings.Contains(body, "Preferred-Languages: en") {
+	if !strings.Contains(body, "Preferred-Languages: en, fr") {
 		t.Errorf("security.txt should contain Preferred-Languages, got: %q", body)
 	}
 }
@@ -2954,7 +2955,7 @@ func TestBuildHealthResponse(t *testing.T) {
 		db := &stubDB{pingErr: nil, pastesCount: 42}
 		s := newServerWithDB(&config.Config{}, db)
 		s.RefreshCoreHealthChecks()
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse("en")
 		if hr.Checks.Database != "ok" {
 			t.Errorf("database check = %q, want ok", hr.Checks.Database)
 		}
@@ -2964,7 +2965,7 @@ func TestBuildHealthResponse(t *testing.T) {
 		db := &stubDB{pingErr: os.ErrClosed}
 		s := newServerWithDB(&config.Config{}, db)
 		s.RefreshCoreHealthChecks()
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse("en")
 		if hr.Checks.Database != "error" {
 			t.Errorf("database check = %q, want error", hr.Checks.Database)
 		}
@@ -2977,7 +2978,7 @@ func TestBuildHealthResponseReadsCachedCoreChecks(t *testing.T) {
 	s.RefreshCoreHealthChecks()
 	probes := db.pingCount
 	for range 2 {
-		if got := s.buildHealthResponse().Checks.Database; got != "ok" {
+		if got := s.buildHealthResponse("en").Checks.Database; got != "ok" {
 			t.Fatalf("database health = %q, want cached ok", got)
 		}
 	}
@@ -2996,7 +2997,7 @@ func TestHealthDatasetChecksAreCachedOrderedAndAffectStatus(t *testing.T) {
 	}
 	s.datasetChecks.Refresh(now)
 	s.RefreshCoreHealthChecks()
-	hr := s.buildHealthResponse()
+	hr := s.buildHealthResponse("en")
 	if hr.Status != "degraded" || len(hr.Checks.Datasets) != 1 || hr.Checks.Datasets[0].Status != "degraded" {
 		t.Fatalf("health response did not expose stale dataset check: status=%q checks=%+v", hr.Status, hr.Checks.Datasets)
 	}
@@ -3090,7 +3091,7 @@ func TestBuildHealthResponseScheduler(t *testing.T) {
 		s.SetSchedulerHealthFn(func() bool { return false })
 		s.RefreshCoreHealthChecks()
 
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse("en")
 		if hr.Checks.Scheduler != "error" {
 			t.Errorf("scheduler check = %q, want error", hr.Checks.Scheduler)
 		}
@@ -3103,7 +3104,7 @@ func TestBuildHealthResponseScheduler(t *testing.T) {
 		db := &stubDB{pingErr: os.ErrClosed}
 		s := newServerWithDB(&config.Config{}, db)
 		s.RefreshCoreHealthChecks()
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse("en")
 		if hr.Status != "unhealthy" {
 			t.Errorf("status = %q, want unhealthy", hr.Status)
 		}
@@ -3113,7 +3114,7 @@ func TestBuildHealthResponseScheduler(t *testing.T) {
 		db := &stubDB{}
 		s := newServerWithDB(&config.Config{}, db)
 		s.MarkPendingRestart("server.port")
-		hr := s.buildHealthResponse()
+		hr := s.buildHealthResponse("en")
 		if !hr.PendingRestart {
 			t.Error("PendingRestart should be true when keys are set")
 		}
@@ -3293,8 +3294,8 @@ func TestHandleAboutVersionSection(t *testing.T) {
 	if !strings.Contains(body, "2026-07-18") {
 		t.Errorf("about page missing BuildDate value %q", s.buildDate)
 	}
-	if !strings.Contains(body, `data-local-time`) || !strings.Contains(body, `datetime="2026-07-18T00:00:00Z"`) {
-		t.Error("footer build date lacks its UTC instant for browser-local enhancement")
+	if strings.Contains(body, `data-local-time`) || !strings.Contains(body, `datetime="2026-07-18T00:00:00Z"`) {
+		t.Error("footer build date must retain its machine-readable UTC instant and server-rendered timezone")
 	}
 }
 
@@ -3486,8 +3487,8 @@ func TestHandleRecentSearchAndSort(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200\nbody: %s", w.Code, w.Body.String())
 		}
-		if !strings.Contains(w.Body.String(), `data-local-format="date"`) {
-			t.Fatalf("recent page omitted the localized paste timestamp: %s", w.Body.String())
+		if !strings.Contains(w.Body.String(), `<time datetime=`) || strings.Contains(w.Body.String(), `data-local-format=`) {
+			t.Fatalf("recent page did not render the localized timestamp on the server: %s", w.Body.String())
 		}
 	})
 
@@ -4882,6 +4883,15 @@ func TestOnConfigChangeRestartPrefixMatch(t *testing.T) {
 		next.Server.BaseURL = "/paste"
 		s.OnConfigChange(next)
 		markedContains(t, s, "baseurl")
+	})
+
+	t.Run("database credential change marks restart", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		s := newMinimalServer(cfg)
+		next := config.DefaultConfig()
+		next.Server.Database.Token = "replacement-token"
+		s.OnConfigChange(next)
+		markedContains(t, s, "database")
 	})
 
 	t.Run("timeout change stays hot-reloadable", func(t *testing.T) {

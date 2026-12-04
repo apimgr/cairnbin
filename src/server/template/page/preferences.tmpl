@@ -7,7 +7,7 @@
   <div class="container container-md">
     <header class="page-header">
       <h1 class="page-title">{{t .Lang "preferences.title"}}</h1>
-      <p class="page-lead">{{t .Lang "preferences.intro"}}</p>
+      <p>{{t .Lang "preferences.intro"}}</p>
     </header>
 
     {{if .GPCReceived}}<p class="alert alert-info" role="status">{{t .Lang "preferences.gpc_notice"}}</p>{{end}}
@@ -17,8 +17,8 @@
       <p>{{t .Lang "preferences.visibility_default_desc"}}</p>
       <form method="post" action="{{.AssetPrefix}}/server/preferences">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <label class="form-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
-        <select id="default-visibility" name="default_visibility" class="form-input">
+        <label class="form-group-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
+        <select id="default-visibility" name="default_visibility" class="input">
           <option value="0"{{if eq .OwnerDefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
           <option value="1"{{if eq .OwnerDefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
         </select>
@@ -37,7 +37,7 @@
         <fieldset class="form-group">
           <legend>{{t .Lang "preferences.theme_label"}}</legend>
           {{range $mode := (list "dark" "light" "auto")}}
-          <label class="form-option"><input type="radio" name="theme" value="{{$mode}}"{{if eq $.PrefTheme $mode}} checked{{end}}> {{t $.Lang (print "theme." $mode)}}</label>
+          <label class="check"><input class="check-box" type="radio" name="theme" value="{{$mode}}"{{if eq $.PrefTheme $mode}} checked{{end}}> <span class="check-label">{{t $.Lang (print "theme." $mode)}}</span></label>
           {{end}}
         </fieldset>
       </section>
@@ -45,8 +45,8 @@
       <section class="section-card" aria-labelledby="language">
         <h2 id="language">{{t .Lang "preferences.lang_label"}}</h2>
         <div class="form-group">
-          <label class="form-label" for="pref-language">{{t .Lang "preferences.lang_label"}}</label>
-          <select id="pref-language" name="lang" class="form-input">
+          <label class="form-group-label" for="pref-language">{{t .Lang "preferences.lang_label"}}</label>
+          <select id="pref-language" name="lang" class="input">
             <option value="auto"{{if eq .PrefLangChoice "auto"}} selected{{end}}>{{t .Lang "preferences.automatic"}} ({{.AutomaticLanguageName}})</option>
             {{range .AvailableLanguages}}
             <option value="{{.Code}}" lang="{{.Code}}"{{if eq $.PrefLangChoice .Code}} selected{{end}}>{{.NativeName}}</option>
@@ -60,10 +60,10 @@
         <p>{{t .Lang "preferences.consent_desc"}}</p>
         {{$c := consentInfo .Lang}}
         <div class="form-group">
-          <label class="form-option"><input type="checkbox" checked disabled><span>{{$c.Descriptions.Essential}}</span></label>
-          <label class="form-option"><input type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span>{{$c.Descriptions.Preferences}}</span></label>
-          <label class="form-option"><input type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}{{if not .ConsentAnalyticsConfigured}} disabled{{end}}><span>{{$c.Descriptions.Analytics}}</span></label>
-          {{if .CCPAEnabled}}<label class="form-option"><input type="checkbox" name="ccpa_opt_out" value="1"{{if .CCPAOptedOut}} checked{{end}}><span>{{t .Lang "privacy.ccpa_do_not_sell"}}</span></label>{{end}}
+          <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$c.Descriptions.Essential}}</span></label>
+          <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>
+          <label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}{{if not .ConsentAnalyticsConfigured}} disabled{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>
+          {{if .CCPAEnabled}}<label class="check"><input class="check-box" type="checkbox" name="ccpa_opt_out" value="1"{{if .CCPAOptedOut}} checked{{end}}><span class="check-label">{{t .Lang "privacy.ccpa_do_not_sell"}}</span></label>{{end}}
         </div>
       </section>
 
@@ -71,31 +71,27 @@
         <h2 id="preferences-application">{{t .Lang "preferences.app_pref_title"}}</h2>
         <p>{{t .Lang "preferences.app_pref_desc"}}</p>
         <div class="form-group">
-          <label class="form-label" for="pref-sort">{{t .Lang "recent.sort_label"}}</label>
-          <select id="pref-sort" name="cairnbin_pref_sort" class="form-input">
+          <label class="form-group-label" for="pref-sort">{{t .Lang "recent.sort_label"}}</label>
+          <select id="pref-sort" name="cairnbin_pref_sort" class="input">
             {{$sort := .PrefSort}}{{range $col := (list "date" "name" "views")}}<option value="{{$col}}"{{if eq $sort $col}} selected{{end}}>{{t $.Lang (print "recent.sort_" $col)}}</option>{{end}}
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label" for="pref-order">{{t .Lang "recent.order_label"}}</label>
-          <select id="pref-order" name="cairnbin_pref_order" class="form-input">
+          <label class="form-group-label" for="pref-order">{{t .Lang "recent.order_label"}}</label>
+          <select id="pref-order" name="cairnbin_pref_order" class="input">
             {{$order := .PrefOrder}}<option value="desc"{{if eq $order "desc"}} selected{{end}}>{{t .Lang "recent.order_desc"}}</option><option value="asc"{{if eq $order "asc"}} selected{{end}}>{{t .Lang "recent.order_asc"}}</option>
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label" for="pref-per-page">{{t .Lang "recent.limit_label"}}</label>
-          <select id="pref-per-page" name="cairnbin_pref_per_page" class="form-input">
+          <label class="form-group-label" for="pref-per-page">{{t .Lang "recent.limit_label"}}</label>
+          <select id="pref-per-page" name="cairnbin_pref_per_page" class="input">
             {{$perPage := .PrefPerPage}}{{range $n := (list "20" "50" "100" "250")}}<option value="{{$n}}"{{if eq $perPage $n}} selected{{end}}>{{$n}}</option>{{end}}
           </select>
         </div>
-        <div class="form-actions preferences-actions">
-          <div class="preferences-action-main">
+        <div class="form-actions">
             <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
             <a class="btn btn-secondary" href="{{.CancelURL}}">{{t .Lang "common.cancel"}}</a>
-          </div>
-          <div class="preferences-action-reset">
-            <button type="button" class="btn btn-danger preferences-reset-trigger" popovertarget="preferences-reset">{{t .Lang "preferences.reset"}}</button>
-          </div>
+            <button type="button" class="btn btn-danger" popovertarget="preferences-reset">{{t .Lang "preferences.reset"}}</button>
         </div>
         <div id="preferences-reset" popover>
           <p>{{t .Lang "preferences.reset_warning"}}</p>

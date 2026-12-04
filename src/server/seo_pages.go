@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/apimgr/cairnbin/src/common/i18n"
 )
 
 // sitemapURL is one <url> entry in the urlset (sitemaps.org schema 0.9).
@@ -256,7 +258,8 @@ func (s *Server) handleLLMs(w http.ResponseWriter, r *http.Request) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n", brand.EffectiveTitle())
-	fmt.Fprintf(&b, "> %s\n\n", brand.EffectiveDescription())
+	lang := i18n.LangFromRequest(r)
+	fmt.Fprintf(&b, "> %s\n\n", brand.EffectiveDescriptionForLanguage(lang, cfg.Server.I18n.DefaultLanguage))
 
 	fmt.Fprintf(&b, "## API\n")
 	fmt.Fprintf(&b, "Base URL: %s/api/%s\n", base, apiVersion)

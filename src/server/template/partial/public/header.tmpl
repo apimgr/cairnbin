@@ -20,18 +20,18 @@
   {{if and (not .HasConsented) (ne .CurrentPath "/server/preferences")}}
   <div id="cookie-consent" class="cookie-banner" data-sold="{{if $c.DataSold}}true{{else}}false{{end}}">
     <div class="cookie-banner-content">
-      <span class="cookie-message">{{$c.Message}} - <a href="{{$c.PolicyURL}}" class="policy-link">{{$c.PolicyText}}</a></span>
-      <div class="cookie-buttons">
-        {{if $c.ShowPreferences}}<a href="{{.AssetPrefix}}/server/preferences" class="btn-preferences policy-link">{{$c.PreferencesText}}</a>{{end}}
+      <span class="cookie-message">{{$c.Message}} - <a href="{{$c.PolicyURL}}" class="btn btn-ghost">{{$c.PolicyText}}</a></span>
+      <div class="cluster">
+        {{if $c.ShowPreferences}}<a href="{{.AssetPrefix}}/server/preferences" class="btn btn-ghost">{{$c.PreferencesText}}</a>{{end}}
         <form method="post" action="{{.AssetPrefix}}/server/consent">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="choice" value="decline">
-          <button type="submit" class="btn-decline">{{$c.DeclineText}}</button>
+          <button type="submit" class="btn btn-secondary">{{$c.DeclineText}}</button>
         </form>
         <form method="post" action="{{.AssetPrefix}}/server/consent">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="choice" value="accept">
-          <button type="submit" class="btn-accept">{{$c.AcceptText}}</button>
+          <button type="submit" class="btn btn-primary">{{$c.AcceptText}}</button>
         </form>
       </div>
     </div>
@@ -39,10 +39,10 @@
   {{end}}
   <div id="pwa-update-banner-slot" aria-live="polite"></div>
   </div>
-  <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t .Lang "nav.toggle_menu"}}">
-  <header class="site-header">
-    <a href="{{.AssetPrefix}}/" class="site-brand">
-      <img src="{{asset .AssetPrefix "/static/branding/logo-50.png"}}" alt="{{.SiteTitle}}" class="site-brand-logo">
+  <input type="checkbox" id="nav-toggle" class="nav-checkbox" data-js-nav-toggle aria-label="{{t .Lang "nav.toggle_menu"}}">
+  <header class="site-header" data-js-nav-header>
+    <a href="{{.AssetPrefix}}/" class="site-brand" data-js-nav-brand>
+      <img src="{{asset .AssetPrefix "/static/branding/logo-50.png"}}" alt="{{.SiteTitle}}" class="icon-xl">
       <span>{{.SiteTitle}}</span>
     </a>
   {{template "nav" .}}

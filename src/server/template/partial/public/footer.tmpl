@@ -1,44 +1,35 @@
 {{define "footer"}}
 <footer class="site-footer">
   {{if and .TorEnabled .TorRunning .OnionAddress}}
-  <p class="footer-onion">
-    <a href="{{.AssetPrefix}}/server/help#tor-access" class="footer-onion-icon" aria-label="{{t .Lang "footer.tor_support"}}">🧅</a>
+  <div class="cluster">
+    <a href="{{.AssetPrefix}}/server/help#tor-access" aria-label="{{t .Lang "footer.tor_support"}}">🧅</a>
     <code class="onion-address">{{.OnionAddress}}</code>
-    <button type="button" class="copy-btn" data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">📋</button>
-  </p>
+    <button type="button" class="btn btn-icon copy-btn" data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">📋</button>
+  </div>
   {{end}}
   {{if and .I2PEnabled .I2PRunning .I2PAddress}}
-  <p class="footer-i2p">
-    <a href="{{.AssetPrefix}}/server/help#i2p-access" class="footer-i2p-icon" aria-label="{{t .Lang "footer.i2p_support"}}">🔗</a>
+  <div class="cluster">
+    <a href="{{.AssetPrefix}}/server/help#i2p-access" aria-label="{{t .Lang "footer.i2p_support"}}">🔗</a>
     <code class="i2p-address">{{.I2PAddress}}</code>
-    <button type="button" class="copy-btn" data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">📋</button>
-  </p>
+    <button type="button" class="btn btn-icon copy-btn" data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">📋</button>
+  </div>
   {{end}}
-  <p class="footer-links">
-    <a href="{{.AssetPrefix}}/server/about" class="footer-link">{{t .Lang "nav.about"}}</a>
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <a href="{{.AssetPrefix}}/server/privacy" class="footer-link">{{t .Lang "nav.privacy"}}</a>
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <a href="{{.AssetPrefix}}/server/terms" class="footer-link">{{t .Lang "nav.terms"}}</a>
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <a href="{{.AssetPrefix}}/server/help" class="footer-link">{{t .Lang "nav.help"}}</a>
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <a href="{{.AssetPrefix}}/server/docs/swagger" class="footer-link">{{t .Lang "nav.api"}}</a>
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <a href="{{.AssetPrefix}}/server/preferences" class="footer-link">{{t .Lang "footer.preferences"}}</a>
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <a href="{{.AssetPrefix}}/server/preferences#language" class="footer-link" lang="{{.Lang}}">{{.LangName}}</a>
-  </p>
-  <p class="footer-made">
-    <a href="{{.RepoURL}}" target="_blank" rel="noopener noreferrer" class="footer-repo">{{t .Lang "footer.made_with"}}</a> ❤️
-    <span class="footer-sep" aria-hidden="true">•</span>
-    <span class="footer-version">{{.Version}}</span>
-  </p>
-  <p class="footer-meta">
-    <a href="{{.AssetPrefix}}/server/healthz" class="footer-update">{{t .Lang "footer.last_update"}}: <time data-local-time data-local-format="datetime" data-locale="{{.Lang}}"{{if .TorRequest}} data-local-timezone="UTC"{{end}} datetime="{{.BuildDateISO}}">{{.BuildDate}}</time></a>
-  </p>
+  <nav class="cluster" aria-label="{{t .Lang "nav.main_navigation"}}">
+    <a href="{{.AssetPrefix}}/server/about">{{t .Lang "nav.about"}}</a>
+    <a href="{{.AssetPrefix}}/server/privacy">{{t .Lang "nav.privacy"}}</a>
+    <a href="{{.AssetPrefix}}/server/terms">{{t .Lang "nav.terms"}}</a>
+    <a href="{{.AssetPrefix}}/server/help">{{t .Lang "nav.help"}}</a>
+    <a href="{{.AssetPrefix}}/server/docs/swagger">{{t .Lang "nav.api"}}</a>
+    <a href="{{.AssetPrefix}}/server/preferences">{{t .Lang "footer.preferences"}}</a>
+    <a href="{{.AssetPrefix}}/server/preferences#language" lang="{{.Lang}}">{{.LangName}}</a>
+  </nav>
+  <div class="cluster">
+    <a href="{{.RepoURL}}" target="_blank" rel="noopener noreferrer">{{t .Lang "footer.made_with"}}</a> ❤️
+    <span>{{.Version}}</span>
+    <a href="{{.AssetPrefix}}/server/healthz">{{t .Lang "footer.last_update"}}: <time datetime="{{.BuildDateISO}}">{{.BuildDate}}</time></a>
+  </div>
 </footer>
 {{end}}
 {{define "footerBrand"}}
-{{if .FooterCustomHTML}}<div class="footer-brand">{{.FooterCustomHTML}}</div>{{end}}
+{{if .FooterCustomHTML}}<div>{{.FooterCustomHTML}}</div>{{end}}
 {{end}}

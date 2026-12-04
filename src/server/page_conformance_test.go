@@ -258,7 +258,15 @@ func assertChromeStylesConform(t *testing.T) {
 			t.Errorf("shared stylesheets lack chrome selector %s", selector)
 		}
 	}
-	if !regexp.MustCompile(`(?s)body\s*\{[^}]*margin:\s*0;[^}]*min-height:\s*100dvh;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;`).MatchString(css) {
+	bodyRule := regexp.MustCompile(`(?s)body\s*\{([^}]*)\}`).FindStringSubmatch(css)
+	bodyLayout := len(bodyRule) == 2 &&
+		regexp.MustCompile(`min-height:\s*100dvh;`).MatchString(bodyRule[1]) &&
+		regexp.MustCompile(`display:\s*flex;`).MatchString(bodyRule[1]) &&
+		regexp.MustCompile(`flex-direction:\s*column;`).MatchString(bodyRule[1]) &&
+		(regexp.MustCompile(`margin:\s*0;`).MatchString(bodyRule[1]) ||
+			(regexp.MustCompile(`margin-block:\s*var\(--space-0\);`).MatchString(bodyRule[1]) &&
+				regexp.MustCompile(`margin-inline:\s*var\(--space-0\);`).MatchString(bodyRule[1])))
+	if !bodyLayout {
 		t.Error("body must use the required zero-margin flex-column layout")
 	}
 	if !regexp.MustCompile(`(?s)\.site-main\s*\{[^}]*flex:\s*1 0 auto;`).MatchString(css) {

@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,6 +25,44 @@ func TestGraphQLUIUsesRequestedLanguage(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("Spanish GraphQL UI is missing %q", want)
 		}
+	}
+}
+
+func TestGraphQLUIUsesRuntimeAndGeneratedThemeStylesheets(t *testing.T) {
+	h := New(nil, "Cairnbin")
+	h.SetRuntimeCSSURLResolver(func(prefix, path string) string {
+		return prefix + path + "?v=build-config"
+	})
+	got := h.renderUI(httptest.NewRequest("GET", "/server/docs/graphql", nil))
+	common := strings.Index(got, `/static/css/common.css`)
+	runtime := strings.Index(got, `/static/css/runtime.css?v=build-config`)
+	components := strings.Index(got, `/static/css/components.css`)
+	theme := strings.Index(got, `/static/css/graphql-theme.css`)
+	if common < 0 || runtime <= common || components <= runtime || theme <= components {
+		t.Fatalf("GraphiQL stylesheet links are missing or out of order: %s", got)
+	}
+}
+
+func TestGraphQLThemeCSSHandlerUsesPaletteAndRevalidates(t *testing.T) {
+	h := New(nil, "Cairnbin")
+	serve := h.ThemeCSSHandler()
+	rec := httptest.NewRecorder()
+	serve.ServeHTTP(rec, httptest.NewRequest("GET", "/static/css/graphql-theme.css", nil))
+	if got := rec.Header().Get("Content-Type"); got != "text/css; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	if got := rec.Body.String(); !strings.Contains(got, "#282a36") || !strings.Contains(got, "#ffffff") {
+		t.Fatalf("generated theme CSS omitted unified dark/light palette colors: %s", got)
+	}
+	conditional := httptest.NewRequest("GET", "/static/css/graphql-theme.css", nil)
+	conditional.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	second := httptest.NewRecorder()
+	serve.ServeHTTP(second, conditional)
+	if second.Code != http.StatusNotModified {
+		t.Fatalf("conditional theme CSS status = %d, want 304", second.Code)
 	}
 }
 

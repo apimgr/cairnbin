@@ -748,6 +748,11 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				_, _ = fmt.Fprintln(stdout, cliMessage(updateLang, "update_up_to_date", "binary", binaryName, "version", Version, "branch", configuredBranch))
 				return 0
 			}
+			windowsService := runtime.GOOS == "windows" && svcmgr.WindowsServiceInstalled() && svcmgr.GetStatus().Running
+			if windowsService && !svcmgr.IsElevated() {
+				_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", "updating a running Windows service requires an elevated process"))
+				return 1
+			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(updateLang, "update_downloading", "binary", binaryName, "version", rel.TagName))
 			executable, err := os.Executable()
 			if err != nil {
@@ -766,11 +771,35 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", err.Error()))
 				return 1
 			}
+			if windowsService {
+				if err := updater.WriteWindowsUpdateAttempt(paths.GetDataDir(appName), strings.TrimPrefix(rel.TagName, "v"), svcmgr.WindowsServiceName()); err != nil {
+					_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "update_install_failed", "binary", binaryName, "error", "could not prepare service update handoff"))
+					return 1
+				}
+			}
 			// PART 22: restart through the service manager when a system
 			// service is running; otherwise re-exec the new binary in place.
 			if restarted, svcErr := svcmgr.RestartAfterUpdate(); restarted {
+				if runtime.GOOS == "windows" && svcmgr.WindowsServiceInstalled() {
+					if superviseErr := superviseWindowsServiceUpdate(executable, paths.GetDataDir(appName), strings.TrimPrefix(rel.TagName, "v"), svcErr); superviseErr != nil {
+						_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "service_restart_failed", "binary", binaryName, "error", superviseErr.Error()))
+						return 1
+					}
+					return 0
+				}
 				if svcErr != nil {
 					_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "service_restart_failed", "binary", binaryName, "error", svcErr.Error()))
+					return 1
+				}
+				return 0
+			}
+			if windowsService {
+				// The service may have stopped after the initial status check.
+				// Start it explicitly so the candidate still passes through the
+				// readiness supervisor instead of racing a direct re-exec.
+				startErr := svcmgr.StartWindowsServiceForUpdate()
+				if superviseErr := superviseWindowsServiceUpdate(executable, paths.GetDataDir(appName), strings.TrimPrefix(rel.TagName, "v"), startErr); superviseErr != nil {
+					_, _ = fmt.Fprintln(stderr, cliMessage(updateLang, "service_restart_failed", "binary", binaryName, "error", superviseErr.Error()))
 					return 1
 				}
 				return 0
@@ -953,6 +982,21 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 78
 	}
 	canManagePending := startedElevated || updater.CanManagePendingUpdate(executable)
+	if runtime.GOOS == "windows" && !canManagePending {
+		pending, consumed, consumeErr := updater.ConsumeWindowsUpdateAttempt(executable, dataDir, Version)
+		if consumeErr != nil {
+			log.Printf("update: Windows service attempt marker is invalid")
+			return 78
+		}
+		if consumed {
+			pendingAttempt = pending
+		} else if pending != nil {
+			if _, readyErr := os.Stat(updater.ReadyMarkerPath(dataDir, pending.AttemptedVersion)); readyErr != nil {
+				log.Printf("update: Windows update recovery requires an elevated startup")
+				return 78
+			}
+		}
+	}
 	if canManagePending {
 		recovery, err := updater.RecoverPendingUpdateWithCallback(executable, dataDir, Version, runtime.GOOS == "windows", func(pending *updater.PendingUpdate) {
 			maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{ConfigDir: configDir, DataDir: dataDir, LogDir: logsDir}, "update.rollback_started", map[string]any{
@@ -967,8 +1011,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 					rollbackMailer := email.New(&rollbackCfg.Server.Notifications.Email, rollbackCfg.Web.SiteTitle, startupBaseURL(rollbackCfg), rollbackCfg.ResolveFQDN(), rollbackCfg.Server.Lang)
 					if rollbackCfg.Server.Notifications.Email.Events.UpdateFailed && rollbackMailer.Enabled() && strings.TrimSpace(rollbackCfg.AdminEmail()) != "" {
 						if sendErr := rollbackMailer.Send(rollbackCfg.AdminEmail(), "update_failed", map[string]string{
-						"version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
-						"failure_stage": "rollback", "reason": "previous binary could not be restored; manual recovery is required",
+							"version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
+							"failure_stage": "rollback", "reason": "previous binary could not be restored; manual recovery is required",
 						}); sendErr != nil {
 							log.Printf("update: failed to send recovery failure notification: %v", sendErr)
 						}
@@ -987,8 +1031,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				rollbackMailer := email.New(&rollbackCfg.Server.Notifications.Email, rollbackCfg.Web.SiteTitle, startupBaseURL(rollbackCfg), rollbackCfg.ResolveFQDN(), rollbackCfg.Server.Lang)
 				if rollbackCfg.Server.Notifications.Email.Events.UpdateFailed && rollbackMailer.Enabled() && strings.TrimSpace(rollbackCfg.AdminEmail()) != "" {
 					if err := rollbackMailer.Send(rollbackCfg.AdminEmail(), "update_failed", map[string]string{
-					"version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
-					"failure_stage": "readiness", "reason": "candidate did not report readiness",
+						"version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
+						"failure_stage": "readiness", "reason": "candidate did not report readiness",
 					}); err != nil {
 						log.Printf("update: failed to send rollback notification: %v", err)
 					}
@@ -1960,7 +2004,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// runServer is the shared startup closure used both for interactive mode
 	// and for the Windows Service Control Manager path.
-	runServer := func(serviceStop <-chan struct{}) {
+	runServer := func(serviceStop <-chan struct{}) uint32 {
 		ctx, cancel := context.WithCancel(parent)
 		defer cancel()
 
@@ -2112,14 +2156,25 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if updateExit.Load() && runErr != nil {
 			*runErr = &ExitError{Code: 75}
 		}
+		if runErr != nil && *runErr != nil {
+			var exitErr *ExitError
+			if errors.As(*runErr, &exitErr) && exitErr.Code > 0 {
+				return uint32(exitErr.Code)
+			}
+			return 1
+		}
+		return 0
 	}
 
 	// On Windows, if we were started by the SCM, hand control to the service
 	// handler. On all other platforms (and interactive Windows), run directly.
 	if svcmgr.IsWindowsService() {
-		if err := svcmgr.RunAsWindowsServiceWithStop(appName, runServer); err != nil {
-			log.Printf("warning: windows service startup failed; continuing in the foreground: %v", err)
-			runServer(nil)
+		if err := svcmgr.RunAsWindowsServiceWithStopAndExit(appName, runServer); err != nil {
+			log.Printf("windows service handler failed")
+			if runErr != nil {
+				*runErr = fmt.Errorf("windows service handler failed: %w", err)
+			}
+			return 1
 		}
 		if runErr != nil && *runErr != nil {
 			return 1
@@ -2132,6 +2187,84 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 1
 	}
 	return 0
+}
+
+// superviseWindowsServiceUpdate waits for candidate readiness and finalizes
+// the transaction. A failed SCM start or readiness timeout restores the prior
+// image while the service is stopped, then starts that restored service.
+func superviseWindowsServiceUpdate(binary, dataDir, candidateVersion string, startErr error) error {
+	if startErr == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+		readyErr := updater.WaitForReadyMarker(ctx, dataDir, candidateVersion)
+		cancel()
+		if readyErr == nil {
+			pending, err := updater.ReadPendingUpdate(binary)
+			if err != nil {
+				return err
+			}
+			if err := updater.FinalizePendingUpdate(binary, dataDir, candidateVersion); err != nil {
+				return err
+			}
+			if pending != nil {
+				maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{
+					ConfigDir: paths.GetConfigDir(appName), DataDir: dataDir, LogDir: paths.GetLogsDir(appName),
+				}, "update.installed", map[string]any{
+					"previous_version": pending.PreviousVersion,
+					"new_version":      pending.AttemptedVersion,
+				})
+			}
+			return nil
+		}
+		startErr = fmt.Errorf("candidate did not report readiness: %w", readyErr)
+	}
+	if err := svcmgr.StopWindowsServiceForUpdate(); err != nil {
+		return fmt.Errorf("%v; could not stop candidate service for rollback: %w", startErr, err)
+	}
+	if err := updater.ClearWindowsUpdateAttemptMarkers(dataDir, candidateVersion); err != nil {
+		return fmt.Errorf("%v; could not retire Windows service attempt markers: %w", startErr, err)
+	}
+	recovery, err := updater.RecoverPendingUpdateWithCallback(binary, dataDir, Version, true, func(pending *updater.PendingUpdate) {
+		maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{
+			ConfigDir: paths.GetConfigDir(appName), DataDir: dataDir, LogDir: paths.GetLogsDir(appName),
+		}, "update.rollback_started", map[string]any{
+			"previous_version":  pending.PreviousVersion,
+			"attempted_version": pending.AttemptedVersion,
+			"failure_stage":     "readiness",
+			"reason":            "Windows service did not report readiness",
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("%v; rollback failed: %w", startErr, err)
+	}
+	if recovery.RolledBack == nil {
+		return fmt.Errorf("%v; rollback did not restore the previous version", startErr)
+	}
+	rolledBack := recovery.RolledBack
+	maintenance.AuditMaintenanceEvent(maintenance.AuthOptions{
+		ConfigDir: paths.GetConfigDir(appName), DataDir: dataDir, LogDir: paths.GetLogsDir(appName),
+	}, "update.rolled_back", map[string]any{
+		"previous_version":  rolledBack.PreviousVersion,
+		"attempted_version": rolledBack.AttemptedVersion,
+		"failure_stage":     "readiness",
+		"reason":            "Windows service did not report readiness",
+	})
+	if rollbackCfg, cfgErr := config.LoadFile(filepath.Join(paths.GetConfigDir(appName), "server.yml")); cfgErr == nil {
+		rollbackMailer := email.New(&rollbackCfg.Server.Notifications.Email, rollbackCfg.Web.SiteTitle, startupBaseURL(rollbackCfg), rollbackCfg.ResolveFQDN(), rollbackCfg.Server.Lang)
+		if rollbackCfg.Server.Notifications.Email.Events.UpdateFailed && rollbackMailer.Enabled() && strings.TrimSpace(rollbackCfg.AdminEmail()) != "" {
+			if notifyErr := rollbackMailer.Send(rollbackCfg.AdminEmail(), "update_failed", map[string]string{
+				"version":          rolledBack.AttemptedVersion,
+				"previous_version": rolledBack.PreviousVersion,
+				"failure_stage":    "readiness",
+				"reason":           "Windows service did not report readiness",
+			}); notifyErr != nil {
+				log.Printf("update: failed to send rollback notification: %v", notifyErr)
+			}
+		}
+	}
+	if err := svcmgr.StartWindowsServiceForUpdate(); err != nil {
+		return fmt.Errorf("%v; previous version was restored but service restart failed: %w", startErr, err)
+	}
+	return fmt.Errorf("%v; previous version was restored and restarted", startErr)
 }
 
 func applyI2PFlag(cfg *config.Config, explicitlySet, enabled bool) {

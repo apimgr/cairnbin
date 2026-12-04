@@ -62,6 +62,33 @@ func replaceStateFile(source, target string) error { return os.Rename(source, ta
 
 func secureStateFile(string, string) error { return nil }
 
+func writeServiceAttemptMarker(dir, path string, data []byte, _ string) error {
+	temp, err := os.CreateTemp(dir, ".update-attempt-*")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempPath, path)
+}
+
+func ensureServiceAttemptDirectory(string, string) error { return nil }
+
 func pendingModeSafe(info os.FileInfo) bool { return info.Mode().Perm()&0o077 == 0 }
 
 func openStagedCandidate(path string) (*os.File, error) {
