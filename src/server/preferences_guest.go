@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -298,6 +299,13 @@ func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 	data := s.preferencesPageData(r, s.themeFromRequest(r), i18n.LangFromRequest(r))
+	data["OwnerRestoreReturnTo"] = s.prefRedirectDest(r, r.URL.Query().Get("return_to"), s.tokenPagePath(r))
+	if resources, err := strconv.ParseInt(r.URL.Query().Get("merge_resources"), 10, 64); err == nil && resources >= 0 {
+		if tokens, tokenErr := strconv.ParseInt(r.URL.Query().Get("merge_tokens"), 10, 64); tokenErr == nil && tokens > 0 {
+			data["OwnerMergeResourceCount"] = resources
+			data["OwnerMergeTokenCount"] = tokens
+		}
+	}
 	s.consumeTokenView(w, r, data)
 	if detectClientType(r) == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

@@ -200,16 +200,21 @@ func (db *instrumentedSQLDB) WriteWithTimeout(parent context.Context, timeout ti
 	for attempt := 0; attempt < 5; attempt++ {
 		var tx *instrumentedSQLTx
 		beginStarted := time.Now()
-		tx, err = db.BeginTx(ctx, nil)
-		writeWait += time.Since(beginStarted)
-		if err == nil {
-			err = fn(tx)
-			if err != nil {
-				_ = tx.Rollback()
-			} else {
-				err = tx.Commit()
+		if db.driver == "sqlite" {
+			err = db.writeSQLiteTransaction(ctx, fn)
+		} else {
+			tx, err = db.BeginTx(ctx, nil)
+			if err == nil {
+				err = func() error {
+					defer func() { _ = tx.Rollback() }()
+					if callbackErr := fn(tx); callbackErr != nil {
+						return callbackErr
+					}
+					return tx.Commit()
+				}()
 			}
 		}
+		writeWait += time.Since(beginStarted)
 		if !isSQLiteBusy(err) {
 			break
 		}
@@ -231,6 +236,23 @@ func (db *instrumentedSQLDB) WriteWithTimeout(parent context.Context, timeout ti
 		log.Printf("WARN db.busy wait_ms=%d caller=%s", writeWait.Milliseconds(), callerName())
 	}
 	return err
+}
+
+func (db *instrumentedSQLDB) writeSQLiteTransaction(ctx context.Context, fn func(*instrumentedSQLTx) error) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	tx := &instrumentedSQLTx{conn: conn, ctx: ctx, db: db}
+	if _, err := tx.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func isSQLiteBusy(err error) bool {
@@ -284,13 +306,53 @@ func (db *instrumentedSQLDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (
 
 type instrumentedSQLTx struct {
 	*sql.Tx
-	db *instrumentedSQLDB
+	conn     *sql.Conn
+	ctx      context.Context
+	db       *instrumentedSQLDB
+	finished bool
+}
+
+func (tx *instrumentedSQLTx) Commit() error {
+	if tx.conn == nil {
+		return tx.Tx.Commit()
+	}
+	started := time.Now()
+	ctx := tx.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, err := tx.conn.ExecContext(ctx, "COMMIT")
+	tx.db.record("COMMIT", started, err)
+	tx.finished = err == nil
+	return err
+}
+
+func (tx *instrumentedSQLTx) Rollback() error {
+	if tx.conn == nil {
+		return tx.Tx.Rollback()
+	}
+	if tx.finished {
+		return nil
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := tx.conn.ExecContext(ctx, "ROLLBACK")
+	tx.db.record("ROLLBACK", started, err)
+	tx.finished = err == nil
+	return err
 }
 
 func (tx *instrumentedSQLTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	started := time.Now()
 	query = rewriteDatabaseIdentifiers(query, tx.db.driver)
-	result, err := tx.Tx.ExecContext(ctx, query, args...)
+	var result sql.Result
+	var err error
+	if tx.conn != nil {
+		result, err = tx.conn.ExecContext(ctx, query, args...)
+	} else {
+		result, err = tx.Tx.ExecContext(ctx, query, args...)
+	}
 	tx.db.record(query, started, err)
 	return result, err
 }
@@ -298,7 +360,13 @@ func (tx *instrumentedSQLTx) ExecContext(ctx context.Context, query string, args
 func (tx *instrumentedSQLTx) QueryContext(ctx context.Context, query string, args ...any) (*instrumentedSQLRows, error) {
 	started := time.Now()
 	query = rewriteDatabaseIdentifiers(query, tx.db.driver)
-	rows, err := tx.Tx.QueryContext(ctx, query, args...)
+	var rows *sql.Rows
+	var err error
+	if tx.conn != nil {
+		rows, err = tx.conn.QueryContext(ctx, query, args...)
+	} else {
+		rows, err = tx.Tx.QueryContext(ctx, query, args...)
+	}
 	if err != nil {
 		tx.db.record(query, started, err)
 		return nil, err
@@ -308,7 +376,13 @@ func (tx *instrumentedSQLTx) QueryContext(ctx context.Context, query string, arg
 
 func (tx *instrumentedSQLTx) QueryRowContext(ctx context.Context, query string, args ...any) *instrumentedSQLRow {
 	query = rewriteDatabaseIdentifiers(query, tx.db.driver)
-	return &instrumentedSQLRow{Row: tx.Tx.QueryRowContext(ctx, query, args...), db: tx.db, query: query, started: time.Now()}
+	var row *sql.Row
+	if tx.conn != nil {
+		row = tx.conn.QueryRowContext(ctx, query, args...)
+	} else {
+		row = tx.Tx.QueryRowContext(ctx, query, args...)
+	}
+	return &instrumentedSQLRow{Row: row, db: tx.db, query: query, started: time.Now()}
 }
 
 type instrumentedSQLRows struct {

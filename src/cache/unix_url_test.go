@@ -28,3 +28,13 @@ func TestParseUnixCacheURLRejectsInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUnixCacheHostUsesSeparateCredentialsAndDatabase(t *testing.T) {
+	opts, err := parseUnixCacheHostOptions("unix:///run/valkey/valkey.sock", "cache-user", "cache-password", 4)
+	if err != nil {
+		t.Fatalf("parseUnixCacheHostOptions: %v", err)
+	}
+	if opts.Network != "unix" || opts.Addr != "/run/valkey/valkey.sock" || opts.Username != "cache-user" || opts.Password != "cache-password" || opts.DB != 4 {
+		t.Fatalf("socket options = %+v", opts)
+	}
+}

@@ -9,7 +9,7 @@ import (
 	"github.com/apimgr/cairnbin/src/config"
 )
 
-func TestRuntimeCSSIsOmittedWhenSettingsUseDefaults(t *testing.T) {
+func TestRuntimeCSSIsAlwaysGeneratedWithDefaultToastTokens(t *testing.T) {
 	cfg := config.DefaultConfig()
 	s := newMinimalServer(cfg)
 	w := httptest.NewRecorder()
@@ -17,11 +17,11 @@ func TestRuntimeCSSIsOmittedWhenSettingsUseDefaults(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("runtime CSS status = %d, want 200", w.Code)
 	}
-	if w.Body.Len() != 0 {
-		t.Errorf("default configuration produced runtime CSS: %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "--toast-duration: 3000ms") || !strings.Contains(w.Body.String(), "--toast-duration-warning: 5000ms") {
+		t.Errorf("default configuration lacks toast runtime tokens: %s", w.Body.String())
 	}
-	if runtimeCSSRequired(cfg) {
-		t.Error("default configuration requires runtime CSS")
+	if !runtimeCSSRequired(cfg) {
+		t.Error("runtime CSS must always be linked")
 	}
 }
 
@@ -32,8 +32,8 @@ func TestRuntimeCSSContainsOnlyChangedRuntimeTokens(t *testing.T) {
 	if !strings.Contains(css, "--toast-duration: 4000ms") {
 		t.Errorf("runtime CSS lacks changed toast duration: %s", css)
 	}
-	if strings.Contains(css, "--toast-duration-warning") || strings.Contains(css, "--color-primary:") {
-		t.Errorf("runtime CSS contains tokens unrelated to changed setting: %s", css)
+	if !strings.Contains(css, "--toast-duration-warning: 5000ms") || strings.Contains(css, "--color-primary:") {
+		t.Errorf("runtime CSS lacks required or contains unrelated tokens: %s", css)
 	}
 }
 

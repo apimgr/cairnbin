@@ -7,6 +7,7 @@ package geoip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/common/retry"
+	"github.com/apimgr/cairnbin/src/common/sourcehealth"
 	maxminddb "github.com/oschwald/maxminddb-golang"
 )
 
@@ -335,6 +337,10 @@ func (d *DB) Update() error {
 }
 
 func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Reader, error) {
+	sourceID := geoIPHealthSourceID(path)
+	if sourcehealth.Gone(sourceID) {
+		return nil, fmt.Errorf("source is permanently unavailable (HTTP %d)", sourcehealth.Status(sourceID))
+	}
 	tmp := path + ".update"
 	marker := path + ".last_updated"
 	markerTmp := marker + ".update"
@@ -345,6 +351,7 @@ func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Re
 	defer cancel()
 	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
 		_ = os.Remove(tmp)
+		recordGeoIPSourceResponse(sourceID, src, err)
 		return nil, err
 	}
 	reader, err := maxminddb.Open(tmp)
@@ -394,6 +401,7 @@ func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Re
 		return nil, fmt.Errorf("install update marker: %w", err)
 	}
 	_ = os.Remove(backup)
+	sourcehealth.RecordResponse(sourceID, src, http.StatusOK)
 	return reader, nil
 }
 
@@ -776,9 +784,13 @@ func ensureFile(dst, src string) error {
 }
 
 func ensureFileWithClient(dst, src string, client *http.Client) error {
+	sourceID := geoIPHealthSourceID(dst)
 	if info, err := os.Stat(dst); err == nil && info.Size() > 0 {
 		// already present
 		return nil
+	}
+	if sourcehealth.Gone(sourceID) {
+		return fmt.Errorf("source is permanently unavailable (HTTP %d)", sourcehealth.Status(sourceID))
 	}
 
 	log.Printf("geoip: downloading %s → %s", src, dst)
@@ -793,6 +805,7 @@ func ensureFileWithClient(dst, src string, client *http.Client) error {
 
 	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
 		_ = os.Remove(tmp)
+		recordGeoIPSourceResponse(sourceID, src, err)
 		return err
 	}
 	if _, recognized := expectedDatabaseType(filepath.Base(dst)); recognized {
@@ -822,7 +835,38 @@ func ensureFileWithClient(dst, src string, client *http.Client) error {
 		_ = os.Remove(markerTmp)
 		return fmt.Errorf("install update marker: %w", err)
 	}
+	sourcehealth.RecordResponse(sourceID, src, http.StatusOK)
 	return nil
+}
+
+func geoIPDatasetID(path string) string {
+	switch filepath.Base(path) {
+	case "origin-asn.mmdb":
+		return "asn"
+	case "user-country.mmdb":
+		return "country"
+	case "dbip-city-ipv4.mmdb":
+		return "city_ipv4"
+	case "dbip-city-ipv6.mmdb":
+		return "city_ipv6"
+	default:
+		return "unknown"
+	}
+}
+
+func geoIPHealthSourceID(path string) string {
+	id := geoIPDatasetID(path)
+	if id == "unknown" {
+		return ""
+	}
+	return "geoip_" + id
+}
+
+func recordGeoIPSourceResponse(sourceID, src string, err error) {
+	var statusErr *retry.StatusError
+	if errors.As(err, &statusErr) {
+		sourcehealth.RecordResponse(sourceID, src, statusErr.Code)
+	}
 }
 
 func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.Client) error {

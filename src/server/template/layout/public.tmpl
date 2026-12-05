@@ -1,6 +1,6 @@
 {{define "body"}}
 {{template "header" .}}
-<main id="main-content" class="site-main">{{block "content" .}}{{end}}</main>
+<main id="main-content" class="site-main{{if .PageHome}} page-home{{end}}">{{block "content" .}}{{end}}</main>
 {{template "footer" .}}
 {{template "navdrawer" .}}
 {{end}}

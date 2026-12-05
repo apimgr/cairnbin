@@ -13,7 +13,7 @@ import (
 // nextTheme returns the following mode in the dark → light → auto → dark
 // cycle used by the site-wide no-JS theme toggle (AI.md "Themes
 // (NON-NEGOTIABLE - PROJECT-WIDE)"). The Swagger UI viewer posts to the same
-// /theme endpoint as the rest of the site so its theme stays synchronized
+// /server/preferences endpoint as the rest of the site so its theme stays synchronized
 // with the project-wide `theme` cookie instead of keeping independent state.
 // Viewer colors live in the generated swagger-theme.css stylesheet and use
 // the canonical palette shared by the web, TUI, Swagger, and GraphQL views.

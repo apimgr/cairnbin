@@ -665,6 +665,36 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 		s.renderErrorPage(w, r, http.StatusUnauthorized, "Invalid primary token")
 		return
 	}
+	var current *database.APITokenRecord
+	for _, cookie := range s.ownerTokenCookies(r) {
+		candidate, lookupErr := db.GetOwnerTokenByHashReadOnly(sha256.Sum256([]byte(cookie.Value)))
+		if lookupErr == nil && candidate.Kind == "primary" {
+			current = candidate
+			break
+		}
+	}
+	if current != nil && current.OwnerID != rec.OwnerID {
+		maxLinked := s.liveCfg().Server.Tokens.MaxLinked
+		if maxLinked <= 0 {
+			maxLinked = 25
+		}
+		linkedName := "Linked from this browser (" + time.Now().UTC().Format("2006-01-02") + ")"
+		resourcesMoved, tokensMoved, mergeErr := db.MergeOwners(current.OwnerID, rec.OwnerID, linkedName, maxLinked)
+		if mergeErr != nil {
+			s.renderErrorPage(w, r, http.StatusConflict, mergeErr.Error())
+			return
+		}
+		s.setOwnerCookie(w, r, value)
+		w.Header().Set("Cache-Control", "no-store")
+		s.tokenAuditOwnerDetails(r, rec.OwnerID, "token.merged", map[string]any{
+			"source_owner_id": current.OwnerID, "target_owner_id": rec.OwnerID,
+			"source_token_prefix": current.TokenPrefix, "target_token_prefix": rec.TokenPrefix,
+			"resources_moved": resourcesMoved, "tokens_moved": tokensMoved,
+		})
+		returnTo := s.tokenPagePath(r) + "?merge_resources=" + strconv.FormatInt(resourcesMoved, 10) + "&merge_tokens=" + strconv.FormatInt(tokensMoved, 10)
+		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		return
+	}
 	s.setOwnerCookie(w, r, value)
 	w.Header().Set("Cache-Control", "no-store")
 	s.tokenAuditOwner(r, rec.OwnerID, "token.restored", "primary", rec.TokenPrefix)

@@ -32,7 +32,9 @@ func (s *Server) criticalCheck() (bool, string, string) {
 		databaseErr = s.db.Ping()
 	}
 	if databaseErr != nil {
-		return false, health.ReasonDatabaseConnection, "Database connection failed"
+		if fallback, ok := s.db.(interface{ OfflineFallbackAvailable() bool }); !ok || !fallback.OfflineFallbackAvailable() {
+			return false, health.ReasonDatabaseConnection, "Database connection failed"
+		}
 	}
 	if !s.checkDisk() {
 		return false, health.ReasonFileWrite, "Insufficient disk space for writes"
@@ -45,13 +47,27 @@ func (s *Server) criticalCheck() (bool, string, string) {
 // endpoint continue to pass through so operators retain visibility.
 func (s *Server) maintenanceMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isWriteMethod(r.Method) {
+			if mirror, ok := s.db.(interface{ MirrorStatus() (bool, bool, bool) }); ok {
+				_, syncing, _ := mirror.MirrorStatus()
+				if syncing {
+					w.Header().Set("Retry-After", "5")
+					w.Header().Set("X-Maintenance-Mode", "true")
+					w.Header().Set("X-Maintenance-Reason", "database_sync")
+					writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+						"ok": false, "error": "MAINTENANCE",
+						"message": i18n.Translate(i18n.LangFromRequest(r), "errors.maintenance_mode"),
+						"details": map[string]any{"reason": "database_sync"},
+					})
+					return
+				}
+			}
+		}
 		if s.maintenance == nil || !s.maintenance.InMaintenance() {
 			next.ServeHTTP(w, r)
 			return
 		}
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		default:
+		if !isWriteMethod(r.Method) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -70,6 +86,15 @@ func (s *Server) maintenanceMiddleware(next http.Handler) http.Handler {
 			},
 		})
 	})
+}
+
+func isWriteMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 // maintenanceCleanup reclaims disk space during file-write self-healing (PART 20).

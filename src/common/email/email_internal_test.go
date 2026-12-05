@@ -54,6 +54,24 @@ func TestParseTemplate_TooFewLines(t *testing.T) {
 	}
 }
 
+func TestDatabaseRecoveredTemplateIncludesMirrorSummary(t *testing.T) {
+	m := New(&config.EmailConfig{}, "cairnbin", "https://example.com", "example.com")
+	subject, body, err := m.Render("database_recovered", map[string]string{
+		"since": "2026-12-04T19:00:00Z", "duration": "3m", "replayed": "7", "conflicts": "2",
+	})
+	if err != nil {
+		t.Fatalf("render database recovery email: %v", err)
+	}
+	if subject != "Database Recovered - cairnbin" {
+		t.Fatalf("recovery email subject = %q", subject)
+	}
+	for _, want := range []string{"2026-12-04T19:00:00Z", "3m", "7", "2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("recovery email body %q does not contain %q", body, want)
+		}
+	}
+}
+
 func TestParseTemplate_SubjectTrimmed(t *testing.T) {
 	raw := "Subject:   Spaced Subject   \n---\nbody"
 	subject, _, ok := parseTemplate(raw)

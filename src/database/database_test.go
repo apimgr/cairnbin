@@ -1322,6 +1322,76 @@ func TestCreatePasteWithPrimaryTokenIsAtomic(t *testing.T) {
 	}
 }
 
+func TestMergeOwnersIsAtomicAndPreservesTokenNames(t *testing.T) {
+	db := newTestDB(t)
+	ownerDB := db.(database.OwnerDB)
+	var sourcePrimaryHash, sourceLinkedHash [32]byte
+	for _, ownerID := range []string{"merge-source", "merge-target"} {
+		_, hashBytes, hash, prefix := makeToken(t)
+		if ownerID == "merge-source" {
+			sourcePrimaryHash = hashBytes
+		}
+		if err := ownerDB.CreateOwnerWithPrimaryToken(ownerID, hash, prefix, "test", "encrypted-primary"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, linkedHashBytes, linkedHash, linkedPrefix := makeToken(t)
+	sourceLinkedHash = linkedHashBytes
+	if _, err := ownerDB.CreateLinkedToken("merge-source", linkedHash, linkedPrefix, "test", "automation", "encrypted-linked", nil, 25); err != nil {
+		t.Fatal(err)
+	}
+	_, _, targetLinkedHash, targetLinkedPrefix := makeToken(t)
+	if _, err := ownerDB.CreateLinkedToken("merge-target", targetLinkedHash, targetLinkedPrefix, "test", "automation", "encrypted-target", nil, 25); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"merge-source-paste", "merge-target-paste"} {
+		paste := samplePaste(id)
+		if id == "merge-source-paste" {
+			paste.OwnerID = "merge-source"
+		} else {
+			paste.OwnerID = "merge-target"
+		}
+		if err := db.CreatePaste(paste); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := ownerDB.MergeOwners("merge-source", "merge-target", "Linked from this browser (2026-12-04)", 2); err == nil {
+		t.Fatal("owner merge exceeded the active linked-token limit")
+	}
+	if token, err := ownerDB.GetOwnerTokenByHashReadOnly(sourcePrimaryHash); err != nil || token.OwnerID != "merge-source" || token.Kind != "primary" {
+		t.Fatalf("failed merge changed source primary token: %#v, %v", token, err)
+	}
+	resources, tokens, err := ownerDB.MergeOwners("merge-source", "merge-target", "Linked from this browser (2026-12-04)", 3)
+	if err != nil || resources != 1 || tokens != 2 {
+		t.Fatalf("MergeOwners = (%d resources, %d tokens), %v; want (1, 2)", resources, tokens, err)
+	}
+	for index, hash := range [][32]byte{sourcePrimaryHash, sourceLinkedHash} {
+		token, err := ownerDB.GetOwnerTokenByHashReadOnly(hash)
+		if err != nil || token.OwnerID != "merge-target" || token.Kind != "linked" || token.Scope != "read-write" {
+			listed, listErr := ownerDB.ListOwnerTokens("merge-target")
+			t.Fatalf("merged token %d = %#v, %v; listed target tokens: %#v, %v", index, token, err, listed, listErr)
+		}
+		if token.Name == "automation" {
+			t.Fatal("linked-token name conflict was not suffixed")
+		}
+	}
+	paste, err := db.GetPasteByID("merge-source-paste")
+	if err != nil || paste.OwnerID != "merge-target" {
+		t.Fatalf("merged paste owner = %#v, %v", paste, err)
+	}
+	remainingTokens, err := ownerDB.ListOwnerTokens("merge-source")
+	if err != nil || len(remainingTokens) != 0 {
+		t.Fatalf("source owner token rows after merge = %d, %v; want none", len(remainingTokens), err)
+	}
+	remainingResources, err := ownerDB.CountOwnerResources("merge-source")
+	if err != nil || remainingResources != 0 {
+		t.Fatalf("source owner resources after merge = %d, %v; want none", remainingResources, err)
+	}
+	if err := ownerDB.SetOwnerDefaultVisibility("merge-source", model.VisibilityPublic); err == nil {
+		t.Fatal("source owner row still exists after merge")
+	}
+}
+
 func TestOwnerDefaultVisibilityPersistsAndIsScoped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "owner-visibility.db")
 	db, err := database.NewDatabase("sqlite", path)

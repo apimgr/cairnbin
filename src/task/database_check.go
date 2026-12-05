@@ -16,13 +16,15 @@ var (
 )
 
 type DatabaseCheckConfig struct {
-	Enabled       bool
-	Failures      int
-	Repeat        time.Duration
-	OperatorEmail string
-	Mailer        Mailer
-	Probe         func(context.Context) error
-	Log           func(string, string, ...string)
+	Enabled         bool
+	Failures        int
+	Repeat          time.Duration
+	OperatorEmail   string
+	Mailer          Mailer
+	Probe           func(context.Context) error
+	Log             func(string, string, ...string)
+	MirrorStatus    func() (degraded, syncing, usable bool)
+	MirrorReplaying func() bool
 }
 
 type databaseFailureState struct {
@@ -53,6 +55,13 @@ func DatabaseCheck(cfg DatabaseCheckConfig) func(context.Context) error {
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := cfg.Probe(probeCtx)
 		cancel()
+		if cfg.MirrorStatus != nil {
+			degraded, syncing, usable := cfg.MirrorStatus()
+			replaying := cfg.MirrorReplaying != nil && cfg.MirrorReplaying()
+			if usable && (degraded || syncing || replaying) {
+				return nil
+			}
+		}
 		if err == nil {
 			mu.Lock()
 			recovered := state.count > 0
@@ -65,7 +74,7 @@ func DatabaseCheck(cfg DatabaseCheckConfig) func(context.Context) error {
 		}
 
 		now := time.Now().UTC()
-		message := sanitizeDatabaseError(err.Error())
+		message := SanitizeDatabaseError(err.Error())
 		mu.Lock()
 		if state.count == 0 {
 			state.since = now
@@ -92,7 +101,7 @@ func DatabaseCheck(cfg DatabaseCheckConfig) func(context.Context) error {
 	}
 }
 
-func sanitizeDatabaseError(message string) string {
+func SanitizeDatabaseError(message string) string {
 	message = databaseCredentialPattern.ReplaceAllString(message, "$1=[redacted]")
 	return databaseUserInfoPattern.ReplaceAllString(message, ":[redacted]@")
 }

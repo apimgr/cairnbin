@@ -26,7 +26,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/apimgr/cairnbin/src/audit"
-	"github.com/apimgr/cairnbin/src/common/banner"
 	"github.com/apimgr/cairnbin/src/common/email"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
@@ -40,6 +39,7 @@ import (
 	"github.com/apimgr/cairnbin/src/pid"
 	"github.com/apimgr/cairnbin/src/scheduler"
 	"github.com/apimgr/cairnbin/src/server"
+	"github.com/apimgr/cairnbin/src/server/banner"
 	"github.com/apimgr/cairnbin/src/shell"
 	platformsignal "github.com/apimgr/cairnbin/src/signal"
 	"github.com/apimgr/cairnbin/src/svcmgr"
@@ -295,13 +295,38 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// ── Maintenance operations ────────────────────────────────────────────────
 
-	if maintenanceCmd != "" && maintenanceCmd != "scheduler" {
+	maintenanceWasRoot := false
+	if maintenanceCmd != "" {
 		// Paths must be resolved before maintenance commands.
 		mcConfigDir := paths.GetConfigDir(appName)
 		mcDataDir := paths.GetDataDir(appName)
+		mcLogDir := paths.GetLogsDir(appName)
+		mcCacheDir := paths.GetCacheDir(appName)
 		// Backups always live in the canonical backup dir (PART 21), matching
 		// the scheduled backup tasks.
 		mcBackupDir := paths.GetBackupDir(appName)
+		if maintenanceCmd != "help" && maintenanceCmd != "--help" && svcmgr.IsElevated() {
+			maintenanceWasRoot = true
+			maintenanceDatabaseDir := filepath.Join(mcDataDir, "db")
+			maintenancePaths := []string{
+				mcConfigDir, mcDataDir, mcLogDir, mcCacheDir, mcBackupDir,
+				filepath.Dir(paths.GetPIDFile(appName)), maintenanceDatabaseDir,
+			}
+			if err := svcmgr.EnsureServiceAccount(""); err != nil {
+				log.Printf("ERROR: could not ensure service account: %v", err)
+				return 69
+			}
+			for _, dir := range maintenancePaths {
+				if err := paths.EnsureDir(dir); err != nil {
+					log.Printf("ERROR: could not prepare maintenance path %s: %v", dir, err)
+					return 73
+				}
+			}
+			if _, err := server.PreparePrivilegeDrop("", "", maintenancePaths); err != nil {
+				log.Printf("ERROR: maintenance privilege preparation: %v", err)
+				return 73
+			}
+		}
 		// Sensitive maintenance operations (setup/restore/mode) require
 		// authorization proof (AI.md PART 5 sensitive operations).
 		mcAuthOpts := maintenance.AuthOptions{
@@ -310,6 +335,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			DBPath:      paths.GetDBPath(appName),
 			LogDir:      paths.GetLogsDir(appName),
 			ServiceUser: appName,
+			WasRoot:     maintenanceWasRoot,
 		}
 
 		switch maintenanceCmd {
@@ -389,7 +415,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				ExternalTLSKey:       backupExternalTLSPath(btCfg, mcConfigDir, false),
 				DatabaseDriver:       btCfg.Server.Database.Type,
 				DatabasePath:         btCfg.Server.Database.Path,
-				DatabaseCacheEnabled: btCfg.Server.Database.Cache.Enabled,
+				DatabaseCacheEnabled: isRemoteDatabaseDriver(btCfg.Server.Database.Type),
 				Database:             backupDB,
 				// optional custom filename
 				Filename:    maintenanceArg,
@@ -670,14 +696,16 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				return 1
 			}
 			return 0
+		case "scheduler":
+			// Scheduler maintenance is handled after startup configuration loads.
 		default:
 			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "unknown_subcommand", "binary", binaryName, "command", "--maintenance", "value", maintenanceCmd))
 			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "help_for_command", "binary", binaryName, "command", "--maintenance"))
 			return 2
 		}
-		// All maintenance subcommands return here except "update" which falls
-		// through to the --update block below.
-		if maintenanceCmd != "update" {
+		// Scheduler loads its own configuration below; update falls through to
+		// the --update block. Other maintenance subcommands return here.
+		if maintenanceCmd != "update" && maintenanceCmd != "scheduler" {
 			return 0
 		}
 	}
@@ -926,11 +954,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if address == "" || address == "0.0.0.0" || address == "[::]" || address == "::" {
 			address = "localhost"
 		}
-		apiVersion := config.PeekServerAPIVersion(cfgPath)
-		if apiVersion == "" {
-			apiVersion = "v1"
-		}
-		probeURL := "http://" + address + ":" + port + "/api/" + apiVersion + "/server/healthz"
+		probeURL := "http://" + address + ":" + port + "/api/healthz"
 		client := &http.Client{Timeout: 5 * time.Second}
 		request, err := http.NewRequest(http.MethodGet, probeURL, nil)
 		if err != nil {
@@ -1061,7 +1085,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 	}
 
-	for _, dir := range []string{configDir, dataDir, logsDir, cacheDir, backupDir} {
+	databaseDir := filepath.Join(dataDir, "db")
+	for _, dir := range []string{configDir, dataDir, logsDir, cacheDir, backupDir, databaseDir} {
 		if err := paths.EnsureDir(dir); err != nil {
 			log.Printf("warning: could not create directory %s: %v", dir, err)
 		}
@@ -1122,11 +1147,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			log.Printf("warning: daemonization failed; continuing in foreground: %v", err)
 		}
 	}
-	if maintenanceCmd != "scheduler" {
-		if err := svcmgr.EnsureServiceAccount(""); err != nil {
-			log.Printf("ERROR: could not ensure service account: %v", err)
-			return 69
-		}
+	if err := svcmgr.EnsureServiceAccount(""); err != nil {
+		log.Printf("ERROR: could not ensure service account: %v", err)
+		return 69
 	}
 	earlyPort := earlyPortOverride(portFlag)
 	if earlyPort == "" {
@@ -1149,13 +1172,20 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	var preparedListeners []net.Listener
 	if maintenanceCmd != "scheduler" {
 		listeners, prepareErr := server.PreparePrivilegeDrop("", "", []string{
-			configDir, dataDir, logsDir, cacheDir, backupDir, filepath.Dir(pidFile),
+			configDir, dataDir, logsDir, cacheDir, backupDir, filepath.Dir(pidFile), databaseDir,
 		}, listenAddrs...)
 		if prepareErr != nil {
 			log.Printf("startup privilege preparation: %v", prepareErr)
 			return 73
 		}
 		preparedListeners = listeners
+	} else {
+		if _, prepareErr := server.PreparePrivilegeDrop("", "", []string{
+			configDir, dataDir, logsDir, cacheDir, backupDir, filepath.Dir(pidFile), databaseDir,
+		}); prepareErr != nil {
+			log.Printf("startup privilege preparation: %v", prepareErr)
+			return 73
+		}
 	}
 	defer func() {
 		for _, listener := range preparedListeners {
@@ -1304,23 +1334,31 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		remoteDB = true
 	}
 	if !remoteDB {
-		cfg.Server.Database.Path = configuredSQLiteDatabasePath(cfg.Server.Database.Path, dataDir)
+		resolvedPath, resolveErr := database.ResolveSQLitePath(cfg.Server.Database.Path, sqliteDatabaseDir(dataDir))
+		if resolveErr != nil {
+			log.Printf("ERROR: %v", resolveErr)
+			return 78
+		}
+		cfg.Server.Database.Path = resolvedPath
 		if err := paths.EnsureDir(filepath.Dir(cfg.Server.Database.Path)); err != nil {
 			log.Printf("warning: db dir: %v", err)
 		}
 	}
 	cacheConfig := database.LocalCacheConfig{
-		Enabled:      cfg.Server.Database.Cache.Enabled,
-		Path:         database.CachePathFromConfig(cfg.Server.Database.Cache.Path, dataDir),
-		OfflineMode:  cfg.Server.Database.Cache.OfflineMode,
+		Path:         configuredDatabaseCachePath(cfg, dataDir),
 		SyncInterval: parseDurationOr(cfg.Server.Database.Cache.SyncInterval, 30*time.Second),
 		MaxAge:       parseDurationOr(cfg.Server.Database.Cache.MaxAge, time.Hour),
 	}
-	if remoteDB && cacheConfig.Enabled {
+	if remoteDB {
+		cacheConfig.EncryptionKey, err = cfg.EncryptionKey()
+		if err != nil {
+			log.Printf("ERROR: database mirror encryption key: %v", err)
+			return 78
+		}
 		if cacheConfig.Path == "" {
 			cacheConfig.Path = filepath.Join(dataDir, "db", "cache.db")
 		}
-		if err := paths.EnsureDir(filepath.Dir(cacheConfig.Path)); err != nil {
+		if err := secureDatabaseMirrorDirectory(filepath.Dir(cacheConfig.Path)); err != nil {
 			log.Printf("warning: database cache dir: %v", err)
 		}
 		cfg.Server.Database.Cache.Path = cacheConfig.Path
@@ -1679,15 +1717,29 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 		return db.Ping()
 	}
+	var mirrorLifecycle databaseMirrorLifecycle
+	if mirror, ok := db.(databaseMirrorLifecycle); ok {
+		mirrorLifecycle = mirror
+		startDatabaseMirrorMonitor(parent, mirror, databaseRepeat, databaseError.Enabled,
+			taskOperatorEmail, taskMailer, logMgr.Server, os.Stderr, auditW)
+	}
+	var mirrorStatus func() (degraded, syncing, usable bool)
+	var mirrorReplaying func() bool
+	if mirrorLifecycle != nil {
+		mirrorStatus = mirrorLifecycle.MirrorStatus
+		mirrorReplaying = mirrorLifecycle.MirrorReplaying
+	}
 	logSchedErr(sched.Register("database_check", "Database Connection Check", "@every "+databaseInterval.String(), databaseError.Enabled,
 		task.DatabaseCheck(task.DatabaseCheckConfig{
-			Enabled:       databaseError.Enabled,
-			Failures:      databaseError.Failures,
-			Repeat:        databaseRepeat,
-			OperatorEmail: taskOperatorEmail,
-			Mailer:        taskMailer,
-			Probe:         databaseProbe,
-			Log:           logMgr.Server,
+			Enabled:         databaseError.Enabled,
+			Failures:        databaseError.Failures,
+			Repeat:          databaseRepeat,
+			OperatorEmail:   taskOperatorEmail,
+			Mailer:          taskMailer,
+			Probe:           databaseProbe,
+			Log:             logMgr.Server,
+			MirrorStatus:    mirrorStatus,
+			MirrorReplaying: mirrorReplaying,
 		})))
 	backupCfg := task.BackupConfig{
 		ProjectName:          appName,
@@ -1701,7 +1753,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		ExternalTLSKey:       backupExternalTLSPath(cfg, configDir, false),
 		DatabaseDriver:       cfg.Server.Database.Type,
 		DatabasePath:         cfg.Server.Database.Path,
-		DatabaseCacheEnabled: cfg.Server.Database.Cache.Enabled,
+		DatabaseCacheEnabled: isRemoteDatabaseDriver(cfg.Server.Database.Type),
 		Database:             db,
 		OperatorEmail:        taskOperatorEmail,
 		Mailer:               taskMailer,
@@ -1882,6 +1934,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			DBPath:      paths.GetDBPath(appName),
 			LogDir:      paths.GetLogsDir(appName),
 			ServiceUser: appName,
+			WasRoot:     maintenanceWasRoot,
 		}
 		if err := maintenance.AuthorizeScheduler(schedulerAuth); err != nil {
 			writeMaintenanceFailure(stderr, earlyLang, binaryName, "scheduler", err)
@@ -2107,6 +2160,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 		listenURL := ""
 		if listenHost != "" {
+			if strings.Contains(listenHost, ":") && !strings.HasPrefix(listenHost, "[") {
+				listenHost = "[" + listenHost + "]"
+			}
 			listenURL = proto + "://" + listenHost
 			if listenPort != "" {
 				listenURL += ":" + listenPort
@@ -2117,34 +2173,31 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			// startup, so the banner reflects the address actually serving traffic.
 			torURL := ""
 			if onion := srv.TorOnionAddress(); onion != "" {
-				torProto := "http"
-				if strings.TrimSpace(cfg.Server.Port) == "443" {
-					torProto = "https"
-				}
-				torURL = torProto + "://" + onion
+				torURL = "http://" + onion
 			}
 			var overlayURLs []string
 			if address := srv.I2PAddress(); address != "" {
-				overlayProto := "http"
-				if strings.TrimSpace(cfg.Server.Port) == "443" {
-					overlayProto = "https"
-				}
-				overlayURLs = append(overlayURLs, overlayProto+"://"+address)
+				overlayURLs = append(overlayURLs, "http://"+address)
 			}
-			emitStartupOutput(os.Stdout, banner.BannerConfig{
-				AppName:                appName,
-				Version:                Version,
-				AppMode:                string(mode.Get()),
-				Debug:                  mode.IsDebugEnabled(),
-				Lang:                   activeLang,
-				PublicURL:              publicURL,
-				ListenURL:              listenURL,
-				TorURL:                 torURL,
-				URLs:                   overlayURLs,
-				FirstRun:               cfg.FirstRun,
-				OperatorToken:          cfg.Server.Token,
-				OperatorTokenGenerated: cfg.ServerTokenGenerated,
-			}, addr, cfgFile)
+			urls := []string{publicURL}
+			if strings.TrimSpace(publicURL) == "" {
+				urls = []string{listenURL}
+			}
+			adminToken := ""
+			if cfg.ServerTokenGenerated {
+				adminToken = cfg.Server.Token
+			}
+			emitStartupOutput(os.Stdout, banner.ServerBannerInfo{
+				AppName:         appName,
+				Version:         Version,
+				AppMode:         mode.GetAppModeString(),
+				StartupDatetime: i18n.FormatTimeInZone(time.Now(), activeLang, serverTimezone()),
+				URLs:            urls,
+				OnionURL:        torURL,
+				I2PURL:          strings.Join(overlayURLs, ", "),
+				AdminToken:      adminToken,
+				Lang:            activeLang,
+			}, cfg.FirstRun, addr, cfgFile)
 		})
 		if err := srv.Run(ctx, addr); err != nil {
 			log.Printf("server: %v", err)
@@ -2187,6 +2240,13 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 1
 	}
 	return 0
+}
+
+func secureDatabaseMirrorDirectory(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o700)
 }
 
 // superviseWindowsServiceUpdate waits for candidate readiness and finalizes
@@ -2974,7 +3034,7 @@ func backupEncryptionPassword(cfg *config.Config, err error) string {
 }
 
 func configuredDatabaseCachePath(cfg *config.Config, dataDir string) string {
-	if cfg == nil || !cfg.Server.Database.Cache.Enabled {
+	if cfg == nil || !isRemoteDatabaseDriver(cfg.Server.Database.Type) {
 		return ""
 	}
 	path := database.CachePathFromConfig(cfg.Server.Database.Cache.Path, dataDir)
@@ -2989,21 +3049,32 @@ func openConfiguredDatabase(cfg *config.Config, dataDir string) (database.DB, er
 		return nil, errors.New("database configuration is unavailable")
 	}
 	driver := strings.ToLower(strings.TrimSpace(cfg.Server.Database.Type))
+	remoteDB := isRemoteDatabaseDriver(driver)
 	path := cfg.Server.Database.Path
 	if driver != "libsql" && driver != "turso" {
-		path = configuredSQLiteDatabasePath(path, dataDir)
+		var err error
+		path, err = database.ResolveSQLitePath(path, sqliteDatabaseDir(dataDir))
+		if err != nil {
+			return nil, err
+		}
 		if err := paths.EnsureDir(filepath.Dir(path)); err != nil {
 			return nil, fmt.Errorf("create database directory: %w", err)
 		}
 	}
 	cache := database.LocalCacheConfig{
-		Enabled:      cfg.Server.Database.Cache.Enabled,
 		Path:         configuredDatabaseCachePath(cfg, dataDir),
-		OfflineMode:  cfg.Server.Database.Cache.OfflineMode,
 		SyncInterval: parseDurationOr(cfg.Server.Database.Cache.SyncInterval, 30*time.Second),
 		MaxAge:       parseDurationOr(cfg.Server.Database.Cache.MaxAge, time.Hour),
 	}
-	if cache.Enabled && cache.Path != "" {
+	if remoteDB {
+		key, err := cfg.EncryptionKey()
+		if err != nil {
+			return nil, fmt.Errorf("database mirror encryption key: %w", err)
+		}
+		cache.EncryptionKey = key
+		if cache.Path == "" {
+			cache.Path = filepath.Join(dataDir, "db", "cache.db")
+		}
 		if err := paths.EnsureDir(filepath.Dir(cache.Path)); err != nil {
 			return nil, fmt.Errorf("create database cache directory: %w", err)
 		}
@@ -3014,11 +3085,28 @@ func openConfiguredDatabase(cfg *config.Config, dataDir string) (database.DB, er
 	}, cache)
 }
 
-func configuredSQLiteDatabasePath(path, dataDir string) string {
-	if path == "" {
-		return filepath.Join(dataDir, "db", "server.db")
+func isRemoteDatabaseDriver(driver string) bool {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "libsql", "turso":
+		return true
+	default:
+		return false
 	}
-	return database.ResolvePathFromConfig(path, dataDir)
+}
+
+func configuredSQLiteDatabasePath(path, dataDir string) string {
+	resolved, err := database.ResolveSQLitePath(path, sqliteDatabaseDir(dataDir))
+	if err != nil {
+		return ""
+	}
+	return resolved
+}
+
+func sqliteDatabaseDir(dataDir string) string {
+	if configured := strings.TrimSpace(os.Getenv("DATABASE_DIR")); configured != "" {
+		return configured
+	}
+	return filepath.Join(dataDir, "db")
 }
 
 func parseDurationOr(value string, fallback time.Duration) time.Duration {
@@ -3212,12 +3300,23 @@ func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.Notif
 
 // startupScheme returns the config-derived {proto} for contexts without an
 // HTTP request (PART 12/15).
-func emitStartupOutput(w io.Writer, cfg banner.BannerConfig, address, configPath string) {
-	banner.WriteStartupBanner(w, cfg)
+func emitStartupOutput(w io.Writer, cfg banner.ServerBannerInfo, firstRun bool, address, configPath string) {
+	banner.WriteServerStartupBanner(w, cfg)
 	log.Printf("listening on %s", address)
-	if cfg.FirstRun {
+	if firstRun {
 		log.Printf("first run: generated config at %s", configPath)
 	}
+}
+
+func serverTimezone() string {
+	zone := strings.TrimSpace(os.Getenv("TZ"))
+	if zone == "" {
+		return "America/New_York"
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return "America/New_York"
+	}
+	return zone
 }
 
 func earlyPortOverride(flagValue string) string {

@@ -91,17 +91,23 @@ func TestSharedAuthFailureBudgets(t *testing.T) {
 		db := &stubDB{apiTokenPrefixes: map[string]bool{"own_abcd": true, "own_efgh": true}}
 		s := &Server{
 			db:                db,
-			authPrefixLimiter: newRateLimiter(1, time.Minute),
+			authPrefixLimiter: newRateLimiter(2, time.Minute),
 			authGlobalLimiter: newRateLimiter(20, time.Minute),
 		}
-		for i := 0; i < 2; i++ {
-			_, limited := s.recordSharedAuthFailure("own_abcd12345678901234567890123456")
-			if limited != (i == 1) {
-				t.Fatalf("same-prefix failure %d limited = %v, want %v", i+1, limited, i == 1)
-			}
+		if _, limited := s.recordSharedAuthFailure("own_abcd" + strings.Repeat("1", 28)); limited {
+			t.Fatal("first same-prefix failure was limited")
 		}
-		if _, limited := s.recordSharedAuthFailure("own_efgh12345678901234567890123456"); limited {
+		if _, limited := s.recordSharedAuthFailure("own_efgh" + strings.Repeat("1", 28)); limited {
 			t.Fatal("different existing prefix was blocked by the first prefix budget")
+		}
+		if _, limited := s.recordSharedAuthFailure("own_abcd" + strings.Repeat("1", 27)); limited {
+			t.Fatal("malformed token consumed the existing-prefix budget")
+		}
+		if _, limited := s.recordSharedAuthFailure("own_abcd" + strings.Repeat("1", 28)); limited {
+			t.Fatal("valid-format token hit the prefix budget before its configured limit")
+		}
+		if _, limited := s.recordSharedAuthFailure("own_abcd" + strings.Repeat("1", 28)); !limited {
+			t.Fatal("prefix budget did not limit the first attempt past its configured limit")
 		}
 	})
 

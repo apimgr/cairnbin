@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/apimgr/cairnbin/src/client/gui"
 	"github.com/apimgr/cairnbin/src/client/paths"
@@ -20,7 +21,14 @@ func runGUI(server, lang string, cfg cliConfig, token string) {
 		Token:  token,
 		Lang:   lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {
-			return setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion)
+			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion)
+			if err != nil {
+				return info, err
+			}
+			if err := verifyServerAutodiscover(serverURL, projectName, 5*time.Second); err != nil {
+				return setup.ServerInfo{}, err
+			}
+			return info, nil
 		},
 		SaveSetup:    saveCLISetup,
 		SetAutostart: gui.SetAutostart,

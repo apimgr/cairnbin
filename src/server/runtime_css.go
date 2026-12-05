@@ -32,26 +32,16 @@ func (s *Server) handleRuntimeCSS(w http.ResponseWriter, r *http.Request) {
 
 func runtimeCSS(cfg *config.Config) string {
 	toast := cfg.Server.Notifications.WebUI
-	defaults := config.DefaultConfig().Server.Notifications.WebUI
 	accent := strings.TrimSpace(cfg.Web.UI.Accent)
 	if _, ok := parseAccent(accent); !ok {
 		accent = ""
 	}
-	if accent == "" && toast.Duration == defaults.Duration && toast.WarningDuration == defaults.WarningDuration {
-		return ""
-	}
 	var css strings.Builder
 	css.WriteString("@layer tokens {\n")
-	if toast.Duration != defaults.Duration || toast.WarningDuration != defaults.WarningDuration {
-		css.WriteString("  :root {\n")
-		if toast.Duration != defaults.Duration {
-			fmt.Fprintf(&css, "    --toast-duration: %dms;\n", max(toast.Duration, 0)*1000)
-		}
-		if toast.WarningDuration != defaults.WarningDuration {
-			fmt.Fprintf(&css, "    --toast-duration-warning: %dms;\n", max(toast.WarningDuration, 0)*1000)
-		}
-		css.WriteString("  }\n")
-	}
+	css.WriteString("  :root {\n")
+	fmt.Fprintf(&css, "    --toast-duration: %dms;\n", max(toast.Duration, 0)*1000)
+	fmt.Fprintf(&css, "    --toast-duration-warning: %dms;\n", max(toast.WarningDuration, 0)*1000)
+	css.WriteString("  }\n")
 	if rgb, ok := parseAccent(accent); ok {
 		dark := accessibleAccent(rgb, [3]float64{40, 42, 54}, true)
 		light := accessibleAccent(rgb, [3]float64{255, 255, 255}, false)

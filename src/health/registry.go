@@ -22,6 +22,7 @@ type datasetCheckEntry struct {
 	maxAge            time.Duration
 	unavailableStatus string
 	probe             func() (time.Time, bool)
+	statusProbe       func() (string, time.Time)
 }
 
 // CheckRegistry stores dynamically registered dataset checks and their last
@@ -43,6 +44,23 @@ func (r *CheckRegistry) Register(key string, critical bool, maxAge time.Duration
 // copy is available. Stale loaded copies are also degraded.
 func (r *CheckRegistry) RegisterOptional(key string, maxAge time.Duration, probe func() (time.Time, bool)) error {
 	return r.register(key, false, maxAge, "degraded", probe)
+}
+
+// RegisterStatus adds a check whose source may report a specific status such
+// as error for a permanently removed remote URL.
+func (r *CheckRegistry) RegisterStatus(key string, critical bool, maxAge time.Duration, probe func() (string, time.Time)) error {
+	if !checkKeyPattern.MatchString(key) || probe == nil || maxAge < 0 {
+		return fmt.Errorf("invalid health check registration")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, entry := range r.entries {
+		if entry.key == key {
+			return fmt.Errorf("health check %q already registered", key)
+		}
+	}
+	r.entries = append(r.entries, datasetCheckEntry{key: key, critical: critical, maxAge: maxAge, statusProbe: probe})
+	return nil
 }
 
 func (r *CheckRegistry) register(key string, critical bool, maxAge time.Duration, unavailableStatus string, probe func() (time.Time, bool)) error {
@@ -81,6 +99,17 @@ func (r *CheckRegistry) Refresh(now time.Time) []DatasetCheck {
 
 	results := make([]DatasetCheck, 0, len(entries))
 	for _, entry := range entries {
+		if entry.statusProbe != nil {
+			status, loadedAt := entry.statusProbe()
+			if status != "ok" && status != "degraded" && status != "error" {
+				status = "error"
+			}
+			if status == "ok" && entry.maxAge > 0 && (loadedAt.IsZero() || now.Sub(loadedAt) > entry.maxAge) {
+				status = "degraded"
+			}
+			results = append(results, DatasetCheck{Key: entry.key, Status: status, Critical: entry.critical})
+			continue
+		}
 		loadedAt, loaded := entry.probe()
 		status := "ok"
 		if !loaded || loadedAt.IsZero() {

@@ -94,7 +94,7 @@
             {{if .Health.Features.Tor.Hostname}}
             <div class="code-block">
               <pre><code>{{.Health.Features.Tor.Hostname}}</code></pre>
-              <button type="button" class="copy-btn" data-copy="{{.Health.Features.Tor.Hostname}}" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy="{{.Health.Features.Tor.Hostname}}" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">
                 <span class="copy-icon">📋</span><span class="copy-text" aria-live="polite">{{t .Lang "common.copy"}}</span>
               </button>
             </div>
@@ -109,7 +109,7 @@
             {{if .Health.Features.I2P.Hostname}}
             <div class="code-block">
               <pre><code>{{.Health.Features.I2P.Hostname}}</code></pre>
-              <button type="button" class="copy-btn" data-copy="{{.Health.Features.I2P.Hostname}}" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy="{{.Health.Features.I2P.Hostname}}" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">
                 <span class="copy-icon">📋</span><span class="copy-text" aria-live="polite">{{t .Lang "common.copy"}}</span>
               </button>
             </div>

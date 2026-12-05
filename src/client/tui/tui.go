@@ -28,6 +28,9 @@ const (
 
 // ClientConfig is passed from main.go to tui.Run.
 type ClientConfig struct {
+	// BinaryName and Version are the resolved executable and build identity for the TUI header.
+	BinaryName string
+	Version    string
 	// Server is the base URL of the cairnbin server (may be empty on first run).
 	Server string
 	// Token is the optional API token used by setup and subsequent API requests.
@@ -302,8 +305,16 @@ func (m Model) viewSetup() string {
 
 // viewListing renders the header + list view + help line.
 func (m Model) viewListing() string {
-	header := m.styles.Title.Render("cairnbin  ") +
-		m.styles.Muted.Render(m.cfg.Server)
+	binaryName := m.cfg.BinaryName
+	if binaryName == "" {
+		binaryName = "cairnbin-cli"
+	}
+	version := m.cfg.Version
+	if version == "" {
+		version = clientVersion
+	}
+	header := m.styles.Title.Render(binaryName+" · "+version) +
+		m.styles.Muted.Render("  Server: "+m.cfg.Server)
 	listContent := m.list.view(m.styles, m.width, m.height-3, m.mode)
 	helpLine := m.styles.Help.Render(helpLineForMode(m.mode))
 	return header + "\n" + listContent + "\n" + helpLine

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/apimgr/cairnbin/src/common/i18n"
@@ -47,6 +48,28 @@ func TestHomepageEndpointsShareLocalizedModel(t *testing.T) {
 	}
 }
 
+func TestHomepageUsesMainPageHook(t *testing.T) {
+	s := newMinimalServer(&config.Config{})
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	s.handleHome(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("homepage status = %d, want %d", w.Code, http.StatusOK)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `<main id="main-content" class="site-main page-home">`) {
+		t.Fatal("homepage main element is missing the page-home hook")
+	}
+	if strings.Contains(body, `<div class="container stack page-home">`) {
+		t.Fatal("page-home hook must not be on the inner container")
+	}
+}
+
 func TestHomepageTranslationsExistForEveryLocale(t *testing.T) {
 	for _, lang := range i18n.SupportedCodes() {
 		t.Run(lang, func(t *testing.T) {
@@ -69,6 +92,11 @@ func TestHomepageTranslationsExistForEveryLocale(t *testing.T) {
 					}
 				}
 			}
+			for _, action := range data.Actions {
+				if action.Label == "homepage.actions."+action.ID+".label" {
+					t.Fatalf("action translation key leaked for locale %q: %#v", lang, action)
+				}
+			}
 		})
 	}
 }
@@ -82,26 +110,20 @@ func TestResolveHomepagePrefixesLocalURLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve homepage: %v", err)
 	}
-	wantURLs := map[string]string{
-		"create": "/mount/create",
-		"recent": "/mount/recent",
-		"api":    "/mount/server/help",
-	}
-	for _, section := range data.Sections {
-		for _, item := range section.Items {
-			want, ok := wantURLs[item.ID]
-			if !ok {
-				t.Errorf("unexpected homepage item %q", item.ID)
-				continue
-			}
-			if item.URL != want {
-				t.Errorf("item %q URL = %q, want %q", item.ID, item.URL, want)
-			}
-			delete(wantURLs, item.ID)
+	wantURLs := map[string]string{"create": "/mount/create", "recent": "/mount/recent"}
+	for _, action := range data.Actions {
+		want, ok := wantURLs[action.ID]
+		if !ok {
+			t.Errorf("unexpected homepage action %q", action.ID)
+			continue
 		}
+		if action.URL != want {
+			t.Errorf("action %q URL = %q, want %q", action.ID, action.URL, want)
+		}
+		delete(wantURLs, action.ID)
 	}
 	if len(wantURLs) != 0 {
-		t.Errorf("homepage is missing items with URLs: %#v", wantURLs)
+		t.Errorf("homepage is missing actions with URLs: %#v", wantURLs)
 	}
 }
 

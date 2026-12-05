@@ -133,7 +133,7 @@
     "toggle_menu": "تبديل القائمة",
     "close_menu": "إغلاق القائمة",
     "preferences_and_resources": "التفضيلات وإدارة الموارد",
-    "manage_my_paste": "إدارة اللصق الخاص بي",
+    "manage_my_paste": "إدارة لصقاتي",
     "graphql": "GraphQL",
     "swagger": "Swagger"
   },
@@ -272,7 +272,10 @@
     "order_desc": "تنازلي",
     "limit_label": "لكل صفحة",
     "no_results_title": "لا توجد لصقات مطابقة",
-    "no_results_desc": "جرّب مصطلح بحث مختلف أو امسح عوامل التصفية."
+    "no_results_desc": "جرّب مصطلح بحث مختلف أو امسح عوامل التصفية.",
+    "owner_description": "تظهر هنا اللصقات المرتبطة برمز المالك المحفوظ في هذا المتصفح.",
+    "owner_empty_title": "لا توجد لصقات مرتبطة بهذا الرمز",
+    "owner_empty_desc": "أنشئ لصقة باستخدام رمز المالك هذا لتظهر هنا."
   },
   "qr": {
     "title": "رمز QR",
@@ -796,6 +799,7 @@
     "owner_toast_revoked": "تم إبطال الرمز.",
     "owner_browser_keeps_resources": "نسيان هذا المتصفح لا يحذف {resources}.",
     "owner_browser_saved": "تم حفظ الوصول إلى المالك في هذا المتصفح.",
+    "owner_restore_link_help": "سيتم ربط رمز هذا المتصفح الحالي وكل ما أُنشئ به بالرمز الذي تلصقه؛ ولن يُحذف أي شيء.",
     "owner_browser_title": "هذا المتصفح",
     "owner_confirm_forget": "هل تريد نسيان وصول المالك في هذا المتصفح؟ سيظل المالك وموارده متاحين باستخدام الرمز الأساسي.",
     "owner_linked_count": "الرموز المرتبطة ({count})",
@@ -830,7 +834,8 @@
     "tokens_desc": "أنشئ رموز API لعملائك وأدرها.",
     "automatic": "تلقائي",
     "more": "مزيد من التفضيلات",
-    "owner_no_linked": "لا توجد رموز مرتبطة بعد. أنشئ رمزًا لربط عميل."
+    "owner_no_linked": "لا توجد رموز مرتبطة بعد. أنشئ رمزًا لربط عميل.",
+    "owner_token_merged": "تم ربط الرمز السابق لهذا المتصفح بهذا الرمز؛ تم نقل {count} {resources}."
   },
   "announcements": {
     "warning": "تحذير",
@@ -1181,7 +1186,7 @@
     "error_no_completion_shell": "{shell} لا يدعم الإكمال البرمجي",
     "requires_privileges": "{action} يتطلب صلاحيات مرتفعة.",
     "escalate_prompt": "تصعيد؟ [Y/n]: ",
-    "running_in_mode_label": "الوضع",
+    "running_in_mode_label": "يعمل في الوضع",
     "client": {
       "err_connect": "خطأ: تعذر الاتصال بالخادم {server}",
       "err_connect_hint_network": "تحقق من اتصال الشبكة وعنوان الخادم.",
@@ -1221,6 +1226,9 @@
       "create_url_label": "الرابط:",
       "create_token_label": "رمز الحذف:",
       "create_token_once": "(احفظ رمز الحذف — لن يُعرض مرة أخرى)",
+      "create_token_saved_label": "رمز المالك (محفوظ):",
+      "create_token_saved_once": "(حُفظ في إعدادات CLI وسيُعاد استخدامه للأوامر المستقبلية)",
+      "create_token_saved_path": "حُفظ رمز المالك في {path}",
       "get_usage": "الاستخدام: get <id>",
       "delete_usage": "الاستخدام: delete <id> <token>",
       "delete_ok": "تم حذف اللصقة {id}",
@@ -1291,9 +1299,9 @@
       "help_flag_limit": "عدد اللصقات في الصفحة (الافتراضي: 20)",
       "help_flag_page": "رقم الصفحة (الافتراضي: 1)",
       "help_head_global_flags": "خيارات أخرى:",
-      "help_flag_server_required": "عنوان الخادم الأساسي (مطلوب؛ أو اضبط ‎$CAIRNBIN_SERVER_PRIMARY‎)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "عنوان الخادم الأساسي (الافتراضي: {site})",
-      "help_flag_token": "رمز واجهة البرمجة للمشغّل/المالك (أو اضبط ‎$CAIRNBIN_TOKEN‎)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "قراءة رمز واجهة البرمجة من ملف",
       "help_flag_json": "إخراج JSON قابل للمعالجة (اختصار لـ ‎--output json‎)",
       "help_flag_output": "صيغة الإخراج: json، table، plain (الافتراضي: plain)",
@@ -1655,7 +1663,13 @@
     "tor_state_idle": "خامل",
     "tor_state_running": "قيد التشغيل",
     "tor_state_found": "تم العثور على تطابق",
-    "command_failed": "{binary}: فشل الأمر؛ راجع سجل الخادم للتفاصيل."
+    "command_failed": "{binary}: فشل الأمر؛ راجع سجل الخادم للتفاصيل.",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "يستمع على",
+    "banner_started_label": "بدأ الخادم في",
+    "banner_admin_token_label": "رمز المدير (يُعرض مرة واحدة)"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "إنشاء لصقة"
+      },
+      "recent": {
+        "label": "اللصقات الأخيرة"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "مشكلة في اتصال قاعدة البيانات - {app_name}",
         "body": "مشكلة في اتصال قاعدة البيانات\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nفشل اتصال قاعدة البيانات بشكل متكرر منذ {since}.\nآخر خطأ: {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "تم استرداد قاعدة البيانات - {app_name}",
+        "body": "تم استرداد قاعدة البيانات\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nبدأ الانقطاع في {since} واستمر {duration}.\nالكتابات المحلية المطبقة على قاعدة البيانات البعيدة: {replayed}\nالتعارضات التي احتُفظ فيها بالقيمة البعيدة: {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "بدأ الخادم - {app_name}",

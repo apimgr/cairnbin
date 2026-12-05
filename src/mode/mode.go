@@ -42,6 +42,17 @@ func Get() Mode {
 	return currentMode
 }
 
+// GetAppModeString returns the runtime mode with the debug state appended.
+func GetAppModeString() string {
+	mu.RLock()
+	defer mu.RUnlock()
+	appMode := currentMode.String()
+	if debugEnabled {
+		return appMode + " [debugging]"
+	}
+	return appMode
+}
+
 // Set sets the application mode
 // Valid values: "production", "prod", "development", "dev", "devel", "debug"
 // "debug" selects debug mode, which defaults the debug flag to on; an explicit

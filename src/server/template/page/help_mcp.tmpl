@@ -19,7 +19,7 @@
     <section id="endpoint" class="section-card" aria-labelledby="endpoint-heading">
       <h2 id="endpoint-heading">{{t .Lang "help.mcp_endpoint_heading"}}</h2>
       <p>{{t .Lang "help.mcp_primary_endpoint"}}</p>
-      <div class="cluster"><code class="copy-value">{{.MCPURL}}</code><button type="button" class="copy-btn" data-copy="{{.MCPURL}}" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
+      <div class="cluster"><code class="copy-value">{{.MCPURL}}</code><button type="button" class="copy-btn" data-js-copy data-copy="{{.MCPURL}}" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
       <p>{{t .Lang "help.mcp_aliases_prefix"}} <code class="copy-value">{{.MCPAliasAPI}}</code> {{t .Lang "help.mcp_alias_connector"}} <code class="copy-value">{{.MCPAliasRoot}}</code>.</p>
     </section>
 
@@ -31,9 +31,9 @@
     <section id="connect" class="section-card" aria-labelledby="connect-heading">
       <h2 id="connect-heading">{{t .Lang "help.mcp_connect_heading"}}</h2>
       <h3>{{t .Lang "help.mcp_claude_code"}}</h3>
-      <div class="code-block"><pre><code id="mcp-claude-command">claude mcp add --transport http cairnbin {{.MCPURL}} --header "Authorization: Bearer $MCP_TOKEN"</code></pre><button type="button" class="copy-btn" data-copy-target="mcp-claude-command" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
+      <div class="code-block"><pre><code id="mcp-claude-command">claude mcp add --transport http cairnbin {{.MCPURL}} --header "Authorization: Bearer $MCP_TOKEN"</code></pre><button type="button" class="copy-btn" data-js-copy data-copy-target="mcp-claude-command" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
       <h3>{{t .Lang "help.mcp_generic_config"}}</h3>
-      <div class="code-block"><pre><code id="mcp-json-config">{"mcpServers":{"cairnbin":{"type":"http","url":"{{.MCPURL}}","headers":{"Authorization":"Bearer $MCP_TOKEN"}}}}</code></pre><button type="button" class="copy-btn" data-copy-target="mcp-json-config" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
+      <div class="code-block"><pre><code id="mcp-json-config">{"mcpServers":{"cairnbin":{"type":"http","url":"{{.MCPURL}}","headers":{"Authorization":"Bearer $MCP_TOKEN"}}}}</code></pre><button type="button" class="copy-btn" data-js-copy data-copy-target="mcp-json-config" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
       <h3>{{t .Lang "help.mcp_verify_curl"}}</h3>
       <div class="code-block"><pre><code id="mcp-curl">curl -q -LSsf -X POST '{{.MCPURL}}' \
   -H 'Content-Type: application/json' \
@@ -41,7 +41,7 @@
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: tools/list' \
   -H "Authorization: Bearer $MCP_TOKEN" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}'</code></pre><button type="button" class="copy-btn" data-copy-target="mcp-curl" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}'</code></pre><button type="button" class="copy-btn" data-js-copy data-copy-target="mcp-curl" aria-label="{{t .Lang "common.copy"}}" aria-live="polite">{{t .Lang "common.copy"}}</button></div>
     </section>
 
     <section id="tools" class="section-card" aria-labelledby="tools-heading">

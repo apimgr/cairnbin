@@ -28,7 +28,7 @@ func writeTorTestServerYML(t *testing.T, dir, port string) {
 // on the resolved port — torServerBaseURL must report serverUp=false so
 // runTorCommand falls back to on-disk state.
 func TestTorServerBaseURL_NoServer(t *testing.T) {
-	dir := t.TempDir()
+	dir := appTestTempDir(t)
 	writeTorTestServerYML(t, dir, "1") // port 1 is reserved, nothing listens there
 
 	baseURL, up := torServerBaseURL(dir)
@@ -44,7 +44,7 @@ func TestTorServerBaseURL_NoServer(t *testing.T) {
 // all — config.Load errors are ignored and the default port/api_version
 // fallback is used, so this must not panic and must report down.
 func TestTorServerBaseURL_NoConfig(t *testing.T) {
-	dir := t.TempDir()
+	dir := appTestTempDir(t)
 	baseURL, up := torServerBaseURL(dir)
 	if up || baseURL != "" {
 		t.Errorf("torServerBaseURL(missing config) = (%q, %v), want (\"\", false)", baseURL, up)
@@ -72,7 +72,7 @@ func TestTorServerBaseURL_ServerRunning(t *testing.T) {
 		t.Fatalf("split host:port %q: %v", u.Host, err)
 	}
 
-	dir := t.TempDir()
+	dir := appTestTempDir(t)
 	writeTorTestServerYML(t, dir, port)
 
 	baseURL, up := torServerBaseURL(dir)
@@ -97,7 +97,7 @@ func TestRunTorVanityUnknownActionUsesRequestedLanguage(t *testing.T) {
 }
 
 func TestValidateTorConfigUsesRequestedLanguage(t *testing.T) {
-	root := t.TempDir()
+	root := appTestTempDir(t)
 	cfg := tor.Config{ConfigDir: filepath.Join(root, "config"), DataDir: filepath.Join(root, "data"), VirtualPort: 70000, Binary: filepath.Join(root, "missing-tor")}
 	var stdout, stderr strings.Builder
 	code := validateTorConfig("cairnbin", cfg, &stdout, &stderr, "es")
@@ -526,7 +526,7 @@ func TestPrintVanityInfo(t *testing.T) {
 func TestRunTorCommand_RestartNoServer(t *testing.T) {
 	oldConfig := os.Getenv("CONFIG_DIR")
 	oldData := os.Getenv("DATA_DIR")
-	dir := t.TempDir()
+	dir := appTestTempDir(t)
 	t.Setenv("CONFIG_DIR", dir)
 	t.Setenv("DATA_DIR", dir)
 	defer func() {

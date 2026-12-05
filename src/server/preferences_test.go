@@ -272,6 +272,48 @@ func TestPreferencesOwnerDefaultUsesSeparateAuthenticatedForm(t *testing.T) {
 	}
 }
 
+func TestOwnerTokenRestoreLivesInsideSavedBrowserCard(t *testing.T) {
+	s := &Server{cfg: config.DefaultConfig()}
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	r := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	data := map[string]interface{}{
+		"HasOwnerPrimary":       true,
+		"OwnerTokens":           []map[string]interface{}{},
+		"OwnerLinkedTokenCount": 0,
+		"OwnerResourceCount":    0,
+		"ResourceLabelPlural":   "pastes",
+		"CSRFToken":             "csrf-token",
+	}
+	w := httptest.NewRecorder()
+	s.renderTemplate(w, r, "preferences_tokens.html", data)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	browser := strings.Index(body, `aria-labelledby="owner-browser-heading"`)
+	revoke := strings.Index(body, `aria-labelledby="owner-revoke-heading"`)
+	if browser < 0 || revoke < 0 || browser > revoke {
+		t.Fatal("saved-token page is missing the This browser section")
+	}
+	browserSection := body[browser:revoke]
+	for _, want := range []string{
+		`<summary>Use an existing token</summary>`,
+		`name="owner_token" type="password"`,
+		"linked to the token you paste; nothing is deleted",
+	} {
+		if !strings.Contains(browserSection, want) {
+			t.Errorf("This browser section missing restore content %q", want)
+		}
+	}
+	if strings.Contains(body, `aria-labelledby="owner-restore-heading"`) {
+		t.Fatal("saved-token page must not render a separate Restore card")
+	}
+}
+
 func TestOwnerVisibilityDefaultPreferencesPersistAndReset(t *testing.T) {
 	s, primary := ownerTokenTestServer(t)
 	ownerCookie := &http.Cookie{Name: ownerCookieName, Value: primary}

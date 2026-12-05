@@ -63,6 +63,9 @@ func TestLocalCacheReconcilesUpdatesAndDeletesAtomically(t *testing.T) {
 	if err := cached.syncOnce(); err == nil {
 		t.Fatal("sync with an injected row failure succeeded")
 	}
+	if err := cached.SetDegraded(true); err != nil {
+		t.Fatalf("enable offline reads from the preserved snapshot: %v", err)
+	}
 	if got, err := cached.cache.GetPasteByID("first"); err != nil || got == nil {
 		t.Fatalf("failed batch changed prior snapshot: paste=%v err=%v", got, err)
 	}

@@ -5,14 +5,14 @@
   <p class="footer-onion">
     <a href="{{ path "/server/help#tor-access" }}" aria-label="{{t .Lang "footer.tor_support"}}">🧅</a>
     <code class="onion-address">{{.OnionAddress}}</code>
-    <button type="button" class="btn btn-icon copy-btn" data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">📋</button>
+    <button type="button" class="btn btn-icon copy-btn" data-js-copy data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">📋</button>
   </p>
   {{end}}
   {{if and .I2PEnabled .I2PRunning .I2PAddress}}
   <p class="footer-i2p">
     <a href="{{ path "/server/help#i2p-access" }}" aria-label="{{t .Lang "footer.i2p_support"}}">🔗</a>
     <code class="i2p-address">{{.I2PAddress}}</code>
-    <button type="button" class="btn btn-icon copy-btn" data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">📋</button>
+    <button type="button" class="btn btn-icon copy-btn" data-js-copy data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">📋</button>
   </p>
   {{end}}
   <nav aria-label="{{t .Lang "footer.navigation"}}">
@@ -39,5 +39,5 @@
 </footer>
 {{end}}
 {{define "footerBrand"}}
-{{if .FooterCustomHTML}}<div>{{.FooterCustomHTML}}</div>{{end}}
+{{if .FooterCustomHTML}}<div class="container">{{.FooterCustomHTML}}</div>{{end}}
 {{end}}

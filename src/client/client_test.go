@@ -914,6 +914,8 @@ func TestDefaultServerURL(t *testing.T) {
 		want     string
 	}{
 		{"empty falls back to OfficialSite", "", "https://paste.example.com", "https://paste.example.com"},
+		{"repository URL is eligible for discovery", "", "https://github.com/apimgr/cairnbin", "https://github.com/apimgr/cairnbin"},
+		{"repository path is eligible for discovery", "", "https://code.example.org/apimgr/cairnbin", "https://code.example.org/apimgr/cairnbin"},
 		{"both empty stays empty", "", "", ""},
 		{"resolved wins over OfficialSite", "https://my.server", "https://paste.example.com", "https://my.server"},
 		{"resolved kept when OfficialSite empty", "https://my.server", "", "https://my.server"},
@@ -924,5 +926,91 @@ func TestDefaultServerURL(t *testing.T) {
 				t.Errorf("defaultServerURL(%q, %q) = %q, want %q", tt.resolved, tt.official, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSaveIssuedOwnerTokenAndReuseOnNextCreate(t *testing.T) {
+	const ownerToken = "own_abcdefghijklmnopqrstuvwxyzABCDEF"
+	requestCount := 0
+	var authHeaders []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount++
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if requestCount == 1 {
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"id":"first","link":"https://paste.example/first","owner_token":"` + ownerToken + `"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"id":"second","link":"https://paste.example/second"}}`))
+	}))
+	defer server.Close()
+
+	cfg := cliConfig{}
+	saves := 0
+	c := &client{
+		server:     server.URL,
+		config:     &cfg,
+		configPath: "cli.yml",
+		saveConfig: func(got cliConfig) error {
+			saves++
+			if got.Auth.Token != ownerToken {
+				t.Errorf("saved auth.token = %q, want issued token", got.Auth.Token)
+			}
+			return nil
+		},
+	}
+	c.cmdCreate([]string{"--text", "first paste"})
+	if cfg.Auth.Token != ownerToken {
+		t.Fatalf("saved auth.token = %q, want issued token", cfg.Auth.Token)
+	}
+	c.cmdCreate([]string{"--text", "second paste"})
+	if saves != 1 {
+		t.Errorf("config saves = %d, want 1", saves)
+	}
+	if len(authHeaders) != 2 || authHeaders[0] != "" || authHeaders[1] != "Bearer "+ownerToken {
+		t.Errorf("Authorization headers = %v, want unauthenticated then issued owner token", authHeaders)
+	}
+}
+
+func TestSaveIssuedOwnerTokenDoesNotReplaceConfiguredToken(t *testing.T) {
+	cfg := cliConfig{}
+	cfg.Auth.Token = "own_existing"
+	saved := false
+	ok, err := saveIssuedOwnerToken(&cfg, "own_new", func(cliConfig) error {
+		saved = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("saveIssuedOwnerToken: %v", err)
+	}
+	if ok || saved || cfg.Auth.Token != "own_existing" {
+		t.Fatalf("existing token changed: saved=%t callback=%t token=%q", ok, saved, cfg.Auth.Token)
+	}
+}
+
+func TestCmdCreateDoesNotPersistTokenWhenTokenWasSupplied(t *testing.T) {
+	const ownerToken = "own_abcdefghijklmnopqrstuvwxyzABCDEF"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"id":"first","link":"https://paste.example/first","owner_token":"` + ownerToken + `"}}`))
+	}))
+	defer server.Close()
+
+	cfg := cliConfig{}
+	saves := 0
+	c := &client{
+		server:           server.URL,
+		tokenWasSupplied: true,
+		config:           &cfg,
+		saveConfig: func(cliConfig) error {
+			saves++
+			return nil
+		},
+	}
+	c.cmdCreate([]string{"--text", "first paste"})
+	if saves != 0 || cfg.Auth.Token != "" {
+		t.Errorf("supplied token run saved issued token: saves=%d token=%q", saves, cfg.Auth.Token)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/secretbox"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
+	"github.com/apimgr/cairnbin/src/model"
 )
 
 func ownerTokenTestServer(t *testing.T) (*Server, string) {
@@ -56,6 +58,61 @@ func ownerTokenTestServer(t *testing.T) (*Server, string) {
 	s := newMinimalServer(cfg)
 	s.db = db
 	return s, primary
+}
+
+func TestOwnerTokenRestoreMergesCurrentOwnerIntoPastedOwner(t *testing.T) {
+	s, currentPrimary := ownerTokenTestServer(t)
+	ownerDB := s.db.(database.OwnerDB)
+	targetPrimary, targetHash, targetPrefix, err := createOwnerCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.liveCfg().EncryptionKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secretbox.Seal(key, []byte(targetPrimary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerDB.CreateOwnerWithPrimaryToken("owner-target", hex.EncodeToString(targetHash[:]), targetPrefix, targetPrimary[len(targetPrimary)-4:], base64.StdEncoding.EncodeToString(sealed)); err != nil {
+		t.Fatal(err)
+	}
+	paste := &model.Paste{ID: "merge-paste", OwnerID: "owner-test", Title: "merge", Content: "body", Language: "text", Visibility: model.VisibilityPublic}
+	if err := s.db.CreatePaste(paste); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"owner_token": {targetPrimary}}
+	request := httptest.NewRequest(http.MethodPost, "/server/preferences/token/restore", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(&http.Cookie{Name: ownerCookieName, Value: currentPrimary})
+	response := httptest.NewRecorder()
+	s.handleOwnerTokenRestore(response, request)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("restore status = %d, want 303: %s", response.Code, response.Body.String())
+	}
+	location := response.Header().Get("Location")
+	if !strings.Contains(location, "merge_resources=1") || !strings.Contains(location, "merge_tokens=1") {
+		t.Fatalf("merge redirect = %q, want moved resource and token counts", location)
+	}
+	oldHash := sha256.Sum256([]byte(currentPrimary))
+	mergedToken, err := ownerDB.GetOwnerTokenByHashReadOnly(oldHash)
+	if err != nil || mergedToken.OwnerID != "owner-target" || mergedToken.Kind != "linked" || mergedToken.Scope != "read-write" {
+		t.Fatalf("previous primary token after merge = %#v, %v", mergedToken, err)
+	}
+	movedPaste, err := s.db.GetPasteByID(paste.ID)
+	if err != nil || movedPaste.OwnerID != "owner-target" {
+		t.Fatalf("paste owner after merge = %#v, %v", movedPaste, err)
+	}
+	var targetCookie bool
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == ownerCookieName && cookie.Value == targetPrimary {
+			targetCookie = true
+		}
+	}
+	if !targetCookie {
+		t.Fatal("restore did not replace the browser owner token with the target token")
+	}
 }
 
 func TestOwnerCookieSecureOnI2P(t *testing.T) {

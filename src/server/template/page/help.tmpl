@@ -37,7 +37,7 @@
 
           <h3>{{t .Lang "help.h_create_paste"}}</h3>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-json-create" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-json-create" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-json-create">curl -q -LSsf -H "Content-Type: application/json" \
@@ -48,7 +48,7 @@
 
           <h3>{{t .Lang "help.h_get_raw"}}</h3>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-get-raw" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-get-raw" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-get-raw">curl -q -LSsf {{.BaseURL}}/raw/{id}</code></pre>
@@ -56,7 +56,7 @@
 
           <h3>{{t .Lang "help.h_delete_paste"}}</h3>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-delete" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-delete" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-delete">curl -q -LSsf -X DELETE \
@@ -74,7 +74,7 @@
       <section class="section-card" aria-labelledby="help-section-3-heading">
           <h2 id="help-section-3-heading">{{t .Lang "help.curl_raw_title"}}</h2>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-curl-raw" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-curl-raw" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-curl-raw">curl -q -LSsf --data-binary @file.txt {{.BaseURL}}/pastes</code></pre>
@@ -84,7 +84,7 @@
       <section class="section-card" aria-labelledby="help-section-4-heading">
           <h2 id="help-section-4-heading">{{t .Lang "help.pipe_title"}}</h2>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-pipe" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-pipe" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-pipe">cat myfile.py | curl -q -LSsf --data-binary @- {{.BaseURL}}/pastes</code></pre>
@@ -129,7 +129,7 @@
           <h3 id="compat-pastebin">pastebin.com</h3>
           <p>{{tfh .Lang "help.wire_compat" "url" "https://pastebin.com/doc_api" "name" "pastebin.com"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-pastebin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-pastebin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-pastebin">curl -q -LSsf -d "api_dev_key=x&api_paste_code=Hello&api_option=paste" \
@@ -147,7 +147,7 @@
           <h3  id="compat-microbin">microbin</h3>
           <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/szabodanika/microbin" "name" "microbin"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-microbin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-microbin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-microbin">curl -q -LSsf -d "content=Hello" {{.BaseURL}}{{.APIBase}}/pasta</code></pre>
@@ -165,7 +165,7 @@
           <h3  id="compat-lenpaste">lenpaste</h3>
           <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/forksmgr/lcomrade-lenpaste" "name" "lenpaste"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-lenpaste" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-lenpaste" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-lenpaste">curl -q -LSsf -d "body=Hello&expiration=86400" {{.BaseURL}}/api/new</code></pre>
@@ -184,7 +184,7 @@
           <h3  id="compat-stikked">stikked</h3>
           <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/claudehohl/Stikked" "name" "stikked"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-stikked" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-stikked" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-stikked">curl -q -LSsf -d "text=Hello&title=Test&lang=text" {{.BaseURL}}/api/create</code></pre>
@@ -202,7 +202,7 @@
           <h3  id="compat-hastebin">hastebin / haste-server</h3>
           <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/toptal/haste-server" "name" "haste-server"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-hastebin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-hastebin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-hastebin">curl -q -LSsf -X POST --data-binary "Hello" {{.BaseURL}}/documents
@@ -221,7 +221,7 @@ curl -q -LSsf {{.BaseURL}}/documents/AbCdEfGh</code></pre>
           <h3  id="compat-dpaste">dpaste</h3>
           <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/bartTC/dpaste" "name" "dpaste"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-dpaste" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-dpaste" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-dpaste">curl -q -LSsf -d "content=Hello&lexer=text&expires=86400&format=url" \
@@ -237,7 +237,7 @@ curl -q -LSsf {{.BaseURL}}/documents/AbCdEfGh</code></pre>
           <h3  id="compat-curlupload">{{t .Lang "help.curlupload_title"}}</h3>
           <p>{{t .Lang "help.curlupload_intro"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-compat-curlupload" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-curlupload" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-compat-curlupload"># 0x0.st style
@@ -261,7 +261,7 @@ curl -q -LSsf -F "f:1=&lt;-" {{.BaseURL}}/</code></pre>
           <h3  id="termbin">{{t .Lang "help.termbin_title"}}</h3>
           <p>{{th .Lang "help.termbin_intro"}}</p>
           <div class="code-block">
-              <button type="button" class="copy-btn" data-copy-target="help-termbin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-termbin" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
             <pre><code id="help-termbin">echo "Hello" | nc {{.TermbinHost}} {{.TermbinPort}}
@@ -297,7 +297,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
           <h3>{{t .Lang "help.onion_address"}}</h3>
           <div class="code-block">
             <div class="code-content"><pre class="long-string">{{.OnionAddress}}</pre></div>
-            <button type="button" class="copy-btn" data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">
+            <button type="button" class="copy-btn" data-js-copy data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_onion"}}">
               <span class="copy-text">📋</span>
             </button>
           </div>
@@ -318,7 +318,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
           <h3>{{t .Lang "help.i2p_address"}}</h3>
           <div class="code-block">
             <div class="code-content"><pre class="long-string">{{.I2PAddress}}</pre></div>
-            <button type="button" class="copy-btn" data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">
+            <button type="button" class="copy-btn" data-js-copy data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "footer.copy_i2p"}}">
               <span class="copy-text">📋</span>
             </button>
           </div>

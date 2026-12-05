@@ -13,7 +13,15 @@ import (
 type homepageData struct {
 	Title       string            `json:"title"`
 	Description string            `json:"description"`
+	Actions     []homepageAction  `json:"actions"`
 	Sections    []homepageSection `json:"sections"`
+}
+
+type homepageAction struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	URL     string `json:"url"`
+	Primary bool   `json:"primary"`
 }
 
 type homepageSection struct {
@@ -21,6 +29,7 @@ type homepageSection struct {
 	Title       string         `json:"title"`
 	Description string         `json:"description"`
 	Items       []homepageItem `json:"items"`
+	Component   string         `json:"component,omitempty"`
 }
 
 type homepageItem struct {
@@ -42,15 +51,17 @@ type homepageItemDefinition struct {
 
 var homepageIDPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
-var homepageSectionDefinitions = []homepageSectionDefinition{
-	{
-		ID: "features",
-		Items: []homepageItemDefinition{
-			{ID: "create", URL: "/create"},
-			{ID: "recent", URL: "/recent"},
-			{ID: "api", URL: "/server/help"},
-		},
-	},
+var homepageSectionDefinitions = []homepageSectionDefinition{}
+
+var homepageActionDefinitions = []homepageActionDefinition{
+	{ID: "create", URL: "/create", Primary: true},
+	{ID: "recent", URL: "/recent"},
+}
+
+type homepageActionDefinition struct {
+	ID      string
+	URL     string
+	Primary bool
 }
 
 func (s *Server) resolveHomepage(r *http.Request) (homepageData, error) {
@@ -58,7 +69,15 @@ func (s *Server) resolveHomepage(r *http.Request) (homepageData, error) {
 	data := homepageData{
 		Title:       i18n.TranslateFormat(lang, "homepage.title", i18n.Args("project_name", footerProjectName)),
 		Description: i18n.Translate(lang, "homepage.description"),
+		Actions:     make([]homepageAction, 0, len(homepageActionDefinitions)),
 		Sections:    make([]homepageSection, 0, len(homepageSectionDefinitions)),
+	}
+	for _, definition := range homepageActionDefinitions {
+		actionURL := definition.URL
+		if strings.HasPrefix(actionURL, "/") {
+			actionURL = strings.TrimRight(s.assetPrefix(r), "/") + actionURL
+		}
+		data.Actions = append(data.Actions, homepageAction{ID: definition.ID, Label: i18n.Translate(lang, "homepage.actions."+definition.ID+".label"), URL: actionURL, Primary: definition.Primary})
 	}
 	for _, definition := range homepageSectionDefinitions {
 		section := homepageSection{
@@ -89,6 +108,25 @@ func (s *Server) resolveHomepage(r *http.Request) (homepageData, error) {
 }
 
 func validateHomepage(data homepageData) error {
+	if len(data.Actions) > 2 {
+		return fmt.Errorf("homepage has more than two actions")
+	}
+	actionIDs := make(map[string]struct{}, len(data.Actions))
+	for index, action := range data.Actions {
+		if !homepageIDPattern.MatchString(action.ID) {
+			return fmt.Errorf("homepage action ID %q is not a lowercase slug", action.ID)
+		}
+		if _, exists := actionIDs[action.ID]; exists {
+			return fmt.Errorf("homepage action ID %q is duplicated", action.ID)
+		}
+		actionIDs[action.ID] = struct{}{}
+		if action.Primary && index != 0 {
+			return fmt.Errorf("only the first homepage action may be primary")
+		}
+		if err := validateHomepageURL(action.URL); err != nil {
+			return fmt.Errorf("homepage action %q has an invalid URL: %w", action.ID, err)
+		}
+	}
 	sectionIDs := make(map[string]struct{}, len(data.Sections))
 	for _, section := range data.Sections {
 		if !homepageIDPattern.MatchString(section.ID) {
@@ -99,6 +137,9 @@ func validateHomepage(data homepageData) error {
 		}
 		sectionIDs[section.ID] = struct{}{}
 
+		if section.Component != "" && len(section.Items) > 0 {
+			return fmt.Errorf("homepage section %q cannot have both items and a component", section.ID)
+		}
 		itemIDs := make(map[string]struct{}, len(section.Items))
 		for _, item := range section.Items {
 			if !homepageIDPattern.MatchString(item.ID) {

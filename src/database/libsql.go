@@ -24,6 +24,14 @@ func validateLibSQL(rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("libsql URL is invalid")
 	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "libsql", "https", "http":
+	default:
+		return fmt.Errorf("server.database.url: libsql URL scheme must be libsql://, https://, or restricted http://")
+	}
+	if parsed.Hostname() == "" {
+		return fmt.Errorf("server.database.url: libsql URL requires a host")
+	}
 	for key := range parsed.Query() {
 		switch strings.ToLower(key) {
 		case "token", "authtoken", "auth_token", "jwt", "tls":

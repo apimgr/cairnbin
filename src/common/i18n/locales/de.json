@@ -130,7 +130,7 @@
     "toggle_menu": "Menü umschalten",
     "close_menu": "Menü schließen",
     "preferences_and_resources": "Einstellungen und Ressourcenverwaltung",
-    "manage_my_paste": "Meinen Paste verwalten",
+    "manage_my_paste": "Meine Pastes verwalten",
     "api": "API",
     "create": "Erstellen",
     "recent": "Neueste",
@@ -652,6 +652,7 @@
     "owner_toast_revoked": "Token widerrufen.",
     "owner_browser_keeps_resources": "Das Vergessen dieses Browsers löscht Ihre {resources} nicht.",
     "owner_browser_saved": "Der Inhaberzugriff ist in diesem Browser gespeichert.",
+    "owner_restore_link_help": "Das aktuelle Token dieses Browsers und alles, was damit erstellt wurde, werden mit dem eingefügten Token verknüpft; nichts wird gelöscht.",
     "owner_browser_title": "Dieser Browser",
     "owner_confirm_forget": "Inhaberzugriff in diesem Browser vergessen? Ihr Inhaber und dessen Ressourcen bleiben mit dem primären Token verfügbar.",
     "owner_linked_count": "Verknüpfte Token ({count})",
@@ -686,7 +687,8 @@
     "tokens_desc": "API-Token für Ihre Clients erstellen und verwalten.",
     "automatic": "Automatisch",
     "more": "Weitere Einstellungen",
-    "owner_no_linked": "Noch keine verknüpften Token. Erstellen Sie eines, um einen Client zu verbinden."
+    "owner_no_linked": "Noch keine verknüpften Token. Erstellen Sie eines, um einen Client zu verbinden.",
+    "owner_token_merged": "Das vorherige Token dieses Browsers ist jetzt mit diesem verknüpft; {count} {resources} wurden verschoben."
   },
   "announcements": {
     "warning": "Warnung",
@@ -1037,7 +1039,7 @@
     "error_no_completion_shell": "{shell} unterstützt keine programmierbare Vervollständigung",
     "requires_privileges": "{action} erfordert erhöhte Berechtigungen.",
     "escalate_prompt": "Eskalieren? [J/n]: ",
-    "running_in_mode_label": "Modus",
+    "running_in_mode_label": "Läuft im Modus",
     "client": {
       "err_connect": "Fehler: Verbindung zum Server {server} nicht möglich",
       "err_connect_hint_network": "Prüfen Sie Ihre Netzwerkverbindung und die Serveradresse.",
@@ -1077,6 +1079,9 @@
       "create_url_label": "URL:",
       "create_token_label": "Lösch-Token:",
       "create_token_once": "(bewahren Sie das Lösch-Token auf — es wird nicht erneut angezeigt)",
+      "create_token_saved_label": "Besitzer-Token (gespeichert):",
+      "create_token_saved_once": "(in Ihrer CLI-Konfiguration gespeichert und für künftige Befehle wiederverwendet)",
+      "create_token_saved_path": "Ihr Besitzer-Token wurde unter {path} gespeichert",
       "get_usage": "Verwendung: get <id>",
       "delete_usage": "Verwendung: delete <id> <token>",
       "delete_ok": "Paste {id} gelöscht",
@@ -1147,9 +1152,9 @@
       "help_flag_limit": "Anzahl Pastes pro Seite (Standard: 20)",
       "help_flag_page": "Seitennummer (Standard: 1)",
       "help_head_global_flags": "Weitere Optionen:",
-      "help_flag_server_required": "Basis-URL des Servers (erforderlich; oder $CAIRNBIN_SERVER_PRIMARY setzen)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "Basis-URL des Servers (Standard: {site})",
-      "help_flag_token": "Betreiber-/Eigentümer-API-Token (oder $CAIRNBIN_TOKEN setzen)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "API-Token aus einer Datei lesen",
       "help_flag_json": "Maschinenlesbare JSON-Ausgabe (Alias für --output json)",
       "help_flag_output": "Ausgabeformat: json, table, plain (Standard: plain)",
@@ -1511,7 +1516,13 @@
     "tor_state_idle": "Inaktiv",
     "tor_state_running": "Läuft",
     "tor_state_found": "Treffer gefunden",
-    "command_failed": "{binary}: Befehl fehlgeschlagen; Details stehen im Serverprotokoll."
+    "command_failed": "{binary}: Befehl fehlgeschlagen; Details stehen im Serverprotokoll.",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Lauscht auf",
+    "banner_started_label": "Server gestartet am",
+    "banner_admin_token_label": "Admin-Token (einmalig angezeigt)"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1680,7 +1691,10 @@
     "sort_name": "Name",
     "sort_views": "Aufrufe",
     "title": "Neueste Pastes",
-    "views": "Aufrufe"
+    "views": "Aufrufe",
+    "owner_description": "Hier erscheinen Pastes, die mit dem in diesem Browser gespeicherten Inhabertoken verknüpft sind.",
+    "owner_empty_title": "Keine Pastes mit diesem Token verknüpft",
+    "owner_empty_desc": "Erstelle ein Paste mit diesem Inhabertoken, damit es hier erscheint."
   },
   "js": {
     "update_available": "Eine neue Version ist verfügbar.",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "Paste erstellen"
+      },
+      "recent": {
+        "label": "Neueste Pastes"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "Datenbankverbindungsproblem - {app_name}",
         "body": "DATENBANKVERBINDUNGSPROBLEM\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nDie Datenbankverbindung schlägt seit {since} wiederholt fehl.\nLetzter Fehler: {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "Datenbank wiederhergestellt - {app_name}",
+        "body": "DATENBANK WIEDERHERGESTELLT\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nDer Ausfall begann am {since} und dauerte {duration}.\nAuf die Remotedatenbank angewendete lokale Schreibvorgänge: {replayed}\nKonflikte, bei denen der Remote-Wert erhalten blieb: {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "Server gestartet - {app_name}",

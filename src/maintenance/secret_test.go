@@ -65,6 +65,24 @@ func TestRunSecret_NotConfirmed(t *testing.T) {
 	}
 }
 
+type secretRotationMirrorStub struct {
+	degraded bool
+}
+
+func (m secretRotationMirrorStub) MirrorStatus() (bool, bool, bool) {
+	return m.degraded, false, true
+}
+
+func TestSecretRotationRefusedWhileRemoteMirrorIsDegraded(t *testing.T) {
+	err := ensureSecretRotationAvailable(secretRotationMirrorStub{degraded: true})
+	if err == nil || !strings.Contains(err.Error(), "remote database is unreachable") {
+		t.Fatalf("degraded mirror rotation error = %v", err)
+	}
+	if err := ensureSecretRotationAvailable(secretRotationMirrorStub{}); err != nil {
+		t.Fatalf("healthy mirror refused secret rotation: %v", err)
+	}
+}
+
 func TestRotateEncryptionKey(t *testing.T) {
 	opts, cfg, cfgPath := secretFixture(t)
 	oldKey, err := cfg.EncryptionKey()

@@ -76,7 +76,7 @@ func TestHandlePreferencesSet_ValidTheme(t *testing.T) {
 		t.Run(theme, func(t *testing.T) {
 			s := newMinimalServer(config.DefaultConfig())
 			form := url.Values{"theme": {theme}}
-			r := httptest.NewRequest(http.MethodPost, "/server/theme", strings.NewReader(form.Encode()))
+			r := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			addConsentCookie(r, `{"essential":true,"preferences":true}`)
 			w := httptest.NewRecorder()
@@ -97,7 +97,7 @@ func TestHandlePreferencesSet_ValidTheme(t *testing.T) {
 func TestHandlePreferencesSet_InvalidThemeDropped(t *testing.T) {
 	s := newMinimalServer(config.DefaultConfig())
 	form := url.Values{"theme": {"invalid"}}
-	r := httptest.NewRequest(http.MethodPost, "/server/theme", strings.NewReader(form.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	addConsentCookie(r, `{"essential":true,"preferences":true}`)
 	w := httptest.NewRecorder()
@@ -114,7 +114,7 @@ func TestHandlePreferencesSet_InvalidThemeDropped(t *testing.T) {
 func TestHandlePreferencesSet_RedirectsToReferer(t *testing.T) {
 	s := newMinimalServer(config.DefaultConfig())
 	form := url.Values{"theme": {"light"}}
-	r := httptest.NewRequest(http.MethodPost, "/server/theme", strings.NewReader(form.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Referer", "http://example.com/pastes")
 	r.Host = "example.com"
@@ -131,7 +131,7 @@ func TestHandlePreferencesSet_RedirectsToReferer(t *testing.T) {
 func TestHandlePreferencesSet_CrossOriginReferer_RedirectsToRoot(t *testing.T) {
 	s := newMinimalServer(config.DefaultConfig())
 	form := url.Values{"theme": {"dark"}}
-	r := httptest.NewRequest(http.MethodPost, "/server/theme", strings.NewReader(form.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Referer", "http://evil.com/phish")
 	r.Host = "example.com"

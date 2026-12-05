@@ -217,8 +217,8 @@ func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 // site's single JS file (static/js/app.js) — PART 16 forbids inline
 // <style>/<script> and inline event-handler attributes, and the CSP ships
 // script-src 'self' only. The theme class and toggle form mirror the
-// project-wide mechanism (server-rendered `theme` cookie + no-JS POST to
-// /theme) so this viewer never keeps independent theme state.
+// project-wide mechanism (server-rendered `theme` cookie + POST to
+// /server/preferences) so this viewer never keeps independent theme state.
 func (h *Handler) renderUI(r *http.Request) string {
 	prefix := h.assetPrefix(r)
 	theme := h.theme(r)
@@ -249,7 +249,7 @@ func (h *Handler) renderUI(r *http.Request) string {
           <a href="` + prefix + `/create" class="nav-link">` + t("nav.create") + `</a>
           <a href="` + prefix + `/recent" class="nav-link">` + t("nav.recent") + `</a>
           <a href="` + prefix + `/server/docs/swagger" class="nav-link">` + t("nav.swagger") + `</a>
-          <form class="theme-toggle" method="post" action="` + prefix + `/theme"><input type="hidden" name="csrf_token" value="` + h.csrfToken(r) + `"><input type="hidden" name="theme" value="` + nextTheme(theme) + `"><button type="submit" class="theme-button" data-theme-toggle aria-label="` + t("theme.toggle") + `">🌙</button></form>
+          <form class="theme-toggle-form" method="post" action="` + prefix + `/server/preferences"><input type="hidden" name="csrf_token" value="` + h.csrfToken(r) + `"><input type="hidden" name="theme" value="` + nextTheme(theme) + `"><button type="submit" class="theme-button" data-theme-toggle aria-label="` + t("theme.toggle") + `">🌙</button></form>
         </div>
       </nav>
     </header>

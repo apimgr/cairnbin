@@ -129,8 +129,16 @@ func (s *Server) recordSharedAuthFailure(token string) (time.Duration, bool) {
 
 func (s *Server) existingAuthTokenPrefix(token string) string {
 	const prefixLength = 8
-	if len(token) < prefixLength || (!strings.HasPrefix(token, "own_") && !strings.HasPrefix(token, "adm_")) {
+	if len(token) != 36 || (!strings.HasPrefix(token, "own_") && !strings.HasPrefix(token, "adm_")) {
 		return ""
+	}
+	for _, ch := range token[4:] {
+		isLower := ch >= 'a' && ch <= 'z'
+		isUpper := ch >= 'A' && ch <= 'Z'
+		isDigit := ch >= '0' && ch <= '9'
+		if !isLower && !isUpper && !isDigit {
+			return ""
+		}
 	}
 	prefix := token[:prefixLength]
 	if cfg := s.liveCfg(); cfg != nil {

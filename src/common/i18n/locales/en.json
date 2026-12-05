@@ -133,7 +133,7 @@
     "toggle_menu": "Toggle menu",
     "close_menu": "Close menu",
     "preferences_and_resources": "Preferences and resource management",
-    "manage_my_paste": "Manage my paste",
+    "manage_my_paste": "Manage my pastes",
     "graphql": "GraphQL",
     "swagger": "Swagger"
   },
@@ -272,7 +272,10 @@
     "order_desc": "Descending",
     "limit_label": "Per page",
     "no_results_title": "No matching pastes",
-    "no_results_desc": "Try a different search term or clear your filters."
+    "no_results_desc": "Try a different search term or clear your filters.",
+    "owner_description": "Pastes linked to the owner token saved in this browser appear here.",
+    "owner_empty_title": "No pastes linked to this token",
+    "owner_empty_desc": "Create a paste with this owner token and it will appear here."
   },
   "qr": {
     "title": "QR Code",
@@ -806,6 +809,7 @@
     "owner_never_used": "Never",
     "owner_browser_title": "This browser",
     "owner_browser_saved": "Owner access is saved in this browser.",
+    "owner_restore_link_help": "This browser's current token and everything made with it will be linked to the token you paste; nothing is deleted.",
     "owner_browser_keeps_resources": "Forgetting this browser does not delete your {resources}.",
     "owner_confirm_forget": "Forget owner access in this browser? Your owner and its resources remain available with the primary token.",
     "owner_revoke_primary_title": "Revoke primary token",
@@ -830,7 +834,8 @@
     "token_revealed_note": "Saved in this browser. Shown once, on this page load.",
     "reset": "Reset",
     "reset_warning": "This erases the theme and lang cookies, cairnbin_pref_* cookies, cookie_consent, ccpa_opt_out, cairnbin_build, dismissed_announcements, flash, temporary token display state, any age-verification or content-acknowledgment cookies, forwarding preferences, and this site’s localStorage, sessionStorage, and IndexedDB. When signed in, it also resets the owner’s default paste visibility to Public.",
-    "erase": "Erase everything"
+    "erase": "Erase everything",
+    "owner_token_merged": "This browser's previous token is now linked to this one; {count} {resources} moved."
   },
   "announcements": {
     "warning": "Warning",
@@ -1181,7 +1186,7 @@
     "error_no_completion_shell": "{shell} has no programmable completion",
     "requires_privileges": "{action} requires elevated privileges.",
     "escalate_prompt": "Escalate? [Y/n]: ",
-    "running_in_mode_label": "Mode",
+    "running_in_mode_label": "Running in mode",
     "client": {
       "err_connect": "Error: cannot connect to server at {server}",
       "err_connect_hint_network": "Check your network connection and server address.",
@@ -1221,6 +1226,9 @@
       "create_url_label": "URL:",
       "create_token_label": "Delete token:",
       "create_token_once": "(save the delete token — it will not be shown again)",
+      "create_token_saved_label": "Owner token (saved):",
+      "create_token_saved_once": "(saved to your CLI config and reused for future commands)",
+      "create_token_saved_path": "Saved your owner token to {path}",
       "get_usage": "usage: get <id>",
       "delete_usage": "usage: delete <id> <token>",
       "delete_ok": "paste {id} deleted",
@@ -1291,9 +1299,9 @@
       "help_flag_limit": "Number of pastes per page (default: 20)",
       "help_flag_page": "Page number (default: 1)",
       "help_head_global_flags": "Other flags:",
-      "help_flag_server_required": "Server base URL (required; or set $CAIRNBIN_SERVER_PRIMARY)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "Server base URL (default: {site})",
-      "help_flag_token": "Operator/owner API token (or set $CAIRNBIN_TOKEN)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "Read the API token from file",
       "help_flag_json": "Output machine-readable JSON (alias for --output json)",
       "help_flag_output": "Output format: json, table, plain (default: plain)",
@@ -1655,7 +1663,13 @@
     "tor_state_idle": "Idle",
     "tor_state_running": "Running",
     "tor_state_found": "Match found",
-    "command_failed": "{binary}: command failed; see the server log for details."
+    "command_failed": "{binary}: command failed; see the server log for details.",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Listening on",
+    "banner_started_label": "Server started on",
+    "banner_admin_token_label": "Admin token (shown once)"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "Create Paste"
+      },
+      "recent": {
+        "label": "Recent Pastes"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "Database Connection Problem - {app_name}",
         "body": "DATABASE CONNECTION PROBLEM\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nThe database connection has failed repeatedly since {since}.\nLast error: {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "Database Recovered - {app_name}",
+        "body": "DATABASE RECOVERED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nThe outage began at {since} and lasted {duration}.\nLocal writes applied to the remote database: {replayed}\nConflicts where the remote value was kept: {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "Server Started - {app_name}",

@@ -178,6 +178,7 @@ type OwnerDB interface {
 	UpdateOwnerToken(ownerID string, id int64, name string, expiresAt *time.Time, maxActive int) error
 	RevokeOwnerToken(ownerID string, id int64) error
 	DeleteOwner(ownerID string) (tokenCount, resourceCount int64, err error)
+	MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName string, maxActive int) (resourceCount, tokenCount int64, err error)
 	CountOwnerResources(ownerID string) (int64, error)
 	ConsumeTokenViewNonce(nonce string, expiresAt time.Time) (bool, error)
 	DeleteExpiredTokenViewNonces() (int64, error)
@@ -286,8 +287,8 @@ func (s *SQLiteDB) WriteWithTimeout(ctx context.Context, timeout time.Duration, 
 		if err != nil {
 			return err
 		}
+		defer func() { _ = tx.Rollback() }()
 		if err := fn(tx); err != nil {
-			_ = tx.Rollback()
 			return err
 		}
 		return tx.Commit()
@@ -351,6 +352,12 @@ func newDatabaseWithToken(dbType, path, token string, pool PoolConfig) (DB, erro
 	case "libsql", "turso":
 		db, err = newLibSQLDB(path, token, pool)
 	case "sqlite", "sqlite2", "sqlite3", "":
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), "file:") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), "sqlite:") {
+			path, err = ResolveSQLitePath(path, "")
+			if err != nil {
+				return nil, err
+			}
+		}
 		db, err = newSQLiteDB(path, pool)
 	default:
 		db, err = newSQLiteDB(path, pool)
@@ -362,6 +369,9 @@ func newDatabaseWithToken(dbType, path, token string, pool PoolConfig) (DB, erro
 }
 
 func newSQLiteDB(path string, pool PoolConfig) (*SQLiteDB, error) {
+	if !filepath.IsAbs(path) || strings.Contains(path, "://") || strings.HasPrefix(path, "file:") {
+		return nil, fmt.Errorf("SQLite open requires a resolved absolute file path")
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("create db dir: %w", err)
 	}
@@ -369,10 +379,7 @@ func newSQLiteDB(path string, pool PoolConfig) (*SQLiteDB, error) {
 	if pool.MaxOpen <= 0 {
 		pool = DefaultPool()
 	}
-	base := path
-	if !strings.HasPrefix(base, "file:") {
-		base = "file:" + base
-	}
+	base := "file:" + path
 	pragmas := "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 	writeDB, err := sql.Open("sqlite", base+pragmas+"&_txlock=immediate")
 	if err != nil {
@@ -2102,6 +2109,137 @@ func (s *SQLiteDB) DeleteOwner(ownerID string) (tokenCount, resourceCount int64,
 		return 0, 0, err
 	}
 	return tokenCount, resourceCount, nil
+}
+
+// MergeOwners moves one anonymous owner's resources and credentials into another
+// owner atomically, preserving unique linked-token names.
+func (s *SQLiteDB) MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName string, maxActive int) (resourceCount, tokenCount int64, err error) {
+	if sourceOwnerID == "" || targetOwnerID == "" || sourceOwnerID == targetOwnerID || sourceOwnerID == "system" || targetOwnerID == "system" {
+		return 0, 0, fmt.Errorf("invalid owner merge")
+	}
+	sourcePrimaryName = strings.TrimSpace(sourcePrimaryName)
+	if sourcePrimaryName == "" {
+		return 0, 0, fmt.Errorf("source primary token name is required")
+	}
+	if maxActive < 0 {
+		return 0, 0, fmt.Errorf("invalid linked token limit")
+	}
+	ctx, cancel := dbCtx(dbTxTimeout)
+	defer cancel()
+	err = s.Write(ctx, func(tx WriteTx) error {
+		for _, ownerID := range []string{sourceOwnerID, targetOwnerID} {
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM owners WHERE id = ?`, ownerID).Scan(&count); err != nil {
+				return err
+			}
+			if count != 1 {
+				return fmt.Errorf("owner %q not found", ownerID)
+			}
+		}
+		var activeCount int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens WHERE owner_id IN (?, ?) AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > strftime('%s','now'))`, sourceOwnerID, targetOwnerID).Scan(&activeCount); err != nil {
+			return err
+		}
+		var activePrimaryCount int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'primary' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > strftime('%s','now'))`, sourceOwnerID).Scan(&activePrimaryCount); err != nil {
+			return err
+		}
+		if activeCount+activePrimaryCount > maxActive {
+			return fmt.Errorf("linked token limit exceeded: merging would require %d active linked tokens; limit is %d", activeCount+activePrimaryCount, maxActive)
+		}
+		usedNames := make(map[string]struct{})
+		nameRows, err := tx.QueryContext(ctx, `SELECT name FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND name IS NOT NULL`, targetOwnerID)
+		if err != nil {
+			return err
+		}
+		for nameRows.Next() {
+			var name string
+			if err := nameRows.Scan(&name); err != nil {
+				_ = nameRows.Close()
+				return err
+			}
+			usedNames[name] = struct{}{}
+		}
+		if err := nameRows.Close(); err != nil {
+			return err
+		}
+		type ownerToken struct {
+			id    int64
+			kind  string
+			scope string
+			name  string
+		}
+		tokenRows, err := tx.QueryContext(ctx, `SELECT id, kind, scope, COALESCE(name, '') FROM api_tokens WHERE owner_id = ? ORDER BY kind, id`, sourceOwnerID)
+		if err != nil {
+			return err
+		}
+		var tokens []ownerToken
+		for tokenRows.Next() {
+			var token ownerToken
+			if err := tokenRows.Scan(&token.id, &token.kind, &token.scope, &token.name); err != nil {
+				_ = tokenRows.Close()
+				return err
+			}
+			tokens = append(tokens, token)
+		}
+		if err := tokenRows.Close(); err != nil {
+			return err
+		}
+		uniqueName := func(name string) string {
+			candidate := name
+			for suffix := 2; ; suffix++ {
+				if _, exists := usedNames[candidate]; !exists {
+					usedNames[candidate] = struct{}{}
+					return candidate
+				}
+				candidate = fmt.Sprintf("%s (%d)", name, suffix)
+			}
+		}
+		for _, token := range tokens {
+			name := token.name
+			kind := token.kind
+			scope := token.scope
+			if kind == "primary" {
+				name = sourcePrimaryName
+				kind = "linked"
+				scope = "read-write"
+			} else if kind != "linked" {
+				return fmt.Errorf("owner %q has unsupported token kind %q", sourceOwnerID, kind)
+			}
+			name = uniqueName(name)
+			if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET owner_id = ?, resource_id = ?, kind = ?, scope = ?, name = ? WHERE id = ? AND owner_id = ?`, targetOwnerID, targetOwnerID, kind, scope, name, token.id, sourceOwnerID); err != nil {
+				return err
+			}
+		}
+		tokenCount = int64(len(tokens))
+		result, err := tx.ExecContext(ctx, `UPDATE pastes SET owner_id = ? WHERE owner_id = ?`, targetOwnerID, sourceOwnerID)
+		if err != nil {
+			return err
+		}
+		resourceCount, err = result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE owners SET last_seen_at = strftime('%s','now') WHERE id = ?`, targetOwnerID); err != nil {
+			return err
+		}
+		result, err = tx.ExecContext(ctx, `DELETE FROM owners WHERE id = ?`, sourceOwnerID)
+		if err != nil {
+			return err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if deleted != 1 {
+			return fmt.Errorf("owner %q not found", sourceOwnerID)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return resourceCount, tokenCount, nil
 }
 
 // CountOwnerResources returns the number of resources currently owned by ownerID.

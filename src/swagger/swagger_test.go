@@ -589,6 +589,28 @@ func TestServeUIUsesRuntimeAndGeneratedThemeStylesheets(t *testing.T) {
 	}
 }
 
+func TestServeUIThemeToggleUsesCanonicalCSRFForm(t *testing.T) {
+	h := swagger.New("API", "1.0.0", "", "")
+	h.SetAssetPrefixResolver(func(*http.Request) string { return "/mount" })
+	h.SetCSRFTokenResolver(func(*http.Request) string { return "csrf-test-value" })
+	rec := httptest.NewRecorder()
+	h.ServeUI(rec, httptest.NewRequest(http.MethodGet, "/mount/server/docs/swagger", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`class="theme-toggle-form"`,
+		`action="/mount/server/preferences"`,
+		`name="csrf_token" value="csrf-test-value"`,
+		`name="theme"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Swagger theme form is missing %q", want)
+		}
+	}
+	if strings.Contains(body, `action="/mount/theme"`) {
+		t.Fatal("Swagger theme form uses the retired /theme route")
+	}
+}
+
 func TestThemeCSSHandlerUsesPaletteAndRevalidates(t *testing.T) {
 	h := swagger.New("API", "1.0.0", "", "")
 	serve := h.ThemeCSSHandler()

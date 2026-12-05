@@ -652,6 +652,30 @@ func TestDetectClientType(t *testing.T) {
 	}
 }
 
+func TestDetectClientTypeExactAcceptAndAPIFormats(t *testing.T) {
+	cases := []struct {
+		name, path, accept, userAgent, want string
+	}{
+		{"substring media type is not explicit", "/", "application/jsonp", "Mozilla/5.0", "html"},
+		{"zero quality is not explicit", "/", "application/json;q=0", "Mozilla/5.0", "html"},
+		{"API browser defaults to JSON", "/api/v1/pastes", "", "Mozilla/5.0", "json"},
+		{"API client defaults to text", "/api/v1/pastes", "", "curl/8.0", "text"},
+		{"API JSON beats text client", "/api/v1/pastes", "application/json", "curl/8.0", "json"},
+		{"API unsupported Accept falls through to client", "/api/v1/pastes", "text/html", "curl/8.0", "text"},
+		{"API txt path is text", "/api/v1/pastes.txt", "application/json", "Mozilla/5.0", "text"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r.Header.Set("Accept", tc.accept)
+			r.Header.Set("User-Agent", tc.userAgent)
+			if got := detectClientType(r); got != tc.want {
+				t.Errorf("detectClientType() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // ─── formatUptime ─────────────────────────────────────────────────────────────
 
 func TestFormatUptime(t *testing.T) {
@@ -1531,7 +1555,12 @@ func TestHandleServiceWorker(t *testing.T) {
 				"const CACHE_OPERATION_TIMEOUT_MS = 1000;",
 				"withTimeout(fetch(request), NAV_TIMEOUT_MS)",
 				"async function fetchNavigation(request)",
-				"return withTimeout(fetch(request), NAV_TIMEOUT_MS);",
+				"const deadline = Date.now() + NAV_TIMEOUT_MS;",
+				"error.code = 'TIMEOUT';",
+				"if (error && error.code === 'TIMEOUT') throw error;",
+				"return withTimeout(fetch(request), remaining);",
+				"const remaining = deadline - Date.now();",
+				"return withTimeout(fetch(request), remaining);",
 				"withTimeout(cache.match(request), CACHE_OPERATION_TIMEOUT_MS)",
 				"withTimeout(cache.put(request, response.clone()), CACHE_OPERATION_TIMEOUT_MS)",
 				"if (response.ok && !response.redirected)",
@@ -1697,13 +1726,14 @@ func TestHandleHomepageAPI(t *testing.T) {
 		Data struct {
 			Title       string        `json:"title"`
 			Description string        `json:"description"`
+			Actions     []interface{} `json:"actions"`
 			Sections    []interface{} `json:"sections"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
 		t.Fatalf("decode homepage response: %v", err)
 	}
-	if !body.OK || body.Data.Title != "Paste Sharing" || body.Data.Description == "" || len(body.Data.Sections) != 1 {
+	if !body.OK || body.Data.Title != "Paste Sharing" || body.Data.Description == "" || len(body.Data.Actions) != 2 || len(body.Data.Sections) != 0 {
 		t.Fatalf("homepage response = %#v, want the declared localized homepage model", body)
 	}
 }
@@ -3000,8 +3030,6 @@ func TestBuildHealthResponse(t *testing.T) {
 		}
 
 		cfg.Server.Database.Type = "libsql"
-		cfg.Server.Database.Cache.Enabled = true
-		cfg.Server.Database.Cache.OfflineMode = true
 		failed := newServerWithDB(cfg, &stubDB{pingErr: os.ErrClosed, fallbackAvailable: true})
 		failed.RefreshCoreHealthChecks()
 		remote := failed.buildHealthResponse("en")
@@ -3063,9 +3091,9 @@ func TestNVDHealthCheckValidatesStoredCVEArray(t *testing.T) {
 		want    string
 	}{
 		{name: "valid cve array", content: `[{"id":"CVE-2026-1234"}]`, want: "ok"},
-		{name: "empty array", content: `[]`, want: "error"},
-		{name: "api response envelope is not the stored format", content: `{"vulnerabilities":[{"cve":{"id":"CVE-2026-1234"}}]}`, want: "error"},
-		{name: "missing id", content: `[{"description":"no id"}]`, want: "error"},
+		{name: "empty array", content: `[]`, want: "degraded"},
+		{name: "api response envelope is not the stored format", content: `{"vulnerabilities":[{"cve":{"id":"CVE-2026-1234"}}]}`, want: "degraded"},
+		{name: "missing id", content: `[{"description":"no id"}]`, want: "degraded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -3393,8 +3421,11 @@ func TestHandleHomeNilTemplates(t *testing.T) {
 		if data["title"] != "Paste Sharing" {
 			t.Errorf("home JSON title = %v, want %q", data["title"], "Paste Sharing")
 		}
-		if sections, ok := data["sections"].([]interface{}); !ok || len(sections) != 1 {
-			t.Errorf("home JSON sections = %#v, want the declared section", data["sections"])
+		if actions, ok := data["actions"].([]interface{}); !ok || len(actions) != 2 {
+			t.Errorf("home JSON actions = %#v, want the declared actions", data["actions"])
+		}
+		if sections, ok := data["sections"].([]interface{}); !ok || len(sections) != 0 {
+			t.Errorf("home JSON sections = %#v, want no sections", data["sections"])
 		}
 	})
 
@@ -3596,6 +3627,52 @@ func TestHandleRecentSearchAndSort(t *testing.T) {
 			t.Fatalf("status = %d, want 200\nbody: %s", w.Code, w.Body.String())
 		}
 	})
+}
+
+func TestHandleRecentOwnedPastesListsOnlyAuthenticatedOwnersPastes(t *testing.T) {
+	s, primary := ownerTokenTestServer(t)
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	owned := &model.Paste{ID: "owner-paste", OwnerID: "owner-test", Title: "My private paste", Content: "owner content", Language: "text", Visibility: model.VisibilityUnlisted}
+	if err := s.db.CreatePaste(owned); err != nil {
+		t.Fatalf("seed owned paste: %v", err)
+	}
+	seedRecentPaste(t, s, "public-paste", "Another owner's paste", "public content")
+
+	r := httptest.NewRequest(http.MethodGet, "/pastes?scope=owned", nil)
+	r.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	r.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	s.handleRecent(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("owned-paste page status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "My private paste") || !strings.Contains(body, "/remove/owner-paste") {
+		t.Errorf("owned-paste page did not show the owned paste and delete route")
+	}
+	if strings.Contains(body, "Another owner's paste") {
+		t.Errorf("owned-paste page exposed another owner's paste")
+	}
+}
+
+func TestHandleRecentOwnedPastesSendsAnonymousVisitorToRestore(t *testing.T) {
+	s := newRecentTestServer(t)
+	r := httptest.NewRequest(http.MethodGet, "/pastes?scope=owned", nil)
+	r.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	s.handleRecent(w, r)
+
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("owned-paste redirect status = %d, want 303", w.Code)
+	}
+	if got, want := w.Header().Get("Location"), "/server/preferences/tokens?return_to=%2Fpastes%3Fscope%3Downed"; got != want {
+		t.Fatalf("restore location = %q, want %q", got, want)
+	}
 }
 
 // TestHandleRecentPreferenceCookies verifies handleRecent's read/write of the

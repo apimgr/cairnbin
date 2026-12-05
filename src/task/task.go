@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -27,6 +28,7 @@ import (
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/domainutil"
 	"github.com/apimgr/cairnbin/src/common/retry"
+	"github.com/apimgr/cairnbin/src/common/sourcehealth"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/maintenance"
 	"github.com/apimgr/cairnbin/src/updater"
@@ -322,6 +324,14 @@ func securityFetchTask(name, dir string, sources []Source, client *http.Client) 
 			if src.Name == "" || src.URL == "" {
 				continue
 			}
+			sourceID := strings.TrimSuffix(filepath.Base(src.Name), filepath.Ext(src.Name))
+			healthID := sourceID
+			if name == "blocklist_update" {
+				healthID = "blocklist_" + sourceID
+			}
+			if sourcehealth.Gone(healthID) {
+				continue
+			}
 			dst := filepath.Join(dir, filepath.Base(src.Name))
 			var downloadErr error
 			if name == "blocklist_update" {
@@ -330,9 +340,17 @@ func securityFetchTask(name, dir string, sources []Source, client *http.Client) 
 				downloadErr = downloadFileWithClient(ctx, src.URL, dst, client)
 			}
 			if downloadErr != nil {
+				var statusErr *retry.StatusError
+				if errors.As(downloadErr, &statusErr) {
+					sourcehealth.RecordResponse(healthID, src.URL, statusErr.Code)
+					if statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusGone {
+						continue
+					}
+				}
 				log.Printf("%s: %s: %v (keeping existing copy)", name, src.Name, downloadErr)
 				continue
 			}
+			sourcehealth.RecordResponse(healthID, src.URL, http.StatusOK)
 			updated++
 			if name == "blocklist_update" {
 				stamp := strings.TrimSuffix(filepath.Base(src.Name), filepath.Ext(src.Name)) + ".last_updated"

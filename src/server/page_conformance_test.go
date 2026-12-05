@@ -24,6 +24,7 @@ import (
 	"github.com/apimgr/cairnbin/src/handler/compat"
 	"github.com/apimgr/cairnbin/src/mcp"
 	"github.com/apimgr/cairnbin/src/metric"
+	"github.com/apimgr/cairnbin/src/model"
 	"github.com/apimgr/cairnbin/src/swagger"
 	"github.com/go-chi/chi/v5"
 )
@@ -169,6 +170,92 @@ func TestRegisteredPagesConform(t *testing.T) {
 	assertPageConformance(t, "error", response.Body.String())
 }
 
+func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
+	cfg := config.DefaultConfig()
+	s := newMinimalServer(cfg)
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+
+	paste := &model.Paste{
+		ID:        "line-number-test",
+		Title:     "Line number test",
+		Language:  "yaml",
+		Content:   "server:\nprimary: http://localhost",
+		CreatedAt: time.Now().UTC(),
+	}
+	data := s.pageData()
+	data["Paste"] = paste
+	data["Content"] = handler.HighlightedContent(paste, true)
+	data["ContentLabel"] = "YAML"
+	data["ID"] = paste.ID
+	data["OwnerTokenSaved"] = false
+	data["IsImage"], data["IsAudio"], data["IsVideo"] = false, false, false
+	data["IsMarkdown"], data["IsActiveContent"], data["IsBinary"] = false, false, false
+
+	request := httptest.NewRequest(http.MethodGet, "http://example.test/line-number-test", nil)
+	page, err := s.renderTemplateToString(request, "paste.html", data)
+	if err != nil {
+		t.Fatalf("render paste page: %v", err)
+	}
+	doc, err := html.Parse(strings.NewReader(page))
+	if err != nil {
+		t.Fatalf("parse rendered paste page: %v", err)
+	}
+
+	var pasteCode *html.Node
+	var findPasteCode func(*html.Node)
+	findPasteCode = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == "div" && hasHTMLAttribute(node, "id", "paste-code") {
+			pasteCode = node
+			return
+		}
+		for child := node.FirstChild; child != nil && pasteCode == nil; child = child.NextSibling {
+			findPasteCode(child)
+		}
+	}
+	findPasteCode(doc)
+	if pasteCode == nil {
+		t.Fatal("rendered paste page has no paste-code container")
+	}
+	var firstElement *html.Node
+	for child := pasteCode.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == html.ElementNode {
+			firstElement = child
+			break
+		}
+	}
+	if firstElement == nil || firstElement.Data == "pre" || firstElement.Data == "code" {
+		t.Fatalf("paste-code first element = %v, want direct Chroma markup without an extra pre/code wrapper", firstElement)
+	}
+	var hasLineTable bool
+	var findLineTable func(*html.Node)
+	findLineTable = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == "table" {
+			hasLineTable = true
+			return
+		}
+		for child := node.FirstChild; child != nil && !hasLineTable; child = child.NextSibling {
+			findLineTable(child)
+		}
+	}
+	findLineTable(pasteCode)
+	if !hasLineTable {
+		t.Fatal("paste-code has no Chroma line-number table")
+	}
+}
+
+func hasHTMLAttribute(node *html.Node, key, value string) bool {
+	for _, attr := range node.Attr {
+		if attr.Key == key && attr.Val == value {
+			return true
+		}
+	}
+	return false
+}
+
 type pageConformanceDB struct {
 	*stubDB
 	report *database.SecurityReport
@@ -303,6 +390,21 @@ func assertPageConformance(t *testing.T, name, source string) {
 	var walk func(*html.Node)
 	walk = func(node *html.Node) {
 		if node.Type == html.ElementNode {
+			if node.Data == "button" && hasClass(node, "copy-btn") {
+				hasCopyHook := false
+				for _, attribute := range node.Attr {
+					if attribute.Key == "data-js-copy" {
+						hasCopyHook = true
+						break
+					}
+				}
+				if !hasCopyHook {
+					t.Errorf("%s contains a Copy button without data-js-copy", name)
+				}
+				if attr(node, "aria-live") != "polite" {
+					t.Errorf("%s contains a Copy button without aria-live=polite", name)
+				}
+			}
 			if node.Data == "style" {
 				t.Errorf("%s contains a style element", name)
 			}

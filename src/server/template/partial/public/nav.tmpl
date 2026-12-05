@@ -1,7 +1,7 @@
 {{define "navlinklist"}}
   {{range .NavLinks}}
   {{if not (and (eq (len $.NavLinks) 1) (eq .Path "/") (eq $.CurrentPath (path "/")))}}
-  <a class="nav-link{{if eq $.CurrentPath (path .Path)}} active{{end}}" href="{{path .Path}}" {{if eq $.CurrentPath (path .Path)}}aria-current="page"{{end}}>{{t $.Lang .LabelKey}}</a>
+  <a class="nav-link" href="{{path .Path}}" {{if eq $.CurrentPath (path .Path)}}aria-current="page"{{end}}>{{t $.Lang .LabelKey}}</a>
   {{end}}
   {{end}}
 {{end}}

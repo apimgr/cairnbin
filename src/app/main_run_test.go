@@ -2,17 +2,21 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/apimgr/cairnbin/src/common/banner"
 	"github.com/apimgr/cairnbin/src/config"
+	"github.com/apimgr/cairnbin/src/server/banner"
 )
 
 type startupOutputBuffer struct {
@@ -37,12 +41,13 @@ func TestStartupOutputContract(t *testing.T) {
 	})
 
 	var console startupOutputBuffer
-	emitStartupOutput(&console, banner.BannerConfig{
-		AppName:   "cairnbin",
-		Version:   "devel",
-		AppMode:   "debug",
-		PublicURL: "http://pste.us",
-	}, "0.0.0.0:64080", "server.yml")
+	emitStartupOutput(&console, banner.ServerBannerInfo{
+		AppName:         "cairnbin",
+		Version:         "devel",
+		AppMode:         "development [debugging]",
+		StartupDatetime: "December 04, 2026 at 18:19:15 EST",
+		URLs:            []string{"http://pste.us"},
+	}, false, "0.0.0.0:64080", "server.yml")
 
 	if console.writes != 1 {
 		t.Errorf("startup console used %d writes, want one contiguous banner write", console.writes)
@@ -65,15 +70,14 @@ func TestStartupOutputContract(t *testing.T) {
 	logOutput.Reset()
 	var firstRunConsole startupOutputBuffer
 	oneTimeToken := "adm_12345678901234567890123456789012"
-	emitStartupOutput(&firstRunConsole, banner.BannerConfig{
-		AppName:                "cairnbin",
-		Version:                "devel",
-		AppMode:                "production",
-		PublicURL:              "http://pste.us",
-		FirstRun:               true,
-		OperatorToken:          oneTimeToken,
-		OperatorTokenGenerated: true,
-	}, "0.0.0.0:64080", "server.yml")
+	emitStartupOutput(&firstRunConsole, banner.ServerBannerInfo{
+		AppName:         "cairnbin",
+		Version:         "devel",
+		AppMode:         "production",
+		StartupDatetime: "December 04, 2026 at 18:19:15 EST",
+		URLs:            []string{"http://pste.us"},
+		AdminToken:      oneTimeToken,
+	}, true, "0.0.0.0:64080", "server.yml")
 	if !strings.Contains(firstRunConsole.String(), "Admin token (shown once): "+oneTimeToken+"\n") {
 		t.Errorf("first-run banner omitted the one-time token disclosure: %q", firstRunConsole.String())
 	}
@@ -85,17 +89,20 @@ func TestStartupOutputContract(t *testing.T) {
 	}
 
 	var restartConsole startupOutputBuffer
-	emitStartupOutput(&restartConsole, banner.BannerConfig{
-		AppName: "cairnbin", Version: "devel", AppMode: "production", PublicURL: "http://pste.us",
-		OperatorToken: oneTimeToken,
-	}, "0.0.0.0:64080", "server.yml")
-	if !strings.Contains(restartConsole.String(), "Admin token: adm_..."+oneTimeToken[len(oneTimeToken)-4:]+"\n") || strings.Contains(restartConsole.String(), oneTimeToken) {
-		t.Errorf("restart banner did not mask the operator token: %q", restartConsole.String())
+	emitStartupOutput(&restartConsole, banner.ServerBannerInfo{
+		AppName:         "cairnbin",
+		Version:         "devel",
+		AppMode:         "production",
+		StartupDatetime: "December 04, 2026 at 18:19:15 EST",
+		URLs:            []string{"http://pste.us"},
+	}, false, "0.0.0.0:64080", "server.yml")
+	if strings.Contains(restartConsole.String(), "Admin token") || strings.Contains(restartConsole.String(), oneTimeToken) {
+		t.Errorf("restart banner disclosed the operator token: %q", restartConsole.String())
 	}
 }
 
-func TestConfiguredSQLiteDatabasePathUsesDataDirectory(t *testing.T) {
-	dataDir := t.TempDir()
+func TestConfiguredSQLiteDatabasePathUsesDatabaseDirectory(t *testing.T) {
+	dataDir := appTestTempDir(t)
 	configuredPath := filepath.Join("custom", "server.db")
 	cfg := config.DefaultConfig()
 	cfg.Server.Database.Type = "sqlite"
@@ -108,9 +115,9 @@ func TestConfiguredSQLiteDatabasePathUsesDataDirectory(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatalf("close configured database: %v", err)
 	}
-	wantPath := filepath.Join(dataDir, configuredPath)
+	wantPath := filepath.Join(dataDir, "db", configuredPath)
 	if _, err := os.Stat(wantPath); err != nil {
-		t.Fatalf("database was not created under data directory at %q: %v", wantPath, err)
+		t.Fatalf("database was not created under database directory at %q: %v", wantPath, err)
 	}
 	if got := configuredSQLiteDatabasePath(configuredPath, dataDir); got != wantPath {
 		t.Fatalf("resolved database path = %q, want %q", got, wantPath)
@@ -140,9 +147,68 @@ func TestEarlyListenAddresses(t *testing.T) {
 
 // runCapture calls run() with the given args and returns (exitCode, stdout, stderr).
 func runCapture(args ...string) (int, string, string) {
+	if shouldIsolateMaintenanceRun(args) {
+		return runCaptureProcess(args...)
+	}
 	var out, errOut strings.Builder
 	code := run(args, &out, &errOut)
 	return code, out.String(), errOut.String()
+}
+
+func shouldIsolateMaintenanceRun(args []string) bool {
+	if os.Geteuid() != 0 || os.Getenv("CAIRNBIN_RUN_CAPTURE_HELPER") == "1" {
+		return false
+	}
+	for i, arg := range args {
+		if arg == "--maintenance" {
+			return i+1 < len(args) && args[i+1] != "help" && args[i+1] != "--help"
+		}
+		if strings.HasPrefix(arg, "--maintenance=") {
+			operation := strings.TrimPrefix(arg, "--maintenance=")
+			return operation != "help" && operation != "--help"
+		}
+	}
+	return false
+}
+
+func runCaptureProcess(args ...string) (int, string, string) {
+	payload, err := json.Marshal(args)
+	if err != nil {
+		return 1, "", err.Error()
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRunCaptureHelperProcess$")
+	cmd.Env = append(os.Environ(), "CAIRNBIN_RUN_CAPTURE_HELPER=1")
+	cmd.Stdin = bytes.NewReader(payload)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err = cmd.Run()
+	if err == nil {
+		return 0, stdout.String(), stderr.String()
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode(), stdout.String(), stderr.String()
+	}
+	return 1, stdout.String(), stderr.String() + err.Error()
+}
+
+func TestRunCaptureHelperProcess(t *testing.T) {
+	if os.Getenv("CAIRNBIN_RUN_CAPTURE_HELPER") != "1" {
+		return
+	}
+	payload, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		t.Fatalf("read run arguments: %v", err)
+	}
+	var args []string
+	if err := json.Unmarshal(payload, &args); err != nil {
+		t.Fatalf("decode run arguments: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run(args, &stdout, &stderr)
+	_, _ = os.Stdout.Write(stdout.Bytes())
+	_, _ = os.Stderr.Write(stderr.Bytes())
+	os.Exit(code)
 }
 
 // TestRunHelp covers the --help and -h paths.
@@ -707,7 +773,7 @@ func TestRunMultipleFlagsBeforeHelp(t *testing.T) {
 // returns a restore func. Call defer restore() at the top of the test.
 func tempDBPath(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := appTestTempDir(t)
 	t.Setenv("DB_PATH", filepath.Join(dir, "test.db"))
 	// Prevent any config file from overriding the DB path.
 	t.Setenv("CONFIG_DIR", dir)
@@ -811,7 +877,7 @@ func TestRunMaintenanceEmailRejectsInvalidOptions(t *testing.T) {
 // directory need not hold a server.yml; config.Load handles missing files
 // gracefully. run() exits before entering the server-startup section.
 func TestRunStatusWithConfig(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := appTestTempDir(t)
 	code, _, _ := runCapture("--config", tmp, "--status")
 	if code != 0 && code != 1 {
 		t.Errorf("--config --status: exit %d, want 0 or 1", code)
@@ -819,7 +885,7 @@ func TestRunStatusWithConfig(t *testing.T) {
 }
 
 func TestRunStatusDoesNotMigrateConfig(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := appTestTempDir(t)
 	configPath := filepath.Join(tmp, "server.yml")
 	contents := []byte("server:\n  port: '64001'\n  branding:\n    site_title: legacy title\n")
 	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
@@ -855,7 +921,7 @@ func TestRunStatusUsesHealthResponseStatus(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/api/v1/server/healthz" || r.Header.Get("Accept") != "application/json" {
+				if r.URL.Path != "/api/healthz" || r.Header.Get("Accept") != "application/json" {
 					t.Errorf("unexpected status request: %s accept=%q", r.URL.Path, r.Header.Get("Accept"))
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -864,10 +930,13 @@ func TestRunStatusUsesHealthResponseStatus(t *testing.T) {
 			defer server.Close()
 			parts := strings.Split(server.Listener.Addr().String(), ":")
 			port := parts[len(parts)-1]
-			tmp := t.TempDir()
+			tmp := appTestTempDir(t)
 			contents := []byte("server:\n  address: 127.0.0.1\n  port: '" + port + "'\n  api_version: v1\n")
 			if err := os.WriteFile(filepath.Join(tmp, "server.yml"), contents, 0o600); err != nil {
 				t.Fatal(err)
+			}
+			if got := config.PeekServerPort(filepath.Join(tmp, "server.yml")); got != port {
+				t.Fatalf("server.yml port peek = %q, want %q", got, port)
 			}
 			t.Setenv("PORT", "")
 			t.Setenv("LISTEN", "")
@@ -890,7 +959,7 @@ func TestRunStatusUsesHealthResponseStatus(t *testing.T) {
 func TestRunConfigFlagIsDirectory(t *testing.T) {
 	t.Setenv("CONFIG_DIR", "")
 	original, wasSet := os.LookupEnv("CONFIG_DIR")
-	tmp := t.TempDir()
+	tmp := appTestTempDir(t)
 	runCapture("--config", tmp, "--status")
 	if v, set := os.LookupEnv("CONFIG_DIR"); set != wasSet || v != original {
 		t.Errorf("CONFIG_DIR after run() = (%q, set=%v), want (%q, set=%v)", v, set, original, wasSet)

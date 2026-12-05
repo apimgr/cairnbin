@@ -33,3 +33,23 @@ func TestValidateLibSQLHTTPRestrictsTargetsToPrivateNetworks(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateLibSQLRejectsUnsupportedSchemesAndEmbeddedCredentials(t *testing.T) {
+	for _, rawURL := range []string{
+		"sqlite://localhost/db",
+		"ftp://localhost/db",
+		"https:///missing-host",
+	} {
+		if err := validateLibSQL(rawURL); err == nil || strings.Contains(err.Error(), "password") {
+			t.Errorf("validateLibSQL(%q) error = %v, want safe rejection", rawURL, err)
+		}
+	}
+	for _, rawURL := range []string{
+		"https://user:password@db.example.com",
+		"http://user:password@127.0.0.1:8080",
+	} {
+		if err := validateLibSQL(rawURL); err != nil {
+			t.Errorf("validateLibSQL(%q) rejected credential-bearing secret URL: %v", rawURL, err)
+		}
+	}
+}

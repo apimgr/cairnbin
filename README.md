@@ -204,8 +204,11 @@ Platform default paths:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SERVER_PRIMARY` | `https://pste.us` (embedded) | Server base URL override for self-hosted instances |
-| `CAIRNBIN_TOKEN` | unset | Operator/owner API token (overridden by `--token`; falls back to `cli.yml` `auth.token`) |
+| `CAIRNBIN_SERVER_PRIMARY` | unset | Project-specific server URL, checked before `DOMAIN` |
+| `DOMAIN` | unset | Server host or full URL; a host uses HTTPS unless `PORT=80` |
+| `PORT` | unset | Port added to `DOMAIN` when it contains a host rather than a full URL |
+| `CAIRNBIN_TOKEN` | unset | Operator/owner API token; takes precedence over `TOKEN`, then `cli.yml` `auth.token` |
+| `TOKEN` | unset | Generic API token fallback after `CAIRNBIN_TOKEN`; never saved to `cli.yml` |
 | `CAIRNBIN_SERVER_TIMEOUT` | `cli.yml` value | Server request timeout override |
 | `CAIRNBIN_SERVER_RETRY` | `cli.yml` value | Retry count override |
 | `CAIRNBIN_SERVER_RETRY_DELAY` | `cli.yml` value | Retry delay override |

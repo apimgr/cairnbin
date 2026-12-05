@@ -16,23 +16,26 @@ import (
 	"github.com/apimgr/cairnbin/src/model"
 )
 
-// LocalCacheConfig describes the optional SQLite read replica for a remote
-// libSQL database (AI.md PART 10).
+// LocalCacheConfig describes the required SQLite mirror for a remote libSQL
+// database (AI.md PART 8).
 type LocalCacheConfig struct {
-	Enabled      bool
-	Path         string
-	SyncInterval time.Duration
-	OfflineMode  bool
-	MaxAge       time.Duration
+	Enabled       bool
+	Path          string
+	SyncInterval  time.Duration
+	OfflineMode   bool
+	MaxAge        time.Duration
+	EncryptionKey []byte
 }
 
-// CachedDB keeps the remote libSQL database authoritative and serves paste
-// reads from a local SQLite snapshot while that snapshot remains fresh.
+// CachedDB keeps a local SQLite mirror for remote libSQL reads, writes, and
+// degraded operation.
 type CachedDB struct {
 	*SQLiteDB
 	remote        *SQLiteDB
 	cache         *SQLiteDB
 	config        LocalCacheConfig
+	syncing       atomic.Bool
+	replaying     atomic.Bool
 	dirty         atomic.Bool
 	syncMu        sync.Mutex
 	closeOnce     sync.Once
@@ -42,6 +45,9 @@ type CachedDB struct {
 	lastLogText   string
 	invalidatedMu sync.RWMutex
 	invalidated   map[string]struct{}
+	conflictMu    sync.Mutex
+	rateMu        sync.Mutex
+	rateLimits    map[string]rateLimitActivity
 }
 
 // NewDatabaseWithCache opens the configured database and optionally adds its
@@ -60,37 +66,45 @@ func newDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConf
 	primary, err := newDatabaseWithToken(dbType, path, token, pool)
 	var startupErr error
 	if err != nil {
-		if !cacheConfig.Enabled || !cacheConfig.OfflineMode || !strings.EqualFold(strings.TrimSpace(dbType), "libsql") && !strings.EqualFold(strings.TrimSpace(dbType), "turso") {
+		if !isRemoteDatabaseType(dbType) {
 			if primary == nil {
 				return nil, err
 			}
 			startupErr = err
 		} else {
-			openErr := err
-			fallback, fallbackErr := newLibSQLDBUninitialized(path, token, pool)
-			if fallbackErr != nil {
-				if primary == nil {
-					return nil, errors.Join(openErr, fallbackErr)
+			if primary == nil {
+				fallback, fallbackErr := newLibSQLDBUninitialized(path, token, pool)
+				if fallbackErr != nil {
+					return nil, errors.Join(err, fallbackErr)
 				}
-				startupErr = errors.Join(openErr, fallbackErr)
-			} else {
 				primary = fallback
 			}
+			startupErr = err
 		}
 	}
-	if !cacheConfig.Enabled || !strings.EqualFold(strings.TrimSpace(dbType), "libsql") && !strings.EqualFold(strings.TrimSpace(dbType), "turso") {
+	if !isRemoteDatabaseType(dbType) {
 		return primary, startupErr
 	}
 	remote, ok := primary.(*SQLiteDB)
 	if !ok {
-		return primary, errors.Join(startupErr, fmt.Errorf("database cache requires the libSQL driver"))
+		return nil, errors.Join(startupErr, fmt.Errorf("database mirror requires the libSQL driver"))
 	}
 	cached, err := newCachedDB(remote, cacheConfig, true)
 	if err != nil {
-		log.Printf("WARN: database cache unavailable; continuing with the configured database: %v", err)
-		return primary, startupErr
+		_ = remote.Close()
+		return nil, errors.Join(startupErr, fmt.Errorf("initialize local database mirror: %w", err))
+	}
+	if startupErr != nil && cached.hasCompletedSync() {
+		if err := cached.SetDegraded(true); err != nil {
+			_ = cached.Close()
+			return nil, errors.Join(startupErr, fmt.Errorf("start from local database mirror: %w", err))
+		}
 	}
 	return cached, startupErr
+}
+
+func isRemoteDatabaseType(dbType string) bool {
+	return strings.EqualFold(strings.TrimSpace(dbType), "libsql") || strings.EqualFold(strings.TrimSpace(dbType), "turso")
 }
 
 func newCachedDB(remote *SQLiteDB, cfg LocalCacheConfig, startBackgroundSync bool) (*CachedDB, error) {
@@ -116,13 +130,44 @@ func newCachedDB(remote *SQLiteDB, cfg LocalCacheConfig, startBackgroundSync boo
 	}
 	if err := cache.Write(context.Background(), func(tx WriteTx) error {
 		_, err := tx.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS database_cache_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS mirror_journal (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT,
+			table_name TEXT NOT NULL,
+			row_key TEXT NOT NULL,
+			op TEXT NOT NULL CHECK(op IN ('insert','update','delete')),
+			row_data TEXT,
+			base_updated_at TEXT,
+			base_row TEXT,
+			written_at TEXT NOT NULL
+		)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS cache_meta (table_name TEXT PRIMARY KEY, synced_at TEXT NOT NULL, watermark TEXT NOT NULL DEFAULT '')`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS mirror_conflicts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			table_name TEXT NOT NULL,
+			row_key TEXT NOT NULL,
+			local_updated_at TEXT NOT NULL,
+			remote_updated_at TEXT NOT NULL
+		)`)
 		return err
 	}); err != nil {
 		_ = cache.Close()
 		return nil, fmt.Errorf("initialize local database cache state: %w", err)
 	}
-	cached := &CachedDB{SQLiteDB: remote, remote: remote, cache: cache, config: cfg, loopDone: make(chan struct{}), invalidated: make(map[string]struct{})}
-	cached.dirty.Store(!cached.snapshotAgeValid())
+	if err := installMirrorJournalTriggers(context.Background(), cache.db.DB); err != nil {
+		_ = cache.Close()
+		return nil, fmt.Errorf("install local mirror journal: %w", err)
+	}
+	cached := &CachedDB{SQLiteDB: remote, remote: remote, cache: cache, config: cfg, loopDone: make(chan struct{}), invalidated: make(map[string]struct{}), rateLimits: make(map[string]rateLimitActivity)}
+	cached.dirty.Store(!cached.hasCompletedSync())
 	if startBackgroundSync {
 		ctx, cancel := context.WithCancel(context.Background())
 		cached.cancel = cancel
@@ -134,6 +179,63 @@ func newCachedDB(remote *SQLiteDB, cfg LocalCacheConfig, startBackgroundSync boo
 }
 
 func (c *CachedDB) Type() string { return c.remote.Type() }
+
+func (c *CachedDB) Ping() error { return c.CheckConnection(context.Background()) }
+
+func (c *CachedDB) CheckConnection(ctx context.Context) error {
+	err := c.remote.CheckConnection(ctx)
+	if err != nil && isRemoteConnectionError(err) {
+		_ = c.SetDegraded(true)
+	}
+	return err
+}
+
+func (c *CachedDB) MirrorStatus() (degraded, syncing, usable bool) {
+	return c.IsDegraded(), c.syncing.Load(), !c.dirty.Load() && c.hasCompletedSync()
+}
+
+func (c *CachedDB) MirrorReplaying() bool { return c.replaying.Load() }
+
+func (c *CachedDB) MirrorDegradedSince() time.Time {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var value string
+	if c.cache.db.QueryRowContext(ctx, `SELECT value FROM database_cache_state WHERE key='mirror_degraded_since'`).Scan(&value) != nil {
+		return time.Time{}
+	}
+	parsed, _ := time.Parse(time.RFC3339Nano, value)
+	return parsed
+}
+
+func (c *CachedDB) MirrorOutageCounts() (uint64, uint64) {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var replayed, conflicts uint64
+	_ = c.cache.db.QueryRowContext(ctx, `SELECT CAST((SELECT value FROM database_cache_state WHERE key='mirror_outage_replayed') AS INTEGER), CAST((SELECT value FROM database_cache_state WHERE key='mirror_outage_conflicts') AS INTEGER)`).Scan(&replayed, &conflicts)
+	return replayed, conflicts
+}
+
+func (c *CachedDB) MirrorReplayCount() uint64 {
+	return c.mirrorCounter("mirror_replay_total")
+}
+
+func (c *CachedDB) ConflictCount() uint64 {
+	return c.mirrorCounter("mirror_conflict_total")
+}
+
+func (c *CachedDB) mirrorCounter(key string) uint64 {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var value uint64
+	_ = c.cache.db.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM database_cache_state WHERE key=?`, key).Scan(&value)
+	return value
+}
+
+func (c *CachedDB) incrementMirrorCounter(key string) {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	_, _ = c.cache.db.ExecContext(ctx, `INSERT INTO database_cache_state(key,value) VALUES(?, '1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1`, key)
+}
 
 func (c *CachedDB) Close() error {
 	var closeErr error
@@ -180,20 +282,33 @@ func (c *CachedDB) syncAndReport() {
 	c.logMu.Unlock()
 }
 
-// syncOnce replaces the local snapshot from one remote read transaction. All
-// table deletes, changed rows, removals, and the freshness marker commit in one
-// local transaction; a failure leaves the prior snapshot and dirty state intact.
-func (c *CachedDB) syncOnce() error {
+// syncOnce replaces the local snapshot from one remote read transaction. Each
+// table batch commits in its own local transaction with its freshness metadata.
+func (c *CachedDB) syncOnce() (syncErr error) {
 	c.syncMu.Lock()
 	defer c.syncMu.Unlock()
+	defer func() {
+		if syncErr != nil && isRemoteConnectionError(syncErr) {
+			_ = c.SetDegraded(true)
+		}
+	}()
 	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
+	fullSync := !c.hasCompletedSync() || c.IsDegraded()
 	if !c.remote.schemaReady.Load() {
 		if err := ensureSchemaDriver(c.remote.db.DB, c.remote.driver); err != nil {
 			return fmt.Errorf("initialize remote database schema: %w", err)
 		}
 		c.remote.schemaReady.Store(true)
 	}
+	c.replaying.Store(true)
+	if err := c.replayJournal(); err != nil {
+		c.replaying.Store(false)
+		return fmt.Errorf("replay local mirror journal: %w", err)
+	}
+	c.replaying.Store(false)
+	c.syncing.Store(true)
+	defer c.syncing.Store(false)
 	remoteTx, err := c.remote.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("begin remote snapshot: %w", err)
@@ -216,23 +331,44 @@ func (c *CachedDB) syncOnce() error {
 		return fmt.Errorf("finish remote snapshot table list: %w", err)
 	}
 	type snapshotTable struct {
-		name    string
-		columns []string
-		rows    [][]any
+		name       string
+		remote     string
+		columns    []string
+		keyColumns []string
+		remoteKeys map[string][]any
+		full       bool
+		rows       [][]any
 	}
 	snapshot := make([]snapshotTable, 0, len(tableNames))
 	for _, table := range tableNames {
+		if strings.HasPrefix(table, "sqlite_") || strings.HasSuffix(table, "rate_limits") {
+			continue
+		}
+		localName := strings.TrimPrefix(table, "srv_")
 		quoted := quoteIdentifier(table)
-		rows, err := remoteTx.QueryContext(ctx, `SELECT * FROM `+quoted)
+		columns, keyColumns, err := tableColumnsAndPrimaryKey(ctx, mirrorQueryAdapter{tx: remoteTx}, table)
+		if err != nil {
+			return fmt.Errorf("inspect remote snapshot table %q: %w", table, err)
+		}
+		watermark := ""
+		_ = c.cache.db.QueryRowContext(ctx, `SELECT watermark FROM cache_meta WHERE table_name=?`, localName).Scan(&watermark)
+		incremental := !fullSync && watermark != "" && hasColumn(columns, "updated_at") && len(keyColumns) > 0
+		query := `SELECT * FROM ` + quoted
+		var args []any
+		if incremental {
+			query += ` WHERE updated_at >= ?`
+			args = append(args, watermark)
+		}
+		rows, err := remoteTx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("read remote snapshot table %q: %w", table, err)
 		}
-		columns, err := rows.Columns()
+		columns, err = rows.Columns()
 		if err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("read remote snapshot columns for %q: %w", table, err)
 		}
-		tableSnapshot := snapshotTable{name: table, columns: columns}
+		tableSnapshot := snapshotTable{name: localName, remote: table, columns: columns, keyColumns: keyColumns, remoteKeys: make(map[string][]any), full: !incremental}
 		for rows.Next() {
 			values := make([]any, len(columns))
 			destinations := make([]any, len(columns))
@@ -243,45 +379,143 @@ func (c *CachedDB) syncOnce() error {
 				_ = rows.Close()
 				return fmt.Errorf("scan remote snapshot row from %q: %w", table, err)
 			}
+			if strings.TrimPrefix(table, "srv_") == "app_secrets" {
+				for index, column := range columns {
+					if column == "value" {
+						sealed, sealErr := c.encryptMirrorSecret(values[index])
+						if sealErr != nil {
+							_ = rows.Close()
+							return fmt.Errorf("encrypt mirrored app secret: %w", sealErr)
+						}
+						values[index] = sealed
+					}
+				}
+			}
 			tableSnapshot.rows = append(tableSnapshot.rows, values)
 		}
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("finish remote snapshot table %q: %w", table, err)
+		}
+		if incremental {
+			keyQuery := `SELECT ` + quotedColumnList(keyColumns) + ` FROM ` + quoted
+			keyRows, err := remoteTx.QueryContext(ctx, keyQuery)
+			if err != nil {
+				return fmt.Errorf("read remote keys for %q: %w", table, err)
+			}
+			for keyRows.Next() {
+				key := make([]any, len(keyColumns))
+				destinations := make([]any, len(keyColumns))
+				for i := range key {
+					destinations[i] = &key[i]
+				}
+				if err := keyRows.Scan(destinations...); err != nil {
+					_ = keyRows.Close()
+					return fmt.Errorf("scan remote key for %q: %w", table, err)
+				}
+				tableSnapshot.remoteKeys[mirrorKeyHash(key)] = key
+			}
+			if err := keyRows.Close(); err != nil {
+				return fmt.Errorf("finish remote keys for %q: %w", table, err)
+			}
 		}
 		snapshot = append(snapshot, tableSnapshot)
 	}
 	if err := remoteTx.Commit(); err != nil {
 		return fmt.Errorf("finish remote snapshot: %w", err)
 	}
-	if err := c.cache.Write(ctx, func(localTx WriteTx) error {
-		if _, err := localTx.ExecContext(ctx, `PRAGMA defer_foreign_keys=ON`); err != nil {
-			return fmt.Errorf("defer local cache foreign keys: %w", err)
+	if _, err := c.cache.db.ExecContext(ctx, `INSERT INTO database_cache_state(key,value) VALUES('mirror_syncing','1') ON CONFLICT(key) DO UPDATE SET value='1'`); err != nil {
+		return fmt.Errorf("mark local mirror syncing: %w", err)
+	}
+	defer func() {
+		finishCtx, finishCancel := dbCtx(dbWriteTimeout)
+		_, _ = c.cache.db.ExecContext(finishCtx, `INSERT INTO database_cache_state(key,value) VALUES('mirror_syncing','0') ON CONFLICT(key) DO UPDATE SET value='0'`)
+		finishCancel()
+	}()
+	present := make(map[string]struct{}, len(snapshot))
+	for _, table := range snapshot {
+		present[table.name] = struct{}{}
+	}
+	localRows, err := c.cache.db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('mirror_journal','mirror_conflicts','cache_meta','database_cache_state','rate_limits')`)
+	if err != nil {
+		return fmt.Errorf("list local mirror tables: %w", err)
+	}
+	var staleTables []string
+	for localRows.Next() {
+		var name string
+		if err := localRows.Scan(&name); err != nil {
+			_ = localRows.Close()
+			return fmt.Errorf("read local mirror table name: %w", err)
 		}
-		for _, table := range snapshot {
-			quoted := quoteIdentifier(table.name)
-			if _, err := localTx.ExecContext(ctx, `DELETE FROM `+quoted); err != nil {
-				return fmt.Errorf("clear local snapshot table %q: %w", table.name, err)
+		if _, ok := present[name]; !ok {
+			staleTables = append(staleTables, name)
+		}
+	}
+	if err := localRows.Close(); err != nil {
+		return fmt.Errorf("finish local mirror table list: %w", err)
+	}
+	for _, tableName := range staleTables {
+		if err := c.cache.Write(ctx, func(tx WriteTx) error {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdentifier(tableName)); err != nil {
+				return err
 			}
-			placeholders := strings.TrimRight(strings.Repeat("?,", len(table.columns)), ",")
+			_, err := tx.ExecContext(ctx, `DELETE FROM cache_meta WHERE table_name=?`, tableName)
+			return err
+		}); err != nil {
+			return fmt.Errorf("clear stale local mirror table %q: %w", tableName, err)
+		}
+	}
+	for _, table := range snapshot {
+		if err := c.cache.Write(ctx, func(tx WriteTx) error {
+			quoted := quoteIdentifier(table.name)
+			if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys=ON`); err != nil {
+				return err
+			}
+			if table.full {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+quoted); err != nil {
+					return fmt.Errorf("clear table: %w", err)
+				}
+			} else if err := deleteMissingMirrorRows(ctx, tx, table); err != nil {
+				return err
+			}
 			columnList := make([]string, len(table.columns))
 			for i, column := range table.columns {
 				columnList[i] = quoteIdentifier(column)
 			}
-			insert := `INSERT OR REPLACE INTO ` + quoted + ` (` + strings.Join(columnList, ",") + `) VALUES (` + placeholders + `)`
+			verb := "INSERT OR REPLACE"
+			if !table.full {
+				verb = "INSERT OR REPLACE"
+			}
+			insert := verb + ` INTO ` + quoted + ` (` + strings.Join(columnList, ",") + `) VALUES (` + strings.TrimRight(strings.Repeat("?,", len(table.columns)), ",") + ")"
 			for _, values := range table.rows {
-				if _, err := localTx.ExecContext(ctx, insert, values...); err != nil {
-					return fmt.Errorf("apply local snapshot row to %q: %w", table.name, err)
+				if _, err := tx.ExecContext(ctx, insert, values...); err != nil {
+					return fmt.Errorf("apply row: %w", err)
 				}
 			}
+			var watermark string
+			if hasColumn(table.columns, "updated_at") {
+				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(updated_at),'') FROM `+quoted).Scan(&watermark); err != nil {
+					return fmt.Errorf("read watermark: %w", err)
+				}
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO cache_meta(table_name,synced_at,watermark) VALUES(?,?,?) ON CONFLICT(table_name) DO UPDATE SET synced_at=excluded.synced_at,watermark=excluded.watermark`, table.name, time.Now().UTC().Format(time.RFC3339Nano), watermark)
+			return err
+		}); err != nil {
+			return fmt.Errorf("sync local mirror table %q: %w", table.name, err)
 		}
-		if _, err := localTx.ExecContext(ctx, `INSERT INTO database_cache_state(key, value) VALUES('last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(time.Now().UnixNano())); err != nil {
-			return fmt.Errorf("record local snapshot freshness: %w", err)
+	}
+	if err := c.cache.Write(ctx, func(tx WriteTx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO database_cache_state(key,value) VALUES('last_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, fmt.Sprint(time.Now().UnixNano())); err != nil {
+			return err
 		}
-		return nil
+		_, err := tx.ExecContext(ctx, `INSERT INTO database_cache_state(key,value) VALUES('mirror_degraded','0') ON CONFLICT(key) DO UPDATE SET value='0'`)
+		return err
 	}); err != nil {
-		return fmt.Errorf("commit local snapshot: %w", err)
+		return fmt.Errorf("record local mirror full sync: %w", err)
 	}
 	c.dirty.Store(false)
+	if err := c.SetDegraded(false); err != nil {
+		return fmt.Errorf("mark local mirror synchronized: %w", err)
+	}
 	c.invalidatedMu.Lock()
 	c.invalidated = make(map[string]struct{})
 	c.invalidatedMu.Unlock()
@@ -319,25 +553,77 @@ func quoteIdentifier(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 }
 
-func (c *CachedDB) snapshotAgeValid() bool {
+func (c *CachedDB) cacheTableFresh(table string) bool {
+	if c.dirty.Load() {
+		return false
+	}
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	var value string
-	if err := c.cache.db.QueryRowContext(ctx, `SELECT value FROM database_cache_state WHERE key = 'last_sync'`).Scan(&value); err != nil {
+	if err := c.cache.db.QueryRowContext(ctx, `SELECT synced_at FROM cache_meta WHERE table_name=?`, table).Scan(&value); err != nil {
 		return false
 	}
-	var syncedAt int64
-	if _, err := fmt.Sscan(value, &syncedAt); err != nil || syncedAt <= 0 {
+	syncedAt, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
 		return false
 	}
-	age := time.Since(time.Unix(0, syncedAt))
+	age := time.Since(syncedAt)
 	return age >= 0 && age <= c.config.MaxAge
 }
 
-func (c *CachedDB) cacheFresh() bool { return !c.dirty.Load() && c.snapshotAgeValid() }
-
 func (c *CachedDB) offlineReadAllowed() bool {
-	return c.config.OfflineMode && !c.dirty.Load() && c.snapshotAgeValid()
+	return c.IsDegraded() && !c.dirty.Load() && c.hasCompletedSync()
+}
+
+// IsDegraded reports whether local mirror writes are currently authoritative.
+func (c *CachedDB) IsDegraded() bool {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var value string
+	return c.cache.db.QueryRowContext(ctx, `SELECT value FROM database_cache_state WHERE key='mirror_degraded'`).Scan(&value) == nil && value == "1"
+}
+
+// SetDegraded persists the local write authority transition across restarts.
+func (c *CachedDB) SetDegraded(degraded bool) error {
+	value := "0"
+	if degraded {
+		if !c.hasCompletedSync() {
+			return fmt.Errorf("local database mirror has never completed a sync")
+		}
+		value = "1"
+	}
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	return c.cache.Write(ctx, func(tx WriteTx) error {
+		if degraded {
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO database_cache_state(key,value) VALUES('mirror_degraded_since',?)`, now); err != nil {
+				return err
+			}
+			for _, counter := range []string{"mirror_outage_replayed", "mirror_outage_conflicts"} {
+				total := "mirror_replay_total"
+				if counter == "mirror_outage_conflicts" {
+					total = "mirror_conflict_total"
+				}
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO database_cache_state(key,value) SELECT ?,COALESCE((SELECT value FROM database_cache_state WHERE key=?),'0')`, counter, total); err != nil {
+					return err
+				}
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM database_cache_state WHERE key IN ('mirror_degraded_since','mirror_outage_replayed','mirror_outage_conflicts')`); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO database_cache_state(key,value) VALUES('mirror_degraded',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, value)
+		return err
+	})
+}
+
+func (c *CachedDB) hasCompletedSync() bool {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var count int
+	return c.cache.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cache_meta`).Scan(&count) == nil && count > 0
 }
 
 // OfflineFallbackAvailable reports whether the cached mirror is fresh enough
@@ -360,12 +646,18 @@ func (c *CachedDB) hasInvalidated() bool {
 }
 
 func (c *CachedDB) GetPasteByID(id string) (*model.Paste, error) {
-	if c.cacheFresh() && !c.isInvalidated(id) {
+	if c.offlineReadAllowed() {
+		return c.cache.GetPasteByID(id)
+	}
+	if c.cacheTableFresh("pastes") && !c.isInvalidated(id) {
 		if paste, err := c.cache.GetPasteByID(id); err == nil {
 			return paste, nil
 		}
 	}
 	paste, err := c.remote.GetPasteByID(id)
+	if err != nil && isRemoteConnectionError(err) {
+		_ = c.SetDegraded(true)
+	}
 	if err != nil && c.offlineReadAllowed() {
 		return c.cache.GetPasteByID(id)
 	}
@@ -373,12 +665,18 @@ func (c *CachedDB) GetPasteByID(id string) (*model.Paste, error) {
 }
 
 func (c *CachedDB) GetPublicPastes(page, limit int) ([]model.PasteListItem, int, error) {
-	if c.cacheFresh() && !c.hasInvalidated() {
+	if c.offlineReadAllowed() {
+		return c.cache.GetPublicPastes(page, limit)
+	}
+	if c.cacheTableFresh("pastes") && !c.hasInvalidated() {
 		if items, total, err := c.cache.GetPublicPastes(page, limit); err == nil {
 			return items, total, nil
 		}
 	}
 	items, total, err := c.remote.GetPublicPastes(page, limit)
+	if err != nil && isRemoteConnectionError(err) {
+		_ = c.SetDegraded(true)
+	}
 	if err != nil && c.offlineReadAllowed() {
 		return c.cache.GetPublicPastes(page, limit)
 	}
@@ -386,12 +684,18 @@ func (c *CachedDB) GetPublicPastes(page, limit int) ([]model.PasteListItem, int,
 }
 
 func (c *CachedDB) SearchPublicPastes(page, limit int, search, sortBy, order string, pasteType ...string) ([]model.PasteListItem, int, error) {
-	if c.cacheFresh() && !c.hasInvalidated() {
+	if c.offlineReadAllowed() {
+		return c.cache.SearchPublicPastes(page, limit, search, sortBy, order, pasteType...)
+	}
+	if c.cacheTableFresh("pastes") && !c.hasInvalidated() {
 		if items, total, err := c.cache.SearchPublicPastes(page, limit, search, sortBy, order, pasteType...); err == nil {
 			return items, total, nil
 		}
 	}
 	items, total, err := c.remote.SearchPublicPastes(page, limit, search, sortBy, order, pasteType...)
+	if err != nil && isRemoteConnectionError(err) {
+		_ = c.SetDegraded(true)
+	}
 	if err != nil && c.offlineReadAllowed() {
 		return c.cache.SearchPublicPastes(page, limit, search, sortBy, order, pasteType...)
 	}
@@ -399,12 +703,18 @@ func (c *CachedDB) SearchPublicPastes(page, limit int, search, sortBy, order str
 }
 
 func (c *CachedDB) CountPastes() (int64, error) {
-	if c.cacheFresh() && !c.hasInvalidated() {
+	if c.offlineReadAllowed() {
+		return c.cache.CountPastes()
+	}
+	if c.cacheTableFresh("pastes") && !c.hasInvalidated() {
 		if count, err := c.cache.CountPastes(); err == nil {
 			return count, nil
 		}
 	}
 	count, err := c.remote.CountPastes()
+	if err != nil && isRemoteConnectionError(err) {
+		_ = c.SetDegraded(true)
+	}
 	if err != nil && c.offlineReadAllowed() {
 		return c.cache.CountPastes()
 	}
@@ -412,48 +722,84 @@ func (c *CachedDB) CountPastes() (int64, error) {
 }
 
 func (c *CachedDB) CreatePaste(paste *model.Paste) error {
+	if c.IsDegraded() {
+		return c.cache.CreatePaste(paste)
+	}
 	if err := c.remote.CreatePaste(paste); err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.CreatePaste(paste)
+		}
 		return err
 	}
-	c.refreshAfterWrite(paste.ID)
+	c.reconcileAfterRemoteWrite()
 	return nil
 }
 
 func (c *CachedDB) CreatePasteWithPrimaryToken(paste *model.Paste, tokenHash, tokenPrefix, tokenSuffix, tokenEnc string) error {
+	if c.IsDegraded() {
+		return c.cache.CreatePasteWithPrimaryToken(paste, tokenHash, tokenPrefix, tokenSuffix, tokenEnc)
+	}
 	if err := c.remote.CreatePasteWithPrimaryToken(paste, tokenHash, tokenPrefix, tokenSuffix, tokenEnc); err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.CreatePasteWithPrimaryToken(paste, tokenHash, tokenPrefix, tokenSuffix, tokenEnc)
+		}
 		return err
 	}
-	c.refreshAfterWrite(paste.ID)
+	c.reconcileAfterRemoteWrite()
 	return nil
 }
 
 func (c *CachedDB) IncrementViewsAndCheckBurn(id string) (int, bool, error) {
+	if c.IsDegraded() {
+		return c.cache.IncrementViewsAndCheckBurn(id)
+	}
 	views, burned, err := c.remote.IncrementViewsAndCheckBurn(id)
 	if err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.IncrementViewsAndCheckBurn(id)
+		}
 		return views, burned, err
 	}
-	c.refreshAfterWrite(id)
+	c.reconcileAfterRemoteWrite()
 	return views, burned, nil
 }
 
 func (c *CachedDB) DeletePaste(id string) error {
+	if c.IsDegraded() {
+		return c.cache.DeletePaste(id)
+	}
 	if err := c.remote.DeletePaste(id); err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.DeletePaste(id)
+		}
 		return err
 	}
-	c.refreshAfterWrite(id)
+	c.reconcileAfterRemoteWrite()
 	return nil
 }
 
 func (c *CachedDB) DeletePasteByToken(id, deleteTokenHash string) error {
+	if c.IsDegraded() {
+		return c.cache.DeletePasteByToken(id, deleteTokenHash)
+	}
 	if err := c.remote.DeletePasteByToken(id, deleteTokenHash); err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.DeletePasteByToken(id, deleteTokenHash)
+		}
 		return err
 	}
-	c.refreshAfterWrite(id)
+	c.reconcileAfterRemoteWrite()
 	return nil
 }
 
 func (c *CachedDB) DeleteExpiredPastes() (int64, error) {
+	if c.IsDegraded() {
+		return c.cache.DeleteExpiredPastes()
+	}
 	deleted, err := c.remote.DeleteExpiredPastes()
+	if err != nil && isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+		return c.cache.DeleteExpiredPastes()
+	}
 	if err == nil && deleted > 0 {
 		c.refreshAfterBulkWrite()
 	}
@@ -461,52 +807,43 @@ func (c *CachedDB) DeleteExpiredPastes() (int64, error) {
 }
 
 func (c *CachedDB) DeleteBurnedPastes() (int64, error) {
+	if c.IsDegraded() {
+		return c.cache.DeleteBurnedPastes()
+	}
 	deleted, err := c.remote.DeleteBurnedPastes()
+	if err != nil && isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+		return c.cache.DeleteBurnedPastes()
+	}
 	if err == nil && deleted > 0 {
 		c.refreshAfterBulkWrite()
 	}
 	return deleted, err
 }
 
-func (c *CachedDB) refreshAfterWrite(id string) {
-	c.syncMu.Lock()
-	defer c.syncMu.Unlock()
-	paste, readErr := c.remote.GetPasteByID(id)
-	var updateErr error
-	if readErr != nil {
-		updateErr = readErr
-	} else if paste == nil {
-		ctx, cancel := dbCtx(dbWriteTimeout)
-		_, updateErr = c.cache.db.ExecContext(ctx, `DELETE FROM pastes WHERE id = ?`, id)
-		cancel()
-	} else {
-		updateErr = c.writeCachedPaste(paste)
+func (c *CachedDB) MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName string, maxActive int) (int64, int64, error) {
+	if c.IsDegraded() {
+		ownerDB, ok := any(c.cache).(OwnerDB)
+		if !ok {
+			return 0, 0, fmt.Errorf("local mirror does not support owner tokens")
+		}
+		return ownerDB.MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName, maxActive)
 	}
-	if updateErr == nil {
-		c.invalidatedMu.Lock()
-		delete(c.invalidated, id)
-		c.invalidatedMu.Unlock()
-		return
+	ownerDB, ok := any(c.remote).(OwnerDB)
+	if !ok {
+		return 0, 0, fmt.Errorf("remote database does not support owner tokens")
 	}
-	log.Printf("WARN: database cache could not apply a successful remote write; invalidating cached row")
-	ctx, cancel := dbCtx(dbWriteTimeout)
-	_, deleteErr := c.cache.db.ExecContext(ctx, `DELETE FROM pastes WHERE id = ?`, id)
-	cancel()
-	if deleteErr == nil {
-		c.invalidatedMu.Lock()
-		c.invalidated[id] = struct{}{}
-		c.invalidatedMu.Unlock()
-		return
+	resources, tokens, err := ownerDB.MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName, maxActive)
+	if err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return any(c.cache).(OwnerDB).MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName, maxActive)
+		}
+		return 0, 0, err
 	}
-	c.dirty.Store(true)
-	log.Printf("WARN: database cache row invalidation failed; bypassing the cache until reconciliation")
-}
-
-func (c *CachedDB) writeCachedPaste(paste *model.Paste) error {
-	ctx, cancel := dbCtx(dbWriteTimeout)
-	defer cancel()
-	_, err := c.cache.db.ExecContext(ctx, `INSERT OR REPLACE INTO pastes (id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, paste.ID, paste.OwnerID, paste.Title, paste.Content, paste.Language, paste.ContentType, paste.Visibility, paste.IsLink, paste.ExpiresAt, paste.BurnAfter, paste.DeleteTokenHash, paste.Views, paste.CreatedAt, paste.UpdatedAt)
-	return err
+	if err := c.syncOnce(); err != nil {
+		c.dirty.Store(true)
+		log.Printf("WARN: database cache could not reconcile merged owner records")
+	}
+	return resources, tokens, nil
 }
 
 func (c *CachedDB) refreshAfterBulkWrite() {

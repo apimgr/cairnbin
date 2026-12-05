@@ -381,6 +381,11 @@ func newRedisCache(cfg Config, prefix string, defaultTTL time.Duration) (*redisC
 				return nil, fmt.Errorf("cache: parse url: %w", err)
 			}
 		}
+	} else if strings.HasPrefix(strings.ToLower(cfg.Host), "unix://") {
+		opts, err = parseUnixCacheHostOptions(cfg.Host, cfg.Username, cfg.Password, cfg.DB)
+		if err != nil {
+			return nil, fmt.Errorf("cache: parse host: %w", err)
+		}
 	} else {
 		port := cfg.Port
 		if port == 0 {
@@ -486,6 +491,20 @@ func parseUnixCacheURL(rawURL string) (*redis.Options, error) {
 		password, _ = parsed.User.Password()
 	}
 	return &redis.Options{Network: "unix", Addr: parsed.Path, Password: password, DB: db}, nil
+}
+
+func parseUnixCacheHostOptions(host, username, password string, db int) (*redis.Options, error) {
+	if strings.ContainsAny(host, "?@") {
+		return nil, fmt.Errorf("unix socket host must contain only the socket path")
+	}
+	options, err := parseUnixCacheURL(host)
+	if err != nil {
+		return nil, err
+	}
+	options.Username = username
+	options.Password = password
+	options.DB = db
+	return options, nil
 }
 
 func (c *redisCache) key(k string) string { return c.prefix + k }

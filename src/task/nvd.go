@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/apimgr/cairnbin/src/common/sourcehealth"
 )
 
 const (
@@ -23,6 +25,8 @@ const (
 	nvdResponseLimit = 256 << 20
 	nvdPageTimeout   = 5 * time.Minute
 )
+
+var errNVDSourceGone = errors.New("NVD source is permanently unavailable")
 
 // NVDConfig describes the NVD source and API key used by the cve_update task.
 type NVDConfig struct {
@@ -66,6 +70,9 @@ func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.
 	if err != nil || !validNVDSource(parsed) {
 		return fmt.Errorf("cve_update: invalid NVD API source")
 	}
+	if sourcehealth.Gone("nvd") {
+		return nil
+	}
 	if client == nil {
 		client = &http.Client{}
 	}
@@ -82,6 +89,9 @@ func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.
 	updated := make(map[string]json.RawMessage)
 	if fullUpdate {
 		if err := fetchNVDRange(ctx, client, source, cfg.APIKey, time.Time{}, time.Time{}, updated); err != nil {
+			if errors.Is(err, errNVDSourceGone) {
+				return nil
+			}
 			return err
 		}
 	} else if now.After(lastUpdated) {
@@ -91,6 +101,9 @@ func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.
 				end = now
 			}
 			if err := fetchNVDRange(ctx, client, source, cfg.APIKey, start, end, updated); err != nil {
+				if errors.Is(err, errNVDSourceGone) {
+					return nil
+				}
 				return err
 			}
 			start = end
@@ -173,12 +186,17 @@ func fetchNVDRange(ctx context.Context, client *http.Client, source, apiKey stri
 		if len(body) > nvdResponseLimit {
 			return fmt.Errorf("cve_update: NVD response exceeded the size limit")
 		}
+		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+			sourcehealth.RecordResponse("nvd", source, response.StatusCode)
+			return errNVDSourceGone
+		}
 		if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests {
 			return fmt.Errorf("cve_update: NVD returned HTTP %d; the next scheduled run will retry", response.StatusCode)
 		}
 		if response.StatusCode != http.StatusOK {
 			return fmt.Errorf("cve_update: NVD returned HTTP %d", response.StatusCode)
 		}
+		sourcehealth.RecordResponse("nvd", source, response.StatusCode)
 		var page nvdPage
 		if err := json.Unmarshal(body, &page); err != nil {
 			return fmt.Errorf("cve_update: parse NVD page: %w", err)

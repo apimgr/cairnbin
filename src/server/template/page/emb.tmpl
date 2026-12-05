@@ -29,7 +29,7 @@
         <a href="{{ path (printf "/dl/%s" .ID) }}" class="btn btn-primary">{{t .Lang "common.download"}}</a>
       </div>
       {{else}}
-      <div class="code-block"><pre><code>{{.Content}}</code></pre></div>
+      <div class="code-block">{{.Content}}</div>
       {{end}}
     </section>
   </div>

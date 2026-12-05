@@ -504,6 +504,8 @@ func detectMode(args []string, displayMode string) string {
 
 // autodiscoverResponse is the subset of /api/autodiscover we need.
 type autodiscoverResponse struct {
+	OK            bool                      `json:"ok"`
+	Name          string                    `json:"name"`
 	CLIVersions   map[string]cliVersionInfo `json:"cli_versions"`
 	CLIMinVersion string                    `json:"cli_min_version"`
 }
@@ -513,6 +515,7 @@ type autodiscoverResponse struct {
 func (d *autodiscoverResponse) UnmarshalJSON(b []byte) error {
 	type flat autodiscoverResponse
 	var env struct {
+		OK   bool  `json:"ok"`
 		Data *flat `json:"data"`
 		flat
 	}
@@ -521,6 +524,7 @@ func (d *autodiscoverResponse) UnmarshalJSON(b []byte) error {
 	}
 	if env.Data != nil {
 		*d = autodiscoverResponse(*env.Data)
+		d.OK = env.OK
 		return nil
 	}
 	*d = autodiscoverResponse(env.flat)
@@ -765,7 +769,7 @@ func main() {
 		log.Println(tf("err_load_config", "error", cfgErr))
 	}
 
-	server := flag.String("server", envOrDefault("CAIRNBIN_SERVER_PRIMARY", fileCfg.Server.Primary), "server base URL")
+	server := flag.String("server", OfficialSite, "server base URL")
 	// PART 32 config precedence: CLI flag > env var > cli.yml > compiled default.
 	jsonDefault := envOrDefault("CAIRNBIN_OUTPUT_FORMAT", fileCfg.Output.Format) == "json"
 	asJSON := flag.Bool("json", jsonDefault, "machine-readable JSON output (alias for --output json)")
@@ -784,8 +788,8 @@ func main() {
 	doUpdate := flag.String("update", "", "check for CLI updates: 'check' or 'yes'")
 	// PART 32: --lang sets the output/UI language; default auto-detects from the LANG env var.
 	langFlag := flag.String("lang", envOrDefault("CAIRNBIN_LANG", "auto"), "output language code (default: auto-detect from LANG)")
-	// PART 32: operator/owner API token. Priority: --token flag → CAIRNBIN_TOKEN env → cli.yml auth.token.
-	tokenFlag := flag.String("token", "", "operator/owner API token (or set CAIRNBIN_TOKEN)")
+	// PART 32: operator/owner API token. Priority: --token flag → --token-file flag → project token env → TOKEN env → cli.yml.
+	tokenFlag := flag.String("token", "", "operator/owner API token (or set CAIRNBIN_TOKEN or TOKEN)")
 	// PART 32: alternative to --token — read the token from a file instead of the command line.
 	tokenFileFlag := flag.String("token-file", "", "read API token from file")
 	// PART 32: --config selects a named profile or explicit path to cli.yml.
@@ -921,24 +925,45 @@ func main() {
 		os.Exit(exitConfig)
 	}
 
-	// Apply saveIfUnset: persist server to cli.yml when config was empty or invalid.
-	// Use the current parsed value of --server as the flagValue.
-	resolved, shouldPersist := saveIfUnset(fileCfg.Server.Primary, *server, isValidURL)
-	if shouldPersist && resolved != "" {
-		fileCfg.Server.Primary = resolved
+	serverFlagSet := false
+	flag.CommandLine.Visit(func(parsed *flag.Flag) {
+		if parsed.Name == "server" {
+			serverFlagSet = true
+		}
+	})
+	serverCandidates := []serverCandidate{}
+	if serverFlagSet {
+		serverCandidates = append(serverCandidates, serverCandidate{url: *server, source: "--server", explicit: true})
+	}
+	if value := os.Getenv("CAIRNBIN_SERVER_PRIMARY"); value != "" {
+		serverCandidates = append(serverCandidates, serverCandidate{url: value, source: "CAIRNBIN_SERVER_PRIMARY", explicit: true})
+	}
+	if value := domainServerURL(os.Getenv("DOMAIN"), os.Getenv("PORT")); value != "" {
+		serverCandidates = append(serverCandidates, serverCandidate{url: value, source: "DOMAIN", explicit: true})
+	}
+	if value := strings.TrimSpace(fileCfg.Server.Primary); value != "" {
+		serverCandidates = append(serverCandidates, serverCandidate{url: value, source: "cli.yml"})
+	}
+	if value := defaultServerURL("", OfficialSite); value != "" {
+		serverCandidates = append(serverCandidates, serverCandidate{url: value, source: "OfficialSite"})
+	}
+	var resolveErr error
+	*server, resolveErr = resolveServerCandidates(serverCandidates, projectName, 5*time.Second)
+	explicitServer := serverFlagSet || os.Getenv("CAIRNBIN_SERVER_PRIMARY") != "" || os.Getenv("DOMAIN") != ""
+	if resolveErr != nil && explicitServer {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), resolveErr)
+		os.Exit(exitConnection)
+	}
+	if serverFlagSet && *server != "" && (fileCfg.Server.Primary == "" || !isValidURL(fileCfg.Server.Primary)) {
+		fileCfg.Server.Primary = *server
 		if err := saveCLIConfig(fileCfg); err != nil {
 			log.Println("warning: " + tf("warn_save_config", "error", err))
 		}
 	}
-	if resolved != "" {
-		*server = resolved
-	}
 	serverConfigured := strings.TrimSpace(*server) != ""
 
-	*server = defaultServerURL(*server, OfficialSite)
-
 	// Resolve the API token (PART 32 priority): --token flag → --token-file flag →
-	// CAIRNBIN_TOKEN env → cli.yml auth.token → cli.yml auth.token_file.
+	// CAIRNBIN_TOKEN → TOKEN → cli.yml auth.token → cli.yml auth.token_file.
 	// The env var never persists; the --token/--token-file flags save to cli.yml
 	// only when the stored value is empty/invalid.
 	token := *tokenFlag
@@ -950,8 +975,9 @@ func main() {
 		token = t
 	}
 	if token == "" {
-		token = os.Getenv("CAIRNBIN_TOKEN")
+		token = envOrDefault("CAIRNBIN_TOKEN", os.Getenv("TOKEN"))
 	}
+	tokenWasSupplied := *tokenFlag != "" || *tokenFileFlag != "" || os.Getenv("CAIRNBIN_TOKEN") != "" || os.Getenv("TOKEN") != ""
 	if token == "" {
 		token = fileCfg.Auth.Token
 	}
@@ -1057,29 +1083,35 @@ func main() {
 		return
 	}
 
-	// When interactive mode resolves to plain CLI because GUI/TUI is unavailable
-	// or disabled, collect first-run connection settings inline in the terminal.
-	if mode == "cli" && argsAreConfigOnly(args) && !serverConfigured &&
-		term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+	// When no candidate resolves, offer the setup wizard on an interactive TTY.
+	if !serverConfigured && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
 		serverURL, apiToken, err := runInlineSetup("", token, fileCfg.Server.APIVersion)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), err)
 			os.Exit(exitConnection)
 		}
 		*server, token = serverURL, apiToken
+		if fileCfg.Server.Primary == "" || !isValidURL(fileCfg.Server.Primary) {
+			fileCfg.Server.Primary = serverURL
+			if err := saveCLIConfig(fileCfg); err != nil {
+				log.Println("warning: " + tf("warn_save_config", "error", err))
+			}
+		}
 	}
-
 	if len(args) == 0 {
 		printUsage()
 		os.Exit(exitUsage)
 	}
 
 	if *server == "" {
+		if resolveErr != nil {
+			fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), resolveErr)
+		}
 		printNoServerError()
 		os.Exit(exitConnection)
 	}
 
-	c := &client{server: strings.TrimRight(*server, "/"), asJSON: *asJSON, outputFormat: outputFormat, lang: locale, token: token, apiVersion: resolvedAPIVersion, timeout: timeout, retry: retry, retryDelay: retryDelay, quiet: quietDefault, verbose: *verboseFlag, pager: envOrDefault("CAIRNBIN_OUTPUT_PAGER", fileCfg.Output.Pager)}
+	c := &client{server: strings.TrimRight(*server, "/"), asJSON: *asJSON, outputFormat: outputFormat, lang: locale, token: token, tokenWasSupplied: tokenWasSupplied, config: &fileCfg, configPath: paths.Resolved(), saveConfig: saveCLIConfig, apiVersion: resolvedAPIVersion, timeout: timeout, retry: retry, retryDelay: retryDelay, quiet: quietDefault, verbose: *verboseFlag, pager: envOrDefault("CAIRNBIN_OUTPUT_PAGER", fileCfg.Output.Pager)}
 	cacheTTL := parseDurationOr(fileCfg.Cache.TTL, 5*time.Minute)
 	cacheMaxSize, _ := parseByteSize(fileCfg.Cache.MaxSize)
 	c.cache = responseCacheConfig{enabled: fileCfg.Cache.Enabled, ttl: cacheTTL, maxSize: cacheMaxSize}
@@ -1215,6 +1247,11 @@ func runInlineSetup(currentServer, currentToken, apiVersion string) (string, str
 			currentServer, currentToken = serverURL, apiToken
 			continue
 		}
+		if err := verifyServerAutodiscover(serverURL, projectName, 5*time.Second); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, tf("setup_test_failed", "error", err))
+			currentServer, currentToken = serverURL, apiToken
+			continue
+		}
 		_, _ = fmt.Fprintln(os.Stdout, tf("setup_server_info", "name", info.Name, "version", info.Version))
 		if info.TokenKind != "" {
 			_, _ = fmt.Fprintln(os.Stdout, tf("setup_token_kind", "kind", info.TokenKind))
@@ -1235,11 +1272,20 @@ func saveCLIConfigURL(serverURL string) error {
 // When no server is configured, the TUI setup wizard collects it.
 func runTUI(server, lang string, cfg cliConfig, token string) {
 	tuiCfg := tui.ClientConfig{
-		Server: server,
-		Token:  token,
-		Lang:   lang,
+		BinaryName: binName(),
+		Version:    Version,
+		Server:     server,
+		Token:      token,
+		Lang:       lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {
-			return setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion)
+			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion)
+			if err != nil {
+				return info, err
+			}
+			if err := verifyServerAutodiscover(serverURL, projectName, 5*time.Second); err != nil {
+				return setup.ServerInfo{}, err
+			}
+			return info, nil
 		},
 		SaveSetup: saveCLISetup,
 		CfgPath:   paths.Resolved(),
@@ -1266,7 +1312,11 @@ type client struct {
 	// lang is the resolved output/UI locale sent as the Accept-Language header (PART 30/32).
 	lang string
 	// token is the resolved operator/owner API token sent as the Authorization bearer header (PART 32).
-	token string
+	token            string
+	tokenWasSupplied bool
+	config           *cliConfig
+	configPath       string
+	saveConfig       func(cliConfig) error
 	// apiVersion is the resolved cli.yml server.api_version (PART 32), falling
 	// back to the compiled apiVersion const when unset or invalid.
 	apiVersion string
@@ -1558,6 +1608,24 @@ func (c *client) cmdCreate(args []string) {
 		os.Exit(exitGeneral)
 	}
 
+	data := responseData(result)
+	ownerToken := stringValue(data["owner_token"])
+	tokenSaved := false
+	if ownerToken != "" && !c.tokenWasSupplied && c.token == "" && c.config != nil {
+		saveConfig := c.saveConfig
+		if saveConfig == nil {
+			saveConfig = saveCLIConfig
+		}
+		var saveErr error
+		tokenSaved, saveErr = saveIssuedOwnerToken(c.config, ownerToken, saveConfig)
+		if saveErr != nil {
+			log.Println("warning: " + tf("warn_save_config", "error", saveErr))
+		} else if tokenSaved {
+			c.token = ownerToken
+			fmt.Fprintln(os.Stderr, tf("create_token_saved_path", "path", c.configPath))
+		}
+	}
+
 	if c.outputFormat == "json" {
 		var output bytes.Buffer
 		enc := json.NewEncoder(&output)
@@ -1579,7 +1647,6 @@ func (c *client) cmdCreate(args []string) {
 		var output bytes.Buffer
 		writer := csv.NewWriter(&output)
 		_ = writer.Write([]string{"id", "link", "owner_token"})
-		data := responseData(result)
 		token := stringValue(data["owner_token"])
 		if token == "" {
 			token = stringValue(data["delete_token"])
@@ -1590,16 +1657,19 @@ func (c *client) cmdCreate(args []string) {
 		return
 	}
 
-	data := responseData(result)
 	link := stringValue(data["link"])
-	token := stringValue(data["owner_token"])
+	token := ownerToken
 	if token == "" {
 		token = stringValue(data["delete_token"])
 	}
 	fmt.Printf("%-14s%s\n", t("create_url_label"), link)
 	if token != "" {
-		fmt.Printf("%-14s%s\n", t("create_token_label"), token)
-		fmt.Println(t("create_token_once"))
+		label, note := t("create_token_label"), t("create_token_once")
+		if tokenSaved {
+			label, note = t("create_token_saved_label"), t("create_token_saved_once")
+		}
+		fmt.Printf("%-14s%s\n", label, token)
+		fmt.Println(note)
 	}
 }
 
@@ -1708,7 +1778,6 @@ func (c *client) cmdDelete(args []string) {
 	if c.lang != "" {
 		req.Header.Set("Accept-Language", c.lang)
 	}
-	c.setAuth(req)
 
 	httpClient := &http.Client{Timeout: c.clientTimeout()}
 	resp, err := c.doWithRetry(httpClient, req)
@@ -1935,13 +2004,122 @@ func renderBorderedTable(w io.Writer, headers []string, rows [][]string) {
 	border("└", "┴", "┘")
 }
 
-// defaultServerURL falls back to the embedded OfficialSite (site.txt at build time)
-// when --server, $CAIRNBIN_SERVER_PRIMARY, and cli.yml are all unset. Never persisted to cli.yml.
+// defaultServerURL falls back to an eligible embedded OfficialSite (site.txt at build time)
+// when --server, CAIRNBIN_SERVER_PRIMARY, DOMAIN, and cli.yml are all unset. Never persisted to cli.yml.
 func defaultServerURL(resolved, official string) string {
 	if resolved == "" {
-		return official
+		if isOfficialSiteServerURL(official) {
+			return official
+		}
+		return ""
 	}
 	return resolved
+}
+
+type serverCandidate struct {
+	url      string
+	source   string
+	explicit bool
+}
+
+func domainServerURL(domain, port string) string {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return ""
+	}
+	if strings.Contains(domain, "://") {
+		return domain
+	}
+	scheme := "https"
+	if strings.TrimSpace(port) == "80" {
+		scheme = "http"
+	}
+	if port = strings.TrimSpace(port); port != "" {
+		return scheme + "://" + domain + ":" + port
+	}
+	return scheme + "://" + domain
+}
+
+func resolveServerCandidates(candidates []serverCandidate, expectedName string, timeout time.Duration) (string, error) {
+	var tried []string
+	for _, candidate := range candidates {
+		value := strings.TrimSpace(candidate.url)
+		if value == "" {
+			continue
+		}
+		tried = append(tried, value)
+		if !isValidURL(value) {
+			if candidate.explicit {
+				return "", fmt.Errorf("server from %s is not a valid HTTP(S) URL: %s", candidate.source, value)
+			}
+			continue
+		}
+		if err := verifyServerAutodiscover(value, expectedName, timeout); err == nil {
+			return strings.TrimRight(value, "/"), nil
+		} else if candidate.explicit {
+			return "", fmt.Errorf("server from %s failed /api/autodiscover: %s", candidate.source, value)
+		}
+	}
+	if len(tried) == 0 {
+		return "", nil
+	}
+	return "", fmt.Errorf("no server candidate passed /api/autodiscover; tried: %s", strings.Join(tried, ", "))
+}
+
+func verifyServerAutodiscover(serverURL, expectedName string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	request, err := http.NewRequest(http.MethodGet, strings.TrimRight(serverURL, "/")+"/api/autodiscover", nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("User-Agent", fmt.Sprintf("%s-cli/%s", projectName, Version))
+	response, err := (&http.Client{Timeout: timeout}).Do(request)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected HTTP status %d", response.StatusCode)
+	}
+	var payload struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		return err
+	}
+	if !payload.OK || payload.Data.Name != expectedName {
+		return fmt.Errorf("discovery response does not identify %s", expectedName)
+	}
+	return nil
+}
+
+func isOfficialSiteServerURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
+}
+
+func saveIssuedOwnerToken(cfg *cliConfig, token string, save func(cliConfig) error) (bool, error) {
+	if cfg == nil || token == "" || cfg.Auth.Token != "" {
+		return false, nil
+	}
+	if !validAPITokenSyntax(token) {
+		return false, errors.New("server returned an invalid owner token")
+	}
+	cfg.Auth.Token = token
+	if save == nil {
+		cfg.Auth.Token = ""
+		return false, errors.New("CLI config writer is unavailable")
+	}
+	if err := save(*cfg); err != nil {
+		cfg.Auth.Token = ""
+		return false, err
+	}
+	return true, nil
 }
 
 // printNoServerError prints the exact multi-line "no server configured"
@@ -2397,8 +2575,8 @@ func printUsage() { writeUsage(os.Stderr) }
 func writeUsage(w io.Writer) {
 	binaryName := binName()
 	serverFlagHelp := t("help_flag_server_required")
-	if OfficialSite != "" {
-		serverFlagHelp = tf("help_flag_server_default", "site", OfficialSite)
+	if defaultServer := defaultServerURL("", OfficialSite); defaultServer != "" {
+		serverFlagHelp = tf("help_flag_server_default", "site", defaultServer)
 	}
 	_, _ = fmt.Fprintf(w, "%s\n\n", tf("help_tagline", "binary", binaryName, "version", Version))
 	_, _ = fmt.Fprintf(w, "%s\n", t("help_head_usage"))

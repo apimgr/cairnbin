@@ -16,11 +16,11 @@
       <p>{{t .Lang "preferences.export_desc"}}</p>
       <div class="form-group">
         <span class="form-group-label">{{t .Lang "preferences.export_url"}}</span>
-        <p><code class="copy-value">{{.ExportURL}}</code> <button type="button" class="copy-btn" data-copy="{{.ExportURL}}" aria-label="{{t .Lang "preferences.copy"}}" aria-live="polite">{{t .Lang "preferences.copy"}}</button></p>
+        <p><code id="preferences-export-url" class="copy-value">{{.ExportURL}}</code> <button type="button" class="copy-btn" data-js-copy data-copy-target="preferences-export-url" aria-label="{{t .Lang "preferences.copy"}}" aria-live="polite">{{t .Lang "preferences.copy"}}</button></p>
       </div>
       <div class="form-group">
         <span class="form-group-label">{{t .Lang "preferences.export_code"}}</span>
-        <p><code class="copy-value">{{.ExportCode}}</code> <button type="button" class="copy-btn" data-copy="{{.ExportCode}}" aria-label="{{t .Lang "preferences.copy"}}" aria-live="polite">{{t .Lang "preferences.copy"}}</button></p>
+        <p><code id="preferences-export-code" class="copy-value">{{.ExportCode}}</code> <button type="button" class="copy-btn" data-js-copy data-copy-target="preferences-export-code" aria-label="{{t .Lang "preferences.copy"}}" aria-live="polite">{{t .Lang "preferences.copy"}}</button></p>
       </div>
     </section>
 

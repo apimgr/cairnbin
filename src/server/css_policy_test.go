@@ -264,7 +264,9 @@ func checkCSSSelector(file, selector string, offset int, allowedClasses map[stri
 func cssAIDocumentedDescendant(selector string) bool {
 	selector = strings.TrimSpace(selector)
 	switch selector {
-	case ".stats-grid dd", ".node-list li", ".feature-list li:has(.code-block)":
+	case ".stats-grid dd":
+		return true
+	case ".feature-enabled:has(.code-block)", ".feature-disabled:has(.code-block)":
 		return true
 	default:
 		return false
@@ -332,15 +334,20 @@ func cssOwnElementSelector(selector, element string) bool {
 func checkCSSDeclaration(property, value, layer string, offset int, add func(int, string)) {
 	value = strings.TrimSpace(value)
 	lower := strings.ToLower(value)
+	uniformShorthand := cssUniformDirectionShorthand(property, value)
 	physicalProperty := regexp.MustCompile(`^(?:margin|padding|border)-(?:left|right)(?:-|$)|^(?:left|right)$`).MatchString(property)
-	if physicalProperty || ((property == "text-align" || property == "float" || property == "clear") && regexp.MustCompile(`\b(?:left|right)\b`).MatchString(lower)) {
+	physicalShorthand := (property == "margin" || property == "padding" || property == "border-radius") && !uniformShorthand
+	if physicalProperty || physicalShorthand || ((property == "text-align" || property == "float" || property == "clear") && regexp.MustCompile(`\b(?:left|right)\b`).MatchString(lower)) {
 		add(offset, "physical direction property must use its logical equivalent: "+property)
 	}
 	if cssHexColor.MatchString(value) || cssColorFunc.MatchString(value) || cssNamedColor(value) {
 		add(offset, "literal color must use a CSS color token: "+property)
 	}
-	if layer != "reset" && (property == "font-size" || property == "margin" || strings.HasPrefix(property, "margin-") || property == "padding" || strings.HasPrefix(property, "padding-") || property == "gap" || property == "row-gap" || property == "column-gap" || property == "border-radius" || strings.HasPrefix(property, "border-") && strings.HasSuffix(property, "-radius")) {
+	if layer != "reset" && layer != "tokens" && (property == "font-size" || property == "margin" || strings.HasPrefix(property, "margin-") || property == "padding" || strings.HasPrefix(property, "padding-") || property == "gap" || property == "row-gap" || property == "column-gap" || property == "border-radius" || strings.HasPrefix(property, "border-") && strings.HasSuffix(property, "-radius")) {
 		unbound := regexp.MustCompile(`var\([^)]*\)`).ReplaceAllString(value, " ")
+		if uniformShorthand {
+			unbound = regexp.MustCompile(`(?:^|\s)0(?:\s|$)`).ReplaceAllString(unbound, " ")
+		}
 		if cssLengthValue.MatchString(unbound) || regexp.MustCompile(`(?:^|\s)0(?:\s|$)`).MatchString(unbound) {
 			add(offset, "literal size or spacing value must use a design token: "+property)
 		}
@@ -350,6 +357,97 @@ func checkCSSDeclaration(property, value, layer string, offset int, add func(int
 			add(offset, "literal duration must use a duration token: "+property)
 		}
 	}
+}
+
+func TestCSSUniformDirectionShorthands(t *testing.T) {
+	cases := []struct {
+		property string
+		value    string
+		layer    string
+		want     string
+	}{
+		{"margin", "0", "components", ""},
+		{"padding", "var(--space-4)", "components", ""},
+		{"margin", "var(--space-2) var(--space-2)", "components", ""},
+		{"border-radius", "var(--radius-sm)", "components", ""},
+		{"margin", "var(--space-2) var(--space-4)", "components", ""},
+		{"padding", "var(--space-2) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom))", "components", ""},
+		{"padding", "var(--space-1) var(--space-2) var(--space-3) var(--space-4)", "components", "physical direction property"},
+		{"border-radius", "var(--radius-sm) var(--radius-base)", "components", "physical direction property"},
+		{"margin", "1px", "components", "literal size or spacing value"},
+		{"margin", "1px", "tokens", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.property+"/"+tc.value, func(t *testing.T) {
+			var issues []string
+			checkCSSDeclaration(tc.property, tc.value, tc.layer, 0, func(_ int, issue string) {
+				issues = append(issues, issue)
+			})
+			if tc.want == "" && len(issues) != 0 {
+				t.Fatalf("unexpected CSS policy issues: %v", issues)
+			}
+			if tc.want != "" && (len(issues) != 1 || !strings.Contains(issues[0], tc.want)) {
+				t.Fatalf("CSS policy issues = %v, want one containing %q", issues, tc.want)
+			}
+		})
+	}
+}
+
+func cssUniformDirectionShorthand(property, value string) bool {
+	if property != "margin" && property != "padding" && property != "border-radius" {
+		return false
+	}
+	if property == "margin" || property == "padding" {
+		values := cssTopLevelValues(value)
+		return len(values) > 0 && len(values) <= 3 || len(values) == 4 && values[1] == values[3]
+	}
+	parts := []string{value}
+	if property == "border-radius" {
+		parts = strings.Split(value, "/")
+		if len(parts) > 2 {
+			return false
+		}
+	}
+	for _, part := range parts {
+		values := strings.Fields(part)
+		if len(values) == 0 {
+			return false
+		}
+		for _, value := range values[1:] {
+			if value != values[0] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func cssTopLevelValues(value string) []string {
+	var values []string
+	start, depth := -1, 0
+	for index, char := range value {
+		switch char {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t', '\n', '\r':
+			if depth == 0 && start >= 0 {
+				values = append(values, value[start:index])
+				start = -1
+			}
+		default:
+			if start < 0 {
+				start = index
+			}
+		}
+	}
+	if start >= 0 {
+		values = append(values, value[start:])
+	}
+	return values
 }
 
 func cssNamedColor(value string) bool {

@@ -56,6 +56,26 @@ func TestMigrateLegacyKeysDatabaseMovesUnderServer(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyDatabaseCacheSwitchesRemovesRemovedKeys(t *testing.T) {
+	input := []byte("server:\n  database:\n    cache:\n      enabled: false\n      path: db/cache.db\n      offline_mode: true\n      sync_interval: 30s\n")
+	var doc map[string]any
+	if err := yaml.Unmarshal(migrateLegacyKeys(input), &doc); err != nil {
+		t.Fatalf("parse migrated config: %v", err)
+	}
+	server := doc["server"].(map[string]any)
+	databaseConfig := server["database"].(map[string]any)
+	cache := databaseConfig["cache"].(map[string]any)
+	if _, ok := cache["enabled"]; ok {
+		t.Error("legacy cache.enabled was retained")
+	}
+	if _, ok := cache["offline_mode"]; ok {
+		t.Error("legacy cache.offline_mode was retained")
+	}
+	if cache["path"] != "db/cache.db" || cache["sync_interval"] != "30s" {
+		t.Errorf("current cache settings changed: %#v", cache)
+	}
+}
+
 func TestAllowlistEntryAcceptsScalarAndMapping(t *testing.T) {
 	var c ServerSecurityConfig
 	in := "allowlist:\n  - 10.0.0.1\n  - cidr: 192.168.0.0/16\n    description: LAN\n"

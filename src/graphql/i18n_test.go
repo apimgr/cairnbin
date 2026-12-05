@@ -28,6 +28,26 @@ func TestGraphQLUIUsesRequestedLanguage(t *testing.T) {
 	}
 }
 
+func TestGraphQLThemeToggleUsesCanonicalCSRFForm(t *testing.T) {
+	h := New(nil, "Cairnbin")
+	h.SetAssetPrefixResolver(func(*http.Request) string { return "/mount" })
+	h.SetCSRFTokenResolver(func(*http.Request) string { return "csrf-test-value" })
+	got := h.renderUI(httptest.NewRequest(http.MethodGet, "/mount/server/docs/graphql", nil))
+	for _, want := range []string{
+		`class="theme-toggle-form"`,
+		`action="/mount/server/preferences"`,
+		`name="csrf_token" value="csrf-test-value"`,
+		`name="theme"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("GraphiQL theme form is missing %q", want)
+		}
+	}
+	if strings.Contains(got, `action="/mount/theme"`) {
+		t.Fatal("GraphiQL theme form uses the retired /theme route")
+	}
+}
+
 func TestGraphQLUIUsesRuntimeAndGeneratedThemeStylesheets(t *testing.T) {
 	h := New(nil, "Cairnbin")
 	h.SetRuntimeCSSURLResolver(func(prefix, path string) string {

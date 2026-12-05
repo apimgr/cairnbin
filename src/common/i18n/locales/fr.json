@@ -130,7 +130,7 @@
     "toggle_menu": "Basculer le menu",
     "close_menu": "Fermer le menu",
     "preferences_and_resources": "Préférences et gestion des ressources",
-    "manage_my_paste": "Gérer mon paste",
+    "manage_my_paste": "Gérer mes pastes",
     "api": "API",
     "create": "Créer",
     "recent": "Récents",
@@ -652,6 +652,7 @@
     "owner_toast_revoked": "Jeton révoqué.",
     "owner_browser_keeps_resources": "Oublier ce navigateur ne supprime pas vos {resources}.",
     "owner_browser_saved": "L’accès propriétaire est enregistré dans ce navigateur.",
+    "owner_restore_link_help": "Le jeton actuel de ce navigateur et tout ce qui a été créé avec lui seront liés au jeton collé ; rien ne sera supprimé.",
     "owner_browser_title": "Ce navigateur",
     "owner_confirm_forget": "Oublier l’accès propriétaire dans ce navigateur ? Votre propriétaire et ses ressources resteront disponibles avec le jeton principal.",
     "owner_linked_count": "Jetons liés ({count})",
@@ -686,7 +687,8 @@
     "tokens_desc": "Créez et gérez des jetons API pour vos clients.",
     "automatic": "Automatique",
     "more": "Plus de préférences",
-    "owner_no_linked": "Aucun jeton lié pour le moment. Créez-en un pour connecter un client."
+    "owner_no_linked": "Aucun jeton lié pour le moment. Créez-en un pour connecter un client.",
+    "owner_token_merged": "L’ancien jeton de ce navigateur est maintenant lié à celui-ci ; {count} {resources} déplacés."
   },
   "announcements": {
     "warning": "Avertissement",
@@ -1037,7 +1039,7 @@
     "error_no_completion_shell": "{shell} ne prend pas en charge la complétion programmable",
     "requires_privileges": "{action} nécessite des privilèges élevés.",
     "escalate_prompt": "Escalader ? [O/n] : ",
-    "running_in_mode_label": "Mode",
+    "running_in_mode_label": "Exécution en mode",
     "client": {
       "err_connect": "Erreur : impossible de se connecter au serveur {server}",
       "err_connect_hint_network": "Vérifiez votre connexion réseau et l'adresse du serveur.",
@@ -1077,6 +1079,9 @@
       "create_url_label": "URL :",
       "create_token_label": "Jeton de suppression :",
       "create_token_once": "(conservez le jeton de suppression — il ne sera plus affiché)",
+      "create_token_saved_label": "Jeton propriétaire (enregistré) :",
+      "create_token_saved_once": "(enregistré dans la configuration CLI et réutilisé pour les prochaines commandes)",
+      "create_token_saved_path": "Jeton propriétaire enregistré dans {path}",
       "get_usage": "utilisation : get <id>",
       "delete_usage": "utilisation : delete <id> <token>",
       "delete_ok": "paste {id} supprimé",
@@ -1147,9 +1152,9 @@
       "help_flag_limit": "Nombre de pastes par page (par défaut : 20)",
       "help_flag_page": "Numéro de page (par défaut : 1)",
       "help_head_global_flags": "Autres options :",
-      "help_flag_server_required": "URL de base du serveur (obligatoire ; ou définissez $CAIRNBIN_SERVER_PRIMARY)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "URL de base du serveur (par défaut : {site})",
-      "help_flag_token": "Jeton d'API opérateur/propriétaire (ou définissez $CAIRNBIN_TOKEN)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "Lire le jeton d'API depuis un fichier",
       "help_flag_json": "Sortie JSON exploitable (alias de --output json)",
       "help_flag_output": "Format de sortie : json, table, plain (par défaut : plain)",
@@ -1511,7 +1516,13 @@
     "tor_state_idle": "Inactif",
     "tor_state_running": "En cours",
     "tor_state_found": "Correspondance trouvée",
-    "command_failed": "{binary} : échec de la commande ; consultez le journal du serveur."
+    "command_failed": "{binary} : échec de la commande ; consultez le journal du serveur.",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Écoute sur",
+    "banner_started_label": "Serveur démarré le",
+    "banner_admin_token_label": "Jeton administrateur (affiché une seule fois)"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1680,7 +1691,10 @@
     "sort_name": "Nom",
     "sort_views": "Vues",
     "title": "Pastes récents",
-    "views": "vues"
+    "views": "vues",
+    "owner_description": "Les pastes liés au jeton propriétaire enregistré dans ce navigateur apparaissent ici.",
+    "owner_empty_title": "Aucun paste lié à ce jeton",
+    "owner_empty_desc": "Créez un paste avec ce jeton propriétaire pour le voir apparaître ici."
   },
   "js": {
     "update_available": "Une nouvelle version est disponible.",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "Créer un paste"
+      },
+      "recent": {
+        "label": "Pastes récents"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "Problème de connexion à la base de données - {app_name}",
         "body": "PROBLÈME DE CONNEXION À LA BASE DE DONNÉES\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLa connexion à la base de données échoue de façon répétée depuis {since}.\nDernière erreur : {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "Base de données rétablie - {app_name}",
+        "body": "BASE DE DONNÉES RÉTABLIE\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLa panne a commencé le {since} et a duré {duration}.\nÉcritures locales appliquées à la base distante : {replayed}\nConflits où la valeur distante a été conservée : {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "Serveur démarré - {app_name}",

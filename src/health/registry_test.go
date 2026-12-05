@@ -69,3 +69,16 @@ func TestCheckRegistryOptionalMissingDataIsDegraded(t *testing.T) {
 		t.Fatalf("Refresh() = %+v; want one non-critical degraded check", got)
 	}
 }
+
+func TestCheckRegistryStatusProbePreservesPermanentSourceError(t *testing.T) {
+	var registry CheckRegistry
+	if err := registry.RegisterStatus("geoip_asn", false, 24*time.Hour, func() (string, time.Time) {
+		return "error", time.Now().UTC()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := registry.Refresh(time.Now().UTC())
+	if len(got) != 1 || got[0].Key != "geoip_asn" || got[0].Status != "error" || got[0].Critical {
+		t.Fatalf("Refresh() = %+v; want non-critical source error", got)
+	}
+}

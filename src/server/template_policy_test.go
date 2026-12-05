@@ -99,6 +99,42 @@ func TestFrontendValidationAndToastContracts(t *testing.T) {
 	}
 }
 
+func TestThemeTogglePersistsThroughItsCSRFFormWithoutReload(t *testing.T) {
+	data, err := os.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	script := string(data)
+	for _, required := range []string{
+		"form.addEventListener('submit', async (event) => {",
+		"event.preventDefault();",
+		"body: new FormData(form)",
+		"credentials: 'same-origin'",
+		"redirect: 'manual'",
+		"response.status !== 303",
+		"form.submit();",
+		"form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];",
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("app.js is missing theme toggle contract %q", required)
+		}
+	}
+	template, err := os.ReadFile("template/partial/public/actions_guest.tmpl")
+	if err != nil {
+		t.Fatalf("read guest actions template: %v", err)
+	}
+	markup := string(template)
+	for _, required := range []string{
+		`action="{{ path "/server/preferences" }}"`,
+		`name="csrf_token"`,
+		`name="theme"`,
+	} {
+		if !strings.Contains(markup, required) {
+			t.Errorf("theme toggle form is missing %q", required)
+		}
+	}
+}
+
 func TestServiceWorkerUpdateRecoveryContract(t *testing.T) {
 	data, err := os.ReadFile("static/js/app.js")
 	if err != nil {

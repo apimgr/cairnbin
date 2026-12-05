@@ -174,15 +174,18 @@ func TestModeIconAndSuffix(t *testing.T) {
 	}
 }
 
-// TestPrintStartupBannerMicro_FirstRun verifies the [SETUP] micro variant (AI.md:20115-20117).
-func TestPrintStartupBannerMicro_FirstRun(t *testing.T) {
+// TestPrintStartupBannerMicro_UsesAppName verifies the compact client banner.
+func TestPrintStartupBannerMicro_UsesAppName(t *testing.T) {
 	cfg := BannerConfig{
 		AppName:   "cairnbin",
 		Version:   "1.0.0",
 		ListenURL: "http://0.0.0.0:8080",
-		FirstRun:  true,
 	}
-	printStartupBannerMicro(&bytes.Buffer{}, cfg, 39)
+	var output bytes.Buffer
+	printStartupBannerMicro(&output, cfg, 39)
+	if got := output.String(); got != "cairnbin :8080\n" {
+		t.Fatalf("micro banner = %q, want app name and port", got)
+	}
 }
 
 // TestPrintStartupBannerPlain verifies the NO_COLOR/TERM=dumb variant runs without panic.
@@ -265,20 +268,28 @@ func TestEmojiEnabled(t *testing.T) {
 	t.Setenv("CAIRNBIN_OUTPUT_EMOJI", "")
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	if !emojiEnabled() {
+	if !emojiEnabledForTerminal(true) {
 		t.Error("emojiEnabled() = false with color terminal, want true")
 	}
 	t.Setenv("NO_COLOR", "1")
-	if emojiEnabled() {
+	if emojiEnabledForTerminal(true) {
 		t.Error("emojiEnabled() = true with NO_COLOR set, want false")
 	}
 	t.Setenv("CAIRNBIN_OUTPUT_EMOJI", "true")
-	if !emojiEnabled() {
-		t.Error("emojiEnabled() = false with explicit emoji override, want true")
+	if emojiEnabledForTerminal(true) {
+		t.Error("emojiEnabled() = true with NO_COLOR set, want false")
 	}
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "dumb")
-	if emojiEnabled() {
+	if emojiEnabledForTerminal(true) {
 		t.Error("emojiEnabled() = true with TERM=dumb, want false")
+	}
+	t.Setenv("TERM", "xterm")
+	if emojiEnabledForTerminal(false) {
+		t.Error("emojiEnabled() = true without a terminal, want false")
+	}
+	t.Setenv("CAIRNBIN_OUTPUT_EMOJI", "false")
+	if emojiEnabledForTerminal(true) {
+		t.Error("emojiEnabled() = true with output.emoji disabled, want false")
 	}
 }

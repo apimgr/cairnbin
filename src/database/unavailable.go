@@ -672,6 +672,18 @@ func (u *unavailableDB) DeleteOwner(ownerID string) (int64, int64, error) {
 	return store.DeleteOwner(ownerID)
 }
 
+func (u *unavailableDB) MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName string, maxActive int) (int64, int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, 0, err
+	}
+	store, ok := db.(OwnerDB)
+	if !ok {
+		return 0, 0, fmt.Errorf("active database does not support owner tokens")
+	}
+	return store.MergeOwners(sourceOwnerID, targetOwnerID, sourcePrimaryName, maxActive)
+}
+
 func (u *unavailableDB) CountOwnerResources(ownerID string) (int64, error) {
 	db, err := u.use()
 	if err != nil {

@@ -19,7 +19,7 @@
               <a href="{{ path (printf "/emb/%s" .ID) }}" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">{{t .Lang "paste.embed"}}</a>
               <a href="{{ path (printf "/qr/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.qr"}}</a>
               <a href="{{ path (printf "/remove/%s" .ID) }}" class="btn btn-danger">{{t .Lang "common.delete"}}</a>
-              <button type="button" data-copy-paste="paste-code" data-copied-label="{{t .Lang "js.copied"}}" aria-live="polite" class="btn btn-primary" id="copyBtn">
+              <button type="button" data-js-copy data-copy-target="paste-code" data-copied-label="{{t .Lang "js.copied"}}" aria-live="polite" class="btn btn-primary" id="copyBtn">
                 {{t .Lang "paste.copy"}}
               </button>
             </div>
@@ -28,7 +28,7 @@
           <section class="section-card token-delivery-card" aria-labelledby="created-owner-token-heading">
             <h2 id="created-owner-token-heading">{{t .Lang "preferences.token_your_token"}}</h2>
             <div id="created-owner-token-value" class="copy-value long-string">{{.RevealedOwnerToken}}</div>
-            <button type="button" class="copy-btn" data-copy-target="created-owner-token-value" aria-live="polite" aria-label="{{t .Lang "common.copy_to_clipboard"}}" hidden>
+            <button type="button" class="copy-btn" data-js-copy data-copy-target="created-owner-token-value" aria-live="polite" aria-label="{{t .Lang "common.copy_to_clipboard"}}" hidden>
               <span class="copy-text">{{t .Lang "common.copy"}}</span>
             </button>
             <p>{{t .Lang "preferences.token_revealed_note"}}</p>
@@ -73,7 +73,7 @@
                 <a href="{{ path (printf "/dl/%s" .ID) }}" class="btn btn-primary mt-2">{{t .Lang "common.download"}}</a>
               </div>
             {{else}}
-            <div class="code-block"><pre><code id="paste-code">{{.Content}}</code></pre></div>
+            <div class="code-block" id="paste-code">{{.Content}}</div>
             {{end}}
           </section>
           <section class="section-card stack" aria-labelledby="embed-snippets-heading">
@@ -82,14 +82,14 @@
               <label class="form-group-label" for="embed-html-snippet">HTML</label>
               <div class="cluster">
                 <input class="input" id="embed-html-snippet" type="text" readonly value="{{.EmbedHTML}}">
-                <button type="button" class="btn btn-secondary" data-copy="{{.EmbedHTML}}" aria-live="polite" aria-label="{{t .Lang "paste.copy"}}"><span class="copy-text">{{t .Lang "paste.copy"}}</span></button>
+                <button type="button" class="btn btn-secondary" data-js-copy data-copy="{{.EmbedHTML}}" aria-live="polite" aria-label="{{t .Lang "paste.copy"}}"><span class="copy-text">{{t .Lang "paste.copy"}}</span></button>
               </div>
             </div>
             <div class="form-group">
               <label class="form-group-label" for="embed-markdown-snippet">Markdown</label>
               <div class="cluster">
                 <input class="input" id="embed-markdown-snippet" type="text" readonly value="{{.EmbedMarkdown}}">
-                <button type="button" class="btn btn-secondary" data-copy="{{.EmbedMarkdown}}" aria-live="polite" aria-label="{{t .Lang "paste.copy"}}"><span class="copy-text">{{t .Lang "paste.copy"}}</span></button>
+                <button type="button" class="btn btn-secondary" data-js-copy data-copy="{{.EmbedMarkdown}}" aria-live="polite" aria-label="{{t .Lang "paste.copy"}}"><span class="copy-text">{{t .Lang "paste.copy"}}</span></button>
               </div>
             </div>
           </section>

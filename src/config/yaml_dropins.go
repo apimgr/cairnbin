@@ -245,6 +245,7 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 		mergeYAMLMapping(merged, node, "", source.path, fieldSources, &overridden)
 	}
 	if merged != nil {
+		expandConfigReferences(merged)
 		encoded, err := yaml.Marshal(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{merged}})
 		if err != nil {
 			return nil, fmt.Errorf("encode merged config: %w", err)
@@ -262,6 +263,46 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 		}
 	}
 	return fieldSources, nil
+}
+
+func expandConfigReferences(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
+		node.Value = expandEnvironmentReferences(node.Value)
+	}
+	for _, child := range node.Content {
+		expandConfigReferences(child)
+	}
+}
+
+func expandEnvironmentReferences(value string) string {
+	var expanded strings.Builder
+	for len(value) > 0 {
+		start := strings.Index(value, "${")
+		if start < 0 {
+			expanded.WriteString(value)
+			break
+		}
+		expanded.WriteString(value[:start])
+		value = value[start+2:]
+		end := strings.IndexByte(value, '}')
+		if end < 0 {
+			expanded.WriteString("${")
+			expanded.WriteString(value)
+			break
+		}
+		reference := value[:end]
+		value = value[end+1:]
+		name, fallback, hasFallback := strings.Cut(reference, ":-")
+		environmentValue, exists := os.LookupEnv(name)
+		if !exists || hasFallback && environmentValue == "" {
+			environmentValue = fallback
+		}
+		expanded.WriteString(environmentValue)
+	}
+	return expanded.String()
 }
 
 func cloneStringMap(values map[string]string) map[string]string {

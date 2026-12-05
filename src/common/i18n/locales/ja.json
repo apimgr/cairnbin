@@ -652,6 +652,7 @@
     "owner_toast_revoked": "トークンを失効させました。",
     "owner_browser_keeps_resources": "このブラウザーを忘れても、{resources}は削除されません。",
     "owner_browser_saved": "所有者へのアクセスはこのブラウザーに保存されています。",
+    "owner_restore_link_help": "このブラウザーの現在のトークンと、それで作成したすべての項目は、貼り付けたトークンに紐付けられます。削除されるものはありません。",
     "owner_browser_title": "このブラウザー",
     "owner_confirm_forget": "このブラウザーの所有者アクセスを忘れますか？プライマリトークンを使えば、所有者とそのリソースに引き続きアクセスできます。",
     "owner_linked_count": "リンク済みトークン（{count}）",
@@ -686,7 +687,8 @@
     "tokens_desc": "クライアント用の API トークンを作成、管理します。",
     "automatic": "自動",
     "more": "その他の設定",
-    "owner_no_linked": "リンク済みトークンはありません。クライアントを接続するにはトークンを作成してください。"
+    "owner_no_linked": "リンク済みトークンはありません。クライアントを接続するにはトークンを作成してください。",
+    "owner_token_merged": "このブラウザーの以前のトークンはこのトークンにリンクされました。{count} 件の{resources}を移動しました。"
   },
   "announcements": {
     "warning": "警告",
@@ -1037,7 +1039,7 @@
     "error_no_completion_shell": "{shell} はプログラム可能な補完に対応していません",
     "requires_privileges": "{action} には管理者権限が必要です。",
     "escalate_prompt": "権限を昇格しますか？ [Y/n]: ",
-    "running_in_mode_label": "モード",
+    "running_in_mode_label": "実行モード",
     "client": {
       "err_connect": "エラー: サーバー {server} に接続できません",
       "err_connect_hint_network": "ネットワーク接続とサーバーアドレスを確認してください。",
@@ -1077,6 +1079,9 @@
       "create_url_label": "URL:",
       "create_token_label": "削除トークン:",
       "create_token_once": "(削除トークンを保存してください — 再表示されません)",
+      "create_token_saved_label": "所有者トークン（保存済み）:",
+      "create_token_saved_once": "（CLI 設定に保存され、今後のコマンドで再利用されます）",
+      "create_token_saved_path": "所有者トークンを {path} に保存しました",
       "get_usage": "使い方: get <id>",
       "delete_usage": "使い方: delete <id> <token>",
       "delete_ok": "paste {id} を削除しました",
@@ -1147,9 +1152,9 @@
       "help_flag_limit": "1 ページあたりの paste 数 (既定: 20)",
       "help_flag_page": "ページ番号 (既定: 1)",
       "help_head_global_flags": "その他のオプション:",
-      "help_flag_server_required": "サーバーのベース URL (必須。または $CAIRNBIN_SERVER_PRIMARY を設定)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "サーバーのベース URL (既定: {site})",
-      "help_flag_token": "運用者/所有者の API トークン (または $CAIRNBIN_TOKEN を設定)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "API トークンをファイルから読み取る",
       "help_flag_json": "機械可読な JSON を出力 (--output json の別名)",
       "help_flag_output": "出力形式: json, table, plain (既定: plain)",
@@ -1511,7 +1516,13 @@
     "tor_state_idle": "待機中",
     "tor_state_running": "実行中",
     "tor_state_found": "一致が見つかりました",
-    "command_failed": "{binary}: コマンドに失敗しました。詳細はサーバーログを確認してください。"
+    "command_failed": "{binary}: コマンドに失敗しました。詳細はサーバーログを確認してください。",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "待受先",
+    "banner_started_label": "サーバー起動日時",
+    "banner_admin_token_label": "管理者トークン（一度だけ表示）"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1680,7 +1691,10 @@
     "sort_name": "名前",
     "sort_views": "閲覧数",
     "title": "最近のペースト",
-    "views": "閲覧"
+    "views": "閲覧",
+    "owner_description": "このブラウザーに保存されたオーナートークンに紐付くペーストがここに表示されます。",
+    "owner_empty_title": "このトークンに紐付くペーストはありません",
+    "owner_empty_desc": "このオーナートークンでペーストを作成すると、ここに表示されます。"
   },
   "js": {
     "update_available": "新しいバージョンが利用可能です。",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "ペースト作成"
+      },
+      "recent": {
+        "label": "最近のペースト"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "データベース接続の問題 - {app_name}",
         "body": "データベース接続の問題\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\n{since} 以降、データベース接続が繰り返し失敗しています。\n直近のエラー: {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "データベース復旧 - {app_name}",
+        "body": "データベース復旧\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\n障害開始: {since}\nミラーでの稼働時間: {duration}\nリモートデータベースに適用したローカル書き込み: {replayed}\nリモート値を維持した競合: {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "サーバー起動 - {app_name}",

@@ -21,7 +21,7 @@
         <p><code class="copy-value">{{.token_masked}}</code></p>
         {{if $.RevealedOwnerToken}}
         <p><code id="revealed-owner-token-primary" class="copy-value">{{$.RevealedOwnerToken}}</code></p>
-        <button type="button" class="copy-btn" data-copy-target="revealed-owner-token-primary" aria-label="{{t $.Lang "preferences.owner_copy"}}" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
+        <button type="button" class="copy-btn" data-js-copy data-copy-target="revealed-owner-token-primary" aria-label="{{t $.Lang "preferences.owner_copy"}}" aria-live="polite" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
         <p>{{t $.Lang "preferences.owner_shown_once"}}</p>
         {{end}}
         {{end}}
@@ -47,16 +47,16 @@
       <section class="section-card" aria-labelledby="owner-linked-heading">
         <h2 id="owner-linked-heading">{{tf .Lang "preferences.owner_linked_count" "count" .OwnerLinkedTokenCount}}</h2>
         {{if not .HasLinkedTokens}}<p class="empty-state">{{t .Lang "preferences.owner_no_linked"}}</p>{{end}}
-        <div class="stack">
+        <ul class="stack">
           {{range .OwnerTokens}}
           {{if eq .kind "linked"}}
-          <article class="section-card">
+          <li class="stack">
             <h3>{{.name}}</h3>
             <span class="badge {{if eq .status "active"}}badge-ok{{else}}badge-neutral{{end}}">{{t $.Lang (print "preferences.owner_" .status)}}</span>
             <p><code class="copy-value">{{.token_masked}}</code></p>
             {{if and $.RevealedLinkedToken (eq $.RevealedLinkedTokenID .id)}}
             <p><code id="revealed-owner-token-{{.id}}" class="copy-value">{{$.RevealedLinkedToken}}</code></p>
-            <button type="button" class="copy-btn" data-copy-target="revealed-owner-token-{{.id}}" aria-label="{{t $.Lang "preferences.owner_copy"}}" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
+            <button type="button" class="copy-btn" data-js-copy data-copy-target="revealed-owner-token-{{.id}}" aria-label="{{t $.Lang "preferences.owner_copy"}}" aria-live="polite" hidden>{{t $.Lang "preferences.owner_copy"}}</button>
             <p>{{t $.Lang "preferences.owner_shown_once"}}</p>
             {{end}}
             <dl class="info-list">
@@ -113,10 +113,10 @@
                 <button type="button" class="btn btn-secondary" popovertarget="revoke-token-{{.id}}" popovertargetaction="hide">{{t $.Lang "common.cancel"}}</button>
               </div>
             </div>
-          </article>
+          </li>
           {{end}}
           {{end}}
-        </div>
+        </ul>
       </section>
 
       <section class="section-card" aria-labelledby="owner-create-linked-heading">
@@ -170,6 +170,19 @@
           </form>
           <button type="button" class="btn btn-secondary" popovertarget="forget-owner-token" popovertargetaction="hide">{{t .Lang "common.cancel"}}</button>
         </div>
+        <details class="stack">
+          <summary>{{t .Lang "preferences.token_use_existing"}}</summary>
+          <p>{{t .Lang "preferences.owner_restore_link_help"}}</p>
+          <form method="post" action="{{ path "/server/preferences/token/restore" }}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="return_to" value="{{.OwnerRestoreReturnTo}}">
+            <div class="form-group">
+              <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
+              <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off">
+            </div>
+            <button type="submit" class="btn btn-primary">{{t .Lang "preferences.token_restore_action"}}</button>
+          </form>
+        </details>
       </section>
 
       <section class="section-card" aria-labelledby="owner-revoke-heading">
@@ -205,14 +218,22 @@
         <details>
           <summary>{{t .Lang "preferences.token_use_existing"}}</summary>
           <form method="post" action="{{ path "/server/preferences/token/restore" }}">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <div class="form-group"><label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
-          <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off"></div>
-          <button type="submit" class="btn btn-primary">{{t .Lang "preferences.token_restore_action"}}</button>
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="return_to" value="{{.OwnerRestoreReturnTo}}">
+            <div class="form-group">
+              <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
+              <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off">
+            </div>
+            <button type="submit" class="btn btn-primary">{{t .Lang "preferences.token_restore_action"}}</button>
           </form>
         </details>
       </section>
       {{end}}
     </div>
   </div>
+  {{if .OwnerMergeTokenCount}}
+  <div class="container container-sm">
+    <p class="alert alert-success" role="status">{{tf .Lang "preferences.owner_token_merged" "count" .OwnerMergeResourceCount "resources" .ResourceLabelPlural}}</p>
+  </div>
+  {{end}}
 {{end}}

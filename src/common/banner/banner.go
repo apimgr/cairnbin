@@ -13,6 +13,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/terminal"
 	"github.com/apimgr/cairnbin/src/logging"
+	"golang.org/x/term"
 )
 
 // BannerConfig holds configuration for the startup banner
@@ -33,10 +34,6 @@ type BannerConfig struct {
 	ListenURL string
 	// TorURL is the hidden-service URL (http://{onion}); empty when Tor is off.
 	TorURL string
-	// FirstRun is true when server.yml was generated this startup (micro shows [SETUP]).
-	FirstRun               bool
-	OperatorToken          string
-	OperatorTokenGenerated bool
 	// StartedAt is the startup timestamp; zero value means time.Now().
 	StartedAt time.Time
 }
@@ -80,26 +77,23 @@ func writeStartupBanner(w io.Writer, cfg BannerConfig) {
 			printStartupBannerMicro(&output, cfg, size.Cols)
 		}
 	}
-	if cfg.OperatorTokenGenerated && cfg.OperatorToken != "" {
-		fmt.Fprintf(&output, "Admin token (shown once): %s\n", cfg.OperatorToken)
-	} else if cfg.OperatorToken != "" {
-		token := cfg.OperatorToken
-		if len(token) > 4 {
-			token = "adm_..." + token[len(token)-4:]
-		}
-		fmt.Fprintf(&output, "Admin token: %s\n", token)
-	}
 	_, _ = w.Write(output.Bytes())
 }
 
-// colorEnabled returns true if ANSI color output is allowed
-func colorEnabled() bool {
-	return os.Getenv("NO_COLOR") == ""
+func colorEnabledForTerminal(isTerminal bool) bool {
+	return isTerminal && os.Getenv("NO_COLOR") == "" && !strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb")
 }
 
 // emojiEnabled returns true when icons and box drawing are allowed.
 // TERM=dumb always disables them; NO_COLOR is overridden by explicit configuration.
 func emojiEnabled() bool {
+	return emojiEnabledForTerminal(term.IsTerminal(int(os.Stdout.Fd())))
+}
+
+func emojiEnabledForTerminal(isTerminal bool) bool {
+	if !isTerminal || os.Getenv("NO_COLOR") != "" {
+		return false
+	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") {
 		return false
 	}
@@ -109,13 +103,17 @@ func emojiEnabled() bool {
 	case "false", "no", "0", "off":
 		return false
 	default:
-		return os.Getenv("NO_COLOR") == ""
+		return true
 	}
 }
 
 // colorize wraps text in an ANSI color code if color is enabled
 func colorize(text, ansiCode string) string {
-	if !colorEnabled() {
+	return colorizeForTerminal(text, ansiCode, term.IsTerminal(int(os.Stdout.Fd())))
+}
+
+func colorizeForTerminal(text, ansiCode string, isTerminal bool) string {
+	if !colorEnabledForTerminal(isTerminal) {
 		return text
 	}
 	return "\033[" + ansiCode + "m" + text + "\033[0m"
@@ -241,8 +239,7 @@ func displayWidth(s string) int {
 	return runewidth.StringWidth(s)
 }
 
-// printStartupBannerFull prints the full box-drawing banner with ASCII art
-// header for terminals ≥80 cols (AI.md:19950-20067).
+// printStartupBannerFull prints the full box-drawing banner for wide terminals.
 func printStartupBannerFull(w io.Writer, cfg BannerConfig, size terminal.TerminalSize) {
 	width := size.Cols
 	if width > 80 {
@@ -250,10 +247,6 @@ func printStartupBannerFull(w io.Writer, cfg BannerConfig, size terminal.Termina
 	}
 	if width < 40 {
 		width = 40
-	}
-
-	if art := asciiArt(cfg.AppName, width); art != "" {
-		_, _ = fmt.Fprint(w, colorize(art, "1;36"))
 	}
 
 	line := strings.Repeat("─", width-2)
@@ -321,19 +314,14 @@ func printStartupBannerMinimal(w io.Writer, cfg BannerConfig, width int) {
 	}
 }
 
-// printStartupBannerMicro prints the single-line banner for <40 cols:
-// "{name} :{port}", plus " [SETUP]" on first run (AI.md:20109-20117).
+// printStartupBannerMicro prints the single-line client banner for terminals under 40 columns.
 func printStartupBannerMicro(w io.Writer, cfg BannerConfig, width int) {
 	port := extractPort(listeningURL(cfg))
-	setup := ""
-	if cfg.FirstRun {
-		setup = " [SETUP]"
-	}
 	if port == "" {
-		_, _ = fmt.Fprintln(w, truncateBannerText(cfg.AppName+setup, width))
+		_, _ = fmt.Fprintln(w, truncateBannerText(cfg.AppName, width))
 		return
 	}
-	_, _ = fmt.Fprintln(w, truncateBannerText(fmt.Sprintf("%s %s%s", cfg.AppName, port, setup), width))
+	_, _ = fmt.Fprintln(w, truncateBannerText(fmt.Sprintf("%s %s", cfg.AppName, port), width))
 }
 
 // printStartupBannerPlain prints the raw-text banner for NO_COLOR / TERM=dumb:

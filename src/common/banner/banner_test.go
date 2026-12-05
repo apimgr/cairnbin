@@ -21,17 +21,26 @@ func TestColorEnabled(t *testing.T) {
 			if tc.setEnv {
 				t.Setenv("NO_COLOR", tc.envVal)
 			}
-			got := colorEnabled()
+			got := colorEnabledForTerminal(true)
 			if got != tc.want {
 				t.Errorf("colorEnabled() = %v, want %v", got, tc.want)
 			}
 		})
 	}
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "dumb")
+	if colorEnabledForTerminal(true) {
+		t.Error("colorEnabledForTerminal(true) = true for TERM=dumb")
+	}
+	t.Setenv("TERM", "xterm")
+	if colorEnabledForTerminal(false) {
+		t.Error("colorEnabledForTerminal(false) = true for non-TTY output")
+	}
 }
 
 func TestColorize_WithColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	result := colorize("hello", "32")
+	result := colorizeForTerminal("hello", "32", true)
 	if !strings.Contains(result, "hello") {
 		t.Errorf("colorize result %q does not contain %q", result, "hello")
 	}
@@ -42,7 +51,7 @@ func TestColorize_WithColor(t *testing.T) {
 
 func TestColorize_NoColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	got := colorize("text", "31")
+	got := colorizeForTerminal("text", "31", true)
 	if got != "text" {
 		t.Errorf("colorize() = %q, want %q", got, "text")
 	}

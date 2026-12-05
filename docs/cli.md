@@ -6,8 +6,8 @@ The `cairnbin-cli` binary is a fully spec-compliant command-line client.
 
 | Flag | Description |
 |------|-------------|
-| `--server URL` | Target server URL (default: `https://pste.us` when the embedded official site is a website; or set `$SERVER_PRIMARY`) |
-| `--token TOKEN` | Operator/owner API token (or set `$CAIRNBIN_TOKEN`) |
+| `--server URL` | Target server URL (default: the embedded `OfficialSite`; candidates must pass `/api/autodiscover`) |
+| `--token TOKEN` | Operator/owner API token (or set `CAIRNBIN_TOKEN` or `TOKEN`) |
 | `--token-file PATH` | Read the API token from a file |
 | `--config NAME` | Config profile name or path (default: `cli.yml`; `.yml` checked before `.yaml`) |
 | `--json` | Output in JSON format |
@@ -25,8 +25,9 @@ The CLI reads these environment variables; explicit flags override their matchin
 
 | Variable | Purpose |
 |----------|---------|
-| `SERVER_PRIMARY` | Default server URL |
-| `CAIRNBIN_TOKEN` | API token when no `--token` is supplied |
+| `CAIRNBIN_SERVER_PRIMARY` | Project-specific server URL, checked before `DOMAIN` |
+| `DOMAIN`, `PORT` | Server host or full URL; `PORT` is used only with a host (`80` selects HTTP) |
+| `CAIRNBIN_TOKEN`, `TOKEN` | API token; `CAIRNBIN_TOKEN` takes precedence and neither is saved to `cli.yml` |
 | `CAIRNBIN_SERVER_API_VERSION` | API version override |
 | `CAIRNBIN_SERVER_TIMEOUT` | Request timeout override |
 | `CAIRNBIN_SERVER_RETRY` | Number of retries to attempt |
@@ -72,9 +73,14 @@ terminal, or inline prompts when the TUI is disabled. The flow asks for a
 server URL and optional API token, tests the connection and token, and offers
 to save the connection or set it as the default. The GUI also offers a
 separate option to start automatically at login on Linux, macOS, and Windows.
-Noninteractive commands use the server selected by `--server`,
-`SERVER_PRIMARY`, `cli.yml`, or the build's compiled official site when it is
-a website URL rather than a code-host repository.
+Every candidate is checked with `GET {url}/api/autodiscover` and must return
+`ok: true` with `data.name: "cairnbin"`. The order is `--server`,
+`CAIRNBIN_SERVER_PRIMARY`, `DOMAIN`/`PORT`, `server.primary` in `cli.yml`,
+then the embedded `OfficialSite`. A bad explicit flag or environment value is
+an error; a bad configured or embedded value is skipped. The embedded value
+may be a public website or repository URL, but it is used only if discovery
+identifies a Cairnbin server. Interactive launches open setup when no candidate
+passes; noninteractive commands fail with setup instructions.
 
 ## Commands
 

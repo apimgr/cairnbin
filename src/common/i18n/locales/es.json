@@ -130,7 +130,7 @@
     "toggle_menu": "Alternar menú",
     "close_menu": "Cerrar menú",
     "preferences_and_resources": "Preferencias y gestión de recursos",
-    "manage_my_paste": "Gestionar mi paste",
+    "manage_my_paste": "Gestionar mis pastes",
     "api": "API",
     "create": "Crear",
     "recent": "Recientes",
@@ -652,6 +652,7 @@
     "owner_toast_revoked": "Token revocado.",
     "owner_browser_keeps_resources": "Olvidar este navegador no elimina tus {resources}.",
     "owner_browser_saved": "El acceso del propietario está guardado en este navegador.",
+    "owner_restore_link_help": "El token actual de este navegador y todo lo creado con él se vincularán al token que pegues; no se eliminará nada.",
     "owner_browser_title": "Este navegador",
     "owner_confirm_forget": "¿Olvidar el acceso del propietario en este navegador? El propietario y sus recursos seguirán disponibles con el token principal.",
     "owner_linked_count": "Tokens vinculados ({count})",
@@ -686,7 +687,8 @@
     "tokens_desc": "Crea y administra tokens de API para tus clientes.",
     "automatic": "Automático",
     "more": "Más preferencias",
-    "owner_no_linked": "Aún no hay tokens vinculados. Crea uno para conectar un cliente."
+    "owner_no_linked": "Aún no hay tokens vinculados. Crea uno para conectar un cliente.",
+    "owner_token_merged": "El token anterior de este navegador ahora está vinculado a este; se movieron {count} {resources}."
   },
   "announcements": {
     "warning": "Advertencia",
@@ -1037,7 +1039,7 @@
     "error_no_completion_shell": "{shell} no tiene autocompletado programable",
     "requires_privileges": "{action} requiere privilegios elevados.",
     "escalate_prompt": "¿Escalar? [S/n]: ",
-    "running_in_mode_label": "Modo",
+    "running_in_mode_label": "En ejecución en modo",
     "client": {
       "err_connect": "Error: no se puede conectar al servidor en {server}",
       "err_connect_hint_network": "Compruebe su conexión de red y la dirección del servidor.",
@@ -1077,6 +1079,9 @@
       "create_url_label": "URL:",
       "create_token_label": "Token de borrado:",
       "create_token_once": "(guarde el token de borrado — no se mostrará de nuevo)",
+      "create_token_saved_label": "Token de propietario (guardado):",
+      "create_token_saved_once": "(guardado en la configuración de CLI y reutilizado en futuros comandos)",
+      "create_token_saved_path": "Token de propietario guardado en {path}",
       "get_usage": "uso: get <id>",
       "delete_usage": "uso: delete <id> <token>",
       "delete_ok": "paste {id} eliminado",
@@ -1147,9 +1152,9 @@
       "help_flag_limit": "Número de pastes por página (por defecto: 20)",
       "help_flag_page": "Número de página (por defecto: 1)",
       "help_head_global_flags": "Otras opciones:",
-      "help_flag_server_required": "URL base del servidor (obligatoria; o defina $CAIRNBIN_SERVER_PRIMARY)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "URL base del servidor (por defecto: {site})",
-      "help_flag_token": "Token de API de operador/propietario (o defina $CAIRNBIN_TOKEN)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "Leer el token de API desde un archivo",
       "help_flag_json": "Salida JSON legible por máquina (alias de --output json)",
       "help_flag_output": "Formato de salida: json, table, plain (por defecto: plain)",
@@ -1511,7 +1516,13 @@
     "tor_state_idle": "Inactivo",
     "tor_state_running": "En ejecución",
     "tor_state_found": "Coincidencia encontrada",
-    "command_failed": "{binary}: falló el comando; consulte el registro del servidor."
+    "command_failed": "{binary}: falló el comando; consulte el registro del servidor.",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Escuchando en",
+    "banner_started_label": "Servidor iniciado el",
+    "banner_admin_token_label": "Token de administrador (se muestra una vez)"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1680,7 +1691,10 @@
     "sort_name": "Nombre",
     "sort_views": "Vistas",
     "title": "Pastes recientes",
-    "views": "vistas"
+    "views": "vistas",
+    "owner_description": "Aquí aparecen los pastes vinculados al token de propietario guardado en este navegador.",
+    "owner_empty_title": "No hay pastes vinculados a este token",
+    "owner_empty_desc": "Crea un paste con este token de propietario para que aparezca aquí."
   },
   "js": {
     "update_available": "Hay una versión nueva disponible.",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "Crear paste"
+      },
+      "recent": {
+        "label": "Pastes recientes"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "Problema de conexión con la base de datos - {app_name}",
         "body": "PROBLEMA DE CONEXIÓN CON LA BASE DE DATOS\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nLa conexión con la base de datos ha fallado repetidamente desde {since}.\nÚltimo error: {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "Base de datos recuperada - {app_name}",
+        "body": "BASE DE DATOS RECUPERADA\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nLa interrupción comenzó el {since} y duró {duration}.\nEscrituras locales aplicadas a la base de datos remota: {replayed}\nConflictos en los que se conservó el valor remoto: {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "Servidor iniciado - {app_name}",

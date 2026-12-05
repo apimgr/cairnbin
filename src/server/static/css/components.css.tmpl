@@ -21,6 +21,12 @@
   gap: var(--stack-gap, var(--space-4));
 }
 
+ul.stack {
+  margin-block: var(--space-0);
+  padding-inline-start: var(--space-0);
+  list-style: none;
+}
+
 .cluster {
   display: flex;
   flex-wrap: wrap;
@@ -712,7 +718,8 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
@@ -824,7 +831,8 @@ textarea:user-invalid {
 
 .input {
   width: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
   font-size: var(--font-size-base);
   font-family: var(--font-sans);
   color: var(--color-text-primary);
@@ -864,7 +872,8 @@ textarea:user-invalid {
 
 .input[type="file"]::file-selector-button {
   min-height: 44px;
-  padding: var(--space-2) var(--space-5);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-5);
   margin-inline-end: var(--space-4);
   font-family: var(--font-sans);
   font-size: var(--font-size-sm);
@@ -982,7 +991,8 @@ textarea:user-invalid {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -1139,7 +1149,8 @@ textarea:user-invalid {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
   font-size: var(--font-size-sm);
   background: var(--color-info-tint);
   color: var(--color-info-text);
@@ -1195,7 +1206,8 @@ textarea:user-invalid {
 .alert {
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-4);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
   font-size: var(--font-size-sm);
   text-align: center;
 }
@@ -1257,7 +1269,8 @@ textarea:user-invalid {
   align-items: center;
   gap: var(--space-3);
   max-width: var(--container-xl);
-  padding: var(--space-3) var(--space-4);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
   margin-inline: auto;
 }
 
@@ -1334,6 +1347,8 @@ textarea:user-invalid {
   list-style: none;
 }
 
+.hub-item { min-width: 0; }
+
 .hub-link {
   display: grid;
   gap: var(--space-1);
@@ -1398,7 +1413,7 @@ textarea:user-invalid {
   list-style: none;
 }
 
-.node-list li {
+.node-item {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1424,7 +1439,8 @@ textarea:user-invalid {
     gap: var(--space-2) var(--space-6);
   }
 
-  .feature-list li:has(.code-block) { flex-basis: 100%; }
+  .feature-enabled:has(.code-block),
+  .feature-disabled:has(.code-block) { flex-basis: 100%; }
 }
 
 
@@ -1433,7 +1449,8 @@ textarea:user-invalid {
   top: -100%;
   inset-inline-start: var(--space-4);
   z-index: var(--z-tooltip);
-  padding: var(--space-2) var(--space-4);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
   background: var(--color-accent-primary);
   color: var(--color-on-accent);
   border-radius: var(--radius-md);

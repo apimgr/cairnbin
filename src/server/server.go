@@ -48,6 +48,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/listener"
+	"github.com/apimgr/cairnbin/src/common/sourcehealth"
 	"github.com/apimgr/cairnbin/src/common/theme"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
@@ -4670,6 +4671,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		"BaseURL":   s.baseURL(r),
 		"APIBase":   "/api/" + s.apiVersion(),
 		"Homepage":  homepage,
+		"PageHome":  true,
 	}
 	if detectClientType(r) == "json" {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "data": homepage})
@@ -4769,6 +4771,22 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	ownedOnly := q.Get("scope") == "owned"
+	var ownerID string
+	if ownedOnly {
+		owner, err := s.ownerCredential(r)
+		if err != nil {
+			if detectClientType(r) == "html" {
+				returnTo := r.URL.Path + "?scope=owned"
+				query := url.Values{"return_to": []string{returnTo}}
+				http.Redirect(w, r, s.tokenPagePath(r)+"?"+query.Encode(), http.StatusSeeOther)
+				return
+			}
+			writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "errors.unauthorized")
+			return
+		}
+		ownerID = owner.OwnerID
+	}
 
 	// Guest preferences (AI.md 23485: results-per-page, sort order): an
 	// explicit query param always wins and is persisted back to the
@@ -4818,7 +4836,23 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 		order = "desc"
 	}
 
-	pastes, total, _ := s.db.SearchPublicPastes(page, limit, search, sortBy, order, pasteType)
+	var pastes []model.PasteListItem
+	var total int
+	var searchErr error
+	if ownedOnly {
+		lister, ok := s.db.(database.OwnerPasteLister)
+		if !ok {
+			s.renderErrorPage(w, r, http.StatusServiceUnavailable, "Owned paste listing is unavailable")
+			return
+		}
+		pastes, total, searchErr = lister.SearchOwnerPastes(ownerID, page, limit, search, sortBy, order, pasteType)
+	} else {
+		pastes, total, searchErr = s.db.SearchPublicPastes(page, limit, search, sortBy, order, pasteType)
+	}
+	if searchErr != nil {
+		s.renderErrorPage(w, r, http.StatusServiceUnavailable, "Paste listing is unavailable")
+		return
+	}
 	if pastes == nil {
 		pastes = []model.PasteListItem{}
 	}
@@ -4845,6 +4879,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 		"Sort":        sortBy,
 		"Order":       order,
 		"CurrentPath": r.URL.Path,
+		"OwnedOnly":   ownedOnly,
 	}
 	if detectClientType(r) == "json" {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -6396,7 +6431,7 @@ func (s *Server) themeFromRequest(r *http.Request) string {
 }
 
 // nextTheme returns the following mode in the dark → light → auto → dark cycle,
-// letting the no-JS <noscript> toggle advance one step per POST to /theme.
+// letting the no-JS theme form advance one step per POST to /server/preferences.
 func nextTheme(cur string) string {
 	switch cur {
 	case "dark":
@@ -6706,7 +6741,11 @@ const NAV_TIMEOUT_MS = 8000;
 const CACHE_OPERATION_TIMEOUT_MS = 1000;
 function withTimeout(promise, ms) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    const timer = setTimeout(() => {
+      const error = new Error('timeout');
+      error.code = 'TIMEOUT';
+      reject(error);
+    }, ms);
     promise.then(
       value => { clearTimeout(timer); resolve(value); },
       error => { clearTimeout(timer); reject(error); }
@@ -6714,12 +6753,16 @@ function withTimeout(promise, ms) {
   });
 }
 
-// A failed or timed-out navigation is retried once before any cached or synthesized fallback.
+// A failed navigation is retried once before any cached or synthesized fallback.
 async function fetchNavigation(request) {
+  const deadline = Date.now() + NAV_TIMEOUT_MS;
   try {
     return await withTimeout(fetch(request), NAV_TIMEOUT_MS);
-  } catch (_) {
-    return withTimeout(fetch(request), NAV_TIMEOUT_MS);
+  } catch (error) {
+    if (error && error.code === 'TIMEOUT') throw error;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('navigation timeout');
+    return withTimeout(fetch(request), remaining);
   }
 }
 
@@ -7420,12 +7463,9 @@ func (s *Server) injectI2PData(data map[string]interface{}) {
 	}
 }
 
-// injectOwnerTokenData adds the header profile/preferences zone's state fields
-// (AI.md "Header Layout" / "Profile/Preferences Zone", PART 16). A valid
-// primary owner cookie supplies its masked suffix for the create form. When it
-// also owns a live paste, OwnedResourceURL/ResourceLabel back the dropdown's
-// "Manage my paste" link. An invalid/stale/missing cookie falls back to the
-// plain preferences link.
+// injectOwnerTokenData adds the owner-token state used by the preferences
+// control and paste-creation forms. A valid primary owner cookie supplies its
+// masked suffix; a missing or stale cookie leaves those fields unset.
 func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface{}) {
 	_, pageTokenStateProvided := data["OwnerTokenSaved"]
 	data["HasOwnerToken"] = false
@@ -7435,9 +7475,6 @@ func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface
 	if _, ok := data["OwnerTokenSaved"]; !ok {
 		data["OwnerTokenSaved"] = false
 	}
-	data["OwnedResourceURL"] = ""
-	data["OwnedResourceID"] = ""
-	data["ResourceLabel"] = ""
 	for _, c := range s.ownerTokenCookies(r) {
 		tokenHash := sha256.Sum256([]byte(c.Value))
 		if db, ok := s.ownerDB(); ok {
@@ -7451,21 +7488,7 @@ func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface
 				}
 			}
 		}
-		resourceID, err := s.db.FindResourceIDByToken(tokenHash, "paste")
-		if err == nil && resourceID != "" {
-			data["HasOwnerToken"] = true
-			data["OwnedResourceURL"] = s.assetPrefix(r) + "/" + resourceID
-			data["OwnedResourceID"] = resourceID
-			data["ResourceLabel"] = "paste"
-			return
-		}
 	}
-	// The dropdown's visible link text uses the full pre-translated
-	// nav.manage_my_paste sentence (grammar/word-order differs too much
-	// across all supported languages to safely concatenate "Manage my"
-	// with a bare noun); ResourceLabel is kept as plain data for callers
-	// that need the resource kind on its own.
-	data["ResourceLabel"] = "paste"
 }
 
 // injectTermbinData adds the termbin config fields used by /server/help to
@@ -8156,27 +8179,40 @@ func (s *Server) registerBlocklistHealthChecks(cfg *config.Config) {
 	}
 	for _, id := range ids {
 		sourceID := id
-		_ = s.datasetChecks.RegisterOptional("blocklist_"+sourceID, 72*time.Hour, func() (time.Time, bool) {
+		_ = s.datasetChecks.RegisterStatus("blocklist_"+sourceID, false, 72*time.Hour, func() (string, time.Time) {
+			if sourcehealth.Gone("blocklist_" + sourceID) {
+				return "degraded", time.Time{}
+			}
 			s.blocklistCacheMu.RLock()
 			defer s.blocklistCacheMu.RUnlock()
 			if s.blocklistCache == nil {
-				return time.Time{}, false
+				return "degraded", time.Time{}
 			}
 			state := s.blocklistCache.sources[sourceID]
-			return state.loadedAt, state.loaded
+			if !state.loaded {
+				return "degraded", state.loadedAt
+			}
+			return "ok", state.loadedAt
 		})
 	}
 	for _, id := range []string{"asn", "country", "city_ipv4", "city_ipv6"} {
-		_ = s.datasetChecks.RegisterOptional("geoip_"+id, 21*24*time.Hour, func() (time.Time, bool) {
+		sourceID := id
+		_ = s.datasetChecks.RegisterStatus("geoip_"+sourceID, false, 21*24*time.Hour, func() (string, time.Time) {
+			if sourcehealth.Gone("geoip_" + sourceID) {
+				return "error", time.Time{}
+			}
 			if s.geoipDB == nil {
-				return time.Time{}, false
+				return "degraded", time.Time{}
 			}
 			for _, status := range s.geoipDB.DatasetStatuses() {
-				if status.ID == id {
-					return status.UpdatedAt, status.Loaded && !status.UpdateFailed
+				if status.ID == sourceID {
+					if !status.Loaded || status.UpdateFailed {
+						return "degraded", status.UpdatedAt
+					}
+					return "ok", status.UpdatedAt
 				}
 			}
-			return time.Time{}, false
+			return "degraded", time.Time{}
 		})
 	}
 }
@@ -8187,28 +8223,31 @@ func (s *Server) registerSecurityDataHealthChecks(cfg *config.Config) {
 		dataDir = s.dataDir
 	}
 	path := filepath.Join(dataDir, "security", "cve", "nvd.json")
-	_ = s.datasetChecks.Register("data_nvd", false, 48*time.Hour, func() (time.Time, bool) {
+	_ = s.datasetChecks.RegisterStatus("data_nvd", false, 48*time.Hour, func() (string, time.Time) {
+		if sourcehealth.Gone("nvd") {
+			return "error", time.Time{}
+		}
 		info, err := os.Stat(path)
 		if err != nil || info.IsDir() || info.Size() == 0 {
-			return time.Time{}, false
+			return "degraded", time.Time{}
 		}
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return time.Time{}, false
+			return "degraded", time.Time{}
 		}
 		var records []json.RawMessage
 		if json.Unmarshal(content, &records) != nil || len(records) == 0 {
-			return time.Time{}, false
+			return "degraded", time.Time{}
 		}
 		for _, record := range records {
 			var cve struct {
 				ID string `json:"id"`
 			}
 			if json.Unmarshal(record, &cve) != nil || strings.TrimSpace(cve.ID) == "" {
-				return time.Time{}, false
+				return "degraded", time.Time{}
 			}
 		}
-		return info.ModTime(), true
+		return "ok", info.ModTime()
 	})
 	if trivy := cfg.Data.Trivy; trivy.Enabled {
 		path := filepath.Join(dataDir, "security", "trivy", "db.tar.gz")

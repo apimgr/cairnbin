@@ -130,6 +130,31 @@ func TestGet(t *testing.T) {
 	}
 }
 
+func TestGetAppModeString(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		appMode  string
+		debug    bool
+		wantText string
+	}{
+		{name: "production", appMode: "production", wantText: "production"},
+		{name: "production debugging", appMode: "production", debug: true, wantText: "production [debugging]"},
+		{name: "development", appMode: "development", wantText: "development"},
+		{name: "debug mode", appMode: "debug", debug: true, wantText: "debug [debugging]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetMode(t)
+			if err := mode.Set(tc.appMode); err != nil {
+				t.Fatalf("Set(%q): %v", tc.appMode, err)
+			}
+			mode.SetDebug(tc.debug)
+			if got := mode.GetAppModeString(); got != tc.wantText {
+				t.Fatalf("GetAppModeString() = %q, want %q", got, tc.wantText)
+			}
+		})
+	}
+}
+
 // ─── IsDevelopment / IsProduction ─────────────────────────────────────────────
 
 // TestIsDevelopment confirms the predicate tracks the active mode.

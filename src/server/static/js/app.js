@@ -566,9 +566,7 @@ document.addEventListener('DOMContentLoaded', updateOfflineIndicator);
 
 // Source of truth is the server-readable `theme` cookie rendered as the class on
 // <html> (PART 16). No preference is read from localStorage. The header <form>
-// POSTs to /server/preferences and the server sets the cookie on every click,
-// with or without JS. This enhancement is an instant preview only: it never
-// calls preventDefault(), so the real POST still happens on submit.
+// POSTs to /server/preferences and the server sets the cookie on every click.
 
 // THEME_CYCLE is the cycle order, matching nextTheme() on the server.
 const THEME_CYCLE = ['dark', 'light', 'auto'];
@@ -582,52 +580,42 @@ function currentTheme() {
 
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.theme-toggle-form').forEach((form) => {
-        form.addEventListener('submit', () => {
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
             const next = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme()) + 1) % THEME_CYCLE.length];
-            document.documentElement.className = `theme-${next}`;
+            form.elements.theme.value = next;
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    credentials: 'same-origin',
+                    redirect: 'manual'
+                });
+                if (response.status !== 303 && response.type !== 'opaqueredirect') {
+                    throw new Error(String(response.status));
+                }
+                document.documentElement.classList.remove(...THEME_CYCLE.map((theme) => `theme-${theme}`));
+                document.documentElement.classList.add(`theme-${next}`);
+                form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];
+            } catch (_) {
+                form.submit();
+            }
         });
     });
 });
 
-// ─── Copy: code blocks (home page quick-start) ───────────────────────────────
-
-// copyToClipboard copies the text content of the element with the given id,
-// updating the button that triggered the copy (never a global lookup, so
-// multiple data-copy-paste buttons on one page never cross-update).
-// Called via data-copy-paste attribute buttons.
-function copyToClipboard(elementId, btn) {
-    const el = document.getElementById(elementId || 'paste-code');
-    if (!el) return;
-    navigator.clipboard.writeText(el.textContent).then(() => {
-        if (btn) {
-            const orig = btn.textContent;
-            btn.textContent = '✓ ' + (btn.getAttribute('data-copied-label') || t('copied'));
-            btn.classList.add('is-copied');
-            setTimeout(() => {
-                btn.textContent = orig;
-                btn.classList.remove('is-copied');
-            }, 2000);
-        }
-    }).catch(() => {
-        if (btn) {
-            const orig = btn.textContent;
-            btn.textContent = t('failed');
-            setTimeout(() => { btn.textContent = orig; }, 2000);
-        }
-    });
-}
-
-// ─── Copy to clipboard (data-copy attribute) ─────────────────────────────────
+// ─── Copy controls ───────────────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
-    const copyButtons = document.querySelectorAll('[data-copy]');
+    const copyButtons = document.querySelectorAll('[data-js-copy]');
     if (!navigator.clipboard) {
         copyButtons.forEach(btn => { btn.hidden = true; });
         return;
     }
     copyButtons.forEach(btn => {
         btn.addEventListener('click', () => {
-            const text = btn.getAttribute('data-copy');
+            const target = btn.dataset.copyTarget ? document.getElementById(btn.dataset.copyTarget) : null;
+            const text = btn.dataset.copy || (target && target.textContent.trim()) || (btn.previousElementSibling && btn.previousElementSibling.textContent.trim());
             if (!text) return;
 
             navigator.clipboard.writeText(text).then(() => {
@@ -676,17 +664,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     sel.addRange(range);
                 }
             });
-        });
-    });
-});
-
-// ─── data-copy-paste buttons ─────────────────────────────────────────────────
-
-document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-copy-paste]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const targetId = btn.getAttribute('data-copy-paste');
-            copyToClipboard(targetId, btn);
         });
     });
 });
@@ -1135,41 +1112,9 @@ async function fetchAPI(endpoint, options) {
 // Progressive enhancement only — the form works as a plain POST without any
 // of this. These handlers add convenience for JS-capable browsers.
 (function () {
-    // Copy-target buttons (server-rendered result block on create.tmpl, and
-    // the multi-line code-block-multi quick-start buttons on home.tmpl).
-    // querySelectorAll so every button on the page is bound, not just the
-    // first — a page can render more than one (see home.tmpl quick-start).
+    // Reveal copy controls only when the browser supports the clipboard API.
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                const el = document.getElementById(this.dataset.copyTarget);
-                if (!el) return;
-                navigator.clipboard.writeText(el.textContent.trim()).then(() => {
-                    const icon = this.querySelector('.copy-icon');
-                    const label = this.querySelector('.copy-text');
-                    const copiedLabel = this.getAttribute('data-copied-label') || t('copied');
-                    if (icon || label) {
-                        const restoreIcon = icon ? icon.textContent : null;
-                        const restoreLabel = label ? label.textContent : null;
-                        if (icon) icon.textContent = '✓';
-                        if (label) label.textContent = copiedLabel;
-                        this.classList.add('is-copied');
-                        setTimeout(() => {
-                            if (icon) icon.textContent = restoreIcon;
-                            if (label) label.textContent = restoreLabel;
-                            this.classList.remove('is-copied');
-                        }, 2000);
-                    } else {
-                        const original = this.textContent;
-                        this.textContent = '✓ ' + copiedLabel;
-                        this.classList.add('is-copied');
-                        setTimeout(() => {
-                            this.textContent = original;
-                            this.classList.remove('is-copied');
-                        }, 2000);
-                    }
-                });
-            });
+        document.querySelectorAll('[data-js-copy][data-copy-target]').forEach(function (btn) {
             if (btn.dataset.copyTarget === 'created-owner-token-value' ||
                 btn.dataset.copyTarget.startsWith('revealed-owner-token-')) {
                 btn.hidden = false;
@@ -1241,7 +1186,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Theming is server-rendered (class="theme-{mode}" on <html>, from the
     // project-wide `theme` cookie) and the toggle is a no-JS POST form to
-    // /theme — see src/swagger/swagger.go renderUI. No client-side theme
+    // /server/preferences — see src/swagger/swagger.go renderUI. No client-side theme
     // state is kept here.
 
     function esc(s) {
@@ -1391,7 +1336,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Theming is server-rendered (class="theme-{mode}" on <html>, from the
     // project-wide `theme` cookie) and the toggle is a no-JS POST form to
-    // /theme — see src/graphql/graphql.go renderUI. No client-side theme
+    // /server/preferences — see src/graphql/graphql.go renderUI. No client-side theme
     // state is kept here.
 
     function showResult(data, isError) {

@@ -927,12 +927,10 @@ type DatabaseConfig struct {
 	Pool DatabasePoolConfig `yaml:"pool"`
 }
 
-// DatabaseCacheConfig controls the optional SQLite read replica for libSQL.
+// DatabaseCacheConfig configures the always-on SQLite mirror for remote databases.
 type DatabaseCacheConfig struct {
-	Enabled      bool   `yaml:"enabled"`
 	Path         string `yaml:"path"`
 	SyncInterval string `yaml:"sync_interval"`
-	OfflineMode  bool   `yaml:"offline_mode"`
 	MaxAge       string `yaml:"max_age"`
 }
 
@@ -2348,7 +2346,7 @@ func DefaultConfig() *Config {
 				Pool: DatabasePoolConfig{
 					MaxOpen: 5, MaxIdle: 2, MaxLifetime: 5 * time.Minute, MaxIdleTime: time.Minute,
 				},
-				Cache: DatabaseCacheConfig{Enabled: false, SyncInterval: "30s", OfflineMode: true, MaxAge: "1h"},
+				Cache: DatabaseCacheConfig{SyncInterval: "30s", MaxAge: "1h"},
 			},
 			Limits: LimitsConfig{
 				// 10 MiB
@@ -2857,6 +2855,12 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	databaseHost := strings.TrimSpace(os.Getenv("DB_HOST"))
 	databaseToken := os.Getenv("DB_TOKEN")
 	cacheURL := strings.TrimSpace(os.Getenv("CACHE_URL"))
+	cacheType := strings.TrimSpace(os.Getenv("CACHE_TYPE"))
+	cacheHost := strings.TrimSpace(os.Getenv("CACHE_HOST"))
+	cachePort := strings.TrimSpace(os.Getenv("CACHE_PORT"))
+	cacheDB := strings.TrimSpace(os.Getenv("CACHE_DB"))
+	cacheUser := os.Getenv("CACHE_USER")
+	cachePassword := os.Getenv("CACHE_PASSWORD")
 	ignoredDatabaseVars := []string{}
 	for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
 		if strings.TrimSpace(os.Getenv(name)) != "" {
@@ -2901,8 +2905,21 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 		if !setDatabaseURL && len(databaseEnvNames) > 0 {
 			log.Printf("config: %s is ignored because database environment is init-only", strings.Join(databaseEnvNames, ", "))
 		}
-		if cacheURL != "" && cfg.Server.Cache.URL != "" && cacheURL != cfg.Server.Cache.URL {
+		if cacheURL != "" && cacheURL != cfg.Server.Cache.URL {
 			log.Printf("config: CACHE_URL is ignored because saved server.cache.url is authoritative")
+		}
+		ignoredCacheVars := make([]string, 0, 7)
+		for name, value := range map[string]string{
+			"CACHE_TYPE": cacheType, "CACHE_HOST": cacheHost, "CACHE_PORT": cachePort,
+			"CACHE_DB": cacheDB, "CACHE_USER": cacheUser, "CACHE_PASSWORD": cachePassword,
+		} {
+			if strings.TrimSpace(value) != "" {
+				ignoredCacheVars = append(ignoredCacheVars, name)
+			}
+		}
+		sort.Strings(ignoredCacheVars)
+		if len(ignoredCacheVars) > 0 {
+			log.Printf("config: %s is ignored because cache environment is init-only", strings.Join(ignoredCacheVars, ", "))
 		}
 		return
 	}
@@ -2911,6 +2928,19 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	}
 	if !setDatabaseURL && len(ignoredDatabaseVars) > 0 {
 		log.Printf("config: %s are ignored because SQLite and libSQL do not use them", strings.Join(ignoredDatabaseVars, ", "))
+	}
+	cacheEnvNames := make([]string, 0, 6)
+	for name, value := range map[string]string{
+		"CACHE_TYPE": cacheType, "CACHE_HOST": cacheHost, "CACHE_PORT": cachePort,
+		"CACHE_DB": cacheDB, "CACHE_USER": cacheUser, "CACHE_PASSWORD": cachePassword,
+	} {
+		if strings.TrimSpace(value) != "" {
+			cacheEnvNames = append(cacheEnvNames, name)
+		}
+	}
+	sort.Strings(cacheEnvNames)
+	if cacheURL != "" && len(cacheEnvNames) > 0 {
+		log.Printf("config: CACHE_URL takes precedence; ignoring %s", strings.Join(cacheEnvNames, ", "))
 	}
 	if databaseURL != "" {
 		cleanURL, urlToken := normalizeLibSQLURL(databaseURL)
@@ -2978,6 +3008,38 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 			case "unix":
 				cfg.Server.Cache.Type = "valkey"
 			}
+		}
+	} else {
+		if cacheType != "" {
+			cfg.Server.Cache.Type = strings.ToLower(cacheType)
+			cfg.setFieldSource("server.cache.type", cfg.configPath)
+		}
+		if cacheHost != "" {
+			cfg.Server.Cache.Host = cacheHost
+			cfg.setFieldSource("server.cache.host", cfg.configPath)
+			if strings.HasPrefix(strings.ToLower(cacheHost), "unix://") && cacheType == "" {
+				cfg.Server.Cache.Type = "valkey"
+			}
+		}
+		if cachePort != "" && !strings.HasPrefix(strings.ToLower(cacheHost), "unix://") {
+			if port, err := strconv.Atoi(cachePort); err == nil && port > 0 && port <= 65535 {
+				cfg.Server.Cache.Port = port
+				cfg.setFieldSource("server.cache.port", cfg.configPath)
+			}
+		}
+		if cacheDB != "" {
+			if db, err := strconv.Atoi(cacheDB); err == nil && db >= 0 {
+				cfg.Server.Cache.DB = db
+				cfg.setFieldSource("server.cache.db", cfg.configPath)
+			}
+		}
+		if cacheUser != "" {
+			cfg.Server.Cache.Username = cacheUser
+			cfg.setFieldSource("server.cache.username", cfg.configPath)
+		}
+		if cachePassword != "" {
+			cfg.Server.Cache.Password = cachePassword
+			cfg.setFieldSource("server.cache.password", "secrets.yml")
 		}
 	}
 }
@@ -4830,6 +4892,7 @@ func persistGeneratedSecrets(configPath string, cfg *Config) error {
 	}
 	for key, value := range map[string]string{
 		"server.notifications.email.smtp.password":  cfg.Server.Notifications.Email.SMTP.Password,
+		"server.cache.password":                     cfg.Server.Cache.Password,
 		"server.metrics.auth.tokens.prometheus":     cfg.Server.Metrics.Auth.Tokens.Prometheus,
 		"server.metrics.auth.tokens.grafana":        cfg.Server.Metrics.Auth.Tokens.Grafana,
 		"server.logs.remote.loki.auth.bearer_token": cfg.Server.Logging.Remote.Loki.Auth.BearerToken,
@@ -5781,11 +5844,6 @@ func PeekServerAddress(path string) string {
 	return peekServerScalar(path, "address")
 }
 
-// PeekServerAPIVersion reads only server.api_version before full config loading.
-func PeekServerAPIVersion(path string) string {
-	return peekServerScalar(path, "api_version")
-}
-
 // PeekServerDaemonize reads only the manual-start daemonize setting. It is an
 // early startup exception needed to preserve daemon re-exec before privilege
 // drop; AI.md's early-peek list currently names only port and address.
@@ -5794,6 +5852,10 @@ func PeekServerDaemonize(path string) bool {
 }
 
 func peekServerScalar(path, key string) string {
+	return peekServerNestedScalar(path, key)
+}
+
+func peekServerNestedScalar(path string, keys ...string) string {
 	var sources [][]byte
 	if data, err := os.ReadFile(path); err == nil {
 		sources = append(sources, data)
@@ -5813,18 +5875,10 @@ func peekServerScalar(path, key string) string {
 		if doc.Kind != yaml.MappingNode {
 			continue
 		}
-		for i := 0; i+1 < len(doc.Content); i += 2 {
-			if doc.Content[i].Value != "server" || doc.Content[i+1].Kind != yaml.MappingNode {
-				continue
-			}
-			server := doc.Content[i+1]
-			for j := 0; j+1 < len(server.Content); j += 2 {
-				if server.Content[j].Value == key && server.Content[j+1].Kind == yaml.ScalarNode {
-					value = strings.TrimSpace(server.Content[j+1].Value)
-					break
-				}
-			}
-			break
+		path := append([]string{"server"}, keys...)
+		node := yamlPathValue(doc, path)
+		if node != nil && node.Kind == yaml.ScalarNode {
+			value = strings.TrimSpace(node.Value)
 		}
 	}
 	return value
@@ -6244,6 +6298,7 @@ func migrateLegacyKeys(data []byte) []byte {
 	changed = migrateLegacyDNSProvider(doc) || changed
 	changed = migrateLegacySchedules(doc) || changed
 	changed = migrateSchedulerTaskKeys(doc) || changed
+	changed = removeLegacyDatabaseCacheSwitches(doc) || changed
 	changed = removeLegacyRateLimitEnabled(doc) || changed
 	changed = removeLegacyGeoIPSettings(doc) || changed
 	for _, key := range legacyKeyMoves {
@@ -6276,6 +6331,32 @@ func migrateLegacyKeys(data []byte) []byte {
 		return data
 	}
 	return out
+}
+
+func removeLegacyDatabaseCacheSwitches(doc map[string]any) bool {
+	server, ok := doc["server"].(map[string]any)
+	if !ok {
+		return false
+	}
+	databaseConfig, ok := server["database"].(map[string]any)
+	if !ok {
+		return false
+	}
+	cache, ok := databaseConfig["cache"].(map[string]any)
+	if !ok {
+		return false
+	}
+	changed := false
+	for _, key := range []string{"enabled", "offline_mode"} {
+		if _, exists := cache[key]; exists {
+			delete(cache, key)
+			changed = true
+		}
+	}
+	if len(cache) == 0 {
+		delete(databaseConfig, "cache")
+	}
+	return changed
 }
 
 func migrateLegacyDNSProvider(doc map[string]any) bool {

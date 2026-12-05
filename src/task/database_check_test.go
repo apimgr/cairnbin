@@ -55,10 +55,32 @@ func TestDatabaseCheckThresholdNotificationAndRecovery(t *testing.T) {
 }
 
 func TestSanitizeDatabaseErrorRemovesCredentialValues(t *testing.T) {
-	got := sanitizeDatabaseError("connect libsql://user:pass@example.test/db?password=hidden&token=secret")
+	got := SanitizeDatabaseError("connect libsql://user:pass@example.test/db?password=hidden&token=secret")
 	for _, secret := range []string{"user:pass", "hidden", "secret"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("sanitized error %q includes %q", got, secret)
 		}
+	}
+}
+
+func TestDatabaseCheckDefersUsableMirrorAlertsToMirrorMonitor(t *testing.T) {
+	mailer := &mockMailer{enabled: true}
+	var logs []string
+	check := DatabaseCheck(DatabaseCheckConfig{
+		Enabled:         true,
+		Failures:        1,
+		Repeat:          time.Hour,
+		OperatorEmail:   "admin@example.com",
+		Mailer:          mailer,
+		Probe:           func(context.Context) error { return errors.New("remote unavailable") },
+		MirrorStatus:    func() (bool, bool, bool) { return true, false, true },
+		MirrorReplaying: func() bool { return false },
+		Log:             func(_ string, message string, _ ...string) { logs = append(logs, message) },
+	})
+	if err := check(context.Background()); err != nil {
+		t.Fatalf("usable mirror check = %v, want handled by mirror monitor", err)
+	}
+	if len(mailer.calls) != 0 || len(logs) != 0 {
+		t.Fatalf("mirror alert duplicated: emails=%d logs=%v", len(mailer.calls), logs)
 	}
 }

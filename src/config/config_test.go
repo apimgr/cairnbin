@@ -627,17 +627,6 @@ func TestPeekServerAddressReadsOnlyAddress(t *testing.T) {
 	}
 }
 
-func TestPeekServerAPIVersionReadsOnlyVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.yml")
-	contents := "server:\n  api_version: v2\n  address: invalid but ignored\ndatabase: [invalid-for-config]\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := config.PeekServerAPIVersion(path); got != "v2" {
-		t.Fatalf("PeekServerAPIVersion() = %q, want %q", got, "v2")
-	}
-}
-
 func TestEarlyPeeksUseMergedDropInOrder(t *testing.T) {
 	path := tempConfigPath(t)
 	dropInDir := filepath.Join(filepath.Dir(path), "server.d")
@@ -662,6 +651,29 @@ func TestEarlyPeeksUseMergedDropInOrder(t *testing.T) {
 	}
 	if !config.PeekServerDaemonize(path) {
 		t.Error("PeekServerDaemonize() = false, want true from the last drop-in")
+	}
+}
+
+func TestLoadExpandsEnvironmentReferencesAfterMerging(t *testing.T) {
+	path := tempConfigPath(t)
+	t.Setenv("CAIRNBIN_CONFIG_TITLE", "Expanded title")
+	t.Setenv("CAIRNBIN_CONFIG_EMPTY", "")
+	content := "server:\n  branding:\n    title: ${CAIRNBIN_CONFIG_TITLE}\n    tagline: ${CAIRNBIN_CONFIG_MISSING:-fallback tagline}\n    description: ${CAIRNBIN_CONFIG_EMPTY:-empty fallback}\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile(): %v", err)
+	}
+	if cfg.Server.Branding.Title != "Expanded title" {
+		t.Errorf("title = %q, want expanded environment value", cfg.Server.Branding.Title)
+	}
+	if cfg.Server.Branding.Tagline != "fallback tagline" {
+		t.Errorf("tagline = %#v, want fallback value", cfg.Server.Branding.Tagline)
+	}
+	if cfg.Server.Branding.Description != "empty fallback" {
+		t.Errorf("description = %#v, want default for empty environment value", cfg.Server.Branding.Description)
 	}
 }
 
@@ -2046,6 +2058,37 @@ func TestCacheUnixURLSelectsValkeyOnFirstRun(t *testing.T) {
 	}
 	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.URL != "unix:///run/valkey/valkey.sock?db=0" {
 		t.Fatalf("cache config = type %q, url %q", cfg.Server.Cache.Type, cfg.Server.Cache.URL)
+	}
+}
+
+func TestCacheUnixHostSeedsSeparateSettingsAndSecret(t *testing.T) {
+	for _, name := range []string{"CACHE_URL", "CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CACHE_TYPE", "valkey")
+	t.Setenv("CACHE_HOST", "unix:///run/valkey/valkey.sock")
+	t.Setenv("CACHE_PORT", "6388")
+	t.Setenv("CACHE_DB", "4")
+	t.Setenv("CACHE_USER", "cache-user")
+	t.Setenv("CACHE_PASSWORD", "cache-password-secret")
+	path := tempConfigPath(t)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.URL != "" || cfg.Server.Cache.Host != "unix:///run/valkey/valkey.sock" || cfg.Server.Cache.Port == 6388 || cfg.Server.Cache.DB != 4 || cfg.Server.Cache.Username != "cache-user" || cfg.Server.Cache.Password != "cache-password-secret" {
+		t.Fatalf("cache config = %+v", cfg.Server.Cache)
+	}
+	configBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretBytes, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(configBytes), "cache-password-secret") || !strings.Contains(string(secretBytes), "cache-password-secret") {
+		t.Fatal("CACHE_PASSWORD was not stored only in secrets.yml")
 	}
 }
 

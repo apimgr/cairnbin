@@ -21,6 +21,92 @@ import (
 	"github.com/apimgr/cairnbin/src/svcmgr"
 )
 
+var projectTempModes = map[string]os.FileMode{}
+
+func retainProjectTempAccess() {
+	tempRoot := projectScopedTempRoot()
+	runBase := filepath.Join(tempRoot, "runs")
+	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, runBase} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			continue
+		}
+		mode := info.Mode().Perm() | 0o011
+		if dir == runBase {
+			mode |= 0o022
+		}
+		_ = os.Chmod(dir, mode)
+	}
+}
+
+func appTestTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	parent := filepath.Dir(dir)
+	info, err := os.Stat(parent)
+	if err != nil {
+		t.Fatalf("stat test temp parent: %v", err)
+	}
+	mode := info.Mode().Perm()
+	if err := os.Chmod(parent, mode|0o011); err != nil {
+		t.Fatalf("allow the service identity to traverse test temp parent: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, mode) })
+	return dir
+}
+
+func TestMain(m *testing.M) {
+	if os.Getenv("CAIRNBIN_APP_RUN_HELPER") == "1" || os.Getenv("CAIRNBIN_RUN_CAPTURE_HELPER") == "1" {
+		os.Exit(m.Run())
+	}
+	tempRoot := projectScopedTempRootAt("/tmp")
+	if err := os.MkdirAll(filepath.Join(tempRoot, "runs"), 0o700); err != nil {
+		os.Exit(1)
+	}
+	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, filepath.Join(tempRoot, "runs")} {
+		info, err := os.Stat(dir)
+		if err == nil {
+			projectTempModes[dir] = info.Mode().Perm()
+		}
+	}
+	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, filepath.Join(tempRoot, "runs")} {
+		info, err := os.Stat(dir)
+		if err == nil {
+			mode := info.Mode().Perm() | 0o011
+			if dir == filepath.Join(tempRoot, "runs") {
+				mode |= 0o022
+			}
+			if err := os.Chmod(dir, mode); err != nil {
+				os.Exit(1)
+			}
+		}
+	}
+	testTempRoot, err := os.MkdirTemp(tempRoot, "app-tests-")
+	if err != nil {
+		os.Exit(1)
+	}
+	if err := os.Chmod(testTempRoot, 0o1733); err != nil {
+		_ = os.RemoveAll(testTempRoot)
+		os.Exit(1)
+	}
+	previousTempDir, hadTempDir := os.LookupEnv("TMPDIR")
+	if err := os.Setenv("TMPDIR", testTempRoot); err != nil {
+		_ = os.RemoveAll(testTempRoot)
+		os.Exit(1)
+	}
+	code := m.Run()
+	if hadTempDir {
+		_ = os.Setenv("TMPDIR", previousTempDir)
+	} else {
+		_ = os.Unsetenv("TMPDIR")
+	}
+	_ = os.RemoveAll(testTempRoot)
+	for dir, mode := range projectTempModes {
+		_ = os.Chmod(dir, mode)
+	}
+	os.Exit(code)
+}
+
 func TestRunStartsServesAndShutsDown(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the integration test exercises the Linux service-user privilege drop")
@@ -34,12 +120,21 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		t.Fatalf("release test port: %v", err)
 	}
 
-	tempRoot := projectScopedTempRoot()
+	tempRoot := projectScopedTempRootAt("/tmp")
 	if tempRoot == "" {
 		t.Fatal("resolve project-scoped temp directory")
 	}
+	orgDir := filepath.Dir(tempRoot)
+	orgInfo, err := os.Stat(orgDir)
+	if err != nil {
+		t.Fatalf("stat project-scoped temp organization directory: %v", err)
+	}
+	if err := os.Chmod(orgDir, orgInfo.Mode().Perm()|0o011); err != nil {
+		t.Fatalf("allow the service identity to traverse the project temp organization directory: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(orgDir, orgInfo.Mode().Perm()) })
 	runBase := filepath.Join(tempRoot, "runs")
-	for _, dir := range []string{tempRoot, runBase} {
+	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, runBase} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("create project-scoped temp directory: %v", err)
 		}
@@ -51,8 +146,8 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		if err := os.Chmod(dir, mode|0o011); err != nil {
 			t.Fatalf("allow the service identity to traverse the project temp directory: %v", err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(dir, mode) })
 	}
+	t.Cleanup(retainProjectTempAccess)
 	root, err := os.MkdirTemp(runBase, "cairnbin-run-")
 	if err != nil {
 		t.Fatalf("create app runtime temp dir: %v", err)
@@ -86,6 +181,13 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	if err := os.Chown(configDir, serviceUID, serviceGID); err != nil {
 		t.Fatalf("assign config directory to service user: %v", err)
 	}
+	childProjectTempDir := filepath.Join(root, "project-tmp")
+	if err := os.MkdirAll(childProjectTempDir, 0o700); err != nil {
+		t.Fatalf("create child project temp directory: %v", err)
+	}
+	if err := os.Chown(childProjectTempDir, serviceUID, serviceGID); err != nil {
+		t.Fatalf("assign child project temp directory to service user: %v", err)
+	}
 	serverConfig := filepath.Join(configDir, "server.yml")
 	if err := os.WriteFile(serverConfig, []byte("server:\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\n"), 0o600); err != nil {
 		t.Fatalf("write test server config: %v", err)
@@ -116,6 +218,7 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		}
 	}
 	cmd.Env = append(childEnv, "TMPDIR=/tmp",
+		"PROJECT_TMP_DIR="+childProjectTempDir,
 		"CAIRNBIN_APP_RUN_HELPER=1",
 		"CAIRNBIN_APP_RUN_ARGS="+strings.Join(args, "\n"),
 		"CAIRNBIN_APP_RUN_VERSION=test",
@@ -164,12 +267,21 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("app.Run did not return after context cancellation")
 	}
+	retainProjectTempAccess()
 }
 
 func projectScopedTempRoot() string {
 	if projectTempDir := os.Getenv("PROJECT_TMP_DIR"); projectTempDir != "" {
 		return projectTempDir
 	}
+	tempRoot := os.Getenv("TMPDIR")
+	if tempRoot == "" {
+		tempRoot = filepath.Join(os.Getenv("HOME"), ".local", "tmp")
+	}
+	return projectScopedTempRootAt(tempRoot)
+}
+
+func projectScopedTempRootAt(tempRoot string) string {
 	buildInfo, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""
@@ -177,10 +289,6 @@ func projectScopedTempRoot() string {
 	moduleParts := strings.Split(buildInfo.Main.Path, "/")
 	if len(moduleParts) < 2 {
 		return ""
-	}
-	tempRoot := os.Getenv("TMPDIR")
-	if tempRoot == "" {
-		tempRoot = filepath.Join(os.Getenv("HOME"), ".local", "tmp")
 	}
 	return filepath.Join(tempRoot, moduleParts[len(moduleParts)-2], moduleParts[len(moduleParts)-1])
 }

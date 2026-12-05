@@ -315,8 +315,8 @@ func operationID(method, path string) string {
 // site's single JS file (static/js/app.js) — PART 16 forbids inline
 // <style>/<script> and inline event-handler attributes, and the CSP ships
 // script-src 'self' only. The theme class and toggle form mirror the
-// project-wide mechanism (server-rendered `theme` cookie + no-JS POST to
-// /theme) so this viewer never keeps independent theme state.
+// project-wide mechanism (server-rendered `theme` cookie + POST to
+// /server/preferences) so this viewer never keeps independent theme state.
 func (h *Handler) renderUI(r *http.Request, specURL string) string {
 	rawAssetPrefix := h.assetPrefix(r)
 	assetPrefix := html.EscapeString(rawAssetPrefix)
@@ -350,7 +350,7 @@ func (h *Handler) renderUI(r *http.Request, specURL string) string {
           <a href="` + assetPrefix + `/create" class="nav-link">` + t("nav.create") + `</a>
           <a href="` + assetPrefix + `/recent" class="nav-link">` + t("nav.recent") + `</a>
           <a href="` + assetPrefix + `/server/docs/graphql" class="nav-link">` + t("nav.graphql") + `</a>
-          <form class="theme-toggle" method="post" action="` + assetPrefix + `/theme"><input type="hidden" name="csrf_token" value="` + html.EscapeString(h.csrfToken(r)) + `"><input type="hidden" name="theme" value="` + html.EscapeString(nextTheme(theme)) + `"><button type="submit" class="theme-button" data-theme-toggle aria-label="` + t("theme.toggle") + `">🌙</button></form>
+          <form class="theme-toggle-form" method="post" action="` + assetPrefix + `/server/preferences"><input type="hidden" name="csrf_token" value="` + html.EscapeString(h.csrfToken(r)) + `"><input type="hidden" name="theme" value="` + html.EscapeString(nextTheme(theme)) + `"><button type="submit" class="theme-button" data-theme-toggle aria-label="` + t("theme.toggle") + `">🌙</button></form>
         </div>
       </nav>
     </header>

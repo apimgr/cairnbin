@@ -38,6 +38,43 @@ func TestMaintenanceMiddlewarePassThroughWhenNormal(t *testing.T) {
 	}
 }
 
+type mirrorStateStub struct {
+	*stubDB
+	syncing bool
+}
+
+func (d mirrorStateStub) MirrorStatus() (bool, bool, bool) {
+	return false, d.syncing, d.fallbackAvailable
+}
+
+func TestMaintenanceMiddlewareBlocksWritesDuringMirrorSync(t *testing.T) {
+	s := &Server{db: mirrorStateStub{stubDB: &stubDB{fallbackAvailable: true}, syncing: true}}
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		ran := false
+		req := httptest.NewRequest(method, "/api/v1/pastes", nil)
+		rr := httptest.NewRecorder()
+		s.maintenanceMiddleware(okHandler(&ran)).ServeHTTP(rr, req)
+		if ran || rr.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s: handler ran=%t status=%d, want blocked with 503", method, ran, rr.Code)
+		}
+		if rr.Header().Get("Retry-After") != "5" {
+			t.Errorf("%s: Retry-After=%q, want 5", method, rr.Header().Get("Retry-After"))
+		}
+		var body struct {
+			Error   string `json:"error"`
+			Details struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: invalid JSON response: %v", method, err)
+		}
+		if body.Error != "MAINTENANCE" || body.Details.Reason != "database_sync" {
+			t.Errorf("%s: response=%+v, want database_sync maintenance", method, body)
+		}
+	}
+}
+
 func TestMaintenanceMiddlewareBlocksWrites(t *testing.T) {
 	m := health.New(health.Config{SelfHealingEnabled: true})
 	m.Enter(health.ReasonDatabaseConnection, "Database connection failed")
@@ -100,6 +137,13 @@ func TestCriticalCheck(t *testing.T) {
 		// Disk is expected healthy on the test host, so this should pass.
 		if !ok || reason != "" {
 			t.Fatalf("expected healthy, got ok=%v reason=%q", ok, reason)
+		}
+	})
+	t.Run("usable mirror tolerates remote probe failure", func(t *testing.T) {
+		s := &Server{db: mirrorStateStub{stubDB: &stubDB{pingErr: errors.New("remote down"), fallbackAvailable: true}}}
+		ok, reason, _ := s.criticalCheck()
+		if !ok || reason != "" {
+			t.Fatalf("usable mirror should remain writable, got ok=%v reason=%q", ok, reason)
 		}
 	})
 }

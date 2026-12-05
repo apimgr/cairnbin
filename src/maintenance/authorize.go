@@ -41,6 +41,8 @@ type AuthOptions struct {
 	LogDir string
 	// ServiceUser is the dedicated system account name (the project name).
 	ServiceUser string
+	// WasRoot preserves root authorization after path preparation drops privileges.
+	WasRoot bool
 }
 
 // authorizer resolves the state needed by the authorization flows. The
@@ -66,7 +68,7 @@ func newAuthorizer(opts AuthOptions) *authorizer {
 		cfg:           cfg,
 		stdin:         os.Stdin,
 		stderr:        os.Stderr,
-		isRootFn:      isRoot,
+		isRootFn:      func() bool { return opts.WasRoot || isRoot() },
 		currentUserFn: currentUsername,
 		dbEmptyFn:     databaseEmpty,
 	}

@@ -133,7 +133,7 @@
     "toggle_menu": "attiva/disattiva il menu",
     "close_menu": "chiude il menu",
     "preferences_and_resources": "Preferenze e gestione delle risorse",
-    "manage_my_paste": "gestisci la mia pasta",
+    "manage_my_paste": "Gestisci i miei paste",
     "graphql": "GraphQL",
     "swagger": "Spavalderia"
   },
@@ -272,7 +272,10 @@
     "order_desc": "Discendente",
     "limit_label": "per pagina",
     "no_results_title": "nessuna pasta corrispondente",
-    "no_results_desc": "prova un termine di ricerca diverso o cancella i filtri."
+    "no_results_desc": "prova un termine di ricerca diverso o cancella i filtri.",
+    "owner_description": "I paste collegati al token proprietario salvato in questo browser sono mostrati qui.",
+    "owner_empty_title": "Nessun paste collegato a questo token",
+    "owner_empty_desc": "Crea un paste con questo token proprietario perché appaia qui."
   },
   "qr": {
     "title": "codice QR",
@@ -796,6 +799,7 @@
     "owner_toast_revoked": "Token revocato.",
     "owner_browser_keeps_resources": "Dimenticare questo browser non elimina i tuoi {resources}.",
     "owner_browser_saved": "L'accesso del proprietario è salvato in questo browser.",
+    "owner_restore_link_help": "Il token attuale di questo browser e tutto ciò che è stato creato con esso verranno collegati al token incollato; non verrà eliminato nulla.",
     "owner_browser_title": "Questo browser",
     "owner_confirm_forget": "Dimenticare l'accesso del proprietario in questo browser? Il proprietario e le sue risorse resteranno disponibili con il token primario.",
     "owner_linked_count": "Token collegati ({count})",
@@ -830,7 +834,8 @@
     "tokens_desc": "Crea e gestisci token API per i tuoi client.",
     "automatic": "Automatico",
     "more": "Altre preferenze",
-    "owner_no_linked": "Non ci sono ancora token collegati. Creane uno per connettere un client."
+    "owner_no_linked": "Non ci sono ancora token collegati. Creane uno per connettere un client.",
+    "owner_token_merged": "Il token precedente di questo browser è ora collegato a questo; spostati {count} {resources}."
   },
   "announcements": {
     "warning": "Attenzione",
@@ -1181,7 +1186,7 @@
     "error_no_completion_shell": "{shell} non supporta il completamento programmabile",
     "requires_privileges": "{action} richiede privilegi elevati.",
     "escalate_prompt": "Inasprire? [S/n]:",
-    "running_in_mode_label": "modalità",
+    "running_in_mode_label": "In esecuzione in modalità",
     "client": {
       "err_connect": "Errore: impossibile connettersi al server su {server}",
       "err_connect_hint_network": "controlla la connessione di rete e l'indirizzo del server.",
@@ -1221,6 +1226,9 @@
       "create_url_label": "URL:",
       "create_token_label": "Elimina token:",
       "create_token_once": "(salva il token di eliminazione: non verrà visualizzato più)",
+      "create_token_saved_label": "Token proprietario (salvato):",
+      "create_token_saved_once": "(salvato nella configurazione CLI e riutilizzato per i comandi futuri)",
+      "create_token_saved_path": "Token proprietario salvato in {path}",
       "get_usage": "utilizzo: ottieni <id>",
       "delete_usage": "utilizzo: elimina <id> <token>",
       "delete_ok": "incolla {id} eliminato",
@@ -1291,9 +1299,9 @@
       "help_flag_limit": "numero di incollaggi per pagina (impostazione predefinita: 20)",
       "help_flag_page": "numero di pagina (predefinito: 1)",
       "help_head_global_flags": "Altri flag:",
-      "help_flag_server_required": "URL di base del server (obbligatorio; o imposta $CAIRNBIN_SERVER_PRIMARY)",
+      "help_flag_server_required": "Server URL (CAIRNBIN_SERVER_PRIMARY or DOMAIN with PORT)",
       "help_flag_server_default": "URL di base del server (predefinito: {site})",
-      "help_flag_token": "token API operatore/proprietario (o imposta $CAIRNBIN_TOKEN)",
+      "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "legge il token API dal file",
       "help_flag_json": "output JSON leggibile dalla macchina (alias per --output json)",
       "help_flag_output": "formato di output: json, tabella, semplice (impostazione predefinita: semplice)",
@@ -1655,7 +1663,13 @@
     "tor_state_idle": "inattivo",
     "tor_state_running": "In esecuzione",
     "tor_state_found": "corrispondenza trovata",
-    "command_failed": "{binary}: comando non riuscito; vedere il registro del server per i dettagli."
+    "command_failed": "{binary}: comando non riuscito; vedere il registro del server per i dettagli.",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "In ascolto su",
+    "banner_started_label": "Server avviato il",
+    "banner_admin_token_label": "Token amministratore (mostrato una sola volta)"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",
@@ -1816,6 +1830,14 @@
           }
         }
       }
+    },
+    "actions": {
+      "create": {
+        "label": "Crea Incolla"
+      },
+      "recent": {
+        "label": "Incolla recenti"
+      }
     }
   },
   "pagemeta": {
@@ -1840,6 +1862,10 @@
       "database_error": {
         "subject": "Problema di connessione al database - {app_name}",
         "body": "PROBLEMA DI CONNESSIONE AL DATABASE\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nLa connessione al database fallisce ripetutamente da {since}.\nUltimo errore: {error}\n\n{app_url}"
+      },
+      "database_recovered": {
+        "subject": "Database ripristinato - {app_name}",
+        "body": "DATABASE RIPRISTINATO\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nL'interruzione è iniziata il {since} ed è durata {duration}.\nScritture locali applicate al database remoto: {replayed}\nConflitti in cui è stato mantenuto il valore remoto: {conflicts}\n\n{app_url}"
       },
       "server_started": {
         "subject": "Server avviato - {app_name}",

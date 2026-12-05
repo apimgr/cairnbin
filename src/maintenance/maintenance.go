@@ -850,20 +850,21 @@ func openRestoredDatabase(cfg *config.Config, dataDir string) (database.DB, erro
 		}
 	}
 	cache := database.LocalCacheConfig{
-		Enabled:      cfg.Server.Database.Cache.Enabled,
 		Path:         database.CachePathFromConfig(cfg.Server.Database.Cache.Path, dataDir),
-		OfflineMode:  cfg.Server.Database.Cache.OfflineMode,
 		SyncInterval: parseBackupDuration(cfg.Server.Database.Cache.SyncInterval, 30*time.Second),
 		MaxAge:       parseBackupDuration(cfg.Server.Database.Cache.MaxAge, time.Hour),
 	}
 	if driver == "libsql" || driver == "turso" {
-		if cache.Enabled && cache.Path == "" {
+		key, err := cfg.EncryptionKey()
+		if err != nil {
+			return nil, fmt.Errorf("database mirror encryption key: %w", err)
+		}
+		cache.EncryptionKey = key
+		if cache.Path == "" {
 			cache.Path = filepath.Join(dataDir, "db", "cache.db")
 		}
-		if cache.Enabled {
-			if err := os.MkdirAll(filepath.Dir(cache.Path), 0o700); err != nil {
-				return nil, fmt.Errorf("create restored database cache directory: %w", err)
-			}
+		if err := os.MkdirAll(filepath.Dir(cache.Path), 0o700); err != nil {
+			return nil, fmt.Errorf("create restored database cache directory: %w", err)
 		}
 	}
 	return database.NewDatabaseWithCache(cfg.Server.Database.Type, path, cfg.Server.Database.Token, database.PoolConfig{

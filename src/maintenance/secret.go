@@ -54,6 +54,10 @@ type secretStore interface {
 	ReencryptSecurityReports(fn func(old []byte) ([]byte, error)) (int, int, error)
 }
 
+type databaseMirrorState interface {
+	MirrorStatus() (degraded, syncing, usable bool)
+}
+
 // RunSecret executes a `--maintenance secret <action> <name>` subcommand.
 // Authorization (root or operator token) is enforced by the caller through
 // AuthorizeSecretOp; this function adds the typed confirmation.
@@ -100,6 +104,11 @@ func RunSecret(action, name string, opts SecretOptions) error {
 		return fmt.Errorf("secret rotate: open database: %w", err)
 	}
 	defer func() { _ = rawDB.Close() }()
+	if mirror, ok := rawDB.(databaseMirrorState); ok {
+		if err := ensureSecretRotationAvailable(mirror); err != nil {
+			return err
+		}
+	}
 	db, ok := rawDB.(secretStore)
 	if !ok {
 		return errors.New("secret rotate: the configured database driver does not support secret rotation")
@@ -129,6 +138,14 @@ func RunSecret(action, name string, opts SecretOptions) error {
 		"grace_days":          30,
 	})
 	_, _ = fmt.Fprintln(opts.Stdout, maintenanceText("secret_encryption_rotated", "tokens", tokens, "reports", reports))
+	return nil
+}
+
+func ensureSecretRotationAvailable(mirror databaseMirrorState) error {
+	degraded, _, _ := mirror.MirrorStatus()
+	if degraded {
+		return errors.New("secret rotate: remote database is unreachable; rotation is refused while the local mirror is degraded")
+	}
 	return nil
 }
 
