@@ -709,7 +709,7 @@ settings hot-reload after a configuration file change.
 | `server.metrics` | `enabled`, `include_system`, `include_runtime`, `token` (legacy Prometheus token), `auth.allow_unauthenticated`, `auth.tokens.{prometheus,grafana}`, `root.enabled`, `duration_buckets`, `size_buckets` | Prometheus and Grafana metrics services, their credentials, and optional `/metrics` alias. Empty per-service tokens are generated at startup and saved in owner-only `secrets.yml`. |
 | `server.logs.remote` | `include_debug`, `loki`, `syslog` | Optional asynchronous remote log delivery. Both sinks are disabled by default; Loki credentials are stored in owner-only `secrets.yml`, and referenced syslog TLS files are backed up automatically. |
 | `server.geoip` | `deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, `presets`, `content_restrictions` | Always-on GeoIP request classification. Country lists are empty by default; `content_restrictions` can deny configured public content IDs by country or the `UNKNOWN`/`TOR` selectors. Database paths and selection are fixed by the application. |
-| `server.i2p` | `enabled`, `expose`, `binary`, `sam_address`, `virtual_port`, `inbound_length`, `outbound_length`, `inbound_quantity`, `outbound_quantity`, `signature_type`, `bootstrap_timeout`, `b32_address` | Optional I2P eepsite; enabled by the computed default in containers and disabled elsewhere. `expose` defaults false and controls whether the live address appears in `/api/autodiscover`. An explicit config value, `I2P_ENABLED`, or `--i2p` overrides the enabled default. Overlay startup is asynchronous and does not delay the HTTP listener. |
+| `server.i2p` | `enabled`, `expose`, `binary`, `sam_address`, `virtual_port`, `inbound_length`, `outbound_length`, `inbound_quantity`, `outbound_quantity`, `signature_type`, `bootstrap_timeout`, `b32_address` | Optional I2P eepsite; enabled by the computed default in containers and disabled elsewhere. `expose` defaults false and controls whether the live address appears in `/api/autodiscover`. A saved config value overrides the computed default; `I2P_ENABLED` seeds it only on first run, while `--i2p` can override it at every start. Overlay startup is asynchronous and does not delay the HTTP listener. |
 | `server.tor` | `binary`, `expose`, `use_network`, `max_circuits`, `circuit_timeout`, `bootstrap_timeout`, `safe_logging`, `max_streams_per_circuit`, `close_circuit_on_stream_limit`, `bandwidth_rate`, `bandwidth_burst`, `max_monthly_bandwidth`, `num_intro_points`, `virtual_port`, `contact_email` | Tor hidden-service settings; the service is auto-enabled when a Tor binary is found. A changed `server.tor.*` setting hot-reloads by restarting only the Tor child process while the HTTP server keeps serving. `expose` defaults false and controls whether the live onion address appears in `/api/autodiscover`. Overlay startup is asynchronous and does not delay the HTTP listener. When `use_network: true`, app-owned downloads and configured keyserver requests use Tor and fail closed until Tor is ready. Caller-supplied webhook/report destinations stay direct; branding URLs keep their SSRF-safe fetch path. The onion hostname is runtime state read from the Tor HiddenServiceDir `hostname` file, not a configuration setting. |
 | `server.ssl` | `enabled`, `cert`, `key`, `min_version`, `letsencrypt.{enabled,email,challenge,staging,dns_provider,dns_credentials}` | HTTPS certificates and ACME. `cert` and `key` may name manually supplied files outside `{config_dir}/ssl/`; referenced external files are included in backups and restored under `{config_dir}/ssl/external/`, with the backed-up configuration paths rewritten accordingly. DNS credentials use a flat map of lego environment-variable names; plaintext values are atomically rewritten as `enc:v1:` ciphertext under `server.security.encryption_key`. |
 | `server.notifications.email` | `enabled`, `smtp.{host,port,username,password,tls}`, `from.{name,email}`, `reply_to`, `template_dir`, `events.{startup,shutdown,...}` | SMTP transport, sender identity, custom template directory, and per-event email switches. Startup and graceful-shutdown emails default off; TLS accepts `auto`, `starttls`, `tls`, or `none`. |
@@ -1030,14 +1030,17 @@ only and are ignored on later starts.
 `server.fqdn` records the hostname detected on first run for operator
 reference. It does not control public URL generation. Set `DOMAIN` to choose
 the primary public hostname; with multiple entries, the first entry is used.
-If no hostname can be resolved, generated absolute URLs remain empty rather
-than substituting `localhost`.
+Without `DOMAIN`, hostname resolution checks the request, `os.Hostname()`,
+then the OS or container-provided `HOSTNAME` fallback. Do not set `HOSTNAME`
+for this application. If no hostname can be resolved, generated absolute URLs
+remain empty rather than substituting `localhost`.
 
 | Variable | Description |
 |----------|-------------|
 | `PORT`   | Override listen port (dual format `"8090,8443"` supported) |
 | `LISTEN` | Listen address (default `[::]`, dual-stack; falls back only if IPv6 is unsupported; `0.0.0.0` is IPv4-only) |
 | `DOMAIN` | Optional comma-separated host list for public URLs and certificates; the first valid entry is primary. Without it, the server detects a host from the request, machine hostname, `HOSTNAME`, or a public IP. |
+| `HOSTNAME` | OS/container-provided fallback after `os.Hostname()`; never set by the operator for this application and never persisted |
 | `MODE`   | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG`  | Enable debug endpoints when truthy |
 | `PID_FILE` | PID file path |
