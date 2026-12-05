@@ -1,4 +1,4 @@
-# AI Rules Rules (PART 0, 1)
+# AI Rules (PART 0, 1)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -14,13 +14,7 @@
 - Return to the prior PART after following a cross-reference; do not skip the rest of that section.
 - Report each discovered issue and fix it unless the spec leaves a genuine blocking decision.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Spec Reference |
-|----------|--------|----------------|
-| Source of truth | AI.md PARTS 0–32 define implementation; PART 33 is reference-only. | PART 0, 1 |
-| Cross-reference | Follow references and return to the section in progress. | PART 0, 1 |
-
-## QUICK REFERENCE
+## KEY RULES SUMMARY
 - server = cairnbin server binary; client = cairnbin-cli.
 - Operator configures the server through files and the CLI.
 

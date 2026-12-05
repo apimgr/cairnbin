@@ -1,4 +1,4 @@
-# CI/CD Rules Rules (PART 27)
+# CI/CD Rules (PART 27)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -13,13 +13,7 @@
 - ALWAYS verify the real provider CI run after a push and fix failures before completion.
 - Go workflows use casjaysdev/go:latest directly without build-image preflight or build-toolchain workflow.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Spec Reference |
-|----------|--------|----------------|
-| Provider | Detect from the configured origin; this project uses GitHub as origin. | PART 27 |
-| Go image | Use casjaysdev/go:latest directly. | PART 27 |
-
-## QUICK REFERENCE
+## KEY RULES SUMMARY
 - Keep workflow permissions least-privilege and workflow policy checks blocking.
 
 ---

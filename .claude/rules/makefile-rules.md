@@ -1,4 +1,4 @@
-# Makefile Rules Rules (PART 25)
+# Makefile Rules (PART 25)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -12,13 +12,7 @@
 - Keep standard targets and outputs in the stable project temp root, never in the checkout.
 - Keep Makefile help accurate and targets bounded and cleanup-safe.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Spec Reference |
-|----------|--------|----------------|
-| Toolchain | casjaysdev/go:latest is the default Go image. | PART 25 |
-| CI | Do not call make in CI workflows. | PART 25 |
-
-## QUICK REFERENCE
+## KEY RULES SUMMARY
 - Only one make invocation may run at a time per project.
 
 ---

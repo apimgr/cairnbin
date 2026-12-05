@@ -1,4 +1,4 @@
-# Service Rules Rules (PART 23, 24)
+# Service Rules (PART 23, 24)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -11,13 +11,7 @@
 - ALWAYS keep lifecycle commands and service templates consistent across supported platforms.
 - Keep privilege escalation explicit and report failures with actionable errors.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Spec Reference |
-|----------|--------|----------------|
-| Install | System-level service management requires root/admin privileges. | PART 23, 24 |
-| Uninstall | Interactive [y/N] confirmation is required before data purge. | PART 23, 24 |
-
-## QUICK REFERENCE
+## KEY RULES SUMMARY
 - Service management must not run implicitly during ordinary startup.
 
 ---

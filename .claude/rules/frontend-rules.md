@@ -1,4 +1,4 @@
-# Frontend Rules Rules (PART 16)
+# Frontend Rules (PART 16)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -9,18 +9,15 @@
 
 ## CRITICAL - ALWAYS DO
 - ALWAYS provide dark, light, and auto themes using the project token system.
+- The theme toggle posts to exactly `/server/preferences` with `csrf_token` and `theme`; JavaScript enhancement uses CSRF, credentials, manual redirect handling, and falls back to ordinary form submission on failure.
+- Use logical properties for direction-dependent styles; uniform all-side shorthands are allowed. Radius tokens map 2px to `--radius-sm` and 4px to `--radius-base`.
 - ALWAYS provide accessible controls, keyboard operation, visible focus, and reduced-motion behavior.
 - Keep page content sourced from IDEA.md and translate all user-facing text.
 - Preserve mounted-base-path correctness for links, assets, forms, and the PWA.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Spec Reference |
-|----------|--------|----------------|
-| Rendering | Server-side Go templates; JavaScript is progressive enhancement. | PART 16 |
-| Themes | Dark, light, and auto are required project-wide. | PART 16 |
-
-## QUICK REFERENCE
+## KEY RULES SUMMARY
 - Use the CSS architecture and component conventions in PART 16.
+- Keep the theme toggle functional without JavaScript; enhancement must preserve the standard form behavior.
 
 ---
 For complete details, see AI.md PART 16

@@ -1,4 +1,4 @@
-# Feature Rules Rules (PART 17–22)
+# Feature Rules (PART 17–22)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -12,15 +12,11 @@
 - ALWAYS verify backup manifests and incremental bases before restore; derive backup keys with Argon2id.
 - ALWAYS verify release checksums before applying self-updates.
 - Keep scheduled backup/update/GeoIP/CVE tasks and CLI maintenance behavior aligned with their PARTs.
+- Test every hard-coded remote source URL before release with HEAD and ranged GET fallback; fail on 404/410 and explicitly report no-network skips.
+- At runtime, 404/410 is permanent: retain last-good data, report source health (blocklists remain fail-open degraded), and emit one logger WARN per source per day. Timeouts, 5xx and 429 remain transient.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Spec Reference |
-|----------|--------|----------------|
-| Scheduler | Built-in scheduler only; no external cron. | PART 17–22 |
-| Restore | Verify archive integrity before extracting or restoring. | PART 17–22 |
-
-## QUICK REFERENCE
-- Treat remote release and GeoIP data as untrusted inputs.
+## KEY RULES SUMMARY
+- Treat remote release, GeoIP, and other configured source data as untrusted inputs.
 
 ---
 For complete details, see AI.md PART 17–22
