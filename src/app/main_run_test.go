@@ -101,6 +101,62 @@ func TestStartupOutputContract(t *testing.T) {
 	}
 }
 
+func TestStartupAdminTokenDisclosureIsFirstRunOnly(t *testing.T) {
+	token := "adm_12345678901234567890123456789012"
+	tests := []struct {
+		name string
+		cfg  config.Config
+		want string
+	}{
+		{
+			name: "first run with generated token",
+			cfg: config.Config{
+				FirstRun:             true,
+				ServerTokenGenerated: true,
+				Server:               config.ServerConfig{Token: token},
+			},
+			want: token,
+		},
+		{
+			name: "later start with regenerated token",
+			cfg: config.Config{
+				ServerTokenGenerated: true,
+				Server:               config.ServerConfig{Token: token},
+			},
+		},
+		{
+			name: "first run with existing token",
+			cfg:  config.Config{FirstRun: true, Server: config.ServerConfig{Token: token}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := startupAdminToken(&tt.cfg); got != tt.want {
+				t.Fatalf("startupAdminToken() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStartupDatabaseDirsIncludeConfiguredDirectory(t *testing.T) {
+	dataDir := filepath.Join(appTestTempDir(t), "data")
+	databaseDir := filepath.Join(appTestTempDir(t), "database", "sqlite")
+	t.Setenv("DATABASE_DIR", databaseDir)
+	t.Setenv("DB_PATH", "")
+
+	want := []string{filepath.Join(dataDir, "db"), databaseDir}
+	if got := startupDatabaseDirs(dataDir); !reflect.DeepEqual(got, want) {
+		t.Fatalf("startupDatabaseDirs() = %#v, want %#v", got, want)
+	}
+
+	customPath := filepath.Join(appTestTempDir(t), "custom", "server.db")
+	t.Setenv("DB_PATH", customPath)
+	want = []string{filepath.Join(dataDir, "db"), filepath.Dir(customPath)}
+	if got := startupDatabaseDirs(dataDir); !reflect.DeepEqual(got, want) {
+		t.Fatalf("startupDatabaseDirs() with DB_PATH = %#v, want %#v", got, want)
+	}
+}
+
 func TestConfiguredSQLiteDatabasePathUsesDatabaseDirectory(t *testing.T) {
 	dataDir := appTestTempDir(t)
 	configuredPath := filepath.Join("custom", "server.db")

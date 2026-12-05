@@ -307,22 +307,23 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		mcBackupDir := paths.GetBackupDir(appName)
 		if maintenanceCmd != "help" && maintenanceCmd != "--help" && svcmgr.IsElevated() {
 			maintenanceWasRoot = true
-			maintenanceDatabaseDir := filepath.Join(mcDataDir, "db")
 			maintenancePaths := []string{
-				mcConfigDir, mcDataDir, mcLogDir, mcCacheDir, mcBackupDir,
-				filepath.Dir(paths.GetPIDFile(appName)), maintenanceDatabaseDir,
+				mcConfigDir, mcDataDir, mcLogDir, mcCacheDir, filepath.Dir(paths.GetPIDFile(appName)),
 			}
+			maintenanceDatabaseDirs := startupDatabaseDirs(mcDataDir)
+			maintenancePaths = append(maintenancePaths, maintenanceDatabaseDirs...)
+			maintenanceDirs := append(append([]string(nil), maintenancePaths...), mcBackupDir)
 			if err := svcmgr.EnsureServiceAccount(""); err != nil {
 				log.Printf("ERROR: could not ensure service account: %v", err)
 				return 69
 			}
-			for _, dir := range maintenancePaths {
+			for _, dir := range maintenanceDirs {
 				if err := paths.EnsureDir(dir); err != nil {
 					log.Printf("ERROR: could not prepare maintenance path %s: %v", dir, err)
 					return 73
 				}
 			}
-			if _, err := server.PreparePrivilegeDrop("", "", maintenancePaths); err != nil {
+			if _, err := server.PreparePrivilegeDropWithDirectoryOwnership("", "", maintenancePaths, []string{mcBackupDir}); err != nil {
 				log.Printf("ERROR: maintenance privilege preparation: %v", err)
 				return 73
 			}
@@ -1085,8 +1086,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 	}
 
-	databaseDir := filepath.Join(dataDir, "db")
-	for _, dir := range []string{configDir, dataDir, logsDir, cacheDir, backupDir, databaseDir} {
+	databaseDirs := startupDatabaseDirs(dataDir)
+	startupDirs := []string{configDir, dataDir, logsDir, cacheDir, backupDir}
+	startupDirs = append(startupDirs, databaseDirs...)
+	for _, dir := range startupDirs {
 		if err := paths.EnsureDir(dir); err != nil {
 			log.Printf("warning: could not create directory %s: %v", dir, err)
 		}
@@ -1171,18 +1174,18 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	listenAddrs := earlyListenAddresses(listenAddress, earlyPort)
 	var preparedListeners []net.Listener
 	if maintenanceCmd != "scheduler" {
-		listeners, prepareErr := server.PreparePrivilegeDrop("", "", []string{
-			configDir, dataDir, logsDir, cacheDir, backupDir, filepath.Dir(pidFile), databaseDir,
-		}, listenAddrs...)
+		chownPaths := []string{configDir, dataDir, logsDir, cacheDir, filepath.Dir(pidFile)}
+		chownPaths = append(chownPaths, databaseDirs...)
+		listeners, prepareErr := server.PreparePrivilegeDropWithDirectoryOwnership("", "", chownPaths, []string{backupDir}, listenAddrs...)
 		if prepareErr != nil {
 			log.Printf("startup privilege preparation: %v", prepareErr)
 			return 73
 		}
 		preparedListeners = listeners
 	} else {
-		if _, prepareErr := server.PreparePrivilegeDrop("", "", []string{
-			configDir, dataDir, logsDir, cacheDir, backupDir, filepath.Dir(pidFile), databaseDir,
-		}); prepareErr != nil {
+		chownPaths := []string{configDir, dataDir, logsDir, cacheDir, filepath.Dir(pidFile)}
+		chownPaths = append(chownPaths, databaseDirs...)
+		if _, prepareErr := server.PreparePrivilegeDropWithDirectoryOwnership("", "", chownPaths, []string{backupDir}); prepareErr != nil {
 			log.Printf("startup privilege preparation: %v", prepareErr)
 			return 73
 		}
@@ -2183,10 +2186,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			if strings.TrimSpace(publicURL) == "" {
 				urls = []string{listenURL}
 			}
-			adminToken := ""
-			if cfg.ServerTokenGenerated {
-				adminToken = cfg.Server.Token
-			}
+			adminToken := startupAdminToken(cfg)
 			emitStartupOutput(os.Stdout, banner.ServerBannerInfo{
 				AppName:         appName,
 				Version:         Version,
@@ -3109,6 +3109,21 @@ func sqliteDatabaseDir(dataDir string) string {
 	return filepath.Join(dataDir, "db")
 }
 
+func startupDatabaseDirs(dataDir string) []string {
+	dirs := []string{filepath.Join(dataDir, "db")}
+	configuredPath := strings.TrimSpace(os.Getenv("DB_PATH"))
+	if configuredPath == "" {
+		configuredPath = filepath.Join(sqliteDatabaseDir(dataDir), "server.db")
+	}
+	if resolved, err := database.ResolveSQLitePath(configuredPath, sqliteDatabaseDir(dataDir)); err == nil {
+		configuredDir := filepath.Dir(resolved)
+		if filepath.Clean(configuredDir) != filepath.Clean(dirs[0]) {
+			dirs = append(dirs, configuredDir)
+		}
+	}
+	return dirs
+}
+
 func parseDurationOr(value string, fallback time.Duration) time.Duration {
 	parsed, err := time.ParseDuration(strings.TrimSpace(value))
 	if err != nil || parsed <= 0 {
@@ -3306,6 +3321,13 @@ func emitStartupOutput(w io.Writer, cfg banner.ServerBannerInfo, firstRun bool, 
 	if firstRun {
 		log.Printf("first run: generated config at %s", configPath)
 	}
+}
+
+func startupAdminToken(cfg *config.Config) string {
+	if cfg == nil || !cfg.FirstRun || !cfg.ServerTokenGenerated {
+		return ""
+	}
+	return cfg.Server.Token
 }
 
 func serverTimezone() string {

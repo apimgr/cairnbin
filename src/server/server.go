@@ -427,9 +427,10 @@ type Server struct {
 // privileged ports are bound, plus the runtime paths that must be chowned to that
 // account first so the dropped process can still read and write them (PART 23).
 type privDropConfig struct {
-	user  string
-	group string
-	chown []string
+	user               string
+	group              string
+	chown              []string
+	chownDirectoryOnly []string
 }
 
 // SetLogDir registers the runtime logs directory used by the security.log writer
@@ -652,6 +653,18 @@ func PreparePrivilegeDrop(user, group string, chownPaths []string, addrs ...stri
 	return s.bindPrivilegedListenersAndDrop(addrs...)
 }
 
+// PreparePrivilegeDropWithDirectoryOwnership chowns recursivePaths recursively
+// and directoryOnlyPaths without traversing their contents before dropping root.
+func PreparePrivilegeDropWithDirectoryOwnership(user, group string, recursivePaths, directoryOnlyPaths []string, addrs ...string) ([]net.Listener, error) {
+	s := &Server{privDrop: &privDropConfig{
+		user:               user,
+		group:              group,
+		chown:              recursivePaths,
+		chownDirectoryOnly: directoryOnlyPaths,
+	}}
+	return s.bindPrivilegedListenersAndDrop(addrs...)
+}
+
 func bindListenerAfterDrop(addr string, prebound net.Listener) (net.Listener, error) {
 	if prebound != nil {
 		return prebound, nil
@@ -678,8 +691,16 @@ func (s *Server) applyPrivilegeDrop() error {
 		if p == "" {
 			continue
 		}
-		if err := chownRecursive(p, uid, gid); err != nil {
+		if err := chownRecursiveExcluding(p, uid, gid, s.privDrop.chownDirectoryOnly); err != nil {
 			log.Printf("privilege: chown %s: %v", p, err)
+		}
+	}
+	for _, p := range s.privDrop.chownDirectoryOnly {
+		if p == "" {
+			continue
+		}
+		if err := chownDirectoryOnly(p, uid, gid); err != nil {
+			log.Printf("privilege: chown directory %s: %v", p, err)
 		}
 	}
 	if err := dropPrivileges(uid, gid); err != nil {
@@ -692,18 +713,72 @@ func (s *Server) applyPrivilegeDrop() error {
 // chownRecursive changes ownership of root and everything beneath it to uid/gid.
 // Missing paths are skipped; per-entry errors are returned to the caller.
 func chownRecursive(root string, uid, gid int) error {
+	return chownRecursiveExcluding(root, uid, gid, nil)
+}
+
+func chownRecursiveExcluding(root string, uid, gid int, excludedPaths []string) error {
 	if _, err := os.Stat(root); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	return filepath.Walk(root, func(path string, _ os.FileInfo, err error) error {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	root = resolvedRoot
+	resolvedExclusions := make([]string, 0, len(excludedPaths))
+	for _, excluded := range excludedPaths {
+		resolved, resolveErr := filepath.EvalSymlinks(excluded)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		resolvedExclusions = append(resolvedExclusions, filepath.Clean(resolved))
+	}
+	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		for _, excluded := range resolvedExclusions {
+			rel, relErr := filepath.Rel(excluded, filepath.Clean(path))
+			if relErr == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
+				if info.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		owned, err := ownershipMatches(path, uid, gid)
+		if err != nil {
+			return err
+		}
+		if owned {
+			return nil
+		}
 		return os.Chown(path, uid, gid)
 	})
+}
+
+func chownDirectoryOnly(path string, uid, gid int) error {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	owned, err := ownershipMatches(resolvedPath, uid, gid)
+	if err != nil || owned {
+		return err
+	}
+	return os.Chown(resolvedPath, uid, gid)
 }
 
 // SetSchedulerHealthFn registers a callback that reports whether the scheduler is running.
@@ -1987,6 +2062,7 @@ func (s *Server) setupRoutes() {
 	// PART 16 §23602-23605, §23619-23620). Load order (common -> components
 	// -> public) is enforced by <link> order in partial/head.tmpl.
 	r.Get("/static/css/common.css", s.handleCSS("common"))
+	r.Get("/locales/{lang}.json", s.handleLocale)
 	r.Get("/static/css/runtime.css", s.handleRuntimeCSS)
 	r.Handle("/static/css/swagger-theme.css", s.swaggerHandler.ThemeCSSHandler())
 	r.Handle("/static/css/graphql-theme.css", s.graphqlHandler.ThemeCSSHandler())

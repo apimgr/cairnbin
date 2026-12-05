@@ -18,6 +18,18 @@ func currentlyRoot() bool {
 	return os.Geteuid() == 0
 }
 
+func ownershipMatches(path string, uid, gid int) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, nil
+	}
+	return int(stat.Uid) == uid && int(stat.Gid) == gid, nil
+}
+
 // resolvePrivDropTarget resolves the uid/gid for the configured service user/group.
 // An empty or "{auto}" username resolves to the default service account. ok is false
 // when the target cannot be resolved (e.g. the system user was never created), so a

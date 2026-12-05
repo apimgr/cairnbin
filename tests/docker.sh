@@ -169,16 +169,16 @@ chmod 600 "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml"
 # ── Start a disposable Alpine container and install test tools ────────────────
 __info "Starting compiled binary in Alpine on port ${DOCKER_PORT}"
 docker network create "${DOCKER_NETWORK_NAME}" >/dev/null
+# Keep fresh volume roots root-owned and place SQLite outside the app data tree.
 docker run --rm --detach --name "${DOCKER_CONTAINER_NAME}" \
   --network "${DOCKER_NETWORK_NAME}" \
   --publish "${DOCKER_BRIDGE_IP}:${DOCKER_PORT}:80" \
+  --env DATABASE_DIR=/data/db/sqlite \
   --volume "${DOCKER_BIN_DIR}:/build:ro" \
   --volume "${DOCKER_RUN_DIR}/volumes/config:/config" \
   --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-# The server drops privileges to UID 899 and needs access to both mount roots.
-docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version

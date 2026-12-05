@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 )
 
@@ -85,6 +86,123 @@ func TestChownRecursive(t *testing.T) {
 	// A missing path is silently skipped.
 	if err := chownRecursive(filepath.Join(dir, "does-not-exist"), uid, gid); err != nil {
 		t.Errorf("chownRecursive(missing): %v", err)
+	}
+}
+
+func TestChownDirectoryOnlyDoesNotTraverse(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root to verify a nested entry retains its owner")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "backup")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(dir, "backup.tar")
+	if err := os.WriteFile(nested, []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(nested, 65534, 65534); err != nil {
+		t.Skipf("cannot assign a distinct test owner: %v", err)
+	}
+	if err := chownRecursiveExcluding(root, os.Getuid(), os.Getgid(), []string{dir}); err != nil {
+		t.Fatalf("chownRecursiveExcluding: %v", err)
+	}
+	if err := chownDirectoryOnly(dir, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatalf("chownDirectoryOnly: %v", err)
+	}
+	info, err := os.Stat(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("file stat does not expose Unix ownership")
+	}
+	if stat.Uid != 65534 || stat.Gid != 65534 {
+		t.Fatalf("nested owner = %d:%d, want 65534:65534", stat.Uid, stat.Gid)
+	}
+}
+
+func TestChownRecursiveExcludingResolvesSymlinkedRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root to verify a nested entry retains its owner")
+	}
+	root := t.TempDir()
+	realRoot := filepath.Join(root, "real-data")
+	if err := os.Mkdir(realRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(realRoot, "backup")
+	if err := os.Mkdir(backupDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(backupDir, "backup.tar")
+	if err := os.WriteFile(nested, []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(nested, 65534, 65534); err != nil {
+		t.Skipf("cannot assign a distinct test owner: %v", err)
+	}
+	linkedRoot := filepath.Join(root, "data-link")
+	if err := os.Symlink(realRoot, linkedRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := chownRecursiveExcluding(linkedRoot, os.Getuid(), os.Getgid(), []string{filepath.Join(linkedRoot, "backup")}); err != nil {
+		t.Fatalf("chownRecursiveExcluding: %v", err)
+	}
+	if err := chownDirectoryOnly(filepath.Join(linkedRoot, "backup"), os.Getuid(), os.Getgid()); err != nil {
+		t.Fatalf("chownDirectoryOnly: %v", err)
+	}
+	info, err := os.Stat(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("file stat does not expose Unix ownership")
+	}
+	if stat.Uid != 65534 || stat.Gid != 65534 {
+		t.Fatalf("nested owner = %d:%d, want 65534:65534", stat.Uid, stat.Gid)
+	}
+}
+
+func TestChownRecursiveDoesNotFollowTreeSymlinks(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root to verify a symlink target retains its owner")
+	}
+	root := t.TempDir()
+	targetDir := filepath.Join(root, "target")
+	treeDir := filepath.Join(root, "tree")
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(treeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(targetDir, "data")
+	if err := os.WriteFile(target, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(target, 65534, 65534); err != nil {
+		t.Skipf("cannot assign a distinct test owner: %v", err)
+	}
+	if err := os.Symlink(targetDir, filepath.Join(treeDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := chownRecursive(treeDir, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatalf("chownRecursive: %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("file stat does not expose Unix ownership")
+	}
+	if stat.Uid != 65534 || stat.Gid != 65534 {
+		t.Fatalf("symlink target owner = %d:%d, want 65534:65534", stat.Uid, stat.Gid)
 	}
 }
 

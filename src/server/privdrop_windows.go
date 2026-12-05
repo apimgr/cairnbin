@@ -10,6 +10,10 @@ func currentlyRoot() bool {
 	return false
 }
 
+func ownershipMatches(string, int, int) (bool, error) {
+	return true, nil
+}
+
 // resolvePrivDropTarget never resolves a target on Windows.
 func resolvePrivDropTarget(_, _ string) (uid, gid int, name string, ok bool) {
 	return 0, 0, "", false

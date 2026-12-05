@@ -47,7 +47,7 @@ type Config struct {
 	// FirstRun is true when Load() created server.yml because none existed.
 	// Runtime-only — never persisted (startup step 20, AI.md:10631).
 	FirstRun bool `yaml:"-"`
-	// ServerTokenGenerated marks a new operator token for the startup disclosure.
+	// ServerTokenGenerated marks an operator token created during this config load.
 	ServerTokenGenerated bool `yaml:"-"`
 	// ConfigDegraded marks a recoverable configuration migration failure.
 	ConfigDegraded bool                         `yaml:"-"`

@@ -73,18 +73,20 @@ func TestInitOnlyEnvironmentSeedsOnlyFirstRun(t *testing.T) {
 	t.Setenv("APPLICATION_TAGLINE", "Seeded tagline")
 	t.Setenv("SMTP_HOST", "mail.example.test")
 	t.Setenv("SMTP_PASSWORD", "smtp-password-value")
+	t.Setenv("I2P_ENABLED", "true")
 	first, err := config.LoadFile(path)
 	if err != nil {
 		t.Fatalf("first LoadFile: %v", err)
 	}
-	if first.Server.Branding.Title != "Seeded title" || first.Server.Branding.Tagline != "Seeded tagline" || first.Server.Notifications.Email.SMTP.Host != "mail.example.test" {
+	if first.Server.Branding.Title != "Seeded title" || first.Server.Branding.Tagline != "Seeded tagline" || first.Server.Notifications.Email.SMTP.Host != "mail.example.test" || !first.Server.I2P.Enabled {
 		t.Fatalf("first-run environment values were not applied: %+v", first.Server)
 	}
+	t.Setenv("I2P_ENABLED", "false")
 	second, err := config.LoadFile(path)
 	if err != nil {
 		t.Fatalf("second LoadFile: %v", err)
 	}
-	if second.Server.Branding.Title != "Seeded title" || second.Server.Branding.Tagline != "Seeded tagline" || second.Server.Notifications.Email.SMTP.Host != "mail.example.test" {
+	if second.Server.Branding.Title != "Seeded title" || second.Server.Branding.Tagline != "Seeded tagline" || second.Server.Notifications.Email.SMTP.Host != "mail.example.test" || !second.Server.I2P.Enabled {
 		t.Fatalf("saved first-run values changed on restart: %+v", second.Server)
 	}
 	secrets, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
