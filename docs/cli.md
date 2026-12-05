@@ -6,7 +6,7 @@ The `cairnbin-cli` binary is a fully spec-compliant command-line client.
 
 | Flag | Description |
 |------|-------------|
-| `--server URL` | Target server URL (default: `https://pste.us`, the embedded official site; or set `$CAIRNBIN_SERVER_PRIMARY`) |
+| `--server URL` | Target server URL (default: `https://pste.us` when the embedded official site is a website; or set `$SERVER_PRIMARY`) |
 | `--token TOKEN` | Operator/owner API token (or set `$CAIRNBIN_TOKEN`) |
 | `--token-file PATH` | Read the API token from a file |
 | `--config NAME` | Config profile name or path (default: `cli.yml`; `.yml` checked before `.yaml`) |
@@ -25,7 +25,7 @@ The CLI reads these environment variables; explicit flags override their matchin
 
 | Variable | Purpose |
 |----------|---------|
-| `CAIRNBIN_SERVER_PRIMARY` | Default server URL |
+| `SERVER_PRIMARY` | Default server URL |
 | `CAIRNBIN_TOKEN` | API token when no `--token` is supplied |
 | `CAIRNBIN_SERVER_API_VERSION` | API version override |
 | `CAIRNBIN_SERVER_TIMEOUT` | Request timeout override |
@@ -73,7 +73,8 @@ server URL and optional API token, tests the connection and token, and offers
 to save the connection or set it as the default. The GUI also offers a
 separate option to start automatically at login on Linux, macOS, and Windows.
 Noninteractive commands use the server selected by `--server`,
-`CAIRNBIN_SERVER_PRIMARY`, `cli.yml`, or the build's compiled default site.
+`SERVER_PRIMARY`, `cli.yml`, or the build's compiled official site when it is
+a website URL rather than a code-host repository.
 
 ## Commands
 
@@ -105,6 +106,11 @@ cairnbin-cli create [file] [flags]
 Without `--file` or `--text`, an existing positional file is read as content;
 otherwise positional arguments are joined as literal text. With no positional
 arguments, content is read from standard input.
+
+When the server issues an owner token for a creation made without a token, the
+CLI saves it to `auth.token` in the active `cli.yml` with owner-only permissions
+and reuses it for later commands. A token supplied for the current command is
+never saved over the configured token.
 
 **Examples:**
 

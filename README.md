@@ -204,7 +204,7 @@ Platform default paths:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CAIRNBIN_SERVER_PRIMARY` | `https://pste.us` (embedded) | Server base URL override for self-hosted instances |
+| `SERVER_PRIMARY` | `https://pste.us` (embedded) | Server base URL override for self-hosted instances |
 | `CAIRNBIN_TOKEN` | unset | Operator/owner API token (overridden by `--token`; falls back to `cli.yml` `auth.token`) |
 | `CAIRNBIN_SERVER_TIMEOUT` | `cli.yml` value | Server request timeout override |
 | `CAIRNBIN_SERVER_RETRY` | `cli.yml` value | Retry count override |
