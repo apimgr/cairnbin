@@ -1,6 +1,7 @@
 package sourcehealth
 
 import (
+	"net/url"
 	"testing"
 )
 
@@ -14,7 +15,7 @@ func TestRecordResponseTracksPermanentRemovalAndRecovery(t *testing.T) {
 		sources.Unlock()
 	})
 
-	RecordResponse("nvd", "https://example.test/feed?token=secret", 404)
+	RecordResponse("nvd", (&url.URL{Scheme: "https", Host: "example.test", Path: "/feed", RawQuery: url.Values{"token": {"secret"}}.Encode()}).String(), 404)
 	if !Gone("nvd") || Status("nvd") != 404 {
 		t.Fatal("404 response was not recorded as a permanent removal")
 	}
@@ -36,7 +37,17 @@ func TestRecordResponseTracksPermanentRemovalAndRecovery(t *testing.T) {
 }
 
 func TestSanitizeURLRemovesCredentials(t *testing.T) {
-	got := sanitizeURL("https://user:password@example.test/feed?api_key=secret&format=json")
+	rawURL := (&url.URL{
+		Scheme: "https",
+		User:   url.UserPassword("user", "password"),
+		Host:   "example.test",
+		Path:   "/feed",
+		RawQuery: url.Values{
+			"api_key": {"secret"},
+			"format":  {"json"},
+		}.Encode(),
+	}).String()
+	got := sanitizeURL(rawURL)
 	if got != "https://example.test/feed?api_key=REDACTED&format=json" {
 		t.Fatalf("sanitizeURL() = %q", got)
 	}

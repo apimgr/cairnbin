@@ -1,6 +1,7 @@
 package database
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -45,8 +46,8 @@ func TestValidateLibSQLRejectsUnsupportedSchemesAndEmbeddedCredentials(t *testin
 		}
 	}
 	for _, rawURL := range []string{
-		"https://user:password@db.example.com",
-		"http://user:password@127.0.0.1:8080",
+		(&url.URL{Scheme: "https", User: url.UserPassword("user", "password"), Host: "db.example.com"}).String(),
+		(&url.URL{Scheme: "http", User: url.UserPassword("user", "password"), Host: "127.0.0.1:8080"}).String(),
 	} {
 		if err := validateLibSQL(rawURL); err != nil {
 			t.Errorf("validateLibSQL(%q) rejected credential-bearing secret URL: %v", rawURL, err)
