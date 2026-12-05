@@ -432,11 +432,9 @@ settings hot-reload after a configuration file change.
 | `server.database.url` | `string` | `""` | Yes | Sets url for server database. |
 | `server.database.token` | `string` | `""` | Yes | Sets token for server database. |
 | `server.database.ssl_ca` | `string` | `""` | Yes | Sets ssl ca for server database. |
-| `server.database.cache.enabled` | `bool` | `false` | Yes | Enables or disables server database cache. |
-| `server.database.cache.path` | `string` | `""` | Yes | Sets path for server database cache. |
-| `server.database.cache.sync_interval` | `string` | `30s` | Yes | Sets sync interval for server database cache. |
-| `server.database.cache.offline_mode` | `bool` | `true` | Yes | Sets offline mode for server database cache. |
-| `server.database.cache.max_age` | `string` | `1h` | Yes | Sets the maximum age for server database cache. |
+| `server.database.cache.path` | `string` | `{data_dir}/db/cache.db` | Yes | Sets the always-on SQLite mirror path for a remote database. |
+| `server.database.cache.sync_interval` | `string` | `30s` | Yes | Sets the remote-to-mirror synchronization interval. |
+| `server.database.cache.max_age` | `string` | `1h` | Yes | Sets the maximum age for mirrored tables before reads use the remote database. |
 | `server.database.pool.max_open` | `int` | `5` | Yes | Sets the maximum open for server database pool. |
 | `server.database.pool.max_idle` | `int` | `2` | Yes | Sets the maximum idle for server database pool. |
 | `server.database.pool.max_lifetime` | `time.Duration` | `5m0s` | Yes | Sets the maximum lifetime for server database pool. |
@@ -958,7 +956,7 @@ is skipped (with a `backup.skipped_disk_full` audit event) when free
 space is less than 2x the last backup size or disk usage exceeds
 `maintenance.cleanup.disk_threshold` (default 90%).
 
-`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the local read-cache snapshot as `server.db` only when `server.database.cache.enabled` is true. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target host's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
+`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the always-on local mirror snapshot as `server.db`. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target host's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
 
 The individual files referenced by `server.cache.tls_ca`, `server.cache.tls_cert`, and `server.cache.tls_key` are always included from `{config_dir}/ssl/`, whether or not `--include-ssl` is set. When `server.ssl.cert` or `server.ssl.key` points outside that directory, only the referenced file is included under `ssl-external/`; restore places it in `{config_dir}/ssl/external/`, keeps the key owner-only, and rewrites the restored setting to that path. Files inside `{config_dir}/ssl/` are covered by `--include-ssl` instead.
 
