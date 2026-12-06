@@ -114,6 +114,27 @@ func decodeConfigFiles(configPath string, cfg *Config, includeSecrets ...bool) (
 	return decodeConfigFilesWithLayers(configPath, cfg, nil, includeSecrets...)
 }
 
+func inspectSecretsFile(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if len(data) == 0 {
+		return false, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return true, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return true, fmt.Errorf("line 1: expected a YAML mapping")
+	}
+	return false, nil
+}
+
 func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configLoadLayers, includeSecrets ...bool) (map[string]string, error) {
 	rootData, rootErr := os.ReadFile(configPath)
 	if rootErr != nil && !os.IsNotExist(rootErr) {
@@ -137,7 +158,8 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 		secretsPath := filepath.Join(filepath.Dir(configPath), "secrets.yml")
 		secretData, secretErr := os.ReadFile(secretsPath)
 		if secretErr != nil && !os.IsNotExist(secretErr) {
-			return nil, secretErr
+			cfg.SecretsUnreadable = true
+			return nil, fmt.Errorf("read secrets file %s: %w", secretsPath, secretErr)
 		}
 		if secretErr == nil {
 			info, _ := os.Stat(secretsPath)
@@ -170,10 +192,18 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 		data := migrateLegacyKeys(source.data)
 		var doc yaml.Node
 		if err := yaml.Unmarshal(data, &doc); err != nil {
+			if source.path == filepath.Join(filepath.Dir(configPath), "secrets.yml") {
+				cfg.SecretsUnreadable = true
+				return nil, fmt.Errorf("parse secrets file %s: %w", source.path, err)
+			}
 			log.Printf("[config] warning: ignored invalid configuration file %s: %v", source.path, err)
 			continue
 		}
 		if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+			if source.path == filepath.Join(filepath.Dir(configPath), "secrets.yml") {
+				cfg.SecretsUnreadable = true
+				return nil, fmt.Errorf("parse secrets file %s: expected a YAML mapping", source.path)
+			}
 			log.Printf("[config] warning: ignored invalid configuration file %s:1 (expected a mapping)", source.path)
 			continue
 		}

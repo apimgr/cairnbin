@@ -180,7 +180,11 @@
     "syntax_hl": "シンタックスハイライト",
     "timestamp": "タイムスタンプ",
     "tor_hidden": "Tor 秘匿サービス",
-    "configuration": "設定"
+    "configuration": "設定",
+    "degraded_reason": {
+      "server_token_invalid": "オペレータートークンが無効です",
+      "secrets_unreadable": "シークレットファイルを読み取れませんでした"
+    }
   },
   "status_values": {
     "online": "オンライン",

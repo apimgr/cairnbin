@@ -180,7 +180,11 @@
     "syntax_hl": "Syntax-Hervorhebung",
     "timestamp": "Zeitstempel",
     "tor_hidden": "Tor Hidden Service",
-    "configuration": "Konfiguration"
+    "configuration": "Konfiguration",
+    "degraded_reason": {
+      "server_token_invalid": "Ungültiger Betreiber-Token",
+      "secrets_unreadable": "Geheimnisdatei konnte nicht gelesen werden"
+    }
   },
   "status_values": {
     "online": "Online",

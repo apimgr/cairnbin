@@ -116,19 +116,20 @@ func (rs *requestStats) last24h() int64 {
 
 // HealthResponse is the canonical /server/healthz response structure (PART 13).
 type HealthResponse struct {
-	Project        ProjectInfo  `json:"project"`
-	Status         string       `json:"status"`
-	PendingRestart bool         `json:"pending_restart,omitempty"`
-	RestartReason  []string     `json:"restart_reason,omitempty"`
-	Version        string       `json:"version"`
-	GoVersion      string       `json:"go_version"`
-	Build          BuildInfo    `json:"build"`
-	Uptime         string       `json:"uptime"`
-	Mode           string       `json:"mode"`
-	Timestamp      time.Time    `json:"timestamp"`
-	Features       FeaturesInfo `json:"features"`
-	Checks         ChecksInfo   `json:"checks"`
-	Stats          StatsInfo    `json:"stats"`
+	Project         ProjectInfo  `json:"project"`
+	Status          string       `json:"status"`
+	DegradedReasons []string     `json:"degraded_reasons,omitempty"`
+	PendingRestart  bool         `json:"pending_restart,omitempty"`
+	RestartReason   []string     `json:"restart_reason,omitempty"`
+	Version         string       `json:"version"`
+	GoVersion       string       `json:"go_version"`
+	Build           BuildInfo    `json:"build"`
+	Uptime          string       `json:"uptime"`
+	Mode            string       `json:"mode"`
+	Timestamp       time.Time    `json:"timestamp"`
+	Features        FeaturesInfo `json:"features"`
+	Checks          ChecksInfo   `json:"checks"`
+	Stats           StatsInfo    `json:"stats"`
 	// Maintenance is an APP-SPECIFIC field (AI.md:17142 "Add custom fields
 	// here"), populated only while the server is in maintenance mode (PART 20).
 	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
@@ -333,6 +334,9 @@ type Server struct {
 	captchaChallenges  map[string]simpleCaptchaState
 	contactSpamMu      sync.Mutex
 	contactSpam        *contactSpamState
+	submitReplayMu     sync.Mutex
+	submitReplay       map[string]*submitReplayEntry
+	submitReplayNow    func() time.Time
 	restoreFailLimiter *rateLimiter
 	version            string
 	commitID           string
@@ -1292,6 +1296,12 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		"healthCheckLabel": func(lang, key string) string {
 			return healthCheckLabel(lang, key)
 		},
+		"healthDegradedReasonLabel": func(lang, reason string) string {
+			return healthDegradedReasonLabel(lang, reason)
+		},
+		"submitID": func() (string, error) {
+			return newSubmitID()
+		},
 		"trackingEnabled": func() bool {
 			return s.liveCfg().Server.Tracking.Enabled()
 		},
@@ -1381,6 +1391,21 @@ func healthCheckLabel(lang, key string) string {
 		return "Data: " + label
 	default:
 		return strings.ReplaceAll(key, "_", " ")
+	}
+}
+
+func healthDegradedReasonLabel(lang, reason string) string {
+	key := "health.degraded_reason." + reason
+	if translated := i18n.Translate(lang, key); translated != key {
+		return translated
+	}
+	switch reason {
+	case "server_token_invalid":
+		return "Operator token is invalid"
+	case "secrets_unreadable":
+		return "Secrets file could not be read"
+	default:
+		return strings.ReplaceAll(reason, "_", " ")
 	}
 }
 
@@ -2005,6 +2030,7 @@ func (s *Server) setupRoutes() {
 	r.Use(s.maxRequestBodyMiddleware)
 	r.Use(s.contactBodyLimitMiddleware)
 	r.Use(s.csrfMiddleware)
+	r.Use(s.submitReplayMiddleware)
 	r.Use(s.corsMiddleware)
 	// Subdomain compat-target route gating (not part of the numbered PART 5/12
 	// middleware chain — project-specific route shaping). Runs after
@@ -4271,6 +4297,7 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	if s.liveCfg().ConfigDegraded {
 		checks.Config = "degraded"
 	}
+	cfg := s.liveCfg()
 	if s.cacheDegraded {
 		checks.Cache = "error"
 	}
@@ -4298,6 +4325,16 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	if checks.Database == "error" || checks.Disk == "error" {
 		status = "unhealthy"
 	} else if checks.Database == "degraded" || checks.Config == "degraded" || checks.Cache == "error" || checks.Cache == "degraded" || checks.Scheduler == "error" || checks.Tor == "error" || checks.I2P == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" {
+		status = "degraded"
+	}
+	var degradedReasons []string
+	if cfg.ServerTokenInvalid {
+		degradedReasons = append(degradedReasons, "server_token_invalid")
+	}
+	if cfg.SecretsUnreadable {
+		degradedReasons = append(degradedReasons, "secrets_unreadable")
+	}
+	if status == "healthy" && len(degradedReasons) > 0 {
 		status = "degraded"
 	}
 	for _, check := range checks.Datasets {
@@ -4361,8 +4398,10 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	} else if status != "unhealthy" && status != "maintenance" && len(pendingKeys) > 0 {
 		status = "restart_required"
 	}
+	if status != "degraded" {
+		degradedReasons = nil
+	}
 
-	cfg := s.liveCfg()
 	cacheFallback := s.cacheDegraded
 	if checks.Cache == "error" && (strings.EqualFold(cfg.Server.Cache.Type, "redis") || strings.EqualFold(cfg.Server.Cache.Type, "valkey")) {
 		cacheFallback = true
@@ -4379,11 +4418,12 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 			Tagline:     cfg.Server.Branding.EffectiveTaglineForLanguage(lang, cfg.Server.I18n.DefaultLanguage),
 			Description: cfg.Server.Branding.EffectiveDescriptionForLanguage(lang, cfg.Server.I18n.DefaultLanguage),
 		},
-		Status:         status,
-		PendingRestart: len(pendingKeys) > 0,
-		RestartReason:  pendingKeys,
-		Version:        s.version,
-		GoVersion:      runtime.Version(),
+		Status:          status,
+		DegradedReasons: degradedReasons,
+		PendingRestart:  len(pendingKeys) > 0,
+		RestartReason:   pendingKeys,
+		Version:         s.version,
+		GoVersion:       runtime.Version(),
 		Build: BuildInfo{
 			Commit: s.commitID,
 			Date:   s.buildDate,
@@ -4521,6 +4561,9 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 	_, _ = fmt.Fprintf(w, "project.tagline: %s\n", hr.Project.Tagline)
 	_, _ = fmt.Fprintf(w, "project.description: %s\n", hr.Project.Description)
 	_, _ = fmt.Fprintf(w, "status: %s\n", hr.Status)
+	if len(hr.DegradedReasons) > 0 {
+		_, _ = fmt.Fprintf(w, "degraded_reasons: %s\n", strings.Join(hr.DegradedReasons, ", "))
+	}
 	_, _ = fmt.Fprintf(w, "version: %s\n", hr.Version)
 	_, _ = fmt.Fprintf(w, "go_version: %s\n", hr.GoVersion)
 	_, _ = fmt.Fprintf(w, "build.commit: %s\n", hr.Build.Commit)

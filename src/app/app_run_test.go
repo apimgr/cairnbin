@@ -23,6 +23,27 @@ import (
 
 var projectTempModes = map[string]os.FileMode{}
 
+func TestStartupCreatesServiceAccountBeforeDirectories(t *testing.T) {
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate startup test source")
+	}
+	source, err := os.ReadFile(filepath.Join(filepath.Dir(testFile), "app.go"))
+	if err != nil {
+		t.Fatalf("read startup implementation: %v", err)
+	}
+	text := string(source)
+	phaseStart := strings.Index(text, "var startupUpdateFailure error")
+	databaseStep := strings.Index(text, "databaseDirs := startupDatabaseDirs(dataDir)")
+	if phaseStart < 0 || databaseStep < 0 || databaseStep <= phaseStart {
+		t.Fatal("could not locate ordered startup phase")
+	}
+	startupPhase := text[phaseStart:databaseStep]
+	if !strings.Contains(startupPhase, `svcmgr.EnsureServiceAccount("")`) {
+		t.Fatalf("startup must prepare the service account before creating runtime directories")
+	}
+}
+
 func retainProjectTempAccess() {
 	tempRoot := projectScopedTempRoot()
 	runBase := filepath.Join(tempRoot, "runs")

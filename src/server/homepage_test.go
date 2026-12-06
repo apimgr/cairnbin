@@ -62,11 +62,45 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 		t.Fatalf("homepage status = %d, want %d", w.Code, http.StatusOK)
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, `<main id="main-content" class="site-main page-home">`) {
+	mainStart := strings.Index(body, `<main id="main-content" class="site-main page-home">`)
+	if mainStart < 0 {
 		t.Fatal("homepage main element is missing the page-home hook")
 	}
 	if strings.Contains(body, `<div class="container stack page-home">`) {
 		t.Fatal("page-home hook must not be on the inner container")
+	}
+	mainEnd := strings.Index(body[mainStart:], "</main>")
+	if mainEnd < 0 {
+		t.Fatal("homepage main element is not closed")
+	}
+	main := body[mainStart : mainStart+mainEnd]
+	homepage, err := s.resolveHomepage(r)
+	if err != nil {
+		t.Fatalf("resolve homepage: %v", err)
+	}
+	if got := strings.Count(main, `<section class="section-card stack"`); got != len(homepage.Sections) {
+		t.Errorf("homepage section count = %d, want declared count %d", got, len(homepage.Sections))
+	}
+	wantItems := 0
+	for _, section := range homepage.Sections {
+		wantItems += len(section.Items)
+	}
+	if got := strings.Count(main, `class="hub-link"`); got != wantItems {
+		t.Errorf("homepage item link count = %d, want declared item count %d", got, wantItems)
+	}
+	if strings.Count(main, `<header class="page-header page-header--hero text-center stack">`) != 1 || strings.Count(main, `<h1 class="page-title">`) != 1 {
+		t.Fatal("homepage must render one centered hero page header with one page-title heading")
+	}
+	if !strings.Contains(main, `<div class="cluster">`) {
+		t.Fatal("homepage actions must use the shared cluster component")
+	}
+	if !strings.Contains(main, `<a class="btn btn-primary btn-lg" href="/create">`) || !strings.Contains(main, `<a class="btn btn-secondary btn-lg" href="/recent">`) {
+		t.Fatal("homepage actions do not match the declared primary and secondary actions")
+	}
+	for _, forbidden := range []string{"hero-stats", "15+", "100%", "No Tracking", "Tor Support", "Quick Start"} {
+		if strings.Contains(main, forbidden) {
+			t.Errorf("homepage contains content outside its declared data: %q", forbidden)
+		}
 	}
 }
 

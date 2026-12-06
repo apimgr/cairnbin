@@ -4,7 +4,7 @@
     <p id="confirm-dialog-message"></p>
     <form method="dialog" class="modal-actions">
       <button type="submit" value="cancel" class="btn btn-secondary">{{t .Lang "common.cancel"}}</button>
-      <button type="submit" value="confirm" class="btn btn-danger">{{t .Lang "common.confirm"}}</button>
     </form>
+    <button id="confirm-dialog-confirm" type="submit" value="confirm" class="btn btn-primary" autofocus>{{t .Lang "common.confirm"}}</button>
   </dialog>
 {{end}}

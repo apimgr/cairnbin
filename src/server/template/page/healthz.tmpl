@@ -44,6 +44,9 @@
         <span>{{t .Lang "health.unhealthy"}}</span>
       </div>
       {{end}}
+      {{range .Health.DegradedReasons}}
+      <p class="status status-warning">{{healthDegradedReasonLabel $.Lang .}}</p>
+      {{end}}
       </section>
 
       <section class="section-card" aria-labelledby="health-version-heading">

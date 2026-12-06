@@ -479,6 +479,7 @@ document.addEventListener('DOMContentLoaded', function () {
 // #confirm-dialog is shown with that message, and the form is re-submitted only
 // when the user picks Confirm. Without JavaScript the form submits directly;
 // the server enforces authorization either way.
+let confirmFormSequence = 0;
 document.addEventListener('submit', function (event) {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-confirm')) return;
@@ -487,19 +488,22 @@ document.addEventListener('submit', function (event) {
         return;
     }
     const dlg = document.getElementById('confirm-dialog');
-    if (!dlg || typeof dlg.showModal !== 'function') return;
+    const confirmButton = document.getElementById('confirm-dialog-confirm');
+    if (!dlg || !confirmButton || typeof dlg.showModal !== 'function') return;
     // Stop the event before the form's own listeners (submit-loading) see it,
     // so cancelling the dialog leaves the submit button untouched.
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     const message = document.getElementById('confirm-dialog-message');
     if (message) message.textContent = form.getAttribute('data-confirm');
+    if (!form.id) form.id = `confirm-form-${++confirmFormSequence}`;
+    confirmButton.setAttribute('form', form.id);
     dlg.returnValue = '';
     dlg.addEventListener('close', function onClose() {
         dlg.removeEventListener('close', onClose);
         if (dlg.returnValue === 'confirm') {
             form.dataset.confirmed = 'true';
-            form.requestSubmit();
+            form.requestSubmit(confirmButton);
         }
     });
     dlg.showModal();
@@ -598,8 +602,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.documentElement.classList.add(`theme-${next}`);
                 form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];
             } catch (_) {
+                setSubmitBusy(form, false);
                 form.submit();
+                return;
             }
+            setSubmitBusy(form, false);
         });
     });
 });
@@ -692,21 +699,64 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ─── Submit button loading state ─────────────────────────────────────────────
 
-// Per PART 16: disable submit on click, show loading text, re-enable on
-// response. Only buttons opting in via data-js-action="submit-loading" are
-// bound; the server renders the loading text via data-loading-text.
-document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-js-action="submit-loading"]').forEach(btn => {
-        const form = btn.closest('form');
-        if (!form) return;
-
-        form.addEventListener('submit', () => {
-            if (btn.disabled) return;
-
-            btn.disabled = true;
-            btn.textContent = btn.dataset.loadingText || btn.textContent;
-        });
+function setSubmitBusy(form, busy) {
+    Array.from(form.elements).filter(el => el.type === 'submit').forEach(btn => {
+        const isInput = btn instanceof HTMLInputElement;
+        if (busy) {
+            btn.style.minWidth = `${btn.offsetWidth}px`;
+            btn.setAttribute('aria-busy', 'true');
+            btn.setAttribute('aria-disabled', 'true');
+            const loadingText = btn.dataset.loadingText || t('submitting');
+            if (loadingText) {
+                if (isInput) {
+                    btn.dataset.idleValue ??= btn.value;
+                    if (!btn.name) btn.value = loadingText;
+                    else {
+                        btn.dataset.idleAriaLabel ??= btn.getAttribute('aria-label') || '';
+                        btn.setAttribute('aria-label', loadingText);
+                    }
+                } else {
+                    btn.dataset.idleHTML ??= btn.innerHTML;
+                    btn.textContent = loadingText;
+                }
+            }
+        } else {
+            btn.removeAttribute('aria-busy');
+            btn.removeAttribute('aria-disabled');
+            if (isInput && btn.dataset.idleValue !== undefined) {
+                btn.value = btn.dataset.idleValue;
+                if (btn.name) {
+                    if (btn.dataset.idleAriaLabel) btn.setAttribute('aria-label', btn.dataset.idleAriaLabel);
+                    else btn.removeAttribute('aria-label');
+                }
+            } else if (!isInput && btn.dataset.idleHTML !== undefined) {
+                btn.innerHTML = btn.dataset.idleHTML;
+            }
+            btn.style.minWidth = '';
+        }
     });
+    if (busy) form.dataset.submitting = 'true';
+    else delete form.dataset.submitting;
+}
+
+document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.method === 'dialog') return;
+    if (form.dataset.submitAfterNormalize) {
+        delete form.dataset.submitAfterNormalize;
+        return;
+    }
+    if (form.dataset.submitting) {
+        event.preventDefault();
+        return;
+    }
+    setSubmitBusy(form, true);
+}, true);
+
+window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+        document.querySelectorAll('form[data-submitting]').forEach(form => setSubmitBusy(form, false));
+    }
 });
 
 // ─── API helper ───────────────────────────────────────────────────────────────
@@ -1086,6 +1136,7 @@ async function fetchAPI(endpoint, options) {
                 if (ev.target.elements.choice && ev.target.elements.choice.value === 'opt-out') {
                     ev.preventDefault();
                     ccpaDoNotSell();
+                    setSubmitBusy(ev.target, false);
                 }
             });
         }
@@ -1480,6 +1531,7 @@ function initFormValidation() {
             });
             if (changed) {
                 event.preventDefault();
+                form.dataset.submitAfterNormalize = 'true';
                 form.requestSubmit(event.submitter || undefined);
             }
         });

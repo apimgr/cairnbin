@@ -29,6 +29,7 @@
       <p>{{t .Lang "preferences.import_desc"}}</p>
       <form method="post" action="{{ path "/server/preferences/sync" }}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="submit_id" value="{{submitID}}">
         <input type="hidden" name="redirect" value="{{.CancelURL}}">
         <div class="form-group">
           <label class="form-group-label" for="preferences-import-code">{{t .Lang "preferences.import_code"}}</label>

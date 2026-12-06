@@ -180,7 +180,11 @@
     "syntax_hl": "Coloration syntaxique",
     "timestamp": "Horodatage",
     "tor_hidden": "Service caché Tor",
-    "configuration": "Configuration"
+    "configuration": "Configuration",
+    "degraded_reason": {
+      "server_token_invalid": "Le jeton opérateur est invalide",
+      "secrets_unreadable": "Le fichier des secrets est illisible"
+    }
   },
   "status_values": {
     "online": "En ligne",

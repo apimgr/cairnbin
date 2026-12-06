@@ -180,7 +180,11 @@
     "syntax_hl": "Resaltado de sintaxis",
     "timestamp": "Marca de tiempo",
     "tor_hidden": "Servicio oculto Tor",
-    "configuration": "Configuración"
+    "configuration": "Configuración",
+    "degraded_reason": {
+      "server_token_invalid": "El token de operador no es válido",
+      "secrets_unreadable": "No se pudo leer el archivo de secretos"
+    }
   },
   "status_values": {
     "online": "En línea",

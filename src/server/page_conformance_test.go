@@ -417,6 +417,17 @@ func assertPageConformance(t *testing.T, name, source string) {
 			if node.Data == "form" && strings.EqualFold(attr(node, "method"), "post") && !hasDescendantInput(node, "csrf_token") {
 				t.Errorf("%s contains a POST form without csrf_token", name)
 			}
+			if node.Data == "form" && strings.EqualFold(attr(node, "method"), "post") && !hasDescendantInput(node, "submit_id") {
+				t.Errorf("%s contains a POST form without submit_id", name)
+			}
+			if node.Data == "button" && attr(node, "id") == "confirm-dialog-confirm" {
+				if formID := attr(node, "form"); formID != "" {
+					target := nodeByID(doc, formID)
+					if target == nil || target.Data != "form" || !strings.EqualFold(attr(target, "method"), "post") {
+						t.Errorf("%s confirm button is linked to a non-POST form", name)
+					}
+				}
+			}
 			if node.Data == "table" {
 				if firstChildByTag(node, "thead") == nil || !hasAncestorClass(node, "table-wrapper") {
 					t.Errorf("%s contains a table without thead inside .table-wrapper", name)
@@ -441,6 +452,21 @@ func assertPageConformance(t *testing.T, name, source string) {
 	assertHeaderConformance(t, name, doc)
 	assertBodyConformance(t, name, doc)
 	assertPageShell(t, name, doc)
+}
+
+func nodeByID(root *html.Node, id string) *html.Node {
+	if id == "" {
+		return nil
+	}
+	if root.Type == html.ElementNode && attr(root, "id") == id {
+		return root
+	}
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if found := nodeByID(child, id); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 func assertBodyConformance(t *testing.T, name string, root *html.Node) {

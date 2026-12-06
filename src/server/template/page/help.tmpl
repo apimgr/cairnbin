@@ -46,6 +46,13 @@
   {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
           </div>
 
+          <div class="code-block">
+              <button type="button" class="copy-btn" data-js-copy data-copy-target="help-multipart-create" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
+                <span class="copy-text">{{t .Lang "common.copy"}}</span>
+              </button>
+            <pre><code id="help-multipart-create">curl -q -LSsf -X POST -F "files=@code.py" {{.BaseURL}}{{.APIBase}}/pastes</code></pre>
+          </div>
+
           <h3>{{t .Lang "help.h_get_raw"}}</h3>
           <div class="code-block">
               <button type="button" class="copy-btn" data-js-copy data-copy-target="help-get-raw" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">

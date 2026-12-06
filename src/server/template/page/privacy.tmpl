@@ -131,6 +131,7 @@
           <noscript>
             <form id="cookie-preferences" method="post" action="{{ path "/server/consent" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <input type="hidden" name="submit_id" value="{{submitID}}">
               <input type="hidden" name="choice" value="save">
               <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$consent.Descriptions.Essential}}</span></label>
               <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Preferences}}</span></label>
@@ -148,6 +149,7 @@
             <p>{{t .Lang "privacy.ccpa_opted_out_full"}}</p>
             <form method="POST" action="{{ path "/server/ccpa" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <input type="hidden" name="submit_id" value="{{submitID}}">
               <input type="hidden" name="choice" value="opt-in">
               <button type="submit" class="btn btn-secondary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_opt_back_in"}}</button>
             </form>
@@ -155,6 +157,7 @@
             <p>{{t .Lang "privacy.ccpa_intro"}}</p>
             <form method="POST" action="{{ path "/server/ccpa" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <input type="hidden" name="submit_id" value="{{submitID}}">
               <input type="hidden" name="choice" value="opt-out">
               <button type="submit" class="btn btn-primary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_do_not_sell"}}</button>
             </form>

@@ -113,15 +113,18 @@ func TestInitOnlyEnvironmentCannotOverrideExistingConfiguration(t *testing.T) {
 	}
 }
 
-func TestLoadFileRejectsMalformedOperatorTokenWithoutDisclosure(t *testing.T) {
+func TestLoadFileDegradesForMalformedOperatorTokenWithoutDisclosure(t *testing.T) {
 	path := tempConfigPath(t)
 	secret := "adm_bad-token-that-must-not-appear"
 	if err := os.WriteFile(path, []byte("server:\n  token: "+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := config.LoadFile(path)
-	if err == nil || !strings.Contains(err.Error(), "server.token") || strings.Contains(err.Error(), secret) {
-		t.Fatalf("LoadFile error = %v; want redacted malformed server.token error", err)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile() error = %v; malformed server.token must not stop startup", err)
+	}
+	if !cfg.ServerTokenInvalid {
+		t.Fatal("malformed operator token state was not retained for health reporting")
 	}
 	stored, readErr := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
 	if readErr != nil {
@@ -136,6 +139,40 @@ func TestLoadFileRejectsMalformedOperatorTokenWithoutDisclosure(t *testing.T) {
 	}
 	if !strings.Contains(string(backup), secret) {
 		t.Fatal("malformed operator token was not preserved in the original config backup")
+	}
+}
+
+func TestLoadFileMarksUnreadableSecrets(t *testing.T) {
+	path := tempConfigPath(t)
+	if err := os.WriteFile(path, []byte("server:\n  mode: production\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	if err := os.WriteFile(secretsPath, []byte("server:\n  token: [broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile() error = %v; unreadable secrets must not stop startup", err)
+	}
+	if !cfg.SecretsUnreadable {
+		t.Fatal("unreadable secrets state was not retained for health reporting")
+	}
+	if cfg.Server.Token != "" || cfg.Server.Security.EncryptionKey != "" {
+		t.Fatalf("unavailable secrets were loaded or regenerated: token set=%t encryption key set=%t", cfg.Server.Token != "", cfg.Server.Security.EncryptionKey != "")
+	}
+	if err := config.EnsureMetricsTokens(path, cfg); err != nil {
+		t.Fatalf("EnsureMetricsTokens() error = %v", err)
+	}
+	if cfg.Server.Metrics.Auth.Tokens.Prometheus != "" || cfg.Server.Metrics.Auth.Tokens.Grafana != "" {
+		t.Fatal("metrics tokens were generated while secrets.yml was unreadable")
+	}
+	stored, readErr := os.ReadFile(secretsPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(stored) != "server:\n  token: [broken\n" {
+		t.Fatalf("unparseable secrets file was rewritten: %q", stored)
 	}
 }
 

@@ -180,7 +180,11 @@
     "syntax_hl": "语法高亮",
     "timestamp": "时间戳",
     "tor_hidden": "Tor 隐藏服务",
-    "configuration": "配置"
+    "configuration": "配置",
+    "degraded_reason": {
+      "server_token_invalid": "管理员令牌无效",
+      "secrets_unreadable": "无法读取机密文件"
+    }
   },
   "status_values": {
     "online": "在线",

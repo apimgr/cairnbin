@@ -1086,6 +1086,11 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 	}
 
+	if err := svcmgr.EnsureServiceAccount(""); err != nil {
+		log.Printf("ERROR: could not ensure service account: %v", err)
+		return 69
+	}
+
 	databaseDirs := startupDatabaseDirs(dataDir)
 	startupDirs := []string{configDir, dataDir, logsDir, cacheDir, backupDir}
 	startupDirs = append(startupDirs, databaseDirs...)
@@ -1149,10 +1154,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if err := daemon.Daemonize(activeLang); err != nil {
 			log.Printf("warning: daemonization failed; continuing in foreground: %v", err)
 		}
-	}
-	if err := svcmgr.EnsureServiceAccount(""); err != nil {
-		log.Printf("ERROR: could not ensure service account: %v", err)
-		return 69
 	}
 	earlyPort := earlyPortOverride(portFlag)
 	if earlyPort == "" {

@@ -327,7 +327,11 @@
     "disconnected": "منقطع",
     "production": "إنتاج",
     "development": "تطوير",
-    "configuration": "الإعدادات"
+    "configuration": "الإعدادات",
+    "degraded_reason": {
+      "server_token_invalid": "رمز المشغل غير صالح",
+      "secrets_unreadable": "تعذر قراءة ملف الأسرار"
+    }
   },
   "status_values": {
     "online": "متصل",

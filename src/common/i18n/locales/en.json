@@ -327,7 +327,11 @@
     "disconnected": "Disconnected",
     "production": "Production",
     "development": "Development",
-    "configuration": "Configuration"
+    "configuration": "Configuration",
+    "degraded_reason": {
+      "server_token_invalid": "Operator token is invalid",
+      "secrets_unreadable": "Secrets file could not be read"
+    }
   },
   "status_values": {
     "online": "Online",

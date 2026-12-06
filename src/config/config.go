@@ -50,11 +50,15 @@ type Config struct {
 	// ServerTokenGenerated marks an operator token created during this config load.
 	ServerTokenGenerated bool `yaml:"-"`
 	// ConfigDegraded marks a recoverable configuration migration failure.
-	ConfigDegraded bool                         `yaml:"-"`
-	configPath     string                       `yaml:"-"`
-	fieldSources   map[string]string            `yaml:"-"`
-	layerFallbacks map[string]*Config           `yaml:"-"`
-	layerSources   map[string]map[string]string `yaml:"-"`
+	ConfigDegraded bool `yaml:"-"`
+	// ServerTokenInvalid marks a preserved but malformed operator token.
+	ServerTokenInvalid bool `yaml:"-"`
+	// SecretsUnreadable marks a secrets file that could not be parsed or read.
+	SecretsUnreadable bool                         `yaml:"-"`
+	configPath        string                       `yaml:"-"`
+	fieldSources      map[string]string            `yaml:"-"`
+	layerFallbacks    map[string]*Config           `yaml:"-"`
+	layerSources      map[string]map[string]string `yaml:"-"`
 }
 
 var (
@@ -2700,11 +2704,22 @@ func LoadFile(path string) (*Config, error) {
 	if err := migrateLegacyConfigKeys(path); err != nil {
 		log.Printf("[config] warning: legacy key migration could not complete: %v", err)
 	}
-	if err := migrateRuntimeSecrets(path); err != nil {
-		return cfg, err
+	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	secretsUnreadable, secretsErr := inspectSecretsFile(secretsPath)
+	if secretsUnreadable {
+		cfg.SecretsUnreadable = true
+		warnConfigOnce("secrets-unreadable:"+secretsPath, fmt.Sprintf("[config] ERROR: secrets file %s is unavailable: %v", secretsPath, secretsErr))
+	} else if err := migrateRuntimeSecrets(path); err != nil {
+		if strings.Contains(err.Error(), secretsPath) {
+			cfg.SecretsUnreadable = true
+			secretsUnreadable = true
+			warnConfigOnce("secrets-unreadable:"+secretsPath, fmt.Sprintf("[config] ERROR: secrets file %s is unavailable: %v", secretsPath, err))
+		} else {
+			return cfg, err
+		}
 	}
 	layers := configLoadLayers{}
-	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers)
+	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers, !secretsUnreadable)
 	if decodeErr != nil {
 		var typeErr *yaml.TypeError
 		if !errors.As(decodeErr, &typeErr) {
@@ -2721,15 +2736,16 @@ func LoadFile(path string) (*Config, error) {
 	cfg.fieldSources = fieldSources
 	cfg.layerFallbacks = layers.configs
 	cfg.layerSources = layers.sources
-	if cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token) {
-		return cfg, fmt.Errorf("config: invalid server.token; expected adm_ followed by 32 base62 characters (value redacted)")
-	}
 	for _, key := range []string{"server.port", "server.token"} {
 		if source := cfg.SourceFile(key); source != "" && source != path {
 			log.Printf("[config] generated setting %s is overridden by %s", key, source)
 		}
 	}
 	cfg.loadEnv()
+	if cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token) {
+		cfg.ServerTokenInvalid = true
+		warnConfigOnce("invalid-server-token:"+path, "[config] ERROR: invalid server.token; operator authentication is disabled until the key is repaired")
+	}
 	seedDatabaseEnvironment(cfg, missing)
 	if missing {
 		applyInitOnlyEnvironment(cfg, path)
@@ -2750,6 +2766,10 @@ func LoadFile(path string) (*Config, error) {
 		cfg.Server.SEO.Feed.Title = cfg.Server.Branding.EffectiveTitle()
 	}
 	if missing {
+		if cfg.SecretsUnreadable {
+			cfg.FirstRun = true
+			return cfg, nil
+		}
 		if genErr := cfg.ensureEncryptionKey(); genErr != nil {
 			log.Printf("config: warning: could not generate encryption key: %v", genErr)
 		}
@@ -2788,7 +2808,7 @@ func LoadFile(path string) (*Config, error) {
 
 	// Generate and persist encryption key if missing (upgrade path for older configs).
 	needSave := false
-	if cfg.Server.Security.EncryptionKey == "" {
+	if cfg.Server.Security.EncryptionKey == "" && !cfg.SecretsUnreadable {
 		if genErr := cfg.ensureEncryptionKey(); genErr != nil {
 			log.Printf("config: warning: could not generate encryption key: %v", genErr)
 		} else {
@@ -2798,7 +2818,7 @@ func LoadFile(path string) (*Config, error) {
 
 	// Generate and persist server.token if missing (upgrade path for older configs).
 	generatedServerToken := false
-	if cfg.Server.Token == "" {
+	if cfg.Server.Token == "" && !cfg.SecretsUnreadable {
 		if genErr := cfg.ensureServerToken(); genErr != nil {
 			return cfg, fmt.Errorf("config: could not generate server.token: %w", genErr)
 		} else {
@@ -2810,12 +2830,17 @@ func LoadFile(path string) (*Config, error) {
 
 	// Generate and persist a per-webhook signing secret for every configured
 	// webhook URL that lacks one (PART 17).
-	if gen, genErr := cfg.ensureWebhookSecrets(); genErr != nil {
-		log.Printf("config: warning: could not generate webhook secret: %v", genErr)
-	} else if gen {
-		needSave = true
+	if !cfg.SecretsUnreadable {
+		if gen, genErr := cfg.ensureWebhookSecrets(); genErr != nil {
+			log.Printf("config: warning: could not generate webhook secret: %v", genErr)
+		} else if gen {
+			needSave = true
+		}
 	}
 	for name, value := range cfg.Server.TLS.LetsEncrypt.DNSCredentials {
+		if cfg.SecretsUnreadable {
+			break
+		}
 		if !strings.HasPrefix(value, "enc:v1:") {
 			source := cfg.SourceFile("server.ssl.letsencrypt.dns_credentials." + name)
 			if source == "" {
@@ -4946,6 +4971,9 @@ func EnsureMetricsTokens(configPath string, cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("metrics token configuration is nil")
 	}
+	if cfg.SecretsUnreadable {
+		return nil
+	}
 	tokens := []struct {
 		key   string
 		value *string
@@ -4987,15 +5015,15 @@ func migrateRuntimeSecrets(configPath string) error {
 	secretsPath := filepath.Join(filepath.Dir(configPath), "secrets.yml")
 	secretData, err := os.ReadFile(secretsPath)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return fmt.Errorf("read secrets file %s: %w", secretsPath, err)
 	}
 	secretsDoc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	if len(secretData) > 0 {
 		if err := yaml.Unmarshal(secretData, &secretsDoc); err != nil {
-			return err
+			return fmt.Errorf("parse secrets file %s: %w", secretsPath, err)
 		}
 		if len(secretsDoc.Content) == 0 || secretsDoc.Content[0].Kind != yaml.MappingNode {
-			return fmt.Errorf("secrets file is not a mapping")
+			return fmt.Errorf("parse secrets file %s: expected a YAML mapping", secretsPath)
 		}
 	}
 	originalSecrets := cloneYAMLNode(secretsDoc.Content[0])

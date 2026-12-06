@@ -3039,6 +3039,50 @@ func TestBuildHealthResponse(t *testing.T) {
 	})
 }
 
+func TestBuildHealthResponseIncludesCredentialDegradedReasons(t *testing.T) {
+	cfg := &config.Config{ServerTokenInvalid: true, SecretsUnreadable: true}
+	s := newServerWithDB(cfg, &stubDB{})
+	s.RefreshCoreHealthChecks()
+	hr := s.buildHealthResponse("en")
+	if hr.Status != "degraded" {
+		t.Fatalf("status = %q, want degraded", hr.Status)
+	}
+	want := []string{"server_token_invalid", "secrets_unreadable"}
+	if !reflect.DeepEqual(hr.DegradedReasons, want) {
+		t.Fatalf("degraded reasons = %#v, want %#v", hr.DegradedReasons, want)
+	}
+	encoded, err := json.Marshal(hr)
+	if err != nil {
+		t.Fatalf("marshal health response: %v", err)
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode health response: %v", err)
+	}
+	var jsonReasons []string
+	if err := json.Unmarshal(decoded["degraded_reasons"], &jsonReasons); err != nil || !reflect.DeepEqual(jsonReasons, want) {
+		t.Fatalf("JSON degraded_reasons = %#v, err %v; want %#v", jsonReasons, err, want)
+	}
+	text := httptest.NewRecorder()
+	writeHealthText(text, hr)
+	plain := text.Body.String()
+	statusAt := strings.Index(plain, "status: degraded\n")
+	reasonsAt := strings.Index(plain, "degraded_reasons: server_token_invalid, secrets_unreadable\n")
+	versionAt := strings.Index(plain, "version: ")
+	if statusAt < 0 || reasonsAt <= statusAt || versionAt <= reasonsAt {
+		t.Fatalf("plain health output has wrong reason placement:\n%s", plain)
+	}
+}
+
+func TestHealthDegradedReasonLabel(t *testing.T) {
+	if got := healthDegradedReasonLabel("en", "server_token_invalid"); got != "Operator token is invalid" {
+		t.Fatalf("operator token label = %q", got)
+	}
+	if got := healthDegradedReasonLabel("en", "secrets_unreadable"); got != "Secrets file could not be read" {
+		t.Fatalf("secrets label = %q", got)
+	}
+}
+
 func TestBuildHealthResponseReadsCachedCoreChecks(t *testing.T) {
 	db := &stubDB{}
 	s := newServerWithDB(&config.Config{}, db)
@@ -4571,8 +4615,24 @@ func TestGraphQLAliasMatchesVersionedRoute(t *testing.T) {
 	if !reflect.DeepEqual(aliasHeaders, canonicalHeaders) {
 		t.Errorf("alias headers differ from canonical: alias=%v canonical=%v", responses[1].Header(), responses[0].Header())
 	}
-	if responses[1].Body.String() != responses[0].Body.String() {
-		canonical, alias := responses[0].Body.String(), responses[1].Body.String()
+	canonical, alias := responses[0].Body.String(), responses[1].Body.String()
+	submitIDPattern := regexp.MustCompile(`name="submit_id" value="([^"]+)"`)
+	canonicalIDs := submitIDPattern.FindAllStringSubmatch(canonical, -1)
+	aliasIDs := submitIDPattern.FindAllStringSubmatch(alias, -1)
+	if len(canonicalIDs) != len(aliasIDs) {
+		t.Fatalf("submit ID counts differ: canonical=%d alias=%d", len(canonicalIDs), len(aliasIDs))
+	}
+	for index := range canonicalIDs {
+		if !validSubmitID(canonicalIDs[index][1]) || !validSubmitID(aliasIDs[index][1]) {
+			t.Errorf("route rendered invalid submit IDs")
+		}
+		if canonicalIDs[index][1] == aliasIDs[index][1] {
+			t.Errorf("separate page renders reused submit ID %q", canonicalIDs[index][1])
+		}
+	}
+	canonical = submitIDPattern.ReplaceAllString(canonical, `name="submit_id" value="<submit_id>"`)
+	alias = submitIDPattern.ReplaceAllString(alias, `name="submit_id" value="<submit_id>"`)
+	if alias != canonical {
 		index := 0
 		for index < len(canonical) && index < len(alias) && canonical[index] == alias[index] {
 			index++
