@@ -10,8 +10,11 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep GeoIP local, fail open when data is unavailable, and apply documented country rules.
 - ALWAYS verify backup manifests and incremental bases before restore; derive backup keys with Argon2id.
+- Every backup manifest records `source_driver`; encrypted manifests are authenticated with the archive and plain manifests are used only to decide seeding, never to skip restore checks.
+- Security alert webhooks carry summaries only and never include report bodies, contacts, or report links. Security email fallback to admin is summary-only; full encrypted reports go only to the explicit security recipient.
 - ALWAYS verify release checksums before applying self-updates.
 - Keep scheduled backup/update/GeoIP/CVE tasks and CLI maintenance behavior aligned with their PARTs.
+- When no public origin resolves, do not send email containing absolute links; log one warning. OAuth sign-in for the affected provider is unavailable with an admin notice, while the server continues starting.
 - Test every hard-coded remote source URL before release with HEAD and ranged GET fallback; fail on 404/410 and explicitly report no-network skips.
 - At runtime, 404/410 is permanent: retain last-good data, report source health (blocklists remain fail-open degraded), and emit one logger WARN per source per day. Timeouts, 5xx and 429 remain transient.
 

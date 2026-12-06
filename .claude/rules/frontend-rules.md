@@ -15,8 +15,9 @@
 - Keep page content sourced from IDEA.md and translate all user-facing text.
 - Preserve existing workflows when a feature moves to another page; do not silently remove it.
 - The homepage renders only its IDEA.md data using the exact shared-component markup in AI.md; project capabilities belong on the about page.
-- The frontend locks a form while its POST is in flight. The server coalesces identical concurrent POSTs for the same session or owner cookie (or anonymous client IP), method, path and body, replays the same response, then forgets the completed key after five seconds; no hidden replay token is used.
-- Every submit button shows its busy state without becoming disabled, and forms still work without JavaScript.
+- A form prevents duplicate submissions while its POST is in flight; forms still work without JavaScript. Do not add a submit ID or replay token.
+- Every named submit button shows its spinner and loading text while pending. The single runtime styling exception is a CSSOM write to `--btn-hold-width`; server-rendered HTML has no inline style attributes or blocks.
+- No public-origin fallback may produce an absolute URL with an empty host; ordinary page links fall back to the bare path.
 - Preserve mounted-base-path correctness for links, assets, forms, and the PWA.
 
 ## KEY RULES SUMMARY
