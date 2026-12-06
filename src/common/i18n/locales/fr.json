@@ -1448,6 +1448,9 @@
     "maintenance_usage_mode": "Utilisation : {binary} --maintenance mode <production|development>",
     "maintenance_usage_pgp": "Utilisation : {binary} --maintenance pgp <generate|rotate|publish|export|import|delete>",
     "maintenance_usage_token": "Utilisation : {binary} --maintenance token {list|revoke} [préfixe]",
+    "maintenance_token_masked": "server.token masqué : {masked}",
+    "maintenance_usage_security": "Utilisation : {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - Gérer les rapports coordonnés sans afficher leur contenu",
     "maintenance_usage_token_revoke": "Utilisation : {binary} --maintenance token revoke <préfixe>",
     "maintenance_usage_data": "Utilisation : {binary} --maintenance data {export|delete} <préfixe>",
     "maintenance_usage_secret": "Utilisation : {binary} --maintenance secret rotate {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "Nous avons reçu votre signalement de sécurité ({tracking_id})",
         "body": "Votre signalement de sécurité a été reçu.\nIdentifiant de suivi : {tracking_id}\nPage d'état : {status_url}"
+      },
+      "security_report_status": {
+        "subject": "Mise à jour du rapport de sécurité — {tracking_id}",
+        "body": "Le rapport de sécurité {tracking_id} a été mis à jour.\nStatut : {status}\n{cve_id}\n\nCe message ne contient aucun détail sur la vulnérabilité. Consultez le lien de suivi de l'accusé de réception initial pour voir la mise à jour."
       },
       "ssl_expiring": {
         "subject": "Expiration prochaine du certificat SSL - {app_name}",

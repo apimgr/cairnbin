@@ -87,6 +87,79 @@ func TestCodeBlockContainsHorizontalOverflow(t *testing.T) {
 	}
 }
 
+func TestSubmitBusyStateUsesCSSCustomProperty(t *testing.T) {
+	js, err := staticFS.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	css, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	if err != nil {
+		t.Fatalf("read embedded component stylesheet: %v", err)
+	}
+	for _, required := range []string{
+		"btn.style.setProperty('--btn-hold-width'",
+		"btn.style.removeProperty('--btn-hold-width')",
+		"btn instanceof HTMLInputElement ? btn.value : btn.textContent",
+	} {
+		if !strings.Contains(string(js), required) {
+			t.Errorf("app.js must contain %q", required)
+		}
+	}
+	if strings.Contains(string(js), "style.minWidth") {
+		t.Error("app.js must hold submit button width with the approved CSS custom property")
+	}
+	if !strings.Contains(string(css), ".btn[aria-busy=\"true\"] {\n  min-width: var(--btn-hold-width, auto);") {
+		t.Error("busy button CSS must read --btn-hold-width as min-width")
+	}
+}
+
+func TestNamedSubmitControlsAreButtons(t *testing.T) {
+	inputTag := regexp.MustCompile(`(?is)<input\b[^>]*>`)
+	typeAttr := regexp.MustCompile(`(?i)\btype\s*=\s*["']?submit(?:["']|\s|>)`)
+	nameAttr := regexp.MustCompile(`(?i)\bname\s*=`)
+	err := fs.WalkDir(templatesFS, "template", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		source, err := templatesFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, tag := range inputTag.FindAll(source, -1) {
+			if typeAttr.Match(tag) && nameAttr.Match(tag) {
+				t.Errorf("%s has a named input submit control; use a button so loading text does not alter its submitted value", path)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded templates: %v", err)
+	}
+}
+
+func TestTextCenterSetsClusterJustification(t *testing.T) {
+	common, err := staticFS.ReadFile("static/css/common.css.tmpl")
+	if err != nil {
+		t.Fatalf("read embedded common stylesheet: %v", err)
+	}
+	components, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	if err != nil {
+		t.Fatalf("read embedded component stylesheet: %v", err)
+	}
+	if !strings.Contains(string(common), `.text-center { text-align: center; --cluster-justify: center; }`) {
+		t.Error(".text-center must set text alignment and cluster justification")
+	}
+	if !strings.Contains(string(components), `justify-content: var(--cluster-justify, flex-start);`) {
+		t.Error(".cluster must read --cluster-justify")
+	}
+	if strings.Contains(string(components), ":where(.page-header.text-center) > .cluster") {
+		t.Error("centering must come from .text-center, not a page-specific selector")
+	}
+}
+
 func TestTemplateClassesHaveStylesOrAreHooks(t *testing.T) {
 	classAttr := regexp.MustCompile(`\bclass\s*=\s*"([^"]*)"`)
 	goAction := regexp.MustCompile(`\{\{.*?\}\}`)

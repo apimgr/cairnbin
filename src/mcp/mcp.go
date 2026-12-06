@@ -250,6 +250,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]interface{}{"supported": supportedVersions, "requested": versionHeader})
 		return
 	}
+	if len(req.ID) == 0 {
+		writeRPCError(w, http.StatusBadRequest, nil, codeInvalidRequest, "Invalid Request", nil)
+		return
+	}
 	var metaEnvelope struct {
 		Meta map[string]json.RawMessage `json:"_meta"`
 	}

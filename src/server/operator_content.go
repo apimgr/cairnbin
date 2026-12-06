@@ -50,7 +50,9 @@ func (s *Server) operatorHTML(r *http.Request, name string) template.HTML {
 	}
 	switch format {
 	case "md":
-		body = string(renderMarkdown(body))
+		body = relevelHTMLHeadings(string(renderMarkdown(body)))
+	case "html":
+		body = relevelHTMLHeadings(body)
 	case "txt":
 		paragraphs := strings.Split(strings.TrimSpace(body), "\n\n")
 		for i := range paragraphs {
@@ -145,11 +147,7 @@ func pageContentHTML(markdown string) template.HTML {
 	if strings.TrimSpace(markdown) == "" {
 		return ""
 	}
-	content := string(renderMarkdown(markdown))
-	content = strings.ReplaceAll(content, "<h1", "<h3")
-	content = strings.ReplaceAll(content, "</h1>", "</h3>")
-	content = strings.ReplaceAll(content, "<h2", "<h3")
-	content = strings.ReplaceAll(content, "</h2>", "</h3>")
+	content := relevelHTMLHeadings(string(renderMarkdown(markdown)))
 	return template.HTML(content)
 }
 

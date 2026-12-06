@@ -1595,6 +1595,9 @@
     "maintenance_usage_mode": "Usage: {binary} --maintenance mode <production|development>",
     "maintenance_usage_pgp": "Usage: {binary} --maintenance pgp <generate|rotate|publish|export|import|delete>",
     "maintenance_usage_token": "Usage: {binary} --maintenance token {list|revoke} [prefix]",
+    "maintenance_token_masked": "server.token: {masked}",
+    "maintenance_usage_security": "Usage: {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - Manage coordinated-disclosure reports without displaying report contents",
     "maintenance_usage_token_revoke": "Usage: {binary} --maintenance token revoke <prefix>",
     "maintenance_usage_data": "Usage: {binary} --maintenance data {export|delete} <prefix>",
     "maintenance_usage_secret": "Usage: {binary} --maintenance secret rotate {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "We received your security report ({tracking_id})",
         "body": "Your security report was received.\nTracking ID: {tracking_id}\nStatus page: {status_url}"
+      },
+      "security_report_status": {
+        "subject": "Security report status update — {tracking_id}",
+        "body": "Your security report {tracking_id} has a status update.\nStatus: {status}\n{cve_id}\n\nThis message contains no vulnerability details. Visit the status link from your original acknowledgment to view the triage update."
       },
       "ssl_expiring": {
         "subject": "SSL Certificate Expiring - {app_name}",

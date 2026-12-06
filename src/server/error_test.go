@@ -95,13 +95,16 @@ func TestRenderErrorPageHTML(t *testing.T) {
 		"\n  <title>404 Not Found",
 		"\n  <a href=\"#main-content\"",
 		"\n<main id=\"main-content\" class=\"site-main\">",
-		"class=\"container container-sm\"",
-		"class=\"page-title\"",
-		"class=\"section-card\" aria-labelledby=\"error-actions\"",
+		`<section class="stack text-center" aria-labelledby="error-title">`,
+		`<h1 class="page-title" id="error-title">404</h1>`,
+		`<p class="page-lead">Not Found</p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("HTML must retain two-space nesting %q", want)
 		}
+	}
+	if strings.Contains(body, `class="section-card"`) || strings.Contains(body, `class="container container-sm"`) {
+		t.Error("error page must follow the shared stack layout without a wrapper card")
 	}
 }
 

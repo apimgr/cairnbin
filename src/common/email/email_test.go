@@ -79,6 +79,14 @@ func TestSend_NoHost_ReturnsNil(t *testing.T) {
 	}
 }
 
+func TestSendWithoutResolvedOriginDoesNotAttemptSMTP(t *testing.T) {
+	cfg := &config.EmailConfig{Enabled: true, SMTP: config.SMTPConfig{Host: "127.0.0.1", Port: 1}}
+	m := email.New(cfg, "cairnbin", "", "")
+	if err := m.Send("user@example.com", "test", nil); err == nil || !strings.Contains(err.Error(), "no public origin resolved") {
+		t.Fatalf("Send without origin error = %v, want missing-origin error", err)
+	}
+}
+
 // ─── TestSMTP when no host ────────────────────────────────────────────────────
 
 func TestTestSMTP_NoHost_ReturnsError(t *testing.T) {

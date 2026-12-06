@@ -177,7 +177,12 @@ func buildAckEntries(reports []*database.SecurityReport) []ackEntry {
 	anon := 0
 	for _, rep := range reports {
 		display := strings.TrimSpace(rep.CreditName)
-		if rep.CreditPreference == "anonymous" || display == "" {
+		anonymous := rep.CreditPreference == "anon" || rep.CreditPreference == "anonymous"
+		persistedAnonymousLabel := strings.HasPrefix(display, "Anonymous Researcher #")
+		if anonymous && !persistedAnonymousLabel {
+			anon++
+			display = fmt.Sprintf("Anonymous Researcher #%d", anon)
+		} else if display == "" {
 			anon++
 			display = fmt.Sprintf("Anonymous Researcher #%d", anon)
 		}

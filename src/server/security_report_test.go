@@ -42,6 +42,15 @@ func TestFetchResearcherPubKeyRejectsNonHTTPS(t *testing.T) {
 	}
 }
 
+func TestResearcherKeyHTTPClientDoesNotUseEnvironmentProxy(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+	t.Setenv("NO_PROXY", "")
+	transport, ok := newResearcherKeyHTTPClient().Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Fatal("researcher key fetch must bypass environment proxies")
+	}
+}
+
 func TestFetchResearcherPubKeyEmpty(t *testing.T) {
 	if _, err := fetchResearcherPubKey("   "); err == nil {
 		t.Error("expected empty key to be rejected")
@@ -289,7 +298,7 @@ func TestHandleSecurityReportDisclosureDaysBounds(t *testing.T) {
 
 // TestSendSecurityReportEmailsAESEncMethod exercises the maintainer email path
 // when the report was sealed with AES-256-GCM (SendWithAttachment branch) and the
-// researcher GPG field is empty (plaintext ack branch). Email is configured to a
+// researcher GPG field is empty (plaintext acknowledgment branch). Email is configured to a
 // non-listening address so all Send calls fail silently — the test verifies the
 // function does not panic or crash.
 func TestSendSecurityReportEmailsAESEncMethod(t *testing.T) {
@@ -317,7 +326,7 @@ func TestSendSecurityReportEmailsAESEncMethod(t *testing.T) {
 
 // TestSendSecurityReportEmailsPGPEncMethod exercises the inline-PGP maintainer
 // email path (SendRawMessage branch) and a researcher GPG key that fails
-// validation (falls back to plaintext ack).
+// validation (the acknowledgment is not downgraded to plaintext).
 func TestSendSecurityReportEmailsPGPEncMethod(t *testing.T) {
 	s := newSecurityReportTestServer(t)
 	s.cfg.Server.Notifications.Email.Enabled = true
@@ -337,8 +346,8 @@ func TestSendSecurityReportEmailsPGPEncMethod(t *testing.T) {
 		encMethod:      "pgp",
 		statusToken:    "rawtoken456",
 		sealed:         []byte("-----BEGIN PGP MESSAGE-----\nfakepgp\n-----END PGP MESSAGE-----"),
-		// An invalid pasted key block triggers the fetchResearcherPubKey error path
-		// and the function falls back to a plaintext acknowledgment.
+		// An invalid pasted key block triggers the fetchResearcherPubKey error path;
+		// the acknowledgment is skipped rather than sent without encryption.
 		researcherGPG: pgpPublicKeyHeader + "\nnot-a-real-key\n-----END PGP PUBLIC KEY BLOCK-----",
 	})
 }

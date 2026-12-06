@@ -196,6 +196,12 @@ func (m *mockDB) CreateSecurityReport(r *database.SecurityReport) error { return
 func (m *mockDB) GetSecurityReport(id string) (*database.SecurityReport, error) {
 	return nil, nil
 }
+func (m *mockDB) ListSecurityReports(status string) ([]*database.SecurityReport, error) {
+	return nil, nil
+}
+func (m *mockDB) UpdateSecurityReportMetadata(id string, update database.SecurityReportUpdate) (string, error) {
+	return "", nil
+}
 func (m *mockDB) UpdateSecurityReportStatus(id, status, comment string) error { return nil }
 func (m *mockDB) ListDisclosedSecurityReports() ([]*database.SecurityReport, error) {
 	return nil, nil

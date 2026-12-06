@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -21,9 +22,11 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +36,8 @@ import (
 )
 
 var defaultTemplatesFS = emailtemplates.FS
+
+var missingOriginWarning sync.Once
 
 // Mailer sends notification emails using configured SMTP settings.
 type Mailer struct {
@@ -105,6 +110,9 @@ func (m *Mailer) Send(to, tmplName string, vars map[string]string) error {
 	if !m.Enabled() {
 		return nil
 	}
+	if err := m.requireAbsoluteOrigin(); err != nil {
+		return err
+	}
 
 	body, err := m.renderTemplate(tmplName, vars)
 	if err != nil {
@@ -170,6 +178,9 @@ func (m *Mailer) SendRawMessageWithReplyTo(to, subject, body, replyTo string) er
 	if !m.Enabled() {
 		return nil
 	}
+	if err := m.requireAbsoluteOrigin(); err != nil {
+		return err
+	}
 	fromName, fromAddr := m.resolveFrom()
 	msg, err := buildRFCMessage(fromName, fromAddr, to, subject, body, replyTo, m.fqdn)
 	if err != nil {
@@ -186,12 +197,26 @@ func (m *Mailer) SendWithAttachment(to, subject, body, filename string, data []b
 	if !m.Enabled() {
 		return nil
 	}
+	if err := m.requireAbsoluteOrigin(); err != nil {
+		return err
+	}
 	fromName, fromAddr := m.resolveFrom()
 	msg, err := buildMultipartRFCMessage(fromName, fromAddr, to, subject, body, m.config().ReplyTo, filename, data, m.fqdn)
 	if err != nil {
 		return err
 	}
 	return m.sendSMTP(fromAddr, to, msg)
+}
+
+func (m *Mailer) requireAbsoluteOrigin() error {
+	u, err := url.Parse(strings.TrimSpace(m.appURL))
+	if err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil {
+		return nil
+	}
+	missingOriginWarning.Do(func() {
+		log.Printf("email: warning: message not sent because no public origin resolved")
+	})
+	return errors.New("email: absolute link unavailable because no public origin resolved")
 }
 
 // TestSMTP attempts an SMTP EHLO handshake using the configured TLS policy.

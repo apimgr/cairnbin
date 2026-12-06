@@ -179,6 +179,16 @@ func AuthorizeSecretOp(opts AuthOptions) error {
 	return errors.New("secret rotation requires administrator authorization: run as root or provide the operator token")
 }
 
+// AuthorizeSecurity permits security-report maintenance only to root or a
+// caller who proves possession of the configured operator token.
+func AuthorizeSecurity(opts AuthOptions) error {
+	a := newAuthorizer(opts)
+	if a.isRootFn() {
+		return nil
+	}
+	return a.requireOperatorToken("Security-report maintenance requires operator authorization.")
+}
+
 // AuthorizeEmailOp requires root or the configured operator token before a
 // test message can be sent or templates inspected through the maintenance CLI.
 func AuthorizeEmailOp(opts AuthOptions) error {
@@ -187,6 +197,34 @@ func AuthorizeEmailOp(opts AuthOptions) error {
 		return nil
 	}
 	return a.requireOperatorToken("Testing server email requires operator authorization.")
+}
+
+// ConfirmTokenRevocation requires the operator to type the linked-token prefix
+// or primary owner's ID unless --yes was explicitly supplied.
+func ConfirmTokenRevocation(expected string, yes bool, stdin io.Reader, output io.Writer) error {
+	if yes {
+		return nil
+	}
+	if strings.TrimSpace(expected) == "" {
+		return errors.New("token revocation confirmation value is empty")
+	}
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	if output == nil {
+		output = os.Stderr
+	}
+	if _, err := fmt.Fprintf(output, "Type %s to confirm token revocation: ", expected); err != nil {
+		return fmt.Errorf("write token revocation prompt: %w", err)
+	}
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && strings.TrimSpace(line) == "" {
+		return errors.New("token revocation confirmation is required")
+	}
+	if strings.TrimSpace(line) != expected {
+		return errors.New("token revocation confirmation did not match")
+	}
+	return nil
 }
 
 func (a *authorizer) authorizeDataOp() error {

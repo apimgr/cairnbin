@@ -19,7 +19,7 @@ func newTestAuthorizer(t *testing.T, token string, stdin string) (*authorizer, *
 	cfg.Server.Token = token
 	stderr := &bytes.Buffer{}
 	return &authorizer{
-		opts:          AuthOptions{ServiceUser: "cairnbin"},
+		opts:          AuthOptions{ConfigDir: t.TempDir(), ServiceUser: "cairnbin"},
 		cfg:           cfg,
 		stdin:         strings.NewReader(stdin),
 		stderr:        stderr,

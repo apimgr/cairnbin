@@ -102,8 +102,10 @@ __skip_overlay_if_network_missing() {
 }
 
 __cleanup() {
-  docker rm -f "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
-  docker rm -f "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
+  docker stop "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
+  docker rm -v "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
+  docker stop "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
+  docker rm -v "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
   docker network rm "${DOCKER_NETWORK_NAME}" >/dev/null 2>&1 || true
   [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]] && rm -rf "${DOCKER_RUN_DIR}"
 }
@@ -568,8 +570,8 @@ __info "--- Compat API endpoints ---"
 DOCKER_COMPAT_RESPONSE=$(curl -q -LSsf \
   --data "api_paste_code=compat+test&api_paste_private=0" \
   "${DOCKER_BASE_URL}/api/api_post.php") || __fail "pastebin.com compat POST: request failed"
-if [[ "${DOCKER_COMPAT_RESPONSE}" =~ ^/([[:alnum:]]{8})$ ]]; then
-  DOCKER_COMPAT_ID="${BASH_REMATCH[1]}"
+if [[ "${DOCKER_COMPAT_RESPONSE}" =~ ^(/|https?://[^/[:space:]]+/)([[:alnum:]]{8})$ ]]; then
+  DOCKER_COMPAT_ID="${BASH_REMATCH[2]}"
   __pass "pastebin.com compat POST /api/api_post.php"
   __check_body "pastebin.com compat raw retrieval" \
     "${DOCKER_BASE_URL}/api/api_raw.php?i=${DOCKER_COMPAT_ID}" "compat test"
@@ -757,7 +759,8 @@ else
   docker logs "${DOCKER_TORMIG_NAME}" >&2
 fi
 
-docker rm -f "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
+docker stop "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
+docker rm -v "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
 
 # ── Final result ─────────────────────────────────────────────────────────────
 if [[ "${DOCKER_ERRORS}" -gt 0 ]]; then

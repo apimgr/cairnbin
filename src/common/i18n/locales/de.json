@@ -1448,6 +1448,9 @@
     "maintenance_usage_mode": "Aufruf: {binary} --maintenance mode <production|development>",
     "maintenance_usage_pgp": "Aufruf: {binary} --maintenance pgp <generate|rotate|publish|export|import|delete>",
     "maintenance_usage_token": "Aufruf: {binary} --maintenance token {list|revoke} [präfix]",
+    "maintenance_token_masked": "server.token maskiert: {masked}",
+    "maintenance_usage_security": "Aufruf: {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - Koordinierte Sicherheitsberichte ohne deren Inhalt anzeigen verwalten",
     "maintenance_usage_token_revoke": "Aufruf: {binary} --maintenance token revoke <präfix>",
     "maintenance_usage_data": "Aufruf: {binary} --maintenance data {export|delete} <präfix>",
     "maintenance_usage_secret": "Aufruf: {binary} --maintenance secret rotate {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "Wir haben Ihren Sicherheitsbericht erhalten ({tracking_id})",
         "body": "Ihr Sicherheitsbericht ist eingegangen.\nVorgangsnummer: {tracking_id}\nStatusseite: {status_url}"
+      },
+      "security_report_status": {
+        "subject": "Statusaktualisierung des Sicherheitsberichts — {tracking_id}",
+        "body": "Ihr Sicherheitsbericht {tracking_id} wurde aktualisiert.\nStatus: {status}\n{cve_id}\n\nDiese Nachricht enthält keine Details zur Sicherheitslücke. Rufen Sie den Link aus der ursprünglichen Bestätigung auf, um die Aktualisierung anzusehen."
       },
       "ssl_expiring": {
         "subject": "SSL-Zertifikat läuft ab - {app_name}",

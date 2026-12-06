@@ -16,6 +16,8 @@
 - The mode enum has exactly `Production`, `Development`, and `Debug`; `Debug` behaves as development, reports as `development`, and appends ` [debugging]` only when debug is enabled.
 - `MODE=debug` defaults debug on, but an explicit `--debug` or non-empty `DEBUG` value (true or false) wins regardless of application order; an empty `DEBUG` is unset.
 - Resolve each comma-separated `DOMAIN` candidate independently, skip invalid and overlay-network values, and use the first valid candidate. Debug mode uses development host validation.
+- Normalize `DOMAIN` values before validation: strip only an `http://` or `https://` scheme, URL path/query/fragment, port and trailing dot; lowercase and deduplicate hosts. Reject other schemes and URL userinfo.
+- Resolve one public IPv4 and IPv6 through the documented HTTP lookup order: `ifcfg.us`, `ifconfig.co`, `ifconfig.me`, `api.ipify.org`, `icanhazip.com`, then `checkip.amazonaws.com`. Require HTTP 200 and a bare public address of the requested family; use local global-unicast IPv6 interfaces only when external IPv6 lookup fails.
 - Keep server configuration file-based and hot-reloaded; do not add runtime mutation APIs.
 
 ## KEY RULES SUMMARY

@@ -196,6 +196,9 @@ func (h *Handler) resolveBase(r *http.Request) string {
 	if h.baseURLFn != nil {
 		return h.baseURLFn(r)
 	}
+	if r.Host == "" {
+		return ""
+	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -270,7 +273,7 @@ func (h *Handler) buildSpec(base string, languages ...string) map[string]interfa
 		paths[route.Path] = p
 	}
 
-	return map[string]interface{}{
+	spec := map[string]interface{}{
 		"openapi": "3.0.3",
 		"info": map[string]interface{}{
 			"title":       h.title,
@@ -290,6 +293,10 @@ func (h *Handler) buildSpec(base string, languages ...string) map[string]interfa
 		},
 		"paths": paths,
 	}
+	if base == "" {
+		delete(spec, "servers")
+	}
+	return spec
 }
 
 // operationID produces a unique, human-readable operation ID from method + path.

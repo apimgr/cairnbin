@@ -31,11 +31,8 @@ ul.stack {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: var(--cluster-justify, flex-start);
   gap: var(--cluster-gap, var(--space-3));
-}
-
-:where(.page-header.text-center) > .cluster {
-  justify-content: center;
 }
 
 .grid {
@@ -508,6 +505,10 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   opacity: 0.6;
   cursor: not-allowed;
   transform: none;
+}
+
+.btn[aria-busy="true"] {
+  min-width: var(--btn-hold-width, auto);
 }
 
 .btn[aria-busy="true"]::before,

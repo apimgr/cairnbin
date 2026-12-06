@@ -14,6 +14,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -93,8 +94,9 @@ type ServerConfig struct {
 	FQDN string `yaml:"fqdn"`
 	// Domain is the runtime-only primary host resolved from DOMAIN. FQDN above
 	// is persisted for operator reference and is never an URL resolution source.
-	Domain string `yaml:"-"`
-	Mode   string `yaml:"mode"`
+	Domain  string   `yaml:"-"`
+	Domains []string `yaml:"-"`
+	Mode    string   `yaml:"mode"`
 	// Lang is the config-file equivalent of --lang: the output language used
 	// when no --lang flag is given (AI.md PART 30 detection priority 2).
 	// "auto" or empty falls through to LC_ALL/LANG, then "en".
@@ -2581,7 +2583,7 @@ func (e *CLIParseError) ExitCode() int { return 2 }
 type CLIOptions struct {
 	Port, Address, Mode, Config, Data, Log, Cache, Backup, PID, BaseURL string
 	Color, Lang, Shell, Service, Maintenance, Update                    string
-	ShowVersion, ShowStatus, ShowHelp, Daemon, Debug, I2P, I2PSet       bool
+	ShowVersion, ShowStatus, ShowHelp, Daemon, Debug, I2P, I2PSet, Yes  bool
 	ColorSet                                                            bool
 	IncludeSSL, IncludeData                                             bool
 	ShellArg, MaintenanceArg                                            string
@@ -2593,6 +2595,16 @@ type CLIOptions struct {
 // in src/app.
 func Load(args []string) (*ServerConfig, error) {
 	args = append([]string(nil), args...)
+	var yesFlag bool
+	filteredArgs := args[:0]
+	for _, arg := range args {
+		if arg == "--yes" {
+			yesFlag = true
+			continue
+		}
+		filteredArgs = append(filteredArgs, arg)
+	}
+	args = filteredArgs
 	for i, arg := range args {
 		switch arg {
 		case "-h":
@@ -2605,6 +2617,7 @@ func Load(args []string) (*ServerConfig, error) {
 		args = append(args, "yes")
 	}
 	var o CLIOptions
+	o.Yes = yesFlag
 	fs := flag.NewFlagSet(filepath.Base(os.Args[0]), flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&o.ShowHelp, "help", false, "Show help")
@@ -2651,7 +2664,7 @@ func Load(args []string) (*ServerConfig, error) {
 	if o.Maintenance != "" && len(o.Positional) > 0 {
 		o.MaintenanceArg = o.Positional[0]
 		switch o.Maintenance {
-		case "pgp", "token", "data", "secret", "backup", "scheduler":
+		case "pgp", "token", "data", "secret", "backup", "scheduler", "security":
 			o.MaintenanceArgs = o.Positional[1:]
 		}
 	}
@@ -3319,7 +3332,8 @@ const projectName = "cairnbin"
 // var); the final --mode CLI flag override happens later in main and is out
 // of reach of the config package.
 func (c *Config) devModeForValidation() bool {
-	return strings.EqualFold(strings.TrimSpace(c.Server.Mode), "development")
+	mode := strings.ToLower(strings.TrimSpace(c.Server.Mode))
+	return mode == "development" || mode == "dev" || mode == "devel" || mode == "debug"
 }
 
 // fqdn returns the host used to expand {fqdn} tokens in contact addresses. It
@@ -3331,10 +3345,10 @@ func (c *Config) devModeForValidation() bool {
 // host validation for the current mode; an invalid value is skipped silently
 // and detection continues to the next source (PART 12).
 func (c *Config) fqdn() string {
-	if f := strings.TrimSpace(c.Server.Domain); f != "" && !strings.EqualFold(f, "localhost") {
-		return f
-	}
 	devMode := c.devModeForValidation()
+	if candidates := c.ResolveDomains(); len(candidates) > 0 {
+		return candidates[0]
+	}
 	if h, err := os.Hostname(); err == nil {
 		if h = strings.TrimSpace(h); h != "" && !strings.EqualFold(h, "localhost") {
 			// A bare container/host name (e.g. Docker's auto-assigned
@@ -3357,13 +3371,33 @@ func (c *Config) fqdn() string {
 	return ""
 }
 
+// ResolveDomains returns every valid, non-overlay DOMAIN candidate in input
+// order. Overlay addresses are app-managed and are resolved separately.
+func (c *Config) ResolveDomains() []string {
+	if len(c.Server.Domains) > 0 {
+		return append([]string(nil), c.Server.Domains...)
+	}
+	if domain := strings.TrimSpace(c.Server.Domain); domain != "" {
+		return []string{domain}
+	}
+	values := strings.TrimSpace(os.Getenv("DOMAIN"))
+	var domains []string
+	for _, candidate := range strings.Split(values, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate != "" && !isOverlayDomainHost(candidate) && IsValidHost(candidate, c.devModeForValidation(), projectName) {
+			domains = append(domains, candidate)
+		}
+	}
+	return domains
+}
+
 // publicIPMu guards the cached public IP refreshed by the public_ip_refresh
 // scheduler task (startup step 16, AI.md:10593).
 var publicIPMu sync.RWMutex
 
-// cachedPublicIP holds the last detected public IP; refreshed at startup and
-// every 12h by the public_ip_refresh task.
-var cachedPublicIP string
+// cachedPublicIPv4 and cachedPublicIPv6 hold the last detected public
+// addresses; refreshed at startup and every 12h by public_ip_refresh.
+var cachedPublicIPv4, cachedPublicIPv6 string
 
 // publicIPCached is true once RefreshPublicIP has run at least once.
 var publicIPCached bool
@@ -3373,7 +3407,10 @@ var publicIPCached bool
 func PublicIP() string {
 	publicIPMu.RLock()
 	if publicIPCached {
-		ip := cachedPublicIP
+		ip := cachedPublicIPv6
+		if ip == "" {
+			ip = cachedPublicIPv4
+		}
 		publicIPMu.RUnlock()
 		return ip
 	}
@@ -3381,16 +3418,42 @@ func PublicIP() string {
 	return RefreshPublicIP()
 }
 
-// RefreshPublicIP re-scans local interfaces for the first public address and
-// updates the cache. Called at startup and every 12h by the hardcoded
-// public_ip_refresh scheduler task (AI.md:10593).
+// RefreshPublicIP obtains both public address families from external lookup
+// services, with local interface detection as the IPv6 fallback.
 func RefreshPublicIP() string {
-	ip := firstPublicIP()
+	ipv4, ipv6 := "", ""
+	for _, endpoint := range publicIPLookupEndpoints {
+		if ipv4 == "" {
+			ipv4 = lookupPublicIP(nil, endpoint, "tcp4")
+		}
+		if ipv6 == "" {
+			ipv6 = lookupPublicIP(nil, endpoint, "tcp6")
+		}
+		if ipv4 != "" && ipv6 != "" {
+			break
+		}
+	}
+	if ipv6 == "" {
+		ipv6 = firstPublicIPv6()
+	}
 	publicIPMu.Lock()
-	cachedPublicIP = ip
+	cachedPublicIPv4 = ipv4
+	cachedPublicIPv6 = ipv6
 	publicIPCached = true
 	publicIPMu.Unlock()
-	return ip
+	if ipv6 != "" {
+		return ipv6
+	}
+	return ipv4
+}
+
+var publicIPLookupEndpoints = [...]string{
+	"http://ifcfg.us",
+	"http://ifconfig.co/ip",
+	"http://ifconfig.me/ip",
+	"http://api.ipify.org",
+	"http://icanhazip.com",
+	"http://checkip.amazonaws.com",
 }
 
 // ResolveFQDN exposes the configuration-scoped {fqdn} resolution chain (PART 12
@@ -3401,33 +3464,108 @@ func (c *Config) ResolveFQDN() string {
 	return c.fqdn()
 }
 
-// firstPublicIP returns the first globally routable unicast address bound to a
-// local interface, preferring IPv6 over IPv4, or "" when none is found. Private,
-// loopback, and link-local addresses are excluded (AI.md PART 12 {fqdn}
-// resolution priorities 5 and 6).
-func firstPublicIP() string {
-	addrs, err := net.InterfaceAddrs()
+// firstPublicIPv6 returns the first globally routable IPv6 address bound to a
+// local interface, excluding private and link-local addresses.
+func firstPublicIPv6() string {
+	interfaces, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
-	var v4 string
-	for _, a := range addrs {
-		ipNet, ok := a.(*net.IPNet)
-		if !ok {
+	sort.SliceStable(interfaces, func(i, j int) bool {
+		return interfaceAddressPriority(interfaces[i].Name) < interfaceAddressPriority(interfaces[j].Name)
+	})
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || skipPublicIPInterface(iface.Name) {
 			continue
 		}
-		ip := ipNet.IP
-		if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		addresses, err := iface.Addrs()
+		if err != nil {
 			continue
 		}
-		if ip.To4() == nil {
+		for _, address := range addresses {
+			ip, _, err := net.ParseCIDR(address.String())
+			if err != nil || ip == nil || ip.To4() != nil || !isPublicIP(ip) {
+				continue
+			}
 			return ip.String()
 		}
-		if v4 == "" {
-			v4 = ip.String()
+	}
+	return ""
+}
+
+func lookupPublicIPv4(client *http.Client, endpoint string) string {
+	return lookupPublicIP(client, endpoint, "tcp4")
+}
+
+func lookupPublicIP(client *http.Client, endpoint, network string) string {
+	if client == nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		dialer := &net.Dialer{Timeout: 3 * time.Second}
+		transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, address)
+		}
+		client = &http.Client{
+			Transport: transport,
+			Timeout:   3 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	} else {
+		clientCopy := *client
+		clientCopy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &clientCopy
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+	closeErr := resp.Body.Close()
+	if err != nil || closeErr != nil || resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	ip := net.ParseIP(strings.TrimSpace(string(body)))
+	if !isPublicIP(ip) || (network == "tcp4" && ip.To4() == nil) || (network == "tcp6" && ip.To4() != nil) {
+		return ""
+	}
+	return ip.String()
+}
+
+func isPublicIP(ip net.IP) bool {
+	return ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+}
+
+func interfaceAddressPriority(name string) int {
+	name = strings.ToLower(name)
+	if strings.HasPrefix(name, "eth") || strings.HasPrefix(name, "en") || strings.HasPrefix(name, "em") {
+		return 0
+	}
+	if strings.HasPrefix(name, "wlan") || strings.HasPrefix(name, "wl") || strings.HasPrefix(name, "wifi") {
+		return 1
+	}
+	return 2
+}
+
+func skipPublicIPInterface(name string) bool {
+	name = strings.ToLower(name)
+	for _, prefix := range []string{
+		"lo", "docker", "br-", "veth", "incus", "lxc", "lxd", "virbr", "vnet",
+		"tun", "tap", "wg", "tailscale", "utun", "podman", "cni", "flannel", "calico",
+	} {
+		if strings.HasPrefix(name, prefix) {
+			return true
 		}
 	}
-	return v4
+	return false
 }
 
 // expandFQDN substitutes the {fqdn} placeholder in a contact value with the
@@ -3751,16 +3889,47 @@ func (c *Config) loadEnv() {
 		c.Server.Address = v
 		c.setFieldSource("server.address", "LISTEN")
 	}
-	// DOMAIN is the highest-priority FQDN override (AI.md 7548, 7561). It MUST
-	// pass host validation for the current mode; an invalid value is skipped
-	// silently and detection continues to the next source (PART 12).
+	// DOMAIN is the highest-priority FQDN override. Invalid entries and
+	// app-managed overlay hosts are skipped while valid entries keep input order.
 	if v := strings.TrimSpace(os.Getenv("DOMAIN")); v != "" {
-		primary := strings.TrimSpace(strings.Split(v, ",")[0])
-		if IsValidHost(primary, c.devModeForValidation(), projectName) {
-			c.Server.Domain = primary
+		invalid := false
+		var domains []string
+		seen := make(map[string]struct{})
+		for _, candidate := range strings.Split(v, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "" {
+				continue
+			}
+			normalized, ok := NormalizeDomainEntry(candidate)
+			if !ok {
+				invalid = true
+				continue
+			}
+			if normalized != candidate {
+				log.Printf("INFO: config: normalized DOMAIN entry %q to %q", candidate, normalized)
+			}
+			candidate = normalized
+			if isOverlayDomainHost(candidate) {
+				continue
+			}
+			if _, exists := seen[candidate]; exists {
+				continue
+			}
+			if IsValidHost(candidate, c.devModeForValidation(), projectName) {
+				seen[candidate] = struct{}{}
+				domains = append(domains, candidate)
+				continue
+			}
+			invalid = true
+		}
+		c.Server.Domains = domains
+		c.Server.Domain = ""
+		if len(domains) > 0 {
+			c.Server.Domain = domains[0]
 			c.setFieldSource("server.fqdn", "DOMAIN")
-		} else {
-			log.Printf("config: DOMAIN primary host %q failed host validation for mode %q; ignoring", primary, c.Server.Mode)
+		}
+		if invalid {
+			log.Printf("config: warning: one or more DOMAIN entries failed host validation for mode %q; ignored", c.Server.Mode)
 		}
 	}
 }

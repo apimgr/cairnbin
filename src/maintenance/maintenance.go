@@ -74,6 +74,7 @@ type Manifest struct {
 	CreatedAt        string         `json:"created_at"`
 	Type             string         `json:"type"`
 	SnapshotAt       string         `json:"snapshot_at"`
+	SourceDriver     string         `json:"source_driver"`
 	SHA256           string         `json:"sha256"`
 	Files            []ManifestFile `json:"files,omitempty"`
 	BaseBackup       string         `json:"base_backup,omitempty"`
@@ -209,6 +210,9 @@ func Backup(opts BackupOptions) error {
 	databaseDriver := strings.ToLower(strings.TrimSpace(opts.DatabaseDriver))
 	if databaseDriver == "" || databaseDriver == "sqlite2" || databaseDriver == "sqlite3" {
 		databaseDriver = "sqlite"
+	}
+	if databaseDriver == "turso" {
+		databaseDriver = "libsql"
 	}
 	databasePath := opts.DatabasePath
 	if databaseDriver == "sqlite" {
@@ -486,20 +490,21 @@ func Backup(opts BackupOptions) error {
 		backupType = "incremental"
 	}
 	manifest := Manifest{
-		Version:    "1.0.0",
-		CreatedAt:  snapshotAt.Format(time.RFC3339),
-		Type:       backupType,
-		SnapshotAt: snapshotAt.Format(time.RFC3339),
-		SHA256:     "sha256:" + hex.EncodeToString(contentHash.Sum(nil)),
-		Files:      currentFiles,
-		BaseBackup: opts.BaseBackup,
-		BaseSHA256: opts.BaseSHA256,
-		Deleted:    deleted,
-		AppVersion: opts.AppVersion,
-		CreatedBy:  orgName + "/" + projectName + "@" + hostname,
-		Contents:   contents,
-		Encrypted:  opts.Password != "",
-		Checksum:   "sha256:" + hex.EncodeToString(contentHash.Sum(nil)),
+		Version:      "1.0.0",
+		CreatedAt:    snapshotAt.Format(time.RFC3339),
+		Type:         backupType,
+		SnapshotAt:   snapshotAt.Format(time.RFC3339),
+		SourceDriver: databaseDriver,
+		SHA256:       "sha256:" + hex.EncodeToString(contentHash.Sum(nil)),
+		Files:        currentFiles,
+		BaseBackup:   opts.BaseBackup,
+		BaseSHA256:   opts.BaseSHA256,
+		Deleted:      deleted,
+		AppVersion:   opts.AppVersion,
+		CreatedBy:    orgName + "/" + projectName + "@" + hostname,
+		Contents:     contents,
+		Encrypted:    opts.Password != "",
+		Checksum:     "sha256:" + hex.EncodeToString(contentHash.Sum(nil)),
 	}
 	if opts.Password != "" {
 		manifest.EncryptionMethod = "AES-256-GCM"
@@ -780,7 +785,7 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 		return fmt.Errorf("preserving target operator token: %w", err)
 	}
 	if appSecretsIncluded && len(appSecrets) > 0 {
-		if err := restoreApplicationSecrets(configDir, dataDir, appSecrets); err != nil {
+		if err := restoreApplicationSecrets(configDir, dataDir, appSecrets, manifest); err != nil {
 			return fmt.Errorf("restoring application secrets: %w", err)
 		}
 	}
@@ -794,7 +799,7 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 	return nil
 }
 
-func restoreApplicationSecrets(configDir, dataDir string, records []database.AppSecretRecord) error {
+func restoreApplicationSecrets(configDir, dataDir string, records []database.AppSecretRecord, manifest Manifest) error {
 	configPath := filepath.Join(configDir, "server.yml")
 	if _, err := os.Stat(configPath); err != nil {
 		return fmt.Errorf("restored server.yml is unavailable: %w", err)
@@ -808,14 +813,39 @@ func restoreApplicationSecrets(configDir, dataDir string, records []database.App
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Type), "libsql") || strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Type), "turso") {
-		seedPath := filepath.Join(dataDir, "db", "server.db")
-		if info, statErr := os.Stat(seedPath); statErr == nil && info.Mode().IsRegular() {
-			if _, err := database.SeedRemoteFromSQLite(db, seedPath); err != nil {
-				return fmt.Errorf("seed empty remote database: %w", err)
+	remoteDatabase := strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Type), "libsql") || strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Type), "turso")
+	if remoteDatabase {
+		if exporter, ok := db.(interface {
+			ExportAppSecrets() ([]database.AppSecretRecord, error)
+		}); ok {
+			existing, exportErr := exporter.ExportAppSecrets()
+			if exportErr != nil {
+				return fmt.Errorf("check remote application secrets: %w", exportErr)
 			}
-		} else if statErr != nil && !os.IsNotExist(statErr) {
-			return fmt.Errorf("check restored database snapshot: %w", statErr)
+			if len(existing) > 0 {
+				return nil
+			}
+		} else {
+			return fmt.Errorf("database driver does not support application secret inspection")
+		}
+		sourceDriver := strings.ToLower(strings.TrimSpace(manifest.SourceDriver))
+		if sourceDriver == "" && containsManifestContent(manifest.Contents, "server.db") {
+			sourceDriver = "sqlite"
+		}
+		if sourceDriver == "sqlite" {
+			seedPath := filepath.Join(dataDir, "db", "server.db")
+			if info, statErr := os.Stat(seedPath); statErr == nil && info.Mode().IsRegular() {
+				seeded, err := database.SeedRemoteFromSQLite(db, seedPath)
+				if err != nil {
+					return fmt.Errorf("seed empty remote database: %w", err)
+				}
+				if !seeded {
+					return nil
+				}
+				return nil
+			} else if statErr != nil && !os.IsNotExist(statErr) {
+				return fmt.Errorf("check restored database snapshot: %w", statErr)
+			}
 		}
 	}
 	importer, ok := db.(interface {
@@ -825,6 +855,15 @@ func restoreApplicationSecrets(configDir, dataDir string, records []database.App
 		return fmt.Errorf("database driver does not support app secret restore")
 	}
 	return importer.ImportAppSecrets(records)
+}
+
+func containsManifestContent(contents []string, name string) bool {
+	for _, content := range contents {
+		if content == name {
+			return true
+		}
+	}
+	return false
 }
 
 // OpenConfiguredDatabase opens the configured database with its credentials,
@@ -1128,6 +1167,10 @@ func PrintHelpTo(w io.Writer, binaryName string, languages ...string) error {
 	}
 	_, err := fmt.Fprintf(w, "\nscheduler {list|show|history|run|enable|disable} [id] - %s\n",
 		i18n.Translate(lang, "cli.client.help_cmd_scheduler"))
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, i18n.Translate(lang, "cli.maintenance_security_export_help"))
 	return err
 }
 

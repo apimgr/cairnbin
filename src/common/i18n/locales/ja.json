@@ -1448,6 +1448,9 @@
     "maintenance_usage_mode": "使用方法: {binary} --maintenance mode <production|development>",
     "maintenance_usage_pgp": "使用方法: {binary} --maintenance pgp <generate|rotate|publish|export|import|delete>",
     "maintenance_usage_token": "使用方法: {binary} --maintenance token {list|revoke} [prefix]",
+    "maintenance_token_masked": "server.token（マスク済み）: {masked}",
+    "maintenance_usage_security": "使用方法: {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - 内容を表示せずに協調開示レポートを管理",
     "maintenance_usage_token_revoke": "使用方法: {binary} --maintenance token revoke <prefix>",
     "maintenance_usage_data": "使用方法: {binary} --maintenance data {export|delete} <prefix>",
     "maintenance_usage_secret": "使用方法: {binary} --maintenance secret rotate {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "セキュリティ報告を受け取りました ({tracking_id})",
         "body": "セキュリティ報告を受け取りました。\n追跡 ID: {tracking_id}\n状況ページ: {status_url}"
+      },
+      "security_report_status": {
+        "subject": "セキュリティ報告の状況更新 — {tracking_id}",
+        "body": "セキュリティ報告 {tracking_id} の状況が更新されました。\n状況: {status}\n{cve_id}\n\nこのメッセージに脆弱性の詳細は含まれていません。更新内容は最初の受領確認に記載された状況リンクでご確認ください。"
       },
       "ssl_expiring": {
         "subject": "SSL 証明書の有効期限が近づいています - {app_name}",

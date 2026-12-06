@@ -45,12 +45,44 @@ func isPublicIP(ip net.IP) bool {
 	return true
 }
 
+func newResearcherKeyHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	dialer.Control = func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return fmt.Errorf("parse dial address: %w", err)
+		}
+		if ip := net.ParseIP(host); ip == nil || !isPublicIP(ip) {
+			return fmt.Errorf("researcher key url resolves to a non-public address")
+		}
+		return nil
+	}
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			DialContext:         dialer.DialContext,
+			TLSHandshakeTimeout: 10 * time.Second,
+			// Proxying would validate the proxy IP instead of the requested host.
+			Proxy: nil,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return fmt.Errorf("redirect to non-https blocked")
+			}
+			if len(via) >= 3 {
+				return fmt.Errorf("too many redirects")
+			}
+			return nil
+		},
+	}
+}
+
 // fetchResearcherPubKey resolves the researcher's ASCII-armored PGP public key
 // from their submitted value (AI.md 14438): a pasted armored block is returned
 // as-is; an https:// URL is fetched over an SSRF-hardened client that refuses any
 // non-public resolved address and non-https redirect. The returned key is
-// structurally validated before use. Any error leaves the caller to fall back to
-// a plaintext acknowledgment.
+// structurally validated before use. Callers do not send plaintext when a
+// supplied key is invalid or unavailable.
 func fetchResearcherPubKey(src string) (string, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
@@ -71,35 +103,7 @@ func fetchResearcherPubKey(src string) (string, error) {
 		return "", fmt.Errorf("researcher key url must be https")
 	}
 
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	control := func(_, address string, _ syscall.RawConn) error {
-		host, _, splitErr := net.SplitHostPort(address)
-		if splitErr != nil {
-			return fmt.Errorf("parse dial address: %w", splitErr)
-		}
-		if ip := net.ParseIP(host); ip == nil || !isPublicIP(ip) {
-			return fmt.Errorf("researcher key url resolves to a non-public address")
-		}
-		return nil
-	}
-	dialer.Control = control
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			DialContext:         dialer.DialContext,
-			TLSHandshakeTimeout: 10 * time.Second,
-			Proxy:               http.ProxyFromEnvironment,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" {
-				return fmt.Errorf("redirect to non-https blocked")
-			}
-			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
-			}
-			return nil
-		},
-	}
+	client := newResearcherKeyHTTPClient()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -127,6 +131,12 @@ func fetchResearcherPubKey(src string) (string, error) {
 		return "", fmt.Errorf("fetched researcher key invalid: %w", err)
 	}
 	return key, nil
+}
+
+// FetchResearcherPubKey resolves and validates a submitted researcher key for
+// later security status and CVE notices.
+func FetchResearcherPubKey(src string) (string, error) {
+	return fetchResearcherPubKey(src)
 }
 
 // defaultDisclosureDays is the coordinated-disclosure window offered by default
@@ -408,28 +418,42 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 	// Credit is only displayed for name/handle; anonymous and no-credit keep the
 	// display name out of the stored metadata.
 	storedCreditName := ""
+	storedCreditPreference := creditPref
 	switch creditPref {
 	case "name":
 		storedCreditName = name
 	case "handle":
 		storedCreditName = creditName
+	case "anonymous":
+		storedCreditPreference = "anon"
 	}
 
 	securityID := strings.TrimSpace(r.PostFormValue("security_id"))
 	if securityID == "" {
 		securityID = strings.TrimSpace(r.URL.Query().Get("security_id"))
 	}
+	contactEnc, err := encryptSecurityResearcherContact(key, fromEmail, gpg)
+	if err != nil {
+		database.SecurityReportEncryptionMu.Unlock()
+		log.Printf("security report: encrypt researcher contact failed: %v", err)
+		fail(http.StatusInternalServerError, "Could not securely store your report. Please try again.")
+		return
+	}
+	researcherLanguage := securityReportLanguage(r, cfg)
 	rec := &database.SecurityReport{
-		TrackingID:       trackingID,
-		IDWindow:         s.securityIDWindowFor(securityID),
-		Severity:         severity,
-		Component:        sanitized,
-		EncryptedBody:    sealed,
-		EncMethod:        encMethod,
-		CreditPreference: creditPref,
-		CreditName:       storedCreditName,
-		TokenHash:        hex.EncodeToString(tokenHash[:]),
-		DisclosureDays:   disclosureDays,
+		TrackingID:           trackingID,
+		IDWindow:             s.securityIDWindowFor(securityID),
+		Severity:             strings.ToLower(severity),
+		Component:            sanitized,
+		EncryptedBody:        sealed,
+		ResearcherContactEnc: contactEnc,
+		ResearcherLanguage:   researcherLanguage,
+		EncMethod:            encMethod,
+		CreditPreference:     storedCreditPreference,
+		CreditName:           storedCreditName,
+		CVERequested:         cveRequested,
+		TokenHash:            hex.EncodeToString(tokenHash[:]),
+		DisclosureDays:       disclosureDays,
 	}
 	if err := s.db.CreateSecurityReport(rec); err != nil {
 		database.SecurityReportEncryptionMu.Unlock()
@@ -454,6 +478,7 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 		statusToken:    rawToken,
 		sealed:         sealed,
 		researcherGPG:  gpg,
+		language:       researcherLanguage,
 	})
 
 	// Admin webhook summary — server-internal event, NEVER user content (PART 17).
@@ -557,6 +582,7 @@ func buildReportBody(f reportFields) string {
 // securityEmailCtx carries the values needed for the two notification emails.
 type securityEmailCtx struct {
 	trackingID, timestamp, researcher string
+	language                          string
 	severity, summary, component      string
 	cveRequested                      bool
 	disclosureDays                    int
@@ -631,10 +657,12 @@ func (s *Server) sendSecurityReportEmails(r *http.Request, cfg *config.Config, c
 	s.sendResearcherAcknowledgment(m, c, ackVars)
 }
 
-// sendResearcherAcknowledgment makes at most one delivery attempt. Key lookup,
-// template rendering, or encryption failures may select one plaintext attempt;
-// a failed SMTP attempt is never retried (AI.md PART 11).
+// sendResearcherAcknowledgment makes at most one delivery attempt. When a
+// researcher supplies a key, failures never downgrade the message to plaintext.
 func (s *Server) sendResearcherAcknowledgment(m *email.Mailer, c securityEmailCtx, vars map[string]string) {
+	if c.language != "" {
+		m.SetLanguage(c.language)
+	}
 	if strings.TrimSpace(c.researcherGPG) == "" {
 		if err := m.Send(c.researcher, "security_report_ack", vars); err != nil {
 			log.Printf("security report: researcher acknowledgment failed: %v", err)
@@ -644,27 +672,18 @@ func (s *Server) sendResearcherAcknowledgment(m *email.Mailer, c securityEmailCt
 
 	pub, err := fetchResearcherPubKey(c.researcherGPG)
 	if err != nil {
-		log.Printf("security report: researcher key unusable, sending plaintext acknowledgment: %v", err)
-		if sendErr := m.Send(c.researcher, "security_report_ack", vars); sendErr != nil {
-			log.Printf("security report: researcher acknowledgment failed: %v", sendErr)
-		}
+		log.Printf("security report: researcher key unusable; acknowledgment not sent: %v", err)
 		return
 	}
 
 	subject, body, err := m.Render("security_report_ack", vars)
 	if err != nil {
 		log.Printf("security report: render acknowledgment failed: %v", err)
-		if sendErr := m.Send(c.researcher, "security_report_ack", vars); sendErr != nil {
-			log.Printf("security report: researcher acknowledgment failed: %v", sendErr)
-		}
 		return
 	}
 	armored, err := pgp.Encrypt(pub, []byte(body))
 	if err != nil {
 		log.Printf("security report: encrypt acknowledgment to researcher key failed: %v", err)
-		if sendErr := m.Send(c.researcher, "security_report_ack", vars); sendErr != nil {
-			log.Printf("security report: researcher acknowledgment failed: %v", sendErr)
-		}
 		return
 	}
 	if err := m.SendRawMessage(c.researcher, subject, armored); err != nil {

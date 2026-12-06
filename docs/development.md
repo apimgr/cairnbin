@@ -121,7 +121,7 @@ The built-in scheduler runs the following tasks automatically:
 | `backup_hourly` | Hourly (disabled) | Hourly incremental backup |
 | `geoip_update` | Sunday 03:00 | Update each GeoIP database independently |
 | `log_rotation` | Daily 00:00 | Rotate and compress logs |
-| `public_ip_refresh` | Every 12 hours | Refresh the cached public IP (also runs at startup) |
+| `public_ip_refresh` | Every 12 hours | Resolve one external IPv4 and IPv6 address (also runs at startup); use a local global-unicast IPv6 interface address only when external IPv6 lookup fails |
 | `ip_block_cleanup` | Every minute | Release expired temporary IP blocks |
 | `token_cleanup` | Every 15 min | Expire CAPTCHA challenges and apply owner-token idle-purge policy |
 | `keyserver_retry` | Every 15 min | Retry due PGP public-key submissions |
@@ -135,9 +135,14 @@ The built-in scheduler runs the following tasks automatically:
 Configurable cron schedules use `server.scheduler.timezone` (default
 `America/New_York`) and can be overridden under `server.scheduler.tasks` in
 `server.yml` or the file supplying the scheduler setting. `log_rotation` always uses UTC, and
-`public_ip_refresh` is fixed at startup and every 12 hours. Task state and
-execution history persist in the configured database; inspect or run tasks
-with the server binary's `--maintenance scheduler` commands.
+`public_ip_refresh` requests each family over HTTP from `ifcfg.us`, then
+`ifconfig.co`, `ifconfig.me`, `api.ipify.org`, `icanhazip.com`, and
+`checkip.amazonaws.com`. A response must be HTTP 200 with a bare public address
+of the requested family; any failure falls through to the next service. Local
+global-unicast IPv6 interfaces are considered only when no external IPv6
+lookup succeeds. Task state and execution history persist in the configured
+database; inspect or run tasks with the server binary's
+`--maintenance scheduler` commands.
 
 Remote branding images refresh lazily when a cached image is requested after
 24 hours. This fixed interval is part of the branding cache and is not a

@@ -522,11 +522,101 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				return 1
 			}
 			return 0
-		case "token":
-			if maintenanceArg == "" {
-				_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "required_action", "binary", binaryName, "command", "--maintenance token"))
-				_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_token", "binary", binaryName))
+		case "security":
+			if maintenanceArg != "list" && maintenanceArg != "show" && maintenanceArg != "export" && maintenanceArg != "update" {
+				_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_security", "binary", binaryName))
 				return 2
+			}
+			if err := maintenance.AuthorizeSecurity(mcAuthOpts); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "security", err)
+				return 1
+			}
+			secCfg, err := config.LoadFile(filepath.Join(mcConfigDir, "server.yml"))
+			if err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "security", err)
+				return 1
+			}
+			secDB, err := maintenance.OpenConfiguredDatabase(secCfg, mcDataDir)
+			if err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "security", err)
+				return 1
+			}
+			defer func() { _ = secDB.Close() }()
+			switch maintenanceArg {
+			case "list":
+				status := ""
+				if len(maintenancePGP) == 2 && maintenancePGP[0] == "--status" {
+					status = maintenancePGP[1]
+				} else if len(maintenancePGP) != 0 {
+					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_security", "binary", binaryName))
+					return 2
+				}
+				if err := maintenance.ListSecurityReports(secDB, status, stdout); err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "security list", err)
+					return 1
+				}
+			case "show":
+				if len(maintenancePGP) != 1 {
+					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_security", "binary", binaryName))
+					return 2
+				}
+				if err := maintenance.ShowSecurityReport(secDB, maintenancePGP[0], stdout); err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "security show", err)
+					return 1
+				}
+			case "update":
+				trackingID, update, err := maintenance.ParseSecurityReportUpdateArgs(maintenancePGP)
+				if err != nil {
+					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_security", "binary", binaryName))
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "security update", err)
+					return 2
+				}
+				if err := maintenance.UpdateSecurityReport(secDB, secCfg, trackingID, update, stdout, mcAuthOpts); err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "security update", err)
+					return 1
+				}
+			case "export":
+				if len(maintenancePGP) < 1 {
+					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_security", "binary", binaryName))
+					return 2
+				}
+				trackingID := maintenancePGP[0]
+				outputPath := ""
+				if len(maintenancePGP) > 1 {
+					if len(maintenancePGP) != 3 || maintenancePGP[1] != "--output" || maintenancePGP[2] == "" {
+						_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_security", "binary", binaryName))
+						return 2
+					}
+					outputPath = maintenancePGP[2]
+				}
+				if err := maintenance.ExportSecurityReport(secDB, trackingID, outputPath, stdout, mcAuthOpts); err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "security export", err)
+					return 1
+				}
+			}
+			return 0
+		case "token":
+			if err := maintenance.AuthorizeSecurity(mcAuthOpts); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "token", err)
+				return 1
+			}
+			if maintenanceArg == "" || maintenanceArg == "show" {
+				tkCfg, err := config.LoadFile(filepath.Join(mcConfigDir, "server.yml"))
+				if err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "token", err)
+					return 1
+				}
+				token := strings.TrimSpace(tkCfg.Server.Token)
+				if token == "" {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "token", errors.New("server.token is not configured"))
+					return 1
+				}
+				masked := "adm_…"
+				if len(token) >= 4 {
+					masked += token[len(token)-4:]
+				}
+				_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "maintenance_token_masked", "masked", masked))
+				return 0
 			}
 			tkCfgFile := filepath.Join(mcConfigDir, "server.yml")
 			tkCfg, err := config.LoadFile(tkCfgFile)
@@ -581,10 +671,60 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "maintenance_usage_token_revoke", "binary", binaryName))
 					return 2
 				}
+				record, err := tkDB.GetAPITokenByPrefix(tokenPrefix)
+				if err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", err)
+					return 1
+				}
+				confirmValue := tokenPrefix
+				var ownerDB database.OwnerDB
+				if record.Kind == "primary" {
+					var ok bool
+					ownerDB, ok = tkDB.(database.OwnerDB)
+					if !ok {
+						writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", errors.New("owner storage is unavailable"))
+						return 1
+					}
+					resourceCount, err := ownerDB.CountOwnerResources(record.OwnerID)
+					if err != nil {
+						writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", err)
+						return 1
+					}
+					tokens, err := ownerDB.ListAllAPITokens()
+					if err != nil {
+						writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", err)
+						return 1
+					}
+					var ownerTokenCount int
+					for _, token := range tokens {
+						if token.OwnerID == record.OwnerID {
+							ownerTokenCount++
+						}
+					}
+					_, _ = fmt.Fprintf(stdout, "Deleting owner %s, %d token(s), and %d resource(s).\n", record.OwnerID, ownerTokenCount, resourceCount)
+					confirmValue = record.OwnerID
+				}
+				if err := maintenance.ConfirmTokenRevocation(confirmValue, options.Yes, os.Stdin, stderr); err != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", err)
+					return 1
+				}
+				if record.Kind == "primary" {
+					tokenCount, resourceCount, err := ownerDB.DeleteOwner(record.OwnerID)
+					if err != nil {
+						writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", err)
+						return 1
+					}
+					maintenance.AuditMaintenanceEvent(mcAuthOpts, "token.revoked", map[string]any{
+						"owner_id": record.OwnerID, "tokens": tokenCount, "resources": resourceCount,
+					})
+					_, _ = fmt.Fprintf(stdout, "Deleted owner %s, %d token(s), and %d resource(s).\n", record.OwnerID, tokenCount, resourceCount)
+					return 0
+				}
 				if err := tkDB.RevokeAPIToken(tokenPrefix, "revoked via CLI"); err != nil {
 					writeMaintenanceFailure(stderr, earlyLang, binaryName, "token revoke", err)
 					return 1
 				}
+				maintenance.AuditMaintenanceEvent(mcAuthOpts, "token.revoked", map[string]any{"prefix": tokenPrefix})
 				_, _ = fmt.Fprintln(stdout, cliMessage(earlyLang, "token_revoked", "prefix", tokenPrefix))
 			default:
 				_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "unknown_subcommand", "binary", binaryName, "command", "token", "value", maintenanceArg))
@@ -1204,7 +1344,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		log.Printf("warning: config load: %v", err)
 	}
 	if cfg.ResolveFQDN() == "" {
-		log.Printf("WARN: public hostname is unresolved; generated URLs will be omitted until server.fqdn, DOMAIN, or a public hostname is available")
+		log.Printf("WARN: public hostname is unresolved; absolute URLs will be unavailable until DOMAIN, a system hostname, HOSTNAME, or a public IP resolves")
 	}
 	if strings.TrimSpace(cfg.AdminEmail()) == "" {
 		log.Printf("WARN: server.contact.admin.email is empty; email notifications are disabled until it is set")
@@ -1255,18 +1395,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			log.Printf("warning: invalid config mode %q, using %s: %v", cfg.Server.Mode, mode.Get(), err)
 			cfg.Server.Mode = mode.Get().String()
 		}
-		// mode.Set() unconditionally re-triggers the debug-on alias when the
-		// config-file mode is "debug"; re-apply the already-resolved DEBUG
-		// env/--debug precedence (PART 6) so a config-file debug alias never
-		// overrides an explicit DEBUG=false or the absence of --debug.
-		if debugEnvVal, debugEnvSet := os.LookupEnv("DEBUG"); debugEnvSet {
-			mode.SetDebugEnabled(config.IsTruthy(debugEnvVal))
-		} else if !debugFlag {
-			mode.SetDebugEnabled(false)
-		}
-		if debugFlag {
-			mode.SetDebugEnabled(true)
-		}
+		// Set preserves an explicit --debug or non-empty DEBUG value while
+		// applying the config mode's debug-on default when neither was set.
 	default:
 		cfg.Server.Mode = mode.Get().String()
 	}
@@ -3318,7 +3448,14 @@ func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.Notif
 // HTTP request (PART 12/15).
 func emitStartupOutput(w io.Writer, cfg banner.ServerBannerInfo, firstRun bool, address, configPath string) {
 	banner.WriteServerStartupBanner(w, cfg)
-	log.Printf("listening on %s", address)
+	log.Printf("Listening on %s", address)
+	log.Printf("Mode: %s", cfg.AppMode)
+	if cfg.OnionURL != "" {
+		log.Printf("Tor: %s", strings.TrimPrefix(cfg.OnionURL, "http://"))
+	}
+	if cfg.I2PURL != "" {
+		log.Printf("I2P: %s", cfg.I2PURL)
+	}
 	if firstRun {
 		log.Printf("first run: generated config at %s", configPath)
 	}

@@ -105,6 +105,13 @@ func TestBackupAndVerify_NoEncryption(t *testing.T) {
 	if err := maintenance.VerifyBackup(bkpPath, ""); err != nil {
 		t.Fatalf("VerifyBackup error: %v", err)
 	}
+	manifest, err := maintenance.ReadBackupManifest(bkpPath, "")
+	if err != nil {
+		t.Fatalf("ReadBackupManifest error: %v", err)
+	}
+	if manifest.SourceDriver != "sqlite" {
+		t.Errorf("manifest source_driver = %q, want sqlite", manifest.SourceDriver)
+	}
 }
 
 func TestVerifyBackupReportsFileChecksumMismatch(t *testing.T) {
@@ -215,6 +222,9 @@ func TestBackupRemoteDatabaseSelectsOnlyEnabledLocalCache(t *testing.T) {
 			manifest, err := maintenance.ReadBackupManifest(filepath.Join(backupDir, archives[0].Name()), "")
 			if err != nil {
 				t.Fatal(err)
+			}
+			if manifest.SourceDriver != "libsql" {
+				t.Errorf("manifest source_driver = %q, want libsql", manifest.SourceDriver)
 			}
 			found := false
 			foundSecrets := false

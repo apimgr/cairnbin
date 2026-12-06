@@ -10,6 +10,7 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS parameterize SQL, honor transaction and connection-pool requirements, and use idempotent startup schema creation; do not invent migration files or version tracking.
 - ALWAYS enforce security headers, request limits, rate limits, safe logging, and audit integrity.
+- Store security-report content encrypted and researcher contact separately under AES-256-GCM; persist the canonical researcher locale for acknowledgments and later status notices. Re-encrypt both report content and contact records during encryption-key rotation.
 - ALWAYS keep Tor non-fatal and auto-enabled when available; I2P follows container-aware defaults and explicit overrides.
 - Own-origin checks (MCP/WebSocket) use configured DOMAIN hosts, exposed Tor/I2P addresses, trusted-proxy-learned hosts, and—only when DOMAIN is empty—the node's localhost, loopback, system hostname, and interface addresses. Never trust the request Host alone; wildcard CORS does not add an origin.
 - Keep paste content escaped/sanitized and metrics private as specified.

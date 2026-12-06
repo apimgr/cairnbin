@@ -114,10 +114,17 @@ func TestInitializeRejectsLegacyHandshake(t *testing.T) {
 	}
 }
 
-func TestNotificationGets202(t *testing.T) {
+func TestNotificationsAreRejectedBeforeHeaderValidation(t *testing.T) {
 	rec := rpc(t, newTestHandler(), `{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil)
-	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
-		t.Errorf("status=%d body=%q, want 202 empty", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%q, want 400 Invalid Request", rec.Code, rec.Body.String())
+	}
+	got := decode(t, rec)
+	if got["id"] != nil {
+		t.Errorf("notification error id = %v, want null", got["id"])
+	}
+	if e := got["error"].(map[string]any); int(e["code"].(float64)) != codeInvalidRequest || e["message"] != "Invalid Request" {
+		t.Errorf("notification error = %v, want -32600 Invalid Request", e)
 	}
 }
 

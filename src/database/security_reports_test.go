@@ -204,3 +204,30 @@ func TestListDisclosedSecurityReports(t *testing.T) {
 		t.Errorf("listed wrong report: %q", list[0].TrackingID)
 	}
 }
+
+func TestAnonymousSecurityThanksSurvivesReportRetention(t *testing.T) {
+	db := newTestDB(t)
+	report := sampleReport("sec_anonymous123456")
+	report.CreditPreference = "anon"
+	report.CreditName = ""
+	if err := db.CreateSecurityReport(report); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateSecurityReportStatus(report.TrackingID, database.SecStatusDisclosed, ""); err != nil {
+		t.Fatal(err)
+	}
+	retentionDB := db.(interface {
+		DeleteExpiredSecurityReports(time.Time) (int64, error)
+	})
+	deleted, err := retentionDB.DeleteExpiredSecurityReports(time.Now().Add(time.Second))
+	if err != nil || deleted != 1 {
+		t.Fatalf("expired report removal = (%d, %v), want (1, nil)", deleted, err)
+	}
+	thanks, err := db.ListDisclosedSecurityReports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(thanks) != 1 || thanks[0].CreditName != "Anonymous Researcher #1" || thanks[0].CreditPreference != "anon" {
+		t.Fatalf("anonymous thanks row after retention = %+v", thanks)
+	}
+}

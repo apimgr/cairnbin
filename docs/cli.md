@@ -258,6 +258,27 @@ cairnbin --maintenance scheduler disable <id>
 
 Task state and history are read from the configured database. Enable/disable changes are stored in the file currently supplying the scheduler setting; manual runs use the same registered task function and persistence path as scheduled runs.
 
+### Security report maintenance
+
+The server binary manages coordinated-disclosure reports locally. Commands
+require root or the configured operator token. Listing and showing reports
+display metadata only; report content remains encrypted and is available only
+through the encrypted export.
+
+```bash
+cairnbin --maintenance security list [--status STATUS]
+cairnbin --maintenance security show TRACKING_ID
+cairnbin --maintenance security export TRACKING_ID [--output FILE]
+cairnbin --maintenance security update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]
+```
+
+Statuses move forward through `received`, `triaged`, `confirmed`, `patching`,
+and `disclosed`, or terminate as `wont_fix`; they cannot move backward. Export
+creates a new mode-0600 file and refuses to overwrite an existing file. Use
+`--output -` to write encrypted data to stdout. Updates never print report
+content and send a researcher notice when SMTP is configured and the encrypted
+contact record is available.
+
 ## Shell Pipeline Examples
 
 ```bash

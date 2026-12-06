@@ -210,6 +210,22 @@ func TestServeSpec_BaseURLFromRequest(t *testing.T) {
 	}
 }
 
+func TestServeSpecOmitsServersWithoutResolvedOrigin(t *testing.T) {
+	h := swagger.New("API", "1.0.0", "", "")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil)
+	req.Host = ""
+	rec := httptest.NewRecorder()
+	h.ServeSpec(rec, req)
+
+	var spec map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, ok := spec["servers"]; ok {
+		t.Fatalf("servers = %v, want omitted without an origin", spec["servers"])
+	}
+}
+
 // TestServeSpec_ForwardedHeadersIgnoredWithoutResolver verifies that
 // X-Forwarded-Proto and X-Forwarded-Host are NOT honoured when no trusted
 // resolver is registered (PART 12 proxy-spoofing guard). The bare connection

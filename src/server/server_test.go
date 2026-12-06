@@ -290,8 +290,10 @@ func TestCSRFMiddleware(t *testing.T) {
 		{
 			name: "WebSocket upgrade POST bypasses",
 			build: func() *http.Request {
+				s.cfg.Server.Domain = "example.com"
+				s.cfg.Server.Port = "80"
 				r := newReq(http.MethodPost, "http://example.com/ws")
-				r.Header.Set("Origin", "http://evil.com")
+				r.Header.Set("Origin", "http://example.com")
 				r.Header.Set("Upgrade", "websocket")
 				r.AddCookie(&http.Cookie{Name: "csrf_token", Value: validToken})
 				return r
@@ -2182,15 +2184,14 @@ func TestBuildCSPScriptSrcNoUnsafeInline(t *testing.T) {
 
 func TestBuildReportingHeaders(t *testing.T) {
 	cases := []struct {
-		name         string
-		fqdn         string
-		tlsEnabled   bool
-		wantNonEmpty bool
+		name       string
+		fqdn       string
+		tlsEnabled bool
 	}{
-		{"no fqdn returns empty", "", true, false},
-		{"localhost returns empty", "localhost", true, false},
-		{"no tls still returns headers", "example.com", false, true},
-		{"fqdn+tls returns headers", "example.com", true, true},
+		{"no configured fqdn follows runtime resolution", "", true},
+		{"localhost falls through to runtime resolution", "localhost", true},
+		{"no tls still returns headers", "example.com", false},
+		{"fqdn+tls returns headers", "example.com", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2198,14 +2199,16 @@ func TestBuildReportingHeaders(t *testing.T) {
 			cfg.Server.Domain = tc.fqdn
 			cfg.Server.TLS.Enabled = tc.tlsEnabled
 			s := newMinimalServer(cfg)
+			resolvedHost := cfg.ResolveFQDN()
 
 			endpoints, reportTo, nel := s.buildReportingHeaders()
 			hasContent := endpoints != "" || reportTo != "" || nel != ""
+			wantNonEmpty := resolvedHost != "" && resolvedHost != "localhost"
 
-			if hasContent != tc.wantNonEmpty {
-				t.Errorf("headers non-empty = %v, want %v (endpoints=%q)", hasContent, tc.wantNonEmpty, endpoints)
+			if hasContent != wantNonEmpty {
+				t.Errorf("headers non-empty = %v, want %v (resolved host=%q endpoints=%q)", hasContent, wantNonEmpty, resolvedHost, endpoints)
 			}
-			if tc.wantNonEmpty && (!strings.Contains(endpoints, `nel="https://example.com/api/v1/server/reports/nel"`) ||
+			if tc.fqdn == "example.com" && (!strings.Contains(endpoints, `nel="https://example.com/api/v1/server/reports/nel"`) ||
 				!strings.Contains(reportTo, `"group":"nel"`) || !strings.Contains(nel, `"report_to":"nel"`)) {
 				t.Errorf("NEL headers do not target the NEL report endpoint: endpoints=%q reportTo=%q nel=%q", endpoints, reportTo, nel)
 			}
@@ -2983,6 +2986,12 @@ func (d *stubDB) EnsureAppSecret(key string) ([]byte, error)            { return
 func (d *stubDB) CreateSecurityReport(r *database.SecurityReport) error { return nil }
 func (d *stubDB) GetSecurityReport(trackingID string) (*database.SecurityReport, error) {
 	return nil, nil
+}
+func (d *stubDB) ListSecurityReports(status string) ([]*database.SecurityReport, error) {
+	return nil, nil
+}
+func (d *stubDB) UpdateSecurityReportMetadata(id string, update database.SecurityReportUpdate) (string, error) {
+	return "", nil
 }
 func (d *stubDB) UpdateSecurityReportStatus(trackingID, status, comment string) error { return nil }
 func (d *stubDB) ListDisclosedSecurityReports() ([]*database.SecurityReport, error)   { return nil, nil }

@@ -3,17 +3,9 @@
 {{end}}
 
 {{define "content"}}
-    <div class="container container-sm">
-      <header class="page-header">
-        <h1 class="page-title">{{.StatusCode}} {{.StatusText}}</h1>
-        <p>{{.Message}}</p>
-      </header>
-      <section class="section-card" aria-labelledby="error-actions">
-        <h2 id="error-actions">{{t .Lang "common.actions"}}</h2>
-        <div class="form-actions">
-        <a href="{{ path "/" }}" class="btn btn-primary">{{t .Lang "nav.home"}}</a>
-        <a href="{{ path "/server/help" }}" class="btn btn-secondary">{{t .Lang "footer.help"}}</a>
-        </div>
-      </section>
-      </div>
+<section class="stack text-center" aria-labelledby="error-title">
+  <h1 class="page-title" id="error-title">{{.StatusCode}}</h1>
+  <p class="page-lead">{{.StatusText}}</p>
+  <p>{{.Message}}</p>
+  <a href="{{ path "/" }}" class="btn btn-primary">{{t .Lang "nav.home"}}</a>
 {{end}}

@@ -29,8 +29,11 @@ var (
 	mutexProfileFraction = 1
 	// currentMode stores the active application mode
 	currentMode Mode = Production
-	// debugEnabled tracks whether --debug / DEBUG=true was set (PART 6).
+	// debugEnabled tracks the active debug flag independently of AppMode.
 	debugEnabled bool
+	// debugExplicit records an explicit --debug or non-empty DEBUG value so
+	// selecting Debug mode cannot overwrite that higher-priority setting.
+	debugExplicit bool
 	// mu protects concurrent access to currentMode and debugEnabled
 	mu sync.RWMutex
 )
@@ -47,6 +50,9 @@ func GetAppModeString() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	appMode := currentMode.String()
+	if currentMode == Debug {
+		appMode = Development.String()
+	}
 	if debugEnabled {
 		return appMode + " [debugging]"
 	}
@@ -55,8 +61,8 @@ func GetAppModeString() string {
 
 // Set sets the application mode
 // Valid values: "production", "prod", "development", "dev", "devel", "debug"
-// "debug" selects debug mode, which defaults the debug flag to on; an explicit
-// --debug flag or DEBUG env var applied after this call still wins.
+// "debug" selects debug mode and defaults debugging on unless an explicit
+// --debug flag or non-empty DEBUG value set the debug state.
 func Set(mode string) error {
 	parsed, err := ParseMode(mode)
 	if err != nil {
@@ -65,11 +71,11 @@ func Set(mode string) error {
 
 	mu.Lock()
 	currentMode = parsed
-	mu.Unlock()
-
-	if strings.EqualFold(strings.TrimSpace(mode), "debug") {
-		SetDebugEnabled(true)
+	if !debugExplicit {
+		debugEnabled = parsed == Debug
 	}
+	updateProfilingSettings(debugEnabled)
+	mu.Unlock()
 	return nil
 }
 
@@ -88,8 +94,8 @@ func ParseMode(s string) (Mode, error) {
 	case "development", "dev", "devel":
 		return Development, nil
 	case "debug":
-		// Debug mode: explicit opt-in only; defaults the debug flag on (an
-		// explicit --debug flag or DEBUG env var applied after this wins).
+		// Debug mode: explicit opt-in only; defaults the debug flag on unless
+		// --debug or a non-empty DEBUG value set the flag explicitly.
 		return Debug, nil
 	case "production", "prod":
 		return Production, nil
@@ -134,51 +140,40 @@ func Initialize(cliMode string) error {
 	return nil
 }
 
-// FromEnv reads the MODE and DEBUG environment variables and applies them
-// (PART 6, AI.md line 9068). Priority: CLI flag overrides already applied
-// before this call take precedence. Setting the MODE env var to "debug"
-// selects debug mode with the debug flag defaulting on, but an explicitly set
-// DEBUG env var (truthy or falsy) always wins over that default, so a falsy
-// DEBUG still runs debug mode with the debug flag off. The --debug CLI flag (applied
-// after this) wins over both.
+// FromEnv reads MODE and a non-empty DEBUG value. A non-empty DEBUG value,
+// whether truthy or falsy, wins over the debug-on default of MODE=debug.
 func FromEnv() {
 	if envMode := os.Getenv("MODE"); envMode != "" {
 		SetAppMode(envMode)
 	}
-	// LookupEnv distinguishes "explicitly set" from "unset": an unset DEBUG
-	// leaves the MODE=debug alias result alone; a set DEBUG overrides it.
-	if v, set := os.LookupEnv("DEBUG"); set {
+	if v := os.Getenv("DEBUG"); v != "" {
 		SetDebugEnabled(config.IsTruthy(v))
 	}
 }
 
-// ApplyModeAndDebug resolves and applies the full mode + debug precedence
-// chain in one call (PART 6, AI.md line 9068). Mode resolution order: the
-// --mode CLI flag, then the MODE environment variable, then the
-// "production" default. Debug resolution order: the --debug CLI flag, then
-// the DEBUG environment variable, then the debug-on alias triggered by a
-// "debug" mode value coming from either the CLI flag or the environment,
-// then the false default. An explicitly set DEBUG environment value beats
-// the debug-on alias regardless of which source produced the "debug" mode
-// value; the --debug CLI flag beats everything, including an explicit
-// falsy DEBUG.
+// ApplyModeAndDebug resolves the CLI and environment modes and debug flag.
+// A non-empty DEBUG value (true or false) wins over debug mode's default, and
+// --debug=true wins over both.
 func ApplyModeAndDebug(cliMode string, cliDebug bool) {
-	_, debugEnvSet := os.LookupEnv("DEBUG")
+	mu.Lock()
+	currentMode = Production
+	debugEnabled = false
+	debugExplicit = false
+	mu.Unlock()
 
-	if cliMode != "" {
-		if err := Set(cliMode); err != nil {
-			FromEnv()
+	selectedMode := cliMode
+	if selectedMode == "" {
+		selectedMode = os.Getenv("MODE")
+	}
+	if selectedMode != "" {
+		if err := Set(selectedMode); err != nil {
+			SetAppMode(Production.String())
 		}
-	} else {
-		FromEnv()
 	}
 
-	// A "--mode debug" CLI flag re-triggers the debug-on alias unconditionally
-	// through Set(); re-apply an explicitly set DEBUG value so it still wins.
-	if debugEnvSet {
-		SetDebugEnabled(config.IsTruthy(os.Getenv("DEBUG")))
+	if debugEnv := os.Getenv("DEBUG"); debugEnv != "" {
+		SetDebugEnabled(config.IsTruthy(debugEnv))
 	}
-
 	if cliDebug {
 		SetDebugEnabled(true)
 	}
@@ -189,6 +184,7 @@ func ApplyModeAndDebug(cliMode string, cliDebug bool) {
 func SetDebug(enabled bool) {
 	mu.Lock()
 	defer mu.Unlock()
+	debugExplicit = true
 	debugEnabled = enabled
 	updateProfilingSettings(enabled)
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -74,8 +75,29 @@ func TestIsValidSSLHost(t *testing.T) {
 	}
 }
 
+func TestNormalizeDomainEntry(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+		valid bool
+	}{
+		{input: "example.com", want: "example.com", valid: true},
+		{input: "https://MyApp.com:8443/path?q=1#fragment", want: "myapp.com", valid: true},
+		{input: "https://example.com/path@reference", want: "example.com", valid: true},
+		{input: "http://example.com./", want: "example.com", valid: true},
+		{input: "ftp://example.com/path", valid: false},
+		{input: "https://user@example.com/", valid: false},
+		{input: "example.com:", valid: false},
+	} {
+		got, valid := NormalizeDomainEntry(tc.input)
+		if got != tc.want || valid != tc.valid {
+			t.Errorf("NormalizeDomainEntry(%q) = (%q, %t), want (%q, %t)", tc.input, got, valid, tc.want, tc.valid)
+		}
+	}
+}
+
 func TestLoadEnvDomainValidation(t *testing.T) {
-	t.Run("invalid DOMAIN skipped silently in production", func(t *testing.T) {
+	t.Run("invalid DOMAIN skipped in production", func(t *testing.T) {
 		t.Setenv("DOMAIN", "dev.local")
 		t.Setenv("MODE", "production")
 		c := DefaultConfig()
@@ -94,15 +116,49 @@ func TestLoadEnvDomainValidation(t *testing.T) {
 		if c.Server.Domain != "paste.example.com" {
 			t.Errorf("expected DOMAIN to be applied, got FQDN=%q", c.Server.Domain)
 		}
+		if got := c.ResolveDomains(); !reflect.DeepEqual(got, []string{"paste.example.com", "www.paste.example.com"}) {
+			t.Errorf("ResolveDomains() = %#v, want both validated DOMAIN entries", got)
+		}
 	})
 
-	t.Run("invalid primary DOMAIN is not replaced by a later entry", func(t *testing.T) {
+	t.Run("URL DOMAIN entries normalize before validation", func(t *testing.T) {
+		t.Setenv("DOMAIN", "https://MyApp.com:8443/path?source=env#host")
+		t.Setenv("MODE", "production")
+		c := DefaultConfig()
+		c.loadEnv()
+		if c.Server.Domain != "myapp.com" {
+			t.Errorf("normalized DOMAIN = %q, want myapp.com", c.Server.Domain)
+		}
+	})
+
+	t.Run("entries that normalize to the same host are deduplicated", func(t *testing.T) {
+		t.Setenv("DOMAIN", "example.com,https://EXAMPLE.com:8443/path,other.example.com.")
+		t.Setenv("MODE", "production")
+		c := DefaultConfig()
+		c.loadEnv()
+		want := []string{"example.com", "other.example.com"}
+		if got := c.ResolveDomains(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("normalized DOMAIN entries = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("first valid DOMAIN candidate is selected", func(t *testing.T) {
 		t.Setenv("DOMAIN", "dev.local,paste.example.com")
 		t.Setenv("MODE", "production")
 		c := DefaultConfig()
 		c.loadEnv()
-		if c.Server.Domain != "" {
-			t.Errorf("invalid primary DOMAIN selected %q", c.Server.Domain)
+		if c.Server.Domain != "paste.example.com" {
+			t.Errorf("valid later DOMAIN candidate = %q, want paste.example.com", c.Server.Domain)
+		}
+	})
+
+	t.Run("overlay DOMAIN values are skipped", func(t *testing.T) {
+		t.Setenv("DOMAIN", "service.onion,service.b32.i2p,paste.example.com")
+		t.Setenv("MODE", "production")
+		c := DefaultConfig()
+		c.loadEnv()
+		if c.Server.Domain != "paste.example.com" {
+			t.Errorf("overlay DOMAIN values were not skipped: got %q", c.Server.Domain)
 		}
 	})
 
@@ -115,6 +171,21 @@ func TestLoadEnvDomainValidation(t *testing.T) {
 			t.Errorf("expected dev-mode DOMAIN to be applied, got FQDN=%q", c.Server.Domain)
 		}
 	})
+}
+
+func TestDebugModeEnablesDevelopmentHostValidation(t *testing.T) {
+	c := DefaultConfig()
+	c.Server.Mode = "debug"
+	if !c.devModeForValidation() {
+		t.Fatal("debug mode must use development host validation")
+	}
+	t.Setenv("MODE", "debug")
+	t.Setenv("DOMAIN", "dev.local")
+	c = DefaultConfig()
+	c.loadEnv()
+	if c.Server.Domain != "dev.local" {
+		t.Fatalf("debug-mode DOMAIN = %q, want dev.local", c.Server.Domain)
+	}
 }
 
 // TestFQDNHostnameEnvValidation confirms the $HOSTNAME fallback source in

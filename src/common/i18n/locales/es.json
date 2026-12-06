@@ -1448,6 +1448,9 @@
     "maintenance_usage_mode": "Uso: {binary} --maintenance mode <production|development>",
     "maintenance_usage_pgp": "Uso: {binary} --maintenance pgp <generate|rotate|publish|export|import|delete>",
     "maintenance_usage_token": "Uso: {binary} --maintenance token {list|revoke} [prefijo]",
+    "maintenance_token_masked": "server.token enmascarado: {masked}",
+    "maintenance_usage_security": "Uso: {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - Gestionar informes coordinados sin mostrar su contenido",
     "maintenance_usage_token_revoke": "Uso: {binary} --maintenance token revoke <prefijo>",
     "maintenance_usage_data": "Uso: {binary} --maintenance data {export|delete} <prefijo>",
     "maintenance_usage_secret": "Uso: {binary} --maintenance secret rotate {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "Recibimos su informe de seguridad ({tracking_id})",
         "body": "Se recibió su informe de seguridad.\nID de seguimiento: {tracking_id}\nPágina de estado: {status_url}"
+      },
+      "security_report_status": {
+        "subject": "Actualización del informe de seguridad — {tracking_id}",
+        "body": "El informe de seguridad {tracking_id} tiene una actualización de estado.\nEstado: {status}\n{cve_id}\n\nEste mensaje no contiene detalles de la vulnerabilidad. Visite el enlace de estado de la confirmación original para consultar la actualización."
       },
       "ssl_expiring": {
         "subject": "El certificado SSL está por vencer - {app_name}",

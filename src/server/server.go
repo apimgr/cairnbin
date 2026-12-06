@@ -2734,13 +2734,8 @@ func (s *Server) resolveCORSAllowList() (list []string, disabled bool) {
 	}
 
 	var resolved []string
-	if v := os.Getenv("DOMAIN"); v != "" {
-		for _, h := range strings.Split(v, ",") {
-			h = strings.TrimSpace(h)
-			if h != "" {
-				resolved = append(resolved, "https://"+h)
-			}
-		}
+	for _, h := range s.liveCfg().ResolveDomains() {
+		resolved = append(resolved, "https://"+h)
 	}
 	if s.domainLearner != nil {
 		resolved = append(resolved, s.domainLearner.CORSOrigins()...)
@@ -3397,6 +3392,12 @@ func (s *Server) validateCSRFToken(token, ownerCookie string) bool {
 // before token issuance.
 func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isWebSocketUpgrade(r) {
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !s.ownOriginAllowed(origin) {
+				http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+				return
+			}
+		}
 		if s.csrfOutOfScope(w, r) {
 			next.ServeHTTP(w, r)
 			return
@@ -4348,12 +4349,11 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	}
 
 	// Maintenance mode overrides both status and mode (PART 20).
-	mode := s.cfg.Server.Mode
+	appMode := mode.GetAppModeString()
 	var maint *MaintenanceInfo
 	if s.maintenance != nil && s.maintenance.InMaintenance() {
 		snap := s.maintenance.Snapshot()
 		status = "maintenance"
-		mode = "maintenance"
 		sh := SelfHealingInfo{
 			Enabled:  snap.SelfHealingEnabled,
 			Attempts: snap.Attempts,
@@ -4427,7 +4427,7 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 			Date:   s.buildDate,
 		},
 		Uptime:      formatUptime(time.Since(s.startTime)),
-		Mode:        mode,
+		Mode:        appMode,
 		Timestamp:   time.Now().UTC(),
 		Maintenance: maint,
 		Features: FeaturesInfo{
@@ -8649,17 +8649,24 @@ func (s *Server) langCookieMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// mcpOriginAllowed validates an MCP request's Origin header against the
-// request's own resolved origin (DNS-rebinding protection, PART 11): the Origin
-// host must equal the host this request was served on.
+// mcpOriginAllowed accepts only the own-origin set and explicit public/CORS
+// origins. The wildcard CORS fallback never authorizes MCP requests.
 func (s *Server) mcpOriginAllowed(r *http.Request) bool {
-	u, err := url.Parse(r.Header.Get("Origin"))
-	if err != nil || u.Host == "" {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
 		return false
 	}
-	own, err := url.Parse(s.baseURL(r))
-	if err != nil {
+	if s.ownOriginAllowed(origin) {
+		return true
+	}
+	list, disabled := s.resolveCORSAllowList()
+	if disabled {
 		return false
 	}
-	return strings.EqualFold(u.Host, own.Host)
+	for _, allowed := range list {
+		if allowed != "*" && corsOriginMatches(allowed, origin) {
+			return true
+		}
+	}
+	return false
 }

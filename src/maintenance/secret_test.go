@@ -97,11 +97,12 @@ func TestRotateEncryptionKey(t *testing.T) {
 	sealedTok, _ := secretbox.Seal(oldKey, []byte("tok_secretvalue"))
 	encTok := base64.StdEncoding.EncodeToString(sealedTok)
 	sealedRep, _ := secretbox.Seal(oldKey, []byte("report body"))
+	sealedContact, _ := secretbox.Seal(oldKey, []byte(`{"email":"researcher@example.com"}`))
 	if err := rawDB.(interface {
 		CreateSecurityReport(*database.SecurityReport) error
 	}).CreateSecurityReport(&database.SecurityReport{
 		TrackingID: "sec_test", Status: "new", Severity: "High", Component: "web",
-		EncryptedBody: sealedRep, EncMethod: "aes-256-gcm", CreditPreference: "no",
+		EncryptedBody: sealedRep, ResearcherContactEnc: sealedContact, EncMethod: "aes-256-gcm", CreditPreference: "no",
 		TokenHash: "h", CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
@@ -150,6 +151,13 @@ func TestRotateEncryptionKey(t *testing.T) {
 	}
 	if plain, err := secretbox.Open(newKey, body); err != nil || string(plain) != "report body" {
 		t.Fatalf("report not re-encrypted: %q %v", plain, err)
+	}
+	var contact []byte
+	if err := sdb.QueryRow(`SELECT contact_enc FROM security_reports WHERE tracking_id='sec_test'`).Scan(&contact); err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := secretbox.Open(newKey, contact); err != nil || string(plain) != `{"email":"researcher@example.com"}` {
+		t.Fatalf("researcher contact not re-encrypted: %q %v", plain, err)
 	}
 	var prev string
 	if err := sdb.QueryRow(`SELECT value FROM app_secrets WHERE key=?`, EncryptionKeyPreviousSecret).Scan(&prev); err != nil {

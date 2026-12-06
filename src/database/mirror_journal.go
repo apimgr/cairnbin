@@ -1070,6 +1070,36 @@ func (c *CachedDB) GetSecurityReport(id string) (*SecurityReport, error) {
 	return value, err
 }
 
+func (c *CachedDB) ListSecurityReports(status string) ([]*SecurityReport, error) {
+	if c.IsDegraded() {
+		return c.cache.ListSecurityReports(status)
+	}
+	if c.cacheTableFresh("security_reports") {
+		if value, err := c.cache.ListSecurityReports(status); err == nil {
+			return value, nil
+		}
+	}
+	value, err := c.remote.ListSecurityReports(status)
+	if err != nil && isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+		return c.cache.ListSecurityReports(status)
+	}
+	return value, err
+}
+
+func (c *CachedDB) UpdateSecurityReportMetadata(id string, update SecurityReportUpdate) (string, error) {
+	var oldStatus string
+	err := c.remoteWrite(func() error {
+		var err error
+		oldStatus, err = c.remote.UpdateSecurityReportMetadata(id, update)
+		return err
+	}, func() error {
+		var err error
+		oldStatus, err = c.cache.UpdateSecurityReportMetadata(id, update)
+		return err
+	})
+	return oldStatus, err
+}
+
 func (c *CachedDB) ListDisclosedSecurityReports() ([]*SecurityReport, error) {
 	if c.IsDegraded() {
 		return c.cache.ListDisclosedSecurityReports()

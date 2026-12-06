@@ -101,8 +101,16 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read shared component stylesheet: %v", err)
 	}
-	if !strings.Contains(string(css), ":where(.page-header.text-center) > .cluster {\n  justify-content: center;\n}") {
-		t.Fatal("homepage actions are not centered by the shared cluster component")
+	common, err := staticFS.ReadFile("static/css/common.css.tmpl")
+	if err != nil {
+		t.Fatalf("read shared utility stylesheet: %v", err)
+	}
+	if !strings.Contains(string(common), `.text-center { text-align: center; --cluster-justify: center; }`) ||
+		!strings.Contains(string(css), `justify-content: var(--cluster-justify, flex-start);`) {
+		t.Fatal("homepage actions are not centered through shared .text-center and .cluster rules")
+	}
+	if strings.Contains(string(css), ":where(.page-header.text-center) > .cluster") {
+		t.Fatal("homepage action centering must not use a page-specific selector")
 	}
 	if !strings.Contains(main, `<a class="btn btn-primary btn-lg" href="/create">`) || !strings.Contains(main, `<a class="btn btn-secondary btn-lg" href="/recent">`) {
 		t.Fatal("homepage actions do not match the declared primary and secondary actions")

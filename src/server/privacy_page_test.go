@@ -38,6 +38,22 @@ func TestRenderMarkdown(t *testing.T) {
 	}
 }
 
+func TestOperatorContentRelevelsHeadingsWithoutSkipping(t *testing.T) {
+	markdown := string(pageContentHTML("## First\n\n###### Deep\n\n### Next"))
+	for _, want := range []string{"<h3>First</h3>", "<h4>Deep</h4>", "<h4>Next</h4>"} {
+		if !strings.Contains(markdown, want) {
+			t.Errorf("releveled Markdown missing %q: %s", want, markdown)
+		}
+	}
+
+	html := relevelHTMLHeadings(`<h2 id="first">First</h2><h6>Deep</h6><h4>Next</h4>`)
+	for _, want := range []string{`<h3 id="first">First</h3>`, "<h4>Deep</h4>", "<h4>Next</h4>"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("releveled HTML missing %q: %s", want, html)
+		}
+	}
+}
+
 // TestHandleCCPAOptOut verifies the opt-out cookie is set and cleared and the
 // handler redirects back to the anchored privacy section.
 func TestHandleCCPAOptOut(t *testing.T) {

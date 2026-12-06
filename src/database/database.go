@@ -136,6 +136,8 @@ type DB interface {
 	// encrypted at rest; only sanitized triage metadata is stored in the clear.
 	CreateSecurityReport(r *SecurityReport) error
 	GetSecurityReport(trackingID string) (*SecurityReport, error)
+	ListSecurityReports(status string) ([]*SecurityReport, error)
+	UpdateSecurityReportMetadata(trackingID string, update SecurityReportUpdate) (string, error)
 	UpdateSecurityReportStatus(trackingID, status, maintainerComment string) error
 	ListDisclosedSecurityReports() ([]*SecurityReport, error)
 	MarkSecurityReportTokenUsed(trackingID string, at time.Time) error
@@ -585,16 +587,21 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		`CREATE TABLE IF NOT EXISTS security_reports (
 			tracking_id        TEXT PRIMARY KEY,
 			id_window          INTEGER NOT NULL,
-			status             TEXT NOT NULL DEFAULT 'Received',
+			status             TEXT NOT NULL DEFAULT 'received',
 			severity           TEXT NOT NULL DEFAULT '',
 			component          TEXT NOT NULL DEFAULT '',
 			encrypted_body     BLOB NOT NULL,
+			contact_enc        BLOB,
+			researcher_language TEXT NOT NULL DEFAULT 'en',
+			cve_requested      INTEGER NOT NULL DEFAULT 0,
 			enc_method         TEXT NOT NULL DEFAULT 'aes-256-gcm',
 			credit_preference  TEXT NOT NULL DEFAULT 'no',
-			credit_name        TEXT NOT NULL DEFAULT '',
+			credit_name        TEXT,
 			token_hash         TEXT NOT NULL DEFAULT '',
 			maintainer_comment TEXT NOT NULL DEFAULT '',
 			disclosure_days    INTEGER NOT NULL DEFAULT 90,
+			disclosure_date    DATE,
+			cve_id             TEXT NOT NULL DEFAULT '',
 			created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			disclosed_at       DATETIME,
@@ -603,6 +610,15 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_secreports_status  ON security_reports(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_secreports_created ON security_reports(created_at)`,
+		`CREATE TABLE IF NOT EXISTS security_thanks (
+			tracking_id TEXT PRIMARY KEY,
+			credit TEXT NOT NULL,
+			handle TEXT,
+			visible INTEGER NOT NULL DEFAULT 1,
+			severity TEXT NOT NULL,
+			disclosed_on DATE NOT NULL,
+			component TEXT NOT NULL DEFAULT ''
+		)`,
 
 		// Project PGP keypair metadata (PART 11 → GPG Keypair Management). Single
 		// row (id = 1); the key material lives on disk, never in the DB. The
@@ -628,6 +644,11 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		`ALTER TABLE security_reports ADD COLUMN token_last_used DATETIME`,
 		`ALTER TABLE security_reports ADD COLUMN closed_at DATETIME`,
 		`ALTER TABLE security_reports ADD COLUMN id_window INTEGER`,
+		`ALTER TABLE security_reports ADD COLUMN disclosure_date DATE`,
+		`ALTER TABLE security_reports ADD COLUMN cve_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE security_reports ADD COLUMN contact_enc BLOB`,
+		`ALTER TABLE security_reports ADD COLUMN researcher_language TEXT NOT NULL DEFAULT 'en'`,
+		`ALTER TABLE security_reports ADD COLUMN cve_requested INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE api_tokens ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'primary'`,
 		`ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'read-write'`,
@@ -656,6 +677,12 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	}
 	if err := backfillSecurityReportWindows(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table security_reports column id_window: %w", err)
+	}
+	if err := normalizeSecurityReportStatuses(ctx, db, driver); err != nil {
+		return fmt.Errorf("schema migration table security_reports status: %w", err)
+	}
+	if err := backfillSecurityThanks(ctx, db, driver); err != nil {
+		return fmt.Errorf("schema migration table security_thanks: %w", err)
 	}
 	if err := migrateSchedulerSchema(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table scheduler_tasks/scheduler_history statement migrateSchedulerSchema: %w", err)
@@ -797,6 +824,43 @@ func backfillSecurityReportWindows(ctx context.Context, db *sql.DB, driver strin
 			}
 		}
 		return nil
+	})
+}
+
+func normalizeSecurityReportStatuses(ctx context.Context, db *sql.DB, driver string) error {
+	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE security_reports SET status = CASE status
+			WHEN 'Received' THEN 'received'
+			WHEN 'Triaged' THEN 'triaged'
+			WHEN 'Confirmed' THEN 'confirmed'
+			WHEN 'Patching' THEN 'patching'
+			WHEN 'Disclosed' THEN 'disclosed'
+			WHEN 'Won''t Fix' THEN 'wont_fix'
+			ELSE status END`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE security_reports SET credit_preference = 'anon' WHERE credit_preference = 'anonymous'`)
+		return err
+	})
+}
+
+func backfillSecurityThanks(ctx context.Context, db *sql.DB, driver string) error {
+	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO security_thanks
+			(tracking_id, credit, handle, visible, severity, disclosed_on, component)
+			SELECT r.tracking_id,
+				CASE WHEN r.credit_preference = 'anon' THEN 'Anonymous Researcher #' || (
+					SELECT COUNT(*) FROM security_reports AS older
+					WHERE older.status = 'disclosed' AND older.credit_preference = 'anon'
+					AND (older.disclosed_at < r.disclosed_at OR (older.disclosed_at = r.disclosed_at AND older.tracking_id <= r.tracking_id))
+				) ELSE r.credit_name END,
+				CASE WHEN r.credit_preference = 'handle' THEN r.credit_name ELSE NULL END,
+				1, r.severity, DATE(COALESCE(r.disclosed_at, r.updated_at)), r.component
+			FROM security_reports AS r
+			WHERE r.status = 'disclosed' AND r.credit_preference IN ('name', 'handle', 'anon')
+			ORDER BY r.disclosed_at, r.tracking_id`)
+		return err
 	})
 }
 

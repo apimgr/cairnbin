@@ -380,6 +380,34 @@ func (u *unavailableDB) GetSecurityReport(trackingID string) (*SecurityReport, e
 	return db.GetSecurityReport(trackingID)
 }
 
+func (u *unavailableDB) ListSecurityReports(status string) ([]*SecurityReport, error) {
+	db, err := u.use()
+	if err != nil {
+		return nil, err
+	}
+	store, ok := db.(interface {
+		ListSecurityReports(string) ([]*SecurityReport, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("security report listing is unavailable for the configured database")
+	}
+	return store.ListSecurityReports(status)
+}
+
+func (u *unavailableDB) UpdateSecurityReportMetadata(id string, update SecurityReportUpdate) (string, error) {
+	db, err := u.use()
+	if err != nil {
+		return "", err
+	}
+	store, ok := db.(interface {
+		UpdateSecurityReportMetadata(string, SecurityReportUpdate) (string, error)
+	})
+	if !ok {
+		return "", fmt.Errorf("security report updates are unavailable for the configured database")
+	}
+	return store.UpdateSecurityReportMetadata(id, update)
+}
+
 func (u *unavailableDB) UpdateSecurityReportStatus(trackingID, status, comment string) error {
 	db, err := u.use()
 	if err != nil {

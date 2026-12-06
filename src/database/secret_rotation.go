@@ -138,18 +138,20 @@ func (s *SQLiteDB) ReencryptSecurityReports(fn func(old []byte) ([]byte, error))
 	err = s.Write(ctx, func(tx WriteTx) error {
 		updated, skipped = 0, 0
 		rows, err := tx.QueryContext(ctx,
-			`SELECT tracking_id, encrypted_body FROM security_reports WHERE enc_method = 'aes-256-gcm'`)
+			`SELECT tracking_id, encrypted_body, enc_method, contact_enc FROM security_reports`)
 		if err != nil {
 			return err
 		}
 		type row struct {
-			id   string
-			body []byte
+			id      string
+			body    []byte
+			method  string
+			contact []byte
 		}
 		var all []row
 		for rows.Next() {
 			var r row
-			if err := rows.Scan(&r.id, &r.body); err != nil {
+			if err := rows.Scan(&r.id, &r.body, &r.method, &r.contact); err != nil {
 				_ = rows.Close()
 				return err
 			}
@@ -163,16 +165,37 @@ func (s *SQLiteDB) ReencryptSecurityReports(fn func(old []byte) ([]byte, error))
 			return err
 		}
 		for _, r := range all {
-			next, ferr := fn(r.body)
-			if ferr != nil {
-				skipped++
-				continue
+			var nextBody, nextContact []byte
+			updateBody := r.method == "aes-256-gcm"
+			if updateBody {
+				var ferr error
+				nextBody, ferr = fn(r.body)
+				if ferr != nil {
+					skipped++
+					updateBody = false
+				} else {
+					updated++
+				}
 			}
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE security_reports SET encrypted_body = ? WHERE tracking_id = ?`, next, r.id); err != nil {
-				return err
+			updateContact := len(r.contact) > 0
+			if updateContact {
+				var ferr error
+				nextContact, ferr = fn(r.contact)
+				if ferr != nil {
+					skipped++
+					updateContact = false
+				} else {
+					updated++
+				}
 			}
-			updated++
+			if updateBody || updateContact {
+				if _, err := tx.ExecContext(ctx, `UPDATE security_reports SET
+					encrypted_body = CASE WHEN ? THEN ? ELSE encrypted_body END,
+					contact_enc = CASE WHEN ? THEN ? ELSE contact_enc END WHERE tracking_id = ?`,
+					updateBody, nextBody, updateContact, nextContact, r.id); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})

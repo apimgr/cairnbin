@@ -26,7 +26,8 @@ esac
 # shellcheck disable=SC2329 # Invoked by the EXIT and signal traps below.
 __cleanup() {
   if [ -n "${IMAGE_CHECK_CONTAINER}" ]; then
-    docker rm -f "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+    docker stop "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+    docker rm -v "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
     IMAGE_CHECK_CONTAINER=""
   fi
   if [ -n "${IMAGE_CHECK_NETWORK}" ]; then

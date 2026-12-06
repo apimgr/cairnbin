@@ -10,7 +10,7 @@
 - ALWAYS build from source in Docker with a multi-stage build and CGO_ENABLED=0.
 - ALWAYS align image ports, volumes, environment defaults, health checks, labels, and entrypoint with application behavior.
 - Keep test compose data ephemeral and isolated; use the project test network and named resources.
-- Keep disposable containers named and cleaned up specifically; never use broad host cleanup.
+- Keep disposable containers named and cleaned up specifically: stop each exact container and remove it with `docker rm -v` so anonymous volumes are removed; never use broad host cleanup.
 
 ## KEY RULES SUMMARY
 - The container may run as root only for the documented low-port exception.

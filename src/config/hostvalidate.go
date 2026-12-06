@@ -2,10 +2,53 @@ package config
 
 import (
 	"net"
+	"net/url"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
 )
+
+// NormalizeDomainEntry removes URL presentation details from a DOMAIN entry.
+// It accepts only bare hosts or http(s) URLs without user information.
+func NormalizeDomainEntry(input string) (string, bool) {
+	value := strings.TrimSpace(input)
+	if value == "" {
+		return "", false
+	}
+	var host string
+	if strings.HasPrefix(strings.ToLower(value), "http://") || strings.HasPrefix(strings.ToLower(value), "https://") {
+		u, err := url.Parse(value)
+		if err != nil || u.User != nil || u.Hostname() == "" {
+			return "", false
+		}
+		host = u.Hostname()
+	} else {
+		if strings.Contains(value, "://") {
+			return "", false
+		}
+		if cut := strings.IndexAny(value, "/?#"); cut >= 0 {
+			value = value[:cut]
+		}
+		host = value
+		if parsedHost, port, err := net.SplitHostPort(value); err == nil {
+			if port == "" {
+				return "", false
+			}
+			host = parsedHost
+		} else if strings.Count(value, ":") == 1 {
+			parts := strings.SplitN(value, ":", 2)
+			if parts[1] == "" {
+				return "", false
+			}
+			host = parts[0]
+		}
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" || net.ParseIP(host) != nil {
+		return "", false
+	}
+	return host, true
+}
 
 // devOnlyTLDs are hostnames/suffixes that are only valid in development mode
 // (PART 12, "FQDN Validation Rules"). They never resolve on the public
@@ -91,6 +134,11 @@ func IsValidHost(host string, devMode bool, projectName string) bool {
 
 	// Host must be at least eTLD+1 (e.g., "domain.co.uk" not just "co.uk")
 	return len(etldPlusOne) > 0
+}
+
+func isOverlayDomainHost(host string) bool {
+	lower := strings.ToLower(strings.TrimSpace(host))
+	return strings.HasSuffix(lower, ".onion") || strings.HasSuffix(lower, ".i2p") || strings.HasSuffix(lower, ".exit")
 }
 
 // IsValidSSLHost reports whether host is acceptable for a Let's Encrypt

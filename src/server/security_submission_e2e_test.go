@@ -187,8 +187,8 @@ func TestSecurityReportSubmissionEndToEnd(t *testing.T) {
 	if rep == nil {
 		t.Fatalf("report %s not stored", trackingID)
 	}
-	if rep.Severity != "High" {
-		t.Errorf("stored severity: got %q, want High", rep.Severity)
+	if rep.Severity != "high" {
+		t.Errorf("stored severity: got %q, want high", rep.Severity)
 	}
 	if rep.Component != "api" {
 		t.Errorf("stored component: got %q, want api", rep.Component)
@@ -277,6 +277,9 @@ func TestSecurityReportAnonymousCreditNotStored(t *testing.T) {
 			rep, err := s.db.GetSecurityReport(resp.Data.TrackingID)
 			if err != nil || rep == nil {
 				t.Fatalf("get report: %v", err)
+			}
+			if pref == "anonymous" && rep.CreditPreference != "anon" {
+				t.Errorf("anonymous credit preference stored as %q, want anon", rep.CreditPreference)
 			}
 			if rep.CreditName != "" {
 				t.Errorf("credit name persisted for %q preference: %q", pref, rep.CreditName)

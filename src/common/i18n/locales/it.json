@@ -1595,6 +1595,9 @@
     "maintenance_usage_mode": "Utilizzo: {binary} --modalità manutenzione <produzione|sviluppo>",
     "maintenance_usage_pgp": "Utilizzo: {binary} --maintenance pgp <genera|ruota|pubblica|esporta|importa|elimina>",
     "maintenance_usage_token": "Utilizzo: {binary} --manutenzione token {lista|revoca} [prefisso]",
+    "maintenance_token_masked": "server.token mascherato: {masked}",
+    "maintenance_usage_security": "Utilizzo: {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - Gestisci le segnalazioni coordinate senza mostrarne il contenuto",
     "maintenance_usage_token_revoke": "Utilizzo: {binary} --revoca token di manutenzione <prefisso>",
     "maintenance_usage_data": "Utilizzo: {binary} --dati di manutenzione {esporta|elimina} <prefisso>",
     "maintenance_usage_secret": "Utilizzo: {binary} --segreto di manutenzione ruota {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "Abbiamo ricevuto il tuo rapporto sulla sicurezza ({tracking_id})",
         "body": "La segnalazione di sicurezza è stata ricevuta.\nID di tracciamento: {tracking_id}\nPagina di stato: {status_url}"
+      },
+      "security_report_status": {
+        "subject": "Aggiornamento del rapporto di sicurezza — {tracking_id}",
+        "body": "Il rapporto di sicurezza {tracking_id} è stato aggiornato.\nStato: {status}\n{cve_id}\n\nQuesto messaggio non contiene dettagli sulla vulnerabilità. Visita il link di stato della conferma originale per consultare l'aggiornamento."
       },
       "ssl_expiring": {
         "subject": "Certificato SSL in scadenza - {app_name}",

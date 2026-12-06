@@ -1039,7 +1039,7 @@ remain empty rather than substituting `localhost`.
 |----------|-------------|
 | `PORT`   | Override listen port (dual format `"8090,8443"` supported) |
 | `LISTEN` | Listen address (default `[::]`, dual-stack; falls back only if IPv6 is unsupported; `0.0.0.0` is IPv4-only) |
-| `DOMAIN` | Optional comma-separated host list for public URLs and certificates; the first valid entry is primary. Without it, the server detects a host from the request, machine hostname, `HOSTNAME`, or a public IP. |
+| `DOMAIN` | Optional comma-separated host list for public URLs and certificates; an `http://` or `https://` scheme, path, query, fragment, port, and trailing dot are removed, names are lowercased and deduplicated, and the first valid entry is primary. Other schemes and URL userinfo are invalid. Without it, the server detects a host from a trusted request source, machine hostname, `HOSTNAME`, or a public IP. |
 | `HOSTNAME` | OS/container-provided fallback after `os.Hostname()`; never set by the operator for this application and never persisted |
 | `MODE`   | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG`  | Enable debug endpoints when truthy |

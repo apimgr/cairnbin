@@ -140,7 +140,7 @@ func TestGetAppModeString(t *testing.T) {
 		{name: "production", appMode: "production", wantText: "production"},
 		{name: "production debugging", appMode: "production", debug: true, wantText: "production [debugging]"},
 		{name: "development", appMode: "development", wantText: "development"},
-		{name: "debug mode", appMode: "debug", debug: true, wantText: "debug [debugging]"},
+		{name: "debug mode", appMode: "debug", debug: true, wantText: "development [debugging]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetMode(t)
@@ -278,6 +278,7 @@ func TestApplyModeAndDebug(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resetMode(t)
 			t.Setenv("MODE", tc.envMode)
+			t.Setenv("DEBUG", "")
 			if tc.setDebug {
 				t.Setenv("DEBUG", tc.envDebug)
 			}
@@ -287,6 +288,30 @@ func TestApplyModeAndDebug(t *testing.T) {
 			}
 			if got := mode.IsDebugEnabled(); got != tc.wantDebug {
 				t.Errorf("IsDebugEnabled() = %v, want %v", got, tc.wantDebug)
+			}
+		})
+	}
+}
+
+func TestExplicitDebugValueWinsInEitherOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func()
+	}{
+		{name: "debug mode after explicit off", set: func() {
+			mode.SetDebugEnabled(false)
+			mode.SetAppMode("debug")
+		}},
+		{name: "explicit off after debug mode", set: func() {
+			mode.SetAppMode("debug")
+			mode.SetDebugEnabled(false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetMode(t)
+			tc.set()
+			if mode.IsDebugEnabled() {
+				t.Fatal("explicit debug=false was overwritten by debug mode")
 			}
 		})
 	}

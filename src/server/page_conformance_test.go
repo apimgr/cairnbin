@@ -534,7 +534,11 @@ func assertBodyConformance(t *testing.T, name string, root *html.Node) {
 func assertPageShell(t *testing.T, name string, root *html.Node) {
 	t.Helper()
 	containers := nodesByClass(root, "container")
-	if len(containers) != 1 {
+	if name == "error" {
+		if len(containers) != 0 {
+			t.Errorf("%s must keep its content directly in the shared main shell, got %d .container elements", name, len(containers))
+		}
+	} else if len(containers) != 1 {
 		t.Errorf("%s must use exactly one shared .container, got %d", name, len(containers))
 	} else {
 		widths := 0

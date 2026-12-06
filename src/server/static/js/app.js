@@ -978,40 +978,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ─── Submit button loading state ─────────────────────────────────────────────
 
+const submitLabel = btn => btn instanceof HTMLInputElement ? btn.value : btn.textContent;
+const setSubmitLabel = (btn, label) => {
+    if (btn instanceof HTMLInputElement) btn.value = label;
+    else btn.textContent = label;
+};
+
 function setSubmitBusy(form, busy) {
     Array.from(form.elements).filter(el => el.type === 'submit').forEach(btn => {
-        const isInput = btn instanceof HTMLInputElement;
         if (busy) {
-            btn.style.minWidth = `${btn.offsetWidth}px`;
+            btn.dataset.idleText ??= submitLabel(btn) || '';
+            btn.style.setProperty('--btn-hold-width', `${btn.offsetWidth}px`);
             btn.setAttribute('aria-busy', 'true');
             btn.setAttribute('aria-disabled', 'true');
             const loadingText = btn.dataset.loadingText || t('submitting');
             if (loadingText) {
-                if (isInput) {
-                    btn.dataset.idleValue ??= btn.value;
-                    if (!btn.name) btn.value = loadingText;
-                    else {
-                        btn.dataset.idleAriaLabel ??= btn.getAttribute('aria-label') || '';
-                        btn.setAttribute('aria-label', loadingText);
-                    }
-                } else {
-                    btn.dataset.idleHTML ??= btn.innerHTML;
-                    btn.textContent = loadingText;
-                }
+                setSubmitLabel(btn, loadingText);
             }
         } else {
             btn.removeAttribute('aria-busy');
             btn.removeAttribute('aria-disabled');
-            if (isInput && btn.dataset.idleValue !== undefined) {
-                btn.value = btn.dataset.idleValue;
-                if (btn.name) {
-                    if (btn.dataset.idleAriaLabel) btn.setAttribute('aria-label', btn.dataset.idleAriaLabel);
-                    else btn.removeAttribute('aria-label');
-                }
-            } else if (!isInput && btn.dataset.idleHTML !== undefined) {
-                btn.innerHTML = btn.dataset.idleHTML;
-            }
-            btn.style.minWidth = '';
+            if (btn.dataset.idleText !== undefined) setSubmitLabel(btn, btn.dataset.idleText);
+            btn.style.removeProperty('--btn-hold-width');
         }
     });
     if (busy) form.dataset.submitting = 'true';

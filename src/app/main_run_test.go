@@ -58,7 +58,7 @@ func TestStartupOutputContract(t *testing.T) {
 	if strings.Contains(console.String(), "I2P") {
 		t.Errorf("default startup banner unexpectedly includes I2P: %q", console.String())
 	}
-	if logOutput.String() != "listening on 0.0.0.0:64080\n" {
+	if got, want := logOutput.String(), "Listening on 0.0.0.0:64080\nMode: development [debugging]\n"; got != want {
 		t.Errorf("startup emitted unexpected, missing, or duplicated log lines: %q", logOutput.String())
 	}
 	for _, icon := range []string{"🚀", "🧅", "🔗", "📡", "✅", "🔧", "🔒", "🐛"} {
@@ -84,7 +84,7 @@ func TestStartupOutputContract(t *testing.T) {
 	if !strings.HasSuffix(firstRunConsole.String(), "Admin token (shown once): "+oneTimeToken+"\n") {
 		t.Errorf("first-run token line was not printed after the banner: %q", firstRunConsole.String())
 	}
-	if got, want := logOutput.String(), "listening on 0.0.0.0:64080\nfirst run: generated config at server.yml\n"; got != want {
+	if got, want := logOutput.String(), "Listening on 0.0.0.0:64080\nMode: production\nfirst run: generated config at server.yml\n"; got != want {
 		t.Errorf("first-run startup logs = %q, want each event once: %q", got, want)
 	}
 
@@ -135,6 +135,36 @@ func TestStartupAdminTokenDisclosureIsFirstRunOnly(t *testing.T) {
 				t.Fatalf("startupAdminToken() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestStartupStatusLinesFollowBanner(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var output bytes.Buffer
+	oldWriter, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	})
+	emitStartupOutput(&output, banner.ServerBannerInfo{
+		AppName:         "cairnbin",
+		Version:         "devel",
+		AppMode:         "development",
+		StartupDatetime: "December 04, 2026 at 18:19:15 EST",
+		URLs:            []string{"http://pste.us"},
+		OnionURL:        "http://example.onion",
+		I2PURL:          "http://example.b32.i2p",
+	}, false, "0.0.0.0:64080", "server.yml")
+	text := output.String()
+	started := strings.Index(text, "Server started on December 04")
+	listening := strings.Index(text, "Listening on 0.0.0.0:64080")
+	modeLine := strings.Index(text, "Mode: development")
+	torLine := strings.Index(text, "Tor: example.onion")
+	i2pLine := strings.LastIndex(text, "I2P: http://example.b32.i2p")
+	if started < 0 || listening <= started || modeLine <= listening || torLine <= modeLine || i2pLine <= torLine {
+		t.Fatalf("startup sequence is incomplete or out of order: %q", text)
 	}
 }
 

@@ -1595,6 +1595,9 @@
     "maintenance_usage_mode": "الاستخدام: {binary} --maintenance mode <production|development>",
     "maintenance_usage_pgp": "الاستخدام: {binary} --maintenance pgp <generate|rotate|publish|export|import|delete>",
     "maintenance_usage_token": "الاستخدام: {binary} --maintenance token {list|revoke} [prefix]",
+    "maintenance_token_masked": "server.token مقنّع: {masked}",
+    "maintenance_usage_security": "الاستخدام: {binary} --maintenance security {list [--status STATUS] | show TRACKING_ID | export TRACKING_ID [--output FILE] | update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]}",
+    "maintenance_security_export_help": "security {list|show|export|update} - إدارة تقارير الإفصاح المنسق دون عرض محتواها",
     "maintenance_usage_token_revoke": "الاستخدام: {binary} --maintenance token revoke <prefix>",
     "maintenance_usage_data": "الاستخدام: {binary} --maintenance data {export|delete} <prefix>",
     "maintenance_usage_secret": "الاستخدام: {binary} --maintenance secret rotate {installation_secret|encryption_key}",
@@ -1903,6 +1906,10 @@
       "security_report_ack": {
         "subject": "استلمنا تقريرك الأمني ({tracking_id})",
         "body": "تم استلام تقريرك الأمني.\nرقم التتبع: {tracking_id}\nصفحة الحالة: {status_url}"
+      },
+      "security_report_status": {
+        "subject": "تحديث حالة بلاغ الأمان — {tracking_id}",
+        "body": "تم تحديث حالة بلاغ الأمان {tracking_id}.\nالحالة: {status}\n{cve_id}\n\nلا تتضمن هذه الرسالة تفاصيل عن الثغرة. يُرجى زيارة رابط الحالة في إشعار الاستلام الأصلي للاطلاع على التحديث."
       },
       "ssl_expiring": {
         "subject": "شارفت صلاحية شهادة SSL على الانتهاء - {app_name}",
