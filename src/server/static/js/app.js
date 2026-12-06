@@ -62,6 +62,277 @@ document.addEventListener('DOMContentLoaded', function () {
 }, { once: true });
 
 const APP_BASE_PATH = (document.querySelector('meta[name="app-baseurl"]')?.content || '').replace(/\/$/, '');
+const APP_BUILD = (() => {
+    try {
+        return new URL(document.currentScript.src, window.location.href).searchParams.get('v') || '';
+    } catch (_) {
+        return '';
+    }
+})();
+
+const APP_API_BASE = APP_BASE_PATH + (document.querySelector('meta[name="api-base"]')?.content || '');
+const BUILD_RELOAD_QUERY = 'cairnbin_build_reload';
+const BUILD_RELOAD_STORAGE = 'cairnbin_build_reload';
+const FETCH_TIMEOUT_MS = 30000;
+let pendingBuildStamp = '';
+let serverOnline = true;
+let reconnectBanner = null;
+let buildUpdateBanner = null;
+let buildReloadScheduled = false;
+let activeFetchCount = 0;
+const pendingBuildResponses = new WeakSet();
+const fetchTimeouts = new WeakMap();
+
+function pageHasDirtyForm() {
+    return Array.from(document.forms).some(form => form.dataset.dirty === 'true' || form.dataset.submitting === 'true');
+}
+
+document.addEventListener('input', event => {
+    const form = event.target instanceof Element ? event.target.closest('form') : null;
+    if (form) form.dataset.dirty = 'true';
+}, true);
+
+document.addEventListener('change', event => {
+    const form = event.target instanceof Element ? event.target.closest('form') : null;
+    if (form) form.dataset.dirty = 'true';
+}, true);
+
+function bannerSlot() {
+    return document.getElementById('pwa-update-banner-slot') || document.getElementById('banner-dock');
+}
+
+function showReconnectBanner() {
+    const slot = bannerSlot();
+    if (!slot || reconnectBanner) return;
+    reconnectBanner = document.createElement('div');
+    reconnectBanner.id = 'server-reconnecting-banner';
+    reconnectBanner.className = 'site-banner site-banner-warning';
+    reconnectBanner.setAttribute('role', 'status');
+    reconnectBanner.setAttribute('aria-live', 'polite');
+    const message = document.createElement('span');
+    message.className = 'site-banner-text';
+    message.textContent = t('reconnecting');
+    reconnectBanner.appendChild(message);
+    slot.appendChild(reconnectBanner);
+}
+
+function clearReconnectBanner() {
+    if (reconnectBanner) reconnectBanner.remove();
+    reconnectBanner = null;
+}
+
+function showBuildUpdateBanner() {
+    const slot = bannerSlot();
+    if (!slot || buildUpdateBanner) return;
+    buildUpdateBanner = document.createElement('div');
+    buildUpdateBanner.id = 'build-update-banner';
+    buildUpdateBanner.className = 'site-banner site-banner-info';
+    buildUpdateBanner.setAttribute('role', 'status');
+    buildUpdateBanner.setAttribute('aria-live', 'polite');
+    const message = document.createElement('span');
+    message.className = 'site-banner-text';
+    message.textContent = t('update_available');
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.className = 'btn btn-primary';
+    reload.textContent = t('update_now');
+    reload.addEventListener('click', () => reloadForNewBuild(true));
+    buildUpdateBanner.append(message, reload);
+    slot.appendChild(buildUpdateBanner);
+}
+
+function clearBuildReloadMarker() {
+    let storedTarget = '';
+    try {
+        const stored = window.sessionStorage.getItem(BUILD_RELOAD_STORAGE) || '';
+        const separator = stored.lastIndexOf(':');
+        if (separator >= 0) storedTarget = stored.slice(separator + 1);
+    } catch (_) {
+        // The URL marker below handles browsers that block session storage.
+    }
+    const url = new URL(window.location.href);
+    const queryTarget = url.searchParams.get(BUILD_RELOAD_QUERY) || '';
+    if ((storedTarget && storedTarget !== APP_BUILD) || (queryTarget && queryTarget !== APP_BUILD)) return;
+    try {
+        window.sessionStorage.removeItem(BUILD_RELOAD_STORAGE);
+    } catch (_) {
+        // The query marker below handles browsers that block session storage.
+    }
+    if (queryTarget) {
+        url.searchParams.delete(BUILD_RELOAD_QUERY);
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+}
+
+function reloadForNewBuild(explicit) {
+    if (!pendingBuildStamp || !serverOnline || buildReloadScheduled) return;
+    if (!explicit && pageHasDirtyForm()) {
+        showBuildUpdateBanner();
+        return;
+    }
+    const url = new URL(window.location.href);
+    if (!explicit && url.searchParams.has(BUILD_RELOAD_QUERY)) {
+        showBuildUpdateBanner();
+        return;
+    }
+    try {
+        const attempted = window.sessionStorage.getItem(BUILD_RELOAD_STORAGE);
+        if (!explicit && attempted === `${APP_BUILD}:${pendingBuildStamp}`) {
+            showBuildUpdateBanner();
+            return;
+        }
+        window.sessionStorage.setItem(BUILD_RELOAD_STORAGE, `${APP_BUILD}:${pendingBuildStamp}`);
+    } catch (_) {
+        if (!explicit) {
+            url.searchParams.set(BUILD_RELOAD_QUERY, pendingBuildStamp);
+            window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        }
+    }
+    buildReloadScheduled = true;
+    const registration = window.__swRegistration;
+    if (registration && registration.waiting && navigator.serviceWorker) {
+        serviceWorkerUpdateAccepted = true;
+        try {
+            registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        } catch (_) {
+            window.location.reload();
+            return;
+        }
+        window.setTimeout(() => window.location.reload(), 5000);
+        return;
+    }
+    window.location.reload();
+}
+
+function observeBuildStamp(stamp) {
+    if (!stamp) return;
+    if (APP_BUILD && stamp !== APP_BUILD) {
+        pendingBuildStamp = stamp;
+        const url = new URL(window.location.href);
+        if (pageHasDirtyForm() || url.searchParams.has(BUILD_RELOAD_QUERY)) showBuildUpdateBanner();
+        return;
+    }
+    if (APP_BUILD && stamp === APP_BUILD) {
+        pendingBuildStamp = '';
+        buildReloadScheduled = false;
+        clearBuildReloadMarker();
+    }
+}
+
+async function appFetch(input, options) {
+    activeFetchCount++;
+    const controller = new AbortController();
+    const opts = Object.assign({}, options || {});
+    const externalSignal = opts.signal;
+    let propagateAbort;
+    opts.signal = controller.signal;
+    if (externalSignal) {
+        if (externalSignal.aborted) controller.abort(externalSignal.reason);
+        else {
+            propagateAbort = () => controller.abort(externalSignal.reason);
+            externalSignal.addEventListener('abort', propagateAbort, { once: true });
+        }
+    }
+    const timeout = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    let response;
+    try {
+        response = await fetch(input, opts);
+        pendingBuildResponses.add(response);
+        fetchTimeouts.set(response, timeout);
+        observeBuildStamp(response.headers.get('X-Build'));
+        if (response.status >= 500) {
+            serverOnline = false;
+            showReconnectBanner();
+        } else if (response.ok) {
+            serverOnline = true;
+            clearReconnectBanner();
+        }
+        return response;
+    } catch (error) {
+        window.clearTimeout(timeout);
+        activeFetchCount = Math.max(0, activeFetchCount - 1);
+        serverOnline = false;
+        showReconnectBanner();
+        throw error;
+    } finally {
+        if (externalSignal && propagateAbort) externalSignal.removeEventListener('abort', propagateAbort);
+    }
+}
+
+function finishBuildAwareAction(response) {
+    if (response && pendingBuildResponses.delete(response)) {
+        window.clearTimeout(fetchTimeouts.get(response));
+        fetchTimeouts.delete(response);
+        activeFetchCount = Math.max(0, activeFetchCount - 1);
+    }
+    if (activeFetchCount === 0 && pendingBuildStamp && serverOnline) reloadForNewBuild(false);
+}
+
+let buildPollTimer = 0;
+let buildPollDelay = 1000;
+
+function scheduleBuildPoll(delay, respectRetryAfter) {
+    window.clearTimeout(buildPollTimer);
+    const jitter = delay * (0.8 + Math.random() * 0.4);
+    const jittered = respectRetryAfter ? Math.max(delay, Math.round(jitter)) : Math.max(1000, Math.round(jitter));
+    buildPollTimer = window.setTimeout(checkServerBuild, jittered);
+}
+
+function retryAfterMilliseconds(value) {
+    if (!value) return 0;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+    const date = Date.parse(value);
+    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+}
+
+async function checkServerBuild() {
+    if (!APP_API_BASE) {
+        scheduleBuildPoll(15000);
+        return;
+    }
+    if (document.visibilityState === 'hidden') {
+        scheduleBuildPoll(15000);
+        return;
+    }
+    let nextDelay = 15000;
+    let respectRetryAfter = false;
+    let response;
+    try {
+        response = await appFetch(`${APP_API_BASE}/server/version`, {
+            headers: { Accept: 'application/json' },
+        });
+        if (!response.ok) {
+            const retryAfter = retryAfterMilliseconds(response.headers.get('Retry-After'));
+            respectRetryAfter = retryAfter > 0;
+            nextDelay = retryAfter > 0
+                ? retryAfter
+                : Math.min(30000, Math.max(1000, buildPollDelay * 2));
+            if (response.body) await response.body.cancel().catch(() => {});
+            const error = new Error(`server status ${response.status}`);
+            error.retryAfter = retryAfter;
+            throw error;
+        }
+        await response.arrayBuffer();
+        buildPollDelay = 1000;
+        finishBuildAwareAction(response);
+    } catch (error) {
+        finishBuildAwareAction(response);
+        const retryAfter = Number(error.retryAfter);
+        respectRetryAfter = Number.isFinite(retryAfter) && retryAfter > 0;
+        nextDelay = Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter
+            : Math.min(30000, Math.max(1000, buildPollDelay));
+        buildPollDelay = Math.min(30000, buildPollDelay * 2);
+    }
+    scheduleBuildPoll(nextDelay, respectRetryAfter);
+}
+
+document.addEventListener('DOMContentLoaded', () => scheduleBuildPoll(1000), { once: true });
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') scheduleBuildPoll(1000);
+});
+window.addEventListener('online', () => scheduleBuildPoll(1000));
 
 // ─── i18n ─────────────────────────────────────────────────────────────────────
 
@@ -73,6 +344,7 @@ const APP_BASE_PATH = (document.querySelector('meta[name="app-baseurl"]')?.conte
 const I18N_FALLBACK = {
     update_available: 'A new version is available.',
     update_now: 'Update Now',
+    reconnecting: 'Reconnecting to the server…',
     dismiss: 'Dismiss',
     pwa_offline_title: 'Offline',
     pwa_offline_heading: 'You are offline',
@@ -395,6 +667,8 @@ if ('serviceWorker' in navigator) {
 
 // showUpdateBanner places the update prompt after server-rendered announcements.
 function showUpdateBanner(registration) {
+    const installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (!installed || buildUpdateBanner) return;
     if (document.getElementById('sw-update-banner')) return;
     const banner = document.createElement('div');
     banner.id = 'sw-update-banner';
@@ -589,22 +863,27 @@ document.addEventListener('DOMContentLoaded', () => {
             const next = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme()) + 1) % THEME_CYCLE.length];
             form.elements.theme.value = next;
             try {
-                const response = await fetch(form.action, {
+                let response;
+                try {
+                    response = await appFetch(form.action, {
                     method: 'POST',
                     body: new FormData(form),
                     credentials: 'same-origin',
                     redirect: 'manual'
-                });
-                if (response.status !== 303 && response.type !== 'opaqueredirect') {
-                    throw new Error(String(response.status));
+                    });
+                    if (response.status !== 303 && response.type !== 'opaqueredirect') {
+                        throw new Error(String(response.status));
+                    }
+                    document.documentElement.classList.remove(...THEME_CYCLE.map((theme) => `theme-${theme}`));
+                    document.documentElement.classList.add(`theme-${next}`);
+                    form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];
+                } catch (_) {
+                    finishBuildAwareAction(response);
+                    setSubmitBusy(form, false);
+                    form.submit();
+                    return;
                 }
-                document.documentElement.classList.remove(...THEME_CYCLE.map((theme) => `theme-${theme}`));
-                document.documentElement.classList.add(`theme-${next}`);
-                form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];
-            } catch (_) {
-                setSubmitBusy(form, false);
-                form.submit();
-                return;
+                finishBuildAwareAction(response);
             }
             setSubmitBusy(form, false);
         });
@@ -769,12 +1048,14 @@ async function fetchAPI(endpoint, options) {
             'Accept': 'application/json',
         },
     };
-    const response = await fetch(endpoint, Object.assign({}, defaults, opts));
+    const response = await appFetch(endpoint, Object.assign({}, defaults, opts));
     if (!response.ok) {
         const err = await response.json().catch(() => ({}));
+        finishBuildAwareAction(response);
         throw new Error(err.detail || err.error || t('api_error'));
     }
-    return response.json();
+    const data = await response.json().finally(() => finishBuildAwareAction(response));
+    return data;
 }
 
 // ─── Cookie consent & tracking (merged from consent.js) ───────────────────────
@@ -1363,8 +1644,8 @@ document.addEventListener('DOMContentLoaded', () => {
         app.innerHTML = html;
     }
 
-    fetch(specURL)
-        .then(function (r) { return r.json(); })
+    appFetch(specURL)
+        .then(function (r) { return r.json().finally(function () { finishBuildAwareAction(r); }); })
         .then(render)
         .catch(function (e) {
             app.innerHTML = '<p class="error-message">' + esc(t('load_spec_failed')) + ': ' + esc(String(e)) + '</p>';
@@ -1409,12 +1690,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         result.textContent = t('running');
         result.className = 'result-window';
-        fetch(apiURL, {
+        appFetch(apiURL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ query: query, variables: variables }),
         })
-            .then(function (r) { return r.json(); })
+            .then(function (r) { return r.json().finally(function () { finishBuildAwareAction(r); }); })
             .then(function (data) { showResult(data, !!data.errors); })
             .catch(function (e) { showResult({ errors: [{ message: String(e) }] }, true); });
     }

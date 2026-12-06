@@ -309,6 +309,9 @@ make test
 
 # Run the manual browser E2E suite (requires Docker and Chromium sidecar)
 bash tests/e2e.sh
+
+# Run one browser test by Go test name
+E2E_TEST_REGEX=TestTier3LongLinePasteScrollsWithinViewport bash tests/e2e.sh
 ```
 
 ### Run a local build in Docker

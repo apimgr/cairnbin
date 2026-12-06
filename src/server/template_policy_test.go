@@ -99,6 +99,30 @@ func TestFrontendValidationAndToastContracts(t *testing.T) {
 	}
 }
 
+func TestBuildUpdateRecoveryContract(t *testing.T) {
+	data, err := os.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	script := string(data)
+	for _, required := range []string{
+		"response.headers.get('X-Build')",
+		"const FETCH_TIMEOUT_MS = 30000",
+		"function pageHasDirtyForm()",
+		"function reloadForNewBuild(explicit)",
+		"response.headers.get('Retry-After')",
+		"buildPollDelay = Math.min(30000, buildPollDelay * 2)",
+		"scheduleBuildPoll(1000)",
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("app.js is missing update recovery contract %q", required)
+		}
+	}
+	if strings.Count(script, "await fetch(") != 1 {
+		t.Errorf("all frontend fetches must pass through the timeout and build detector; direct fetch calls = %d", strings.Count(script, "await fetch("))
+	}
+}
+
 func TestThemeTogglePersistsThroughItsCSRFFormWithoutReload(t *testing.T) {
 	data, err := os.ReadFile("static/js/app.js")
 	if err != nil {
@@ -202,6 +226,9 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 	head := read("template/partial/head.tmpl")
 	if !strings.Contains(head, `name="app-baseurl" content="{{.AssetPrefix}}"`) {
 		t.Error("head template is missing the request baseurl for frontend PWA registration")
+	}
+	if !strings.Contains(head, `name="api-base" content="{{.APIBase}}"`) {
+		t.Error("head template is missing the configured API base for update detection")
 	}
 	styles := read("static/css/components.css.tmpl")
 	if !strings.Contains(styles, `.banner-dock {`+"\n"+`  position: fixed;`) {

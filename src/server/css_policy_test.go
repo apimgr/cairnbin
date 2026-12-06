@@ -61,6 +61,32 @@ func TestCSSArchitectureAndTokenPolicy(t *testing.T) {
 	}
 }
 
+func TestCodeBlockContainsHorizontalOverflow(t *testing.T) {
+	raw, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	if err != nil {
+		t.Fatalf("read embedded component stylesheet: %v", err)
+	}
+	match := regexp.MustCompile(`(?s)\.code-block\s*\{([^}]*)\}`).FindSubmatch(raw)
+	if match == nil {
+		t.Fatal("component stylesheet has no .code-block rule")
+	}
+	declarations := string(match[1])
+	for _, declaration := range []struct {
+		property string
+		pattern  string
+	}{
+		{property: "min-width: 0", pattern: `min-width\s*:\s*0\s*;`},
+		{property: "max-width: 100%", pattern: `max-width\s*:\s*100%\s*;`},
+		{property: "overflow-x: auto", pattern: `overflow-x\s*:\s*auto\s*;`},
+		{property: "white-space: nowrap", pattern: `white-space\s*:\s*nowrap\s*;`},
+		{property: "-webkit-overflow-scrolling: touch", pattern: `-webkit-overflow-scrolling\s*:\s*touch\s*;`},
+	} {
+		if !regexp.MustCompile(declaration.pattern).MatchString(declarations) {
+			t.Errorf(".code-block must declare %s", declaration.property)
+		}
+	}
+}
+
 func TestTemplateClassesHaveStylesOrAreHooks(t *testing.T) {
 	classAttr := regexp.MustCompile(`\bclass\s*=\s*"([^"]*)"`)
 	goAction := regexp.MustCompile(`\{\{.*?\}\}`)

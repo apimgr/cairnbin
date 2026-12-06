@@ -1703,6 +1703,7 @@
   "js": {
     "update_available": "Une nouvelle version est disponible.",
     "update_now": "Mettre à jour",
+    "reconnecting": "Reconnexion au serveur…",
     "dismiss": "Ignorer",
     "copied": "Copié !",
     "copy": "Copier",

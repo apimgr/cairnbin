@@ -1703,6 +1703,7 @@
   "js": {
     "update_available": "يتوفر إصدار جديد.",
     "update_now": "تحديث الآن",
+    "reconnecting": "جارٍ إعادة الاتصال بالخادم…",
     "dismiss": "تجاهل",
     "copied": "تم النسخ!",
     "copy": "نسخ",

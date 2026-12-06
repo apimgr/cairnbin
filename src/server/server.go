@@ -1973,6 +1973,7 @@ func (s *Server) rateLimitMiddleware(rl *rateLimiter, class string) func(http.Ha
 
 func (s *Server) setupRoutes() {
 	r := s.router
+	r.Use(buildStampMiddleware)
 	r.Use(s.maxActiveRequestsMiddleware)
 	r.Use(headRequestMiddleware)
 

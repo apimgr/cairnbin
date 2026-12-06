@@ -18,6 +18,7 @@
 # Tiers 2/3 connect to the headless-shell service in the test compose stack.
 #
 # Usage: bash tests/e2e.sh [--keep]
+# Set E2E_TEST_REGEX to run a selected Go test instead of the full suite.
 # Options:
 #   --keep   Do not tear down the stack / temp dir after the test run
 
@@ -44,6 +45,7 @@ E2E_ARTIFACT_DIR=""
 E2E_KEEP=false
 E2E_ERRORS=0
 E2E_TEST_PID=""
+E2E_TEST_REGEX="${E2E_TEST_REGEX:-}"
 
 if [[ -z "${E2E_PROJECT_ORG}" || -z "${E2E_INTERNAL_NAME}" || -z "${E2E_PROJECT_NAME}" ]]; then
   printf '[FAIL] project_org, internal_name, and project_name must be set in IDEA.md\n' >&2
@@ -202,6 +204,10 @@ fi
 E2E_BROWSER_URL="http://${E2E_BROWSER_IP}:9222"
 (
   cd -- "${E2E_PROJECT_DIR}"
+  E2E_GO_TEST_ARGS=()
+  if [[ -n "${E2E_TEST_REGEX}" ]]; then
+    E2E_GO_TEST_ARGS=(-run "${E2E_TEST_REGEX}")
+  fi
   bash "${HOME}/.codex/hooks/test-lint-run.sh" test -- docker run --rm --no-healthcheck \
     --name "cairnbin-e2e-runner-$$" --network cairnbin \
     --label=cairnbin.e2e.runner=true --network-alias=cairnbin-e2e-runner \
@@ -215,7 +221,7 @@ E2E_BROWSER_URL="http://${E2E_BROWSER_IP}:9222"
     -e E2E_READY_FILE=/e2e/ready -e E2E_SERVER_IP_FILE=/e2e/server-ip \
     -e CAIRNBIN_E2E_UPDATE_API_URL=http://cairnbin-e2e-runner:64980/update \
     -e E2E_BROWSER_URL="${E2E_BROWSER_URL}" -e E2E_ARTIFACT_DIR=/artifacts \
-    casjaysdev/go:latest go test -tags e2e -count=1 ./tests/e2e/...
+    casjaysdev/go:latest go test -tags e2e -count=1 "${E2E_GO_TEST_ARGS[@]}" ./tests/e2e/...
 ) >"${E2E_TEMP_DIR}/e2e.log" 2>&1 &
 E2E_TEST_PID=$!
 E2E_FIXTURES_READY=false

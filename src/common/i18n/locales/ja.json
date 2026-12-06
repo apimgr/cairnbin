@@ -1703,6 +1703,7 @@
   "js": {
     "update_available": "新しいバージョンが利用可能です。",
     "update_now": "今すぐ更新",
+    "reconnecting": "サーバーに再接続しています…",
     "dismiss": "閉じる",
     "copied": "コピーしました！",
     "copy": "コピー",

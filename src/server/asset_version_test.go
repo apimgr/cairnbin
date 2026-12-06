@@ -53,6 +53,21 @@ func TestSetHTMLCacheHeaders(t *testing.T) {
 	}
 }
 
+func TestBuildStampMiddleware(t *testing.T) {
+	buildinfo.Set("1.0.0", "abcdef0")
+	handler := buildStampMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/server/version", nil))
+	if got, want := rec.Header().Get("X-Build"), buildinfo.AssetStamp(); got != want {
+		t.Fatalf("X-Build = %q, want %q", got, want)
+	}
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+}
+
 // buildCookie extracts the build-stamp cookie from a recorded response.
 func buildCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()

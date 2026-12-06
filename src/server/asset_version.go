@@ -52,6 +52,15 @@ func setHTMLCacheHeaders(w http.ResponseWriter) {
 	w.Header().Set("ETag", `"`+buildinfo.AssetStamp()+`"`)
 }
 
+// buildStampMiddleware lets an open page discover a restart or deployed build
+// from API responses without polling HTML or relying on service-worker timing.
+func buildStampMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Build", buildinfo.AssetStamp())
+		next.ServeHTTP(w, r)
+	})
+}
+
 // versionPurge is the forced recovery path for a browser already holding
 // caches from an older build: a mismatched `cairnbin_build` cookie triggers
 // `Clear-Site-Data: "cache", "storage"`, evicting the HTTP cache, the Cache API

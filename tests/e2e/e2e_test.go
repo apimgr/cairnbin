@@ -2545,6 +2545,51 @@ func TestTier3PasteViewsWithJavaScript(t *testing.T) {
 	}
 }
 
+func TestTier3LongLinePasteScrollsWithinViewport(t *testing.T) {
+	base := baseURL(t)
+	id, _ := createPaste(t, base, map[string]interface{}{
+		"content": strings.Repeat("longlinewithoutspaces-", 32),
+		"syntax":  "text",
+	})
+	ctx, cancel := browserContext(t)
+	defer cancel()
+	var layoutJSON string
+	if err := chromedp.Run(ctx,
+		emulation.SetDeviceMetricsOverride(320, 812, 1, false),
+		chromedp.Navigate(base+"/"+id),
+		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
+		chromedp.Evaluate(`(() => { const block = document.querySelector('#paste-code'); const rect = block.getBoundingClientRect(); const offenders = Array.from(document.querySelectorAll('body *')).filter(el => !el.closest('.code-block') && !(el.closest('.nav-panel') && !document.querySelector('.nav-checkbox:checked'))).map(el => { const r = el.getBoundingClientRect(); return {tag: el.tagName, id: el.id, className: typeof el.className === 'string' ? el.className : '', left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width)}; }).filter(el => el.right > window.innerWidth || el.left < 0).slice(0, 10); return JSON.stringify({innerWidth: window.innerWidth, documentWidth: document.documentElement.scrollWidth, left: rect.left, right: rect.right, scrollWidth: block.scrollWidth, clientWidth: block.clientWidth, overflowX: getComputedStyle(block).overflowX, offenders}); })()`, &layoutJSON),
+	); err != nil {
+		t.Fatalf("inspect long-line paste at 320px: %v", err)
+	}
+	var layout struct {
+		InnerWidth    int     `json:"innerWidth"`
+		DocumentWidth int     `json:"documentWidth"`
+		Left          float64 `json:"left"`
+		Right         float64 `json:"right"`
+		ScrollWidth   int     `json:"scrollWidth"`
+		ClientWidth   int     `json:"clientWidth"`
+		OverflowX     string  `json:"overflowX"`
+		Offenders     []struct {
+			Tag       string `json:"tag"`
+			ID        string `json:"id"`
+			ClassName string `json:"className"`
+			Left      int    `json:"left"`
+			Right     int    `json:"right"`
+			Width     int    `json:"width"`
+		} `json:"offenders"`
+	}
+	if err := json.Unmarshal([]byte(layoutJSON), &layout); err != nil {
+		t.Fatalf("decode long-line paste layout %q: %v", layoutJSON, err)
+	}
+	if layout.DocumentWidth > layout.InnerWidth || layout.Left < 0 || layout.Right > float64(layout.InnerWidth) {
+		t.Errorf("long-line paste escapes the 320px viewport: %+v", layout)
+	}
+	if layout.ScrollWidth <= layout.ClientWidth || layout.OverflowX != "auto" {
+		t.Errorf("long-line paste does not scroll inside its code block: %+v", layout)
+	}
+}
+
 func TestTier3PasteExpiryAndBurnWithJavaScript(t *testing.T) {
 	base := baseURL(t)
 	burnID, _ := createPaste(t, base, map[string]interface{}{"content": "tier 3 burn after one read", "burn_after": 1, "expires_in": "never"})
@@ -2791,7 +2836,7 @@ func TestTier3ResponsiveHeaderAndPreferencesHub(t *testing.T) {
 			chromedp.Navigate(base+"/"),
 			chromedp.WaitReady("body", chromedp.ByQuery),
 			chromedp.Sleep(50*time.Millisecond),
-			chromedp.Evaluate(`(() => { const header = document.querySelector('.header'); const nav = document.querySelector('#navigation'); const toggle = document.querySelector('.nav-toggle'); const navDisplay = getComputedStyle(nav).display; const toggleDisplay = getComputedStyle(toggle).display; const collapsed = document.documentElement.classList.contains('nav-collapsed'); let fits = true; if (window.innerWidth >= 768) { header.classList.add('nav-measure'); const needed = nav.offsetWidth; header.classList.remove('nav-measure'); const style = getComputedStyle(header); const gap = parseFloat(style.columnGap) || 0; const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0); const available = header.clientWidth - padding - header.querySelector('.site-brand').offsetWidth - header.querySelector('.site-header-actions').offsetWidth - gap * 2; fits = needed <= available; } return JSON.stringify({innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, nav: navDisplay, toggle: toggleDisplay, collapsed, fits, containerWidth: document.querySelector('main .container').getBoundingClientRect().width}); })()`, &stateJSON),
+			chromedp.Evaluate(`(() => { const header = document.querySelector('.site-header'); const nav = document.querySelector('#navigation'); const toggle = document.querySelector('.nav-toggle'); const navDisplay = getComputedStyle(nav).display; const toggleDisplay = getComputedStyle(toggle).display; const collapsed = document.documentElement.classList.contains('nav-collapsed'); let fits = true; if (window.innerWidth >= 768) { header.classList.add('nav-measure'); const needed = nav.offsetWidth; header.classList.remove('nav-measure'); const style = getComputedStyle(header); const gap = parseFloat(style.columnGap) || 0; const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0); const available = header.clientWidth - padding - header.querySelector('.site-brand').offsetWidth - header.querySelector('.site-header-actions').offsetWidth - gap * 2; fits = needed <= available; } return JSON.stringify({innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, nav: navDisplay, toggle: toggleDisplay, collapsed, fits, containerWidth: document.querySelector('main .container').getBoundingClientRect().width}); })()`, &stateJSON),
 		); err != nil {
 			t.Errorf("inspect home layout at %dpx: %v", width, err)
 			continue
