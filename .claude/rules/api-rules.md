@@ -8,6 +8,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ALWAYS match the route inventory in IDEA.md and the template routes in AI.md.
+- Parse the methoded AI.md route tables by their column headers; do not infer routes from prose or methodless tables.
 - ALWAYS apply specified content negotiation, status codes, error shapes, CORS, and auth behavior.
 - Keep public endpoints public only where specified; enforce ownership/operator token rules on protected actions.
 - Use TLS 1.2+ and the documented certificate/Let's Encrypt lifecycle.

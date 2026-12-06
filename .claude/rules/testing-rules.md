@@ -12,6 +12,9 @@
 - ALWAYS keep documentation navigation and pages aligned with docs/ and actual behavior.
 - ALWAYS maintain translation parity across both binaries and all shipped user-facing content.
 - ALWAYS preserve accessibility, language selection, RTL handling, and English fallback behavior.
+- Write tests from observable AI.md rules; test required ordering and each defined UI state, not just the final outcome.
+- Homepage tests assert the declared data model and exact shared component structure, including that undeclared features are absent.
+- Duplicate state-changing HTML POSTs replay their original response without repeating the action; test single and concurrent duplicates.
 - Keep test resources under the project-scoped temp root and clean only task-owned resources.
 
 ## KEY RULES SUMMARY

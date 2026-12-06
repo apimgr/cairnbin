@@ -13,6 +13,10 @@
 - Use logical properties for direction-dependent styles; uniform all-side shorthands are allowed. Radius tokens map 2px to `--radius-sm` and 4px to `--radius-base`.
 - ALWAYS provide accessible controls, keyboard operation, visible focus, and reduced-motion behavior.
 - Keep page content sourced from IDEA.md and translate all user-facing text.
+- Preserve existing workflows when a feature moves to another page; do not silently remove it.
+- The homepage renders only its IDEA.md data using the exact shared-component markup in AI.md; project capabilities belong on the about page.
+- Every POST form carries a random single-use `submit_id`; server replays its first result for repeats within ten minutes.
+- Every submit button shows its busy state without becoming disabled, and forms still work without JavaScript.
 - Preserve mounted-base-path correctness for links, assets, forms, and the PWA.
 
 ## KEY RULES SUMMARY
