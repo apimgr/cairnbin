@@ -11,10 +11,24 @@ import (
 )
 
 type homepageData struct {
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	Actions     []homepageAction  `json:"actions"`
-	Sections    []homepageSection `json:"sections"`
+	Title         string            `json:"title"`
+	Description   string            `json:"description"`
+	Badge         *homepageBadge    `json:"badge"`
+	LeadComponent *string           `json:"lead_component"`
+	Actions       []homepageAction  `json:"actions"`
+	Stats         []homepageStat    `json:"stats"`
+	Sections      []homepageSection `json:"sections"`
+}
+
+type homepageBadge struct {
+	Label  string `json:"label"`
+	Status string `json:"status"`
+}
+
+type homepageStat struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 type homepageAction struct {
@@ -70,6 +84,7 @@ func (s *Server) resolveHomepage(r *http.Request) (homepageData, error) {
 		Title:       i18n.TranslateFormat(lang, "homepage.title", i18n.Args("project_name", footerProjectName)),
 		Description: i18n.Translate(lang, "homepage.description"),
 		Actions:     make([]homepageAction, 0, len(homepageActionDefinitions)),
+		Stats:       make([]homepageStat, 0),
 		Sections:    make([]homepageSection, 0, len(homepageSectionDefinitions)),
 	}
 	for _, definition := range homepageActionDefinitions {

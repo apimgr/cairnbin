@@ -1724,17 +1724,40 @@ func TestHandleHomepageAPI(t *testing.T) {
 	var body struct {
 		OK   bool `json:"ok"`
 		Data struct {
-			Title       string        `json:"title"`
-			Description string        `json:"description"`
-			Actions     []interface{} `json:"actions"`
-			Sections    []interface{} `json:"sections"`
+			Title         string        `json:"title"`
+			Description   string        `json:"description"`
+			Badge         interface{}   `json:"badge"`
+			LeadComponent interface{}   `json:"lead_component"`
+			Actions       []interface{} `json:"actions"`
+			Stats         []interface{} `json:"stats"`
+			Sections      []interface{} `json:"sections"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode homepage response: %v", err)
 	}
-	if !body.OK || body.Data.Title != "Paste Sharing" || body.Data.Description == "" || len(body.Data.Actions) != 2 || len(body.Data.Sections) != 0 {
+	if !body.OK || body.Data.Title != "Paste Sharing" || body.Data.Description == "" {
 		t.Fatalf("homepage response = %#v, want the declared localized homepage model", body)
+	}
+	if body.Data.Badge != nil || body.Data.LeadComponent != nil || len(body.Data.Actions) != 2 || len(body.Data.Stats) != 0 || body.Data.Stats == nil || len(body.Data.Sections) != 0 || body.Data.Sections == nil {
+		t.Fatalf("homepage optional fields = %#v, want null badge and lead plus empty arrays", body.Data)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode homepage envelope fields: %v", err)
+	}
+	var dataFields map[string]json.RawMessage
+	if err := json.Unmarshal(envelope["data"], &dataFields); err != nil {
+		t.Fatalf("decode homepage data fields: %v", err)
+	}
+	wantFields := []string{"title", "description", "badge", "lead_component", "actions", "stats", "sections"}
+	if len(dataFields) != len(wantFields) {
+		t.Fatalf("homepage fields = %#v, want exactly %#v", dataFields, wantFields)
+	}
+	for _, key := range wantFields {
+		if _, ok := dataFields[key]; !ok {
+			t.Errorf("homepage response is missing required field %q", key)
+		}
 	}
 }
 
