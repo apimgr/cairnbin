@@ -34,7 +34,6 @@
               </dl>
               <form method="POST" action="{{ path "/server/contact" }}{{if .SecurityMode}}?security_id={{.SecurityID}}{{end}}">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-                <input type="hidden" name="submit_id" value="{{submitID}}">
                 <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
                 <input type="hidden" name="website" value="">
                 <input type="hidden" name="review_token" value="{{.ReviewToken}}">
@@ -51,7 +50,6 @@
           <div class="alert alert-info" role="status">{{t .Lang "contact.security_mode"}}</div>
           <form method="POST" action="{{ path "/server/contact" }}?security_id={{.SecurityID}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
             <input type="hidden" name="step" value="submit">
             <div hidden aria-hidden="true">
@@ -209,7 +207,6 @@
           {{else if .FormEnabled}}
           <form method="POST" action="{{ path "/server/contact" }}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
             <input type="hidden" name="step" value="submit">
             <div hidden aria-hidden="true">

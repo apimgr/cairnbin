@@ -4616,22 +4616,6 @@ func TestGraphQLAliasMatchesVersionedRoute(t *testing.T) {
 		t.Errorf("alias headers differ from canonical: alias=%v canonical=%v", responses[1].Header(), responses[0].Header())
 	}
 	canonical, alias := responses[0].Body.String(), responses[1].Body.String()
-	submitIDPattern := regexp.MustCompile(`name="submit_id" value="([^"]+)"`)
-	canonicalIDs := submitIDPattern.FindAllStringSubmatch(canonical, -1)
-	aliasIDs := submitIDPattern.FindAllStringSubmatch(alias, -1)
-	if len(canonicalIDs) != len(aliasIDs) {
-		t.Fatalf("submit ID counts differ: canonical=%d alias=%d", len(canonicalIDs), len(aliasIDs))
-	}
-	for index := range canonicalIDs {
-		if !validSubmitID(canonicalIDs[index][1]) || !validSubmitID(aliasIDs[index][1]) {
-			t.Errorf("route rendered invalid submit IDs")
-		}
-		if canonicalIDs[index][1] == aliasIDs[index][1] {
-			t.Errorf("separate page renders reused submit ID %q", canonicalIDs[index][1])
-		}
-	}
-	canonical = submitIDPattern.ReplaceAllString(canonical, `name="submit_id" value="<submit_id>"`)
-	alias = submitIDPattern.ReplaceAllString(alias, `name="submit_id" value="<submit_id>"`)
 	if alias != canonical {
 		index := 0
 		for index < len(canonical) && index < len(alias) && canonical[index] == alias[index] {

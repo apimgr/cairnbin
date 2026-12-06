@@ -284,10 +284,14 @@ func (s *Server) preferencesPageData(r *http.Request, theme, lang string) map[st
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		if primary, db, ok := s.requireOwnerForPage(r); ok {
 			data["HasOwnerPrimary"] = true
+			data["IsSystemOwner"] = primary.OwnerID == "system"
 			data["OwnerDefaultVisibility"] = ownerDefaultVisibility(db, primary.OwnerID)
 			tokens, err := db.ListOwnerTokens(primary.OwnerID)
 			if err == nil {
-				items := make([]map[string]any, 0, len(tokens))
+				items := make([]map[string]any, 0, len(tokens)+1)
+				if primary.OwnerID == "system" {
+					items = append(items, tokenSummary(primary))
+				}
 				hasLinkedTokens := false
 				linkedTokenCount := 0
 				for _, token := range tokens {

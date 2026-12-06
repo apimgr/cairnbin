@@ -42,7 +42,6 @@
 
         <form id="paste-form" class="stack" action="{{ path "/pastes" }}" method="POST" enctype="multipart/form-data">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="submit_id" value="{{submitID}}">
           <div class="grid">
             <div class="form-group">
               <label for="title" class="form-group-label">{{t .Lang "paste.title_optional"}}</label>

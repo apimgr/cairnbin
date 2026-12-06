@@ -120,6 +120,40 @@ func TestCreatePaste_JSON(t *testing.T) {
 	}
 }
 
+func TestCreatePasteWithOperatorTokenUsesSystemOwner(t *testing.T) {
+	db := newTestDB(t)
+	operatorToken := "adm_" + strings.Repeat("x", 32)
+	h := handler.NewPasteHandler(db, "", sha256.Sum256([]byte(operatorToken)))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/pastes", strings.NewReader(`{"content":"operator paste"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+operatorToken)
+	response := httptest.NewRecorder()
+	h.CreatePaste(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("operator create status = %d: %s", response.Code, response.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode operator create response: %v", err)
+	}
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("create response data has type %T", body["data"])
+	}
+	if _, hasToken := data["owner_token"]; hasToken {
+		t.Fatal("operator token was incorrectly returned as a newly issued owner token")
+	}
+	id, ok := data["id"].(string)
+	if !ok || id == "" {
+		t.Fatalf("operator paste ID = %v", data["id"])
+	}
+	paste, err := db.GetPasteByID(id)
+	if err != nil || paste == nil || paste.OwnerID != "system" {
+		t.Fatalf("operator paste = %#v, %v; want system owner", paste, err)
+	}
+}
+
 func TestCreatePasteUsesAndUpdatesOwnerDefaultVisibility(t *testing.T) {
 	h, db := newTestHandler(t)
 	ownerDB := db.(database.OwnerDB)

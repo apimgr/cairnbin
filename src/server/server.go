@@ -334,9 +334,9 @@ type Server struct {
 	captchaChallenges  map[string]simpleCaptchaState
 	contactSpamMu      sync.Mutex
 	contactSpam        *contactSpamState
-	submitReplayMu     sync.Mutex
-	submitReplay       map[string]*submitReplayEntry
-	submitReplayNow    func() time.Time
+	inFlightMu         sync.Mutex
+	inFlight           map[string]*inFlightEntry
+	inFlightRetention  time.Duration
 	restoreFailLimiter *rateLimiter
 	version            string
 	commitID           string
@@ -1299,9 +1299,6 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		"healthDegradedReasonLabel": func(lang, reason string) string {
 			return healthDegradedReasonLabel(lang, reason)
 		},
-		"submitID": func() (string, error) {
-			return newSubmitID()
-		},
 		"trackingEnabled": func() bool {
 			return s.liveCfg().Server.Tracking.Enabled()
 		},
@@ -2030,7 +2027,7 @@ func (s *Server) setupRoutes() {
 	r.Use(s.maxRequestBodyMiddleware)
 	r.Use(s.contactBodyLimitMiddleware)
 	r.Use(s.csrfMiddleware)
-	r.Use(s.submitReplayMiddleware)
+	r.Use(s.inFlightGuardMiddleware)
 	r.Use(s.corsMiddleware)
 	// Subdomain compat-target route gating (not part of the numbered PART 5/12
 	// middleware chain — project-specific route shaping). Runs after
@@ -5433,8 +5430,8 @@ func (s *Server) removePageData(r *http.Request, id, message string, success boo
 	}
 	for _, cookie := range s.ownerTokenCookies(r) {
 		hash := sha256.Sum256([]byte(cookie.Value))
-		record, err := ownerTokenByHash(db, hash, httputil.IsHeadRequest(r))
-		if err != nil || record.Kind != "primary" || s.db.VerifyAPIToken(hash, "paste", id) != nil {
+		record, err := s.ownerTokenRecordByHash(db, hash, httputil.IsHeadRequest(r))
+		if err != nil || record.Kind != "primary" || (record.OwnerID != "system" && s.db.VerifyAPIToken(hash, "paste", id) != nil) {
 			continue
 		}
 		data["OwnerTokenSaved"] = true
@@ -7597,7 +7594,7 @@ func (s *Server) injectOwnerTokenData(r *http.Request, data map[string]interface
 	for _, c := range s.ownerTokenCookies(r) {
 		tokenHash := sha256.Sum256([]byte(c.Value))
 		if db, ok := s.ownerDB(); ok {
-			if rec, err := ownerTokenByHash(db, tokenHash, httputil.IsHeadRequest(r)); err == nil && rec.Kind == "primary" {
+			if rec, err := s.ownerTokenRecordByHash(db, tokenHash, httputil.IsHeadRequest(r)); err == nil && rec.Kind == "primary" {
 				data["HasOwnerToken"] = true
 				if data["OwnerTokenLast4"] == "" {
 					data["OwnerTokenLast4"] = rec.TokenSuffix

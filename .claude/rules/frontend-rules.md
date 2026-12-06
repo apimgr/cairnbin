@@ -15,7 +15,7 @@
 - Keep page content sourced from IDEA.md and translate all user-facing text.
 - Preserve existing workflows when a feature moves to another page; do not silently remove it.
 - The homepage renders only its IDEA.md data using the exact shared-component markup in AI.md; project capabilities belong on the about page.
-- Every POST form carries a random single-use `submit_id`; server replays its first result for repeats within ten minutes.
+- The frontend locks a form while its POST is in flight. The server coalesces identical concurrent POSTs for the same session or owner cookie (or anonymous client IP), method, path and body, replays the same response, then forgets the completed key after five seconds; no hidden replay token is used.
 - Every submit button shows its busy state without becoming disabled, and forms still work without JavaScript.
 - Preserve mounted-base-path correctness for links, assets, forms, and the PWA.
 

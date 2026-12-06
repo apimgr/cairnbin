@@ -138,6 +138,34 @@ func (s *Server) ownerDB() (database.OwnerDB, bool) {
 	return db, ok
 }
 
+func (s *Server) operatorOwnerRecord() *database.APITokenRecord {
+	token := s.liveCfg().Server.Token
+	var zero [32]byte
+	if s.operatorTokenHash == zero || len(token) < 4 {
+		return nil
+	}
+	return &database.APITokenRecord{
+		PublicID:     "system-primary",
+		OwnerID:      "system",
+		Kind:         "primary",
+		Scope:        "global",
+		TokenPrefix:  "adm_",
+		TokenSuffix:  token[len(token)-4:],
+		ResourceType: "owner",
+		ResourceID:   "system",
+	}
+}
+
+func (s *Server) ownerTokenRecordByHash(db database.OwnerDB, hash [32]byte, readOnly bool) (*database.APITokenRecord, error) {
+	var zero [32]byte
+	if s.operatorTokenHash != zero && subtle.ConstantTimeCompare(hash[:], s.operatorTokenHash[:]) == 1 {
+		if record := s.operatorOwnerRecord(); record != nil {
+			return record, nil
+		}
+	}
+	return ownerTokenByHash(db, hash, readOnly)
+}
+
 // ownerCredential resolves a primary or linked token. API handlers accept a
 // bearer token only; browser management actions use the HttpOnly owner cookie.
 func (s *Server) ownerCredential(r *http.Request) (*database.APITokenRecord, error) {
@@ -153,7 +181,7 @@ func (s *Server) ownerCredential(r *http.Request) (*database.APITokenRecord, err
 		}
 	} else {
 		for _, cookie := range s.ownerTokenCookies(r) {
-			rec, err := ownerTokenByHash(db, sha256.Sum256([]byte(cookie.Value)), httputil.IsHeadRequest(r))
+			rec, err := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(cookie.Value)), httputil.IsHeadRequest(r))
 			if err == nil {
 				return rec, nil
 			}
@@ -162,7 +190,7 @@ func (s *Server) ownerCredential(r *http.Request) (*database.APITokenRecord, err
 	if raw == "" {
 		return nil, fmt.Errorf("unauthorized")
 	}
-	rec, err := ownerTokenByHash(db, sha256.Sum256([]byte(raw)), httputil.IsHeadRequest(r))
+	rec, err := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(raw)), httputil.IsHeadRequest(r))
 	if err != nil {
 		return nil, fmt.Errorf("unauthorized")
 	}
@@ -182,7 +210,7 @@ func (s *Server) requireOwnerForPage(r *http.Request) (*database.APITokenRecord,
 		return nil, nil, false
 	}
 	for _, c := range s.ownerTokenCookies(r) {
-		rec, err := ownerTokenByHash(db, sha256.Sum256([]byte(c.Value)), httputil.IsHeadRequest(r))
+		rec, err := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(c.Value)), httputil.IsHeadRequest(r))
 		if err == nil && rec.Kind == "primary" {
 			return rec, db, true
 		}
@@ -223,6 +251,9 @@ func (s *Server) handleOwnerTokensAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	primaryToken := map[string]any{}
+	if primary.OwnerID == "system" {
+		primaryToken = tokenSummary(primary)
+	}
 	linked := make([]map[string]any, 0, len(tokens))
 	for _, t := range tokens {
 		if t.Kind == "primary" {
@@ -245,11 +276,19 @@ func tokenSummary(t *database.APITokenRecord) map[string]any {
 	} else if t.ExpiresAt != nil && !t.ExpiresAt.After(time.Now()) {
 		status = "expired"
 	}
-	masked := "own_...????"
-	if len(t.TokenSuffix) == 4 {
-		masked = "own_..." + t.TokenSuffix
+	prefix := "own_"
+	if separator := strings.IndexByte(t.TokenPrefix, '_'); separator >= 0 {
+		prefix = t.TokenPrefix[:separator+1]
 	}
-	return map[string]any{"id": t.PublicID, "kind": t.Kind, "scope": t.Scope, "name": t.Name, "token_masked": masked, "token_last4": t.TokenSuffix, "created_at": t.CreatedAt.UTC().Format(time.RFC3339), "last_used_at": utcTimeValue(t.LastUsedAt), "expires_at": utcTimeValue(t.ExpiresAt), "status": status}
+	masked := prefix + "...????"
+	if len(t.TokenSuffix) == 4 {
+		masked = prefix + "..." + t.TokenSuffix
+	}
+	var createdAt any
+	if !t.CreatedAt.IsZero() {
+		createdAt = t.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	return map[string]any{"id": t.PublicID, "kind": t.Kind, "scope": t.Scope, "name": t.Name, "token_masked": masked, "token_last4": t.TokenSuffix, "created_at": createdAt, "last_used_at": utcTimeValue(t.LastUsedAt), "expires_at": utcTimeValue(t.ExpiresAt), "status": status}
 }
 
 func utcTimeValue(value *time.Time) any {
@@ -262,6 +301,10 @@ func utcTimeValue(value *time.Time) any {
 func (s *Server) revealOwnerPrimary(w http.ResponseWriter, r *http.Request) (string, bool) {
 	primary, _, ok := s.requirePrimaryOwner(w, r)
 	if !ok {
+		return "", false
+	}
+	if primary.OwnerID == "system" {
+		s.renderErrorPage(w, r, http.StatusForbidden, "The system token cannot be revealed here")
 		return "", false
 	}
 	key, err := s.liveCfg().EncryptionKey()
@@ -327,6 +370,10 @@ func createOwnerCredential() (string, [32]byte, string, error) {
 func (s *Server) rotateOwnerPrimary(w http.ResponseWriter, r *http.Request) (string, *database.APITokenRecord, bool) {
 	primary, db, ok := s.requirePrimaryOwner(w, r)
 	if !ok {
+		return "", nil, false
+	}
+	if primary.OwnerID == "system" {
+		s.renderErrorPage(w, r, http.StatusForbidden, "The system token cannot be rotated here")
 		return "", nil, false
 	}
 	token, sum, prefix, err := createOwnerCredential()
@@ -466,6 +513,10 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if primary.OwnerID == "system" {
+		s.tokenActionError(w, r, http.StatusForbidden, "the system owner cannot be revoked")
+		return
+	}
 	confirm := ""
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		var body struct {
@@ -515,7 +566,7 @@ func (s *Server) tokenAuditIssue(r *http.Request, ownerID, prefix string) {
 }
 
 func (s *Server) tokenAuditOwnerDetails(r *http.Request, ownerID, event string, details map[string]any) {
-	actor := audit.Actor{Type: "owner", ID: ownerID}
+	actor := s.ownerAuditActor(r, ownerID)
 	s.auditLog(r, audit.Entry{Event: event, Category: "security", Severity: audit.SeverityInfo, Actor: actor, Result: audit.ResultSuccess, Target: &audit.Target{Type: "owner", ID: ownerID}, Details: details})
 }
 
@@ -657,7 +708,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 		s.renderErrorPage(w, r, http.StatusBadRequest, "Invalid primary token")
 		return
 	}
-	rec, err := db.GetOwnerTokenByHash(sha256.Sum256([]byte(value)))
+	rec, err := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(value)), false)
 	if err != nil || rec.Kind != "primary" {
 		if s.ownerRestoreFailureLimited(w, r, value, err != nil) {
 			return
@@ -667,13 +718,13 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 	}
 	var current *database.APITokenRecord
 	for _, cookie := range s.ownerTokenCookies(r) {
-		candidate, lookupErr := db.GetOwnerTokenByHashReadOnly(sha256.Sum256([]byte(cookie.Value)))
+		candidate, lookupErr := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(cookie.Value)), true)
 		if lookupErr == nil && candidate.Kind == "primary" {
 			current = candidate
 			break
 		}
 	}
-	if current != nil && current.OwnerID != rec.OwnerID {
+	if current != nil && current.OwnerID != rec.OwnerID && current.OwnerID != "system" && rec.OwnerID != "system" {
 		maxLinked := s.liveCfg().Server.Tokens.MaxLinked
 		if maxLinked <= 0 {
 			maxLinked = 25
@@ -779,11 +830,21 @@ func (s *Server) tokenAuditOwner(r *http.Request, ownerID, event, kind, prefix s
 	if prefix != "" {
 		details["token_prefix"] = prefix
 	}
-	actor := audit.Actor{Type: "anonymous"}
-	if ownerID != "" {
-		actor = audit.Actor{Type: "owner", ID: ownerID}
-	}
+	actor := s.ownerAuditActor(r, ownerID)
 	s.auditLog(r, audit.Entry{Event: event, Category: "security", Severity: audit.SeverityInfo, Actor: actor, Result: audit.ResultSuccess, Target: &audit.Target{Type: "owner", ID: ownerID}, Details: details})
+}
+
+func (s *Server) ownerAuditActor(r *http.Request, ownerID string) audit.Actor {
+	if ownerID == "system" {
+		if rec, err := s.ownerCredential(r); err == nil && rec.OwnerID == "system" && rec.TokenPrefix != "adm_" {
+			return audit.Actor{Type: "operator:" + rec.TokenPrefix}
+		}
+		return audit.Actor{Type: "operator"}
+	}
+	if ownerID != "" {
+		return audit.Actor{Type: "owner", ID: ownerID}
+	}
+	return audit.Actor{Type: "anonymous"}
 }
 
 func (s *Server) ownerTokenByID(db database.OwnerDB, ownerID, publicID string) (*database.APITokenRecord, error) {
@@ -1172,7 +1233,7 @@ func (s *Server) ownerCookieMiddleware(next http.Handler) http.Handler {
 				valid := false
 				if db, ok := s.ownerDB(); ok {
 					for _, c := range cookies {
-						rec, lookupErr := ownerTokenByHash(db, sha256.Sum256([]byte(c.Value)), httputil.IsHeadRequest(r))
+						rec, lookupErr := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(c.Value)), httputil.IsHeadRequest(r))
 						if lookupErr == nil && rec.Kind == "primary" {
 							s.setOwnerCookie(w, r, c.Value)
 							valid = true

@@ -27,10 +27,10 @@
         {{end}}
         {{end}}
         <p class="form-group-help">{{tf .Lang "preferences.owner_primary_help" "resources" .ResourceLabelPlural}}</p>
+        {{if not .IsSystemOwner}}
         <div class="cluster">
           <form method="post" action="{{ path "/server/preferences/token/reveal" }}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <button type="submit" class="btn btn-secondary">{{t .Lang "preferences.owner_reveal"}}</button>
           </form>
           <button type="button" class="btn btn-secondary" popovertarget="rotate-primary">{{t .Lang "preferences.owner_rotate"}}</button>
@@ -38,12 +38,12 @@
             <p>{{t .Lang "preferences.owner_confirm_rotate_primary"}}</p>
             <form method="post" action="{{ path "/server/preferences/token/rotate" }}">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-              <input type="hidden" name="submit_id" value="{{submitID}}">
               <button type="submit" class="btn btn-danger">{{t .Lang "preferences.owner_rotate"}}</button>
             </form>
             <button type="button" class="btn btn-secondary" popovertarget="rotate-primary" popovertargetaction="hide">{{t .Lang "common.cancel"}}</button>
           </div>
         </div>
+        {{end}}
       </section>
 
       <section class="section-card" aria-labelledby="owner-linked-heading">
@@ -70,7 +70,6 @@
             <div class="cluster">
               <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/reveal" .id) }}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <input type="hidden" name="submit_id" value="{{submitID}}">
                 <button type="submit" class="btn btn-secondary">{{t $.Lang "preferences.owner_reveal"}}</button>
               </form>
               <button type="button" class="btn btn-secondary" popovertarget="rotate-token-{{.id}}">{{t $.Lang "preferences.owner_rotate"}}</button>
@@ -78,7 +77,6 @@
                 <p>{{t $.Lang "preferences.owner_confirm_rotate"}}</p>
                 <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/rotate" .id) }}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <input type="hidden" name="submit_id" value="{{submitID}}">
                   <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_rotate"}}</button>
                 </form>
                 <button type="button" class="btn btn-secondary" popovertarget="rotate-token-{{.id}}" popovertargetaction="hide">{{t $.Lang "common.cancel"}}</button>
@@ -87,7 +85,6 @@
                 <summary class="btn btn-secondary">{{t $.Lang "preferences.owner_rename"}}</summary>
                 <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/update" .id) }}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <input type="hidden" name="submit_id" value="{{submitID}}">
                   <div class="form-group"><label class="form-group-label" for="tok-{{.id}}-name">{{t $.Lang "preferences.owner_name"}}</label>
                   <input id="tok-{{.id}}-name" name="name" value="{{.name}}" maxlength="64" required class="input"></div>
                   <div class="form-group"><label class="form-group-label" for="tok-{{.id}}-expires">{{t $.Lang "preferences.owner_expiry"}}</label>
@@ -113,7 +110,6 @@
                 <p>{{t $.Lang "preferences.owner_confirm_revoke"}}</p>
                 <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/revoke" .id) }}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <input type="hidden" name="submit_id" value="{{submitID}}">
                   <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_revoke"}}</button>
                 </form>
                 <button type="button" class="btn btn-secondary" popovertarget="revoke-token-{{.id}}" popovertargetaction="hide">{{t $.Lang "common.cancel"}}</button>
@@ -129,7 +125,6 @@
         <h2 id="owner-create-linked-heading">{{t .Lang "preferences.owner_create_linked"}}</h2>
         <form method="post" action="{{ path "/server/preferences/tokens" }}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="submit_id" value="{{submitID}}">
           <div class="grid">
             <div class="form-group">
               <label for="linked-token-name" class="form-group-label">{{t .Lang "preferences.owner_name"}}</label>
@@ -173,7 +168,6 @@
           <p>{{t .Lang "preferences.owner_confirm_forget"}}</p>
           <form method="post" action="{{ path "/server/preferences/token/forget" }}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <button type="submit" class="btn btn-danger">{{t .Lang "paste.forget_token"}}</button>
           </form>
           <button type="button" class="btn btn-secondary" popovertarget="forget-owner-token" popovertargetaction="hide">{{t .Lang "common.cancel"}}</button>
@@ -183,7 +177,6 @@
           <p>{{t .Lang "preferences.owner_restore_link_help"}}</p>
           <form method="post" action="{{ path "/server/preferences/token/restore" }}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <input type="hidden" name="return_to" value="{{.OwnerRestoreReturnTo}}">
             <div class="form-group">
               <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
@@ -194,6 +187,7 @@
         </details>
       </section>
 
+      {{if not .IsSystemOwner}}
       <section class="section-card" aria-labelledby="owner-revoke-heading">
         <h2 id="owner-revoke-heading">{{t .Lang "preferences.owner_revoke_primary_title"}}</h2>
         <p>{{tf .Lang "preferences.owner_revoke_primary_summary" "linked" .OwnerLinkedTokenCount "resource_count" .OwnerResourceCount "resources" .ResourceLabelPlural}}</p>
@@ -204,7 +198,6 @@
           <p>{{t $.Lang "preferences.owner_revoke_primary_warning"}}</p>
           <form method="post" action="{{ path "/server/preferences/token/revoke" }}">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <div class="form-group"><label class="form-group-label" for="confirm-primary-revoke">{{tf $.Lang "preferences.owner_revoke_primary_confirm" "last4" .token_last4}}</label>
             <input id="confirm-primary-revoke" name="confirm" type="text" minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" required autocomplete="off" class="input"></div>
             <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_revoke_primary_action"}}</button>
@@ -214,13 +207,13 @@
         {{end}}
         {{end}}
       </section>
+      {{end}}
       {{else}}
       <section class="section-card" aria-labelledby="owner-new-heading">
         <h2 id="owner-new-heading">{{t .Lang "preferences.owner_new_token"}}</h2>
         <p>{{t .Lang "preferences.owner_new_token_desc"}}</p>
         <form method="post" action="{{ path "/server/preferences/token/create" }}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="submit_id" value="{{submitID}}">
           <button type="submit" class="btn btn-primary">{{t .Lang "preferences.owner_new_token_action"}}</button>
         </form>
       </section>
@@ -230,7 +223,6 @@
           <summary>{{t .Lang "preferences.token_use_existing"}}</summary>
           <form method="post" action="{{ path "/server/preferences/token/restore" }}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="submit_id" value="{{submitID}}">
             <input type="hidden" name="return_to" value="{{.OwnerRestoreReturnTo}}">
             <div class="form-group">
               <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>

@@ -115,6 +115,111 @@ func TestOwnerTokenRestoreMergesCurrentOwnerIntoPastedOwner(t *testing.T) {
 	}
 }
 
+func TestOwnerTokenRestoreOperatorReplacesCookieWithoutMerging(t *testing.T) {
+	s, currentPrimary := ownerTokenTestServer(t)
+	operatorToken := "adm_" + strings.Repeat("1", 32)
+	s.cfg.Server.Token = operatorToken
+	s.operatorTokenHash = sha256.Sum256([]byte(operatorToken))
+	form := url.Values{"owner_token": {operatorToken}}
+	request := httptest.NewRequest(http.MethodPost, "/server/preferences/token/restore", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(&http.Cookie{Name: ownerCookieName, Value: currentPrimary})
+	response := httptest.NewRecorder()
+	s.handleOwnerTokenRestore(response, request)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("restore status = %d, want 303: %s", response.Code, response.Body.String())
+	}
+	var operatorCookie bool
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == ownerCookieName && cookie.Value == operatorToken {
+			operatorCookie = true
+		}
+	}
+	if !operatorCookie {
+		t.Fatal("restoring the operator token did not replace the owner cookie")
+	}
+	ownerDB := s.db.(database.OwnerDB)
+	current, err := ownerDB.GetOwnerTokenByHashReadOnly(sha256.Sum256([]byte(currentPrimary)))
+	if err != nil || current.OwnerID != "owner-test" || current.Kind != "primary" {
+		t.Fatalf("existing owner token changed after operator restore: %#v, %v", current, err)
+	}
+	linked, err := ownerDB.ListOwnerTokens("system")
+	if err != nil || len(linked) != 0 {
+		t.Fatalf("operator restore merged an owner into system: %#v, %v", linked, err)
+	}
+
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	pageRequest := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	pageRequest.AddCookie(&http.Cookie{Name: ownerCookieName, Value: operatorToken})
+	page := httptest.NewRecorder()
+	s.handleOwnerTokensPage(page, pageRequest)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "adm_...1111") {
+		t.Fatalf("system token page status=%d or masked token missing", page.Code)
+	}
+	apiRequest := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
+	apiRequest.Header.Set("Authorization", "Bearer "+operatorToken)
+	apiResponse := httptest.NewRecorder()
+	s.handleOwnerTokensAPI(apiResponse, apiRequest)
+	apiBody := apiResponse.Body.String()
+	var apiEnvelope struct {
+		Data struct {
+			Primary map[string]any `json:"primary"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(apiResponse.Body.Bytes(), &apiEnvelope); err != nil {
+		t.Fatalf("decode system token API response: %v", err)
+	}
+	masked, _ := apiEnvelope.Data.Primary["token_masked"].(string)
+	hasMask := masked == "adm_...1111"
+	leaksOperatorToken := strings.Contains(apiBody, operatorToken)
+	if apiResponse.Code != http.StatusOK || !hasMask || leaksOperatorToken {
+		t.Fatalf("system token API status=%d masked=%q leaks_operator_token=%t", apiResponse.Code, masked, leaksOperatorToken)
+	}
+	for _, forbidden := range []string{
+		`action="/server/preferences/token/reveal"`,
+		`action="/server/preferences/token/rotate"`,
+		`action="/server/preferences/token/revoke"`,
+	} {
+		if strings.Contains(page.Body.String(), forbidden) {
+			t.Errorf("system token page offers forbidden primary action %q", forbidden)
+		}
+	}
+}
+
+func TestSystemOwnerCanCreateLinkedTokenForModeration(t *testing.T) {
+	s, _ := ownerTokenTestServer(t)
+	operatorToken := "adm_" + strings.Repeat("2", 32)
+	s.cfg.Server.Token = operatorToken
+	s.operatorTokenHash = sha256.Sum256([]byte(operatorToken))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences/tokens", strings.NewReader(`{"name":"moderation","scope":"read-write"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+operatorToken)
+	response := httptest.NewRecorder()
+	s.handleLinkedTokenCreate(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("linked-token creation status = %d: %s", response.Code, response.Body.String())
+	}
+	var body struct {
+		Data struct {
+			Token string `json:"linked_token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode linked-token response: %v", err)
+	}
+	if body.Data.Token == "" {
+		t.Fatal("linked-token response omitted its one-time token")
+	}
+	linked, err := s.db.(database.OwnerDB).GetOwnerTokenByHashReadOnly(sha256.Sum256([]byte(body.Data.Token)))
+	if err != nil || linked.OwnerID != "system" || linked.Kind != "linked" || linked.Scope != "read-write" {
+		t.Fatalf("created moderation token = %#v, %v", linked, err)
+	}
+}
+
 func TestOwnerCookieSecureOnI2P(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.I2P.B32Address = "abc123.b32.i2p"

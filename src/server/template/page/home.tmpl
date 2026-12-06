@@ -17,9 +17,9 @@
           {{end}}
         </header>
         {{range .Homepage.Sections}}
-        <section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
-          <h2 id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
-          {{if .Description}}<p class="text-muted">{{.Description}}</p>{{end}}
+        <section class="stack" id="homepage-section-{{.ID}}" {{if .Title}}aria-labelledby="homepage-section-title-{{.ID}}"{{end}}>
+          {{if .Title}}<h2 class="text-center" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>{{end}}
+          {{if .Description}}<p class="text-muted text-center">{{.Description}}</p>{{end}}
           {{if .Items}}
           <ul class="hub-list grid">
             {{$section := .}}

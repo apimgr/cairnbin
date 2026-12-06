@@ -548,19 +548,26 @@ func (h *PasteHandler) createFromRequest(r *http.Request) (*model.CreateResponse
 	ownerDB, supportsOwners := h.db.(database.OwnerDB)
 	if incoming := extractOwnerToken(r); incoming != "" {
 		inHash := sha256.Sum256([]byte(incoming))
-		var lookupErr error
-		if supportsOwners {
-			var tokenRec *database.APITokenRecord
-			tokenRec, lookupErr = ownerDB.GetOwnerTokenByHash(inHash)
-			if lookupErr == nil {
-				ownerID = tokenRec.OwnerID
-			}
-		} else {
-			lookupErr = h.db.ValidateAPIToken(inHash, "paste")
-		}
-		if lookupErr == nil {
+		var zeroHash [32]byte
+		if h.operatorTokenHash != zeroHash && subtle.ConstantTimeCompare(inHash[:], h.operatorTokenHash[:]) == 1 {
+			ownerID = "system"
 			plainToken = incoming
 			tokenHash = inHash
+		} else {
+			var lookupErr error
+			if supportsOwners {
+				var tokenRec *database.APITokenRecord
+				tokenRec, lookupErr = ownerDB.GetOwnerTokenByHash(inHash)
+				if lookupErr == nil {
+					ownerID = tokenRec.OwnerID
+				}
+			} else {
+				lookupErr = h.db.ValidateAPIToken(inHash, "paste")
+			}
+			if lookupErr == nil {
+				plainToken = incoming
+				tokenHash = inHash
+			}
 		}
 	}
 	if plainToken == "" {
@@ -946,12 +953,20 @@ func (h *PasteHandler) ListPastes(w http.ResponseWriter, r *http.Request) {
 			sendAPIError(w, r, "UNAUTHORIZED", "valid owner token required")
 			return
 		}
-		token, lookupErr := ownerDB.GetOwnerTokenByHash(sha256.Sum256([]byte(rawToken)))
-		if lookupErr != nil || token == nil {
-			sendAPIError(w, r, "UNAUTHORIZED", "valid owner token required")
-			return
+		ownerID := ""
+		incomingHash := sha256.Sum256([]byte(rawToken))
+		var zeroHash [32]byte
+		if h.operatorTokenHash != zeroHash && subtle.ConstantTimeCompare(incomingHash[:], h.operatorTokenHash[:]) == 1 {
+			ownerID = "system"
+		} else {
+			token, lookupErr := ownerDB.GetOwnerTokenByHash(incomingHash)
+			if lookupErr != nil || token == nil {
+				sendAPIError(w, r, "UNAUTHORIZED", "valid owner token required")
+				return
+			}
+			ownerID = token.OwnerID
 		}
-		pastes, total, err = ownerLister.SearchOwnerPastes(token.OwnerID, page, limit, search, sortBy, order, pasteType)
+		pastes, total, err = ownerLister.SearchOwnerPastes(ownerID, page, limit, search, sortBy, order, pasteType)
 	default:
 		sendAPIError(w, r, "BAD_REQUEST", "scope must be public or owned")
 		return

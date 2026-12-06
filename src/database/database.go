@@ -2298,7 +2298,7 @@ func (s *SQLiteDB) VerifyAPIToken(tokenHash [32]byte, resourceType, resourceID s
 	err := s.readDB.QueryRowContext(ctx,
 		`SELECT t.id, t.owner_id, t.token_hash, t.last_used_at, t.expires_at, t.revoked_at
 		 FROM api_tokens t JOIN pastes p ON p.id = ?
-		 WHERE t.token_hash = ? AND t.owner_id = p.owner_id AND t.owner_id <> ''`,
+		 WHERE t.token_hash = ? AND (t.owner_id = p.owner_id OR t.owner_id = 'system') AND t.owner_id <> ''`,
 		resourceID, hashHex,
 	).Scan(&id, &ownerID, &storedHash, &lastUsed, &expiresAt, &revokedAt)
 	// Compatibility for direct legacy rows and older database-level callers;

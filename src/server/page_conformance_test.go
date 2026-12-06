@@ -417,8 +417,8 @@ func assertPageConformance(t *testing.T, name, source string) {
 			if node.Data == "form" && strings.EqualFold(attr(node, "method"), "post") && !hasDescendantInput(node, "csrf_token") {
 				t.Errorf("%s contains a POST form without csrf_token", name)
 			}
-			if node.Data == "form" && strings.EqualFold(attr(node, "method"), "post") && !hasDescendantInput(node, "submit_id") {
-				t.Errorf("%s contains a POST form without submit_id", name)
+			if node.Data == "form" && hasDescendantInput(node, "submit_id") {
+				t.Errorf("%s contains a form with the obsolete submit_id field", name)
 			}
 			if node.Data == "button" && attr(node, "id") == "confirm-dialog-confirm" {
 				if formID := attr(node, "form"); formID != "" {

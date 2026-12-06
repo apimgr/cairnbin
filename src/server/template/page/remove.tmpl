@@ -38,7 +38,6 @@
           </section>
           <form id="confirm-form" action="{{ path (printf "/remove/%s" .ID) }}" method="POST" class="stack" data-confirm="{{t .Lang "confirm.delete_message"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="submit_id" value="{{submitID}}">
             <div class="form-actions">
               <a href="{{ path (printf "/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.cancel"}}</a>
               <button type="submit" class="btn btn-danger" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.deleting"}}">{{t .Lang "paste.delete_btn"}}</button>
@@ -49,7 +48,6 @@
             <summary>{{t .Lang "preferences.token_use_existing"}}</summary>
             <form method="post" action="{{ path "/server/preferences/token/restore" }}" class="stack">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-              <input type="hidden" name="submit_id" value="{{submitID}}">
               <input type="hidden" name="return_to" value="{{.PageReturnPath}}">
               <div class="form-group">
                 <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>

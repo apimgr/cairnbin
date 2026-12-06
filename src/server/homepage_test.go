@@ -78,8 +78,11 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve homepage: %v", err)
 	}
-	if got := strings.Count(main, `<section class="section-card stack"`); got != len(homepage.Sections) {
+	if got := strings.Count(main, `<section class="stack" id="homepage-section-`); got != len(homepage.Sections) {
 		t.Errorf("homepage section count = %d, want declared count %d", got, len(homepage.Sections))
+	}
+	if strings.Contains(main, `class="section-card`) {
+		t.Error("homepage sections must not use server-page cards")
 	}
 	wantItems := 0
 	for _, section := range homepage.Sections {
@@ -94,6 +97,13 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 	if !strings.Contains(main, `<div class="cluster">`) {
 		t.Fatal("homepage actions must use the shared cluster component")
 	}
+	css, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	if err != nil {
+		t.Fatalf("read shared component stylesheet: %v", err)
+	}
+	if !strings.Contains(string(css), ":where(.page-header.text-center) > .cluster {\n  justify-content: center;\n}") {
+		t.Fatal("homepage actions are not centered by the shared cluster component")
+	}
 	if !strings.Contains(main, `<a class="btn btn-primary btn-lg" href="/create">`) || !strings.Contains(main, `<a class="btn btn-secondary btn-lg" href="/recent">`) {
 		t.Fatal("homepage actions do not match the declared primary and secondary actions")
 	}
@@ -101,6 +111,45 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 		if strings.Contains(main, forbidden) {
 			t.Errorf("homepage contains content outside its declared data: %q", forbidden)
 		}
+	}
+}
+
+func TestHomepageSectionsUseHomepageMarkup(t *testing.T) {
+	s := newMinimalServer(config.DefaultConfig())
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	data := map[string]interface{}{
+		"SiteTitle": "Cairnbin",
+		"Homepage": homepageData{
+			Title:       "Paste Sharing",
+			Description: "Share code snippets and files.",
+			Sections: []homepageSection{{
+				ID:    "formats",
+				Title: "Supported formats",
+				Items: []homepageItem{{ID: "text", Label: "Text", URL: "/create", Description: "Create a text paste."}},
+			}},
+		},
+	}
+	response := httptest.NewRecorder()
+	s.renderTemplate(response, r, "home.html", data)
+	if response.Code != http.StatusOK {
+		t.Fatalf("homepage render status = %d: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `<section class="stack" id="homepage-section-formats"`) {
+		t.Fatal("homepage section does not use the documented stack component")
+	}
+	if strings.Contains(response.Body.String(), `class="section-card`) {
+		t.Fatal("homepage section is incorrectly wrapped in a server-page card")
+	}
+	if !strings.Contains(response.Body.String(), `<h2 class="text-center" id="homepage-section-title-formats">Supported formats</h2>`) {
+		t.Fatal("homepage section title does not use the documented centered heading")
+	}
+	if !strings.Contains(response.Body.String(), `id="homepage-item-formats-text"`) {
+		t.Fatal("homepage section item was not rendered")
 	}
 }
 

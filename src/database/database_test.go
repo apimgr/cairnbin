@@ -1024,6 +1024,34 @@ func TestVerifyAPIToken_WrongResource(t *testing.T) {
 	}
 }
 
+func TestSystemOwnerLinkedTokenVerifiesAnyOwnerPaste(t *testing.T) {
+	db := newTestDB(t)
+	ownerDB := db.(database.OwnerDB)
+	paste := samplePaste("system-moderated-paste")
+	paste.OwnerID = "ordinary-owner"
+	_, ordinaryHash, ordinaryHashHex, ordinaryPrefix := makeToken(t)
+	if err := ownerDB.CreatePasteWithPrimaryToken(paste, ordinaryHashHex, ordinaryPrefix, "test", "encrypted"); err != nil {
+		t.Fatalf("CreatePasteWithPrimaryToken: %v", err)
+	}
+	_, systemHash, systemHashHex, systemPrefix := makeToken(t)
+	if _, err := ownerDB.CreateLinkedTokenWithScope("system", systemHashHex, systemPrefix, "test", "moderation", "encrypted", "read-write", nil, 25); err != nil {
+		t.Fatalf("CreateLinkedTokenWithScope: %v", err)
+	}
+	if err := db.VerifyAPIToken(systemHash, "paste", paste.ID); err != nil {
+		t.Fatalf("system linked token could not access another owner's paste: %v", err)
+	}
+	if err := db.VerifyAPIToken(ordinaryHash, "paste", paste.ID); err != nil {
+		t.Fatalf("owner primary could not access its own paste: %v", err)
+	}
+	_, strangerHash, strangerHashHex, strangerPrefix := makeToken(t)
+	if err := ownerDB.CreateOwnerWithPrimaryToken("stranger-owner", strangerHashHex, strangerPrefix, "test", "encrypted"); err != nil {
+		t.Fatalf("CreateOwnerWithPrimaryToken: %v", err)
+	}
+	if err := db.VerifyAPIToken(strangerHash, "paste", paste.ID); err == nil {
+		t.Fatal("ordinary owner token accessed another owner's paste")
+	}
+}
+
 // TestValidateAPIToken_Valid creates a token, then validates it by resource type only.
 func TestValidateAPIToken_Valid(t *testing.T) {
 	db := newTestDB(t)

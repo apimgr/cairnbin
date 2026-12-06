@@ -17,7 +17,6 @@
       <p>{{t .Lang "preferences.visibility_default_desc"}}</p>
       <form method="post" action="{{ path "/server/preferences" }}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <input type="hidden" name="submit_id" value="{{submitID}}">
         <label class="form-group-label" for="default-visibility">{{t .Lang "paste.visibility_label"}}</label>
         <select id="default-visibility" name="default_visibility" class="input">
           <option value="0"{{if eq .OwnerDefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
@@ -29,7 +28,6 @@
     {{end}}
     <form method="post" action="{{ path "/server/preferences" }}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <input type="hidden" name="submit_id" value="{{submitID}}">
       <input type="hidden" name="consent_form" value="1">
       <input type="hidden" name="redirect" value="{{.CancelURL}}">
 
