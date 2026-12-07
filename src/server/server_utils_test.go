@@ -393,6 +393,20 @@ func TestTxtExtensionMiddleware_APIPath_StripsTxt(t *testing.T) {
 	}
 }
 
+func TestTxtExtensionMiddleware_HealthzTextRoutePassesThrough(t *testing.T) {
+	s := newMinimalServer(config.DefaultConfig())
+	var gotPath string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+	})
+	h := s.txtExtensionMiddleware(next)
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz.txt", nil)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if gotPath != "/api/v1/server/healthz.txt" {
+		t.Errorf("health text path after middleware = %q, want /api/v1/server/healthz.txt", gotPath)
+	}
+}
+
 func TestTxtExtensionMiddleware_APIPathNoTxt_PassThrough(t *testing.T) {
 	s := newMinimalServer(config.DefaultConfig())
 	var gotPath string

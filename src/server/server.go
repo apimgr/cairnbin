@@ -2353,6 +2353,7 @@ func (s *Server) setupRoutes() {
 
 		// Server info
 		r.Get("/server/healthz", s.maybeHealthRateLimit(s.handleHealthzAPI))
+		r.Get("/server/healthz.txt", s.maybeHealthRateLimit(s.handleHealthzAPI))
 		r.Get("/server/version", s.handleVersion)
 		r.Get("/server/about", s.handleAboutAPI)
 		r.Get("/server/privacy", s.handlePrivacyAPI)
@@ -2667,6 +2668,10 @@ func configuredTimeout(raw string, fallback time.Duration) time.Duration {
 func (s *Server) txtExtensionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") && strings.HasSuffix(r.URL.Path, ".txt") {
+			if strings.HasSuffix(r.URL.Path, "/api/"+s.apiVersion()+"/server/healthz.txt") {
+				next.ServeHTTP(w, r)
+				return
+			}
 			// Strip .txt before routing so chi matches the canonical route path.
 			stripped := *r.URL
 			stripped.Path = strings.TrimSuffix(r.URL.Path, ".txt")

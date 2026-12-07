@@ -170,6 +170,42 @@ func TestRegisteredPagesConform(t *testing.T) {
 	assertPageConformance(t, "error", response.Body.String())
 }
 
+func TestSingleLinkNavigationStaysVisibleWithoutDrawer(t *testing.T) {
+	s := newMinimalServer(config.DefaultConfig())
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	data := map[string]interface{}{
+		"CurrentPath":   "/create",
+		"Lang":          "en",
+		"NavLinks":      []templateNavLink{{Path: "/create", LabelKey: "nav.create"}},
+		"ShowNavDrawer": false,
+	}
+	var markup bytes.Buffer
+	if err := templates["home.html"].ExecuteTemplate(&markup, "nav", data); err != nil {
+		t.Fatalf("render single-link navigation: %v", err)
+	}
+	doc, err := html.Parse(&markup)
+	if err != nil {
+		t.Fatalf("parse single-link navigation: %v", err)
+	}
+	links := nodesByClass(doc, "nav-link")
+	if len(links) != 1 || attr(links[0], "href") != "/create" {
+		t.Fatalf("single-link navigation rendered %d links, want one /create link", len(links))
+	}
+	if len(nodesByClass(doc, "nav-toggle")) != 0 || len(nodesByClass(doc, "nav-panel")) != 0 || len(nodesByClass(doc, "nav-overlay")) != 0 {
+		t.Fatal("single-link navigation must not render a hamburger, drawer or overlay")
+	}
+	css, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	if err != nil {
+		t.Fatalf("read component stylesheet: %v", err)
+	}
+	if !regexp.MustCompile(`(?s)\.nav-links:has\(>\s*\.nav-link:only-child\)\s*\{[^}]*display:\s*flex;`).Match(css) {
+		t.Fatal("shared CSS must keep a single navigation link visible below the desktop breakpoint")
+	}
+}
+
 func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
 	cfg := config.DefaultConfig()
 	s := newMinimalServer(cfg)

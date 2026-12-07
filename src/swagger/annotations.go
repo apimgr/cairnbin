@@ -251,6 +251,16 @@ func Routes(apiVersion string) []Route {
 		},
 		{
 			Method:      "GET",
+			Path:        apiBase + "/server/healthz.txt",
+			Tag:         "server",
+			Summary:     "Health check as plain text",
+			Description: "Returns the server health document as flat key: value lines.",
+			Responses: map[int]ResponseSpec{
+				200: {Description: "Health status text", ContentType: "text/plain"},
+			},
+		},
+		{
+			Method:      "GET",
 			Path:        apiBase + "/server/version",
 			Tag:         "server",
 			Summary:     "Version info",
