@@ -128,6 +128,27 @@ func TestNotificationsAreRejectedBeforeHeaderValidation(t *testing.T) {
 	}
 }
 
+func TestNotificationsValidateProtocolVersionFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version string
+	}{
+		{name: "missing"},
+		{name: "stale", version: "1999-01-01"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := rpc(t, newTestHandler(), `{"jsonrpc":"2.0","method":"notifications/initialized"}`, map[string]string{"MCP-Protocol-Version": tc.version})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%q, want 400 Unsupported protocol version", rec.Code, rec.Body.String())
+			}
+			got := decode(t, rec)
+			if e := got["error"].(map[string]any); int(e["code"].(float64)) != codeInvalidRequest || e["message"] != "Unsupported protocol version" {
+				t.Errorf("notification error = %v, want unsupported protocol version", e)
+			}
+		})
+	}
+}
+
 func TestUnknownMethodAndParseError(t *testing.T) {
 	h := newTestHandler()
 	got := decode(t, rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"nope"}`, nil))

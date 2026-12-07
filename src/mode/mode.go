@@ -50,9 +50,6 @@ func GetAppModeString() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	appMode := currentMode.String()
-	if currentMode == Debug {
-		appMode = Development.String()
-	}
 	if debugEnabled {
 		return appMode + " [debugging]"
 	}

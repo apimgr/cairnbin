@@ -238,11 +238,8 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | GET | `/api/{api_version}/pasta` | None | List pastes using the microbin-compatible response format selected by `Accept`. |
 | GET | `/api/{api_version}/pasta/{id}` | None | Retrieve a microbin-compatible paste using the response format selected by `Accept`. |
 | DELETE | `/api/{api_version}/pasta/{id}` | Compat delete token | Delete a microbin-compatible paste; returns the protocol result. |
-| POST | `/upload` | None | Create a microbin-compatible paste using its upload form; returns the protocol response and compat delete token. |
-| GET | `/upload/{id}` | None | Render a microbin-compatible paste view. |
 | POST | `/api/create` | None; supplied `apikey` is ignored | Create a stikked-compatible paste from form fields; returns a view URL or `Error: <message>`. |
 | GET | `/api/paste/{id}` | None | Retrieve a paste using the stikked JSON response shape. |
-| GET | `/view/{id}` | None | Render the stikked-compatible paste detail page without redirecting link pastes. |
 | GET | `/view/raw/{id}` | None | Retrieve literal content using the stikked-compatible raw route. |
 | POST | `/documents` | None | Create a hastebin-compatible paste from the raw request body; returns a JSON key. |
 | GET | `/documents/{id}` | None | Retrieve a hastebin-compatible paste by key; returns JSON content and key. |
@@ -255,66 +252,61 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | TCP | `:9999` | None | Accept a raw TCP stream, store it as a paste after the client half-closes, and return the paste URL followed by a newline. |
 
 The legacy owner-token browser name remains usable during the configured cookie lifetime after startup so existing visitors can move to the current name without losing paste ownership.
-
 ### Page routes
 
-| Path | Method | Description |
-|------|--------|-------------|
-| `/` | GET | Render the paste creation homepage. |
-| `/` | POST | Dispatch curl-upload compatibility requests or create a paste from the native form. |
-| `/pastes` | GET | List recent public pastes and render the paste list page. |
-| `/pastes` | POST | Create a paste from the no-JavaScript web form. |
-| `/recent` | GET | Compatibility alias for the recent-paste list. |
-| `/list` | GET | Microbin-compatible alias for the recent-paste list. |
-| `/archive` | GET | Pastebin-compatible alias for the recent-paste list. |
-| `/trends` | GET | Pastebin-compatible alias for the recent-paste list. |
-| `/create` | GET | Render the paste creation form compatibility page. |
-| `/create` | POST | Create a paste from the compatibility form. |
-| `/guide` | GET | Redirect to the server help page. |
-| `/emb_help` | GET | Redirect to the server help page. |
-| `/about` | GET | Redirect to the server about page. |
-| `/raw/{id}` | GET | Return literal paste content. |
-| `/r/{id}` | GET | Return literal paste content through the short raw alias. |
-| `/dl/{id}` | GET | Download the original paste content. |
-| `/download/{id}` | GET | Download the original paste content. |
-| `/file/{id}` | GET | Microbin-compatible download alias. |
-| `/emb/{id}` | GET | Render the paste for iframe embedding. |
-| `/qr/{id}` | GET | Render the paste QR code page. |
-| `/qr/{id}/image` | GET | Return the paste QR code as a PNG image. |
-| `/remove/{id}` | GET | Render the paste deletion form. |
-| `/remove/{id}` | POST | Delete a paste using its owner token. |
-| `/upload` | POST | Create a microbin-compatible paste from an upload form. |
-| `/upload/{id}` | GET | Render a microbin-compatible paste view. |
-| `/p/{id}` | GET | Render a paste through the Microbin short URL. |
-| `/{id}/raw` | GET | Return literal paste content through the Pastebin-compatible raw route. |
-| `/url/{id}` | GET | Redirect a short link to its target. |
-| `/u/{id}` | GET | Redirect a short link through the Microbin alias. |
-| `/view/{id}` | GET | Render a Stikked-compatible paste view without redirecting links. |
-| `/view/raw/{id}` | GET | Return literal content through the Stikked-compatible raw route. |
-| `/.well-known/llms.txt` | GET | Return the service's machine-readable description. |
-| `/server/about` | GET | Render server information. |
-| `/server/auth/login` | GET | Redirect the unsupported login route to the homepage. |
-| `/server/auth/login` | POST | Redirect the unsupported login action to the homepage. |
-| `/server/auth/logout` | GET | Redirect the unsupported logout route to the homepage. |
-| `/server/auth/logout` | POST | Redirect the unsupported logout action to the homepage. |
-| `/server/auth/register` | GET | Redirect the unsupported registration route to the homepage. |
-| `/server/auth/register` | POST | Redirect the unsupported registration action to the homepage. |
-| `/server/auth/settings` | GET | Redirect the unsupported account settings route to the homepage. |
-| `/server/auth/settings` | POST | Redirect the unsupported account settings action to the homepage. |
-| `/server/contact` | GET | Render the public contact form. |
-| `/server/contact` | POST | Submit a public contact message. |
-| `/server/help` | GET | Render help and compatibility guidance. |
-| `/server/terms` | GET | Render the terms of service. |
-| `/login` | POST | Redirect the unsupported login action to the homepage. |
-| `/logout` | POST | Redirect the unsupported logout action to the homepage. |
-| `/register` | POST | Redirect the unsupported registration action to the homepage. |
-| `/settings` | POST | Redirect the unsupported settings action to the homepage. |
-| `/auth/{id}` | GET | Redirect the unsupported legacy authentication route to the homepage. |
-| `/auth_raw/{id}` | GET | Redirect the unsupported legacy raw-authentication route to the homepage. |
-| `/auth_remove_private/{id}` | GET | Redirect the unsupported legacy private-delete route to the homepage. |
-| `/u/{username}` | GET | Redirect the unsupported legacy user route to the homepage. |
-| `/{id}` | GET | Render a paste by its short ID. |
-
+| Method | Path | Page or action | Authentication | Purpose, form fields and paired API route |
+|--------|------|----------------|----------------|--------------------------------------------|
+| GET | `/` | Page | None | Render the paste creation homepage. |
+| GET | `/pastes` | Page | None | List recent public pastes and render the paste list page. |
+| POST | `/pastes` | Create action | None; optional owner cookie links the paste | Create a paste from the no-JavaScript web form; fields: `csrf_token`, `title`, `language`, `expires_in`, `visibility`, `burn_after`, `content`, `files`; paired API route: `POST /api/{api_version}/pastes`. |
+| GET | `/recent` | Page | None | Compatibility alias for the recent-paste list. |
+| GET | `/list` | Page | None | Microbin-compatible alias for the recent-paste list. |
+| GET | `/archive` | Page | None | Pastebin-compatible alias for the recent-paste list. |
+| GET | `/trends` | Page | None | Pastebin-compatible alias for the recent-paste list. |
+| GET | `/create` | Page | None | Render the paste creation form compatibility page. |
+| POST | `/create` | Compatibility action | None; optional owner token links the paste | Create a paste through the compatibility route; fields: `content`, `files`, `title`, `language`, `expires_in`, `visibility`, `burn_after`; paired API route: `POST /api/{api_version}/pastes`. |
+| GET | `/guide` | Page | None | Redirect to the server help page. |
+| GET | `/emb_help` | Page | None | Redirect to the server help page. |
+| GET | `/about` | Page | None | Redirect to the server about page. |
+| GET | `/r/{id}` | Page | None | Return literal paste content through the short raw alias. |
+| GET | `/dl/{id}` | Page | None | Download the original paste content. |
+| GET | `/download/{id}` | Page | None | Download the original paste content. |
+| GET | `/file/{id}` | Page | None | Microbin-compatible download alias. |
+| GET | `/emb/{id}` | Page | None | Render the paste for iframe embedding. |
+| GET | `/qr/{id}` | Page | None | Render the paste QR code page. |
+| GET | `/qr/{id}/image` | Page | None | Return the paste QR code as a PNG image. |
+| GET | `/remove/{id}` | Page | None | Render the paste deletion form. |
+| POST | `/remove/{id}` | Delete action | Owner token cookie or operator token | Delete the paste before expiry; fields: `csrf_token` (owner credential is supplied by the token cookie); paired API route: `DELETE /api/{api_version}/pastes/{id}`. |
+| POST | `/upload` | Compatibility action | None; compatibility delete token is returned | Create a Microbin-compatible paste; fields: multipart `file` and protocol-compatible paste options; paired API route: `POST /api/{api_version}/pasta`. |
+| GET | `/upload/{id}` | Page | None | Render a microbin-compatible paste view. |
+| GET | `/p/{id}` | Page | None | Render a paste through the Microbin short URL. |
+| GET | `/{id}/raw` | Page | None | Return literal paste content through the Pastebin-compatible raw route. |
+| GET | `/url/{id}` | Page | None | Redirect a short link to its target. |
+| GET | `/u/{id}` | Page | None | Redirect a short link through the Microbin alias. |
+| GET | `/view/{id}` | Page | None | Render a Stikked-compatible paste view without redirecting links. |
+| GET | `/.well-known/llms.txt` | Page | None | Return the service's machine-readable description. |
+| GET | `/server/about` | Page | None | Render server information. |
+| GET | `/server/auth/login` | Page | None | Redirect the unsupported login route to the homepage. |
+| POST | `/server/auth/login` | Redirect action | None | Redirect the unsupported login action to the homepage; fields: N/A; paired API route: N/A. |
+| GET | `/server/auth/logout` | Page | None | Redirect the unsupported logout route to the homepage. |
+| POST | `/server/auth/logout` | Redirect action | None | Redirect the unsupported logout action to the homepage; fields: N/A; paired API route: N/A. |
+| GET | `/server/auth/register` | Page | None | Redirect the unsupported registration route to the homepage. |
+| POST | `/server/auth/register` | Redirect action | None | Redirect the unsupported registration action to the homepage; fields: N/A; paired API route: N/A. |
+| GET | `/server/auth/settings` | Page | None | Redirect the unsupported account settings route to the homepage. |
+| POST | `/server/auth/settings` | Redirect action | None | Redirect the unsupported account settings action to the homepage; fields: N/A; paired API route: N/A. |
+| GET | `/server/contact` | Page | None | Render the public contact form. |
+| POST | `/server/contact` | Contact action | None; CSRF and configured anti-spam verification | Submit contact, security, or privacy information; fields: `csrf_token`, `form_token`, `step`, `website`, `type`, `security_id`, `name`, `email`, `researcher_gpg`, `component`, `component_other`, `endpoint`, `severity`, `summary`, `steps`, `impact`, `suggested_fix`, `cve_requested`, `disclosure_days`, `credit_preference`, `credit_name`, `agreement`, `reported_url`, `reason`, `copyrighted_work`, `good_faith`, `accuracy`, `signature`, `request_kind`, `subject`, `message`, `captcha_answer`, `captcha_id`, `review_token`, `confirmed`; paired API route: `POST /api/{api_version}/server/contact` or `POST /api/{api_version}/server/reports/{name}`. |
+| GET | `/server/help` | Page | None | Render help and compatibility guidance. |
+| GET | `/server/terms` | Page | None | Render the terms of service. |
+| POST | `/login` | Redirect action | None | Redirect the unsupported login action to the homepage; fields: N/A; paired API route: N/A. |
+| POST | `/logout` | Redirect action | None | Redirect the unsupported logout action to the homepage; fields: N/A; paired API route: N/A. |
+| POST | `/register` | Redirect action | None | Redirect the unsupported registration action to the homepage; fields: N/A; paired API route: N/A. |
+| POST | `/settings` | Redirect action | None | Redirect the unsupported settings action to the homepage; fields: N/A; paired API route: N/A. |
+| GET | `/auth/{id}` | Page | None | Redirect the unsupported legacy authentication route to the homepage. |
+| GET | `/auth_raw/{id}` | Page | None | Redirect the unsupported legacy raw-authentication route to the homepage. |
+| GET | `/auth_remove_private/{id}` | Page | None | Redirect the unsupported legacy private-delete route to the homepage. |
+| GET | `/u/{username}` | Page | None | Redirect the unsupported legacy user route to the homepage. |
+| GET | `/{id}` | Page | None | Render a paste by its short ID. |
 ### FAQ
 
 **Do I need an account to create a paste?**

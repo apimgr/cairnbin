@@ -126,6 +126,11 @@ func TestPageRouteContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, operation := range projectOperations {
+		if containsExactOperation(projectAPIOperations, operation) {
+			t.Errorf("IDEA.md lists page/action %s %s in both the API routes and Page routes inventories", operation.method, operation.path)
+		}
+	}
 
 	server := New(&stubDB{}, config.DefaultConfig(), nil, "test", "test", "test", t.TempDir(), t.TempDir())
 	registered := collectRegisteredPageContract(t, server.router, apiVersion)
@@ -175,27 +180,59 @@ func parseProjectPageContract(document, apiVersion string) ([]contractOperation,
 		section = section[:end]
 	}
 	operations := make(map[contractOperation]struct{})
+	columns := map[string]int{}
 	for _, line := range strings.Split(section, "\n") {
 		if !strings.HasPrefix(line, "|") {
 			continue
 		}
 		cells := markdownTableCells(line)
-		if len(cells) < 3 || cells[0] == "Path" || strings.HasPrefix(cells[0], "-") {
+		if len(cells) == 0 || isMarkdownTableSeparator(cells) {
 			continue
 		}
-		pathCell := strings.TrimSpace(cells[0])
+		if pathIndex, methodIndex := routeTableColumns(cells); pathIndex >= 0 && methodIndex >= 0 {
+			columns["path"], columns["method"] = pathIndex, methodIndex
+			for index, cell := range cells {
+				name := strings.ToLower(strings.TrimSpace(cell))
+				switch {
+				case name == "page or action":
+					columns["page or action"] = index
+				case name == "authentication":
+					columns["authentication"] = index
+				case strings.HasPrefix(name, "purpose"):
+					columns["purpose"] = index
+				}
+			}
+			continue
+		}
+		if len(columns) != 5 {
+			return nil, fmt.Errorf("IDEA.md page route inventory must include method, path, page or action, authentication, and purpose columns")
+		}
+		if len(cells) <= columns["purpose"] {
+			return nil, fmt.Errorf("IDEA.md page route row has missing required columns: %s", line)
+		}
+		pathCell := strings.TrimSpace(cells[columns["path"]])
 		if len(pathCell) < 2 || pathCell[0] != '`' || pathCell[len(pathCell)-1] != '`' {
 			return nil, fmt.Errorf("IDEA.md page route path must be one backticked path: %s", line)
 		}
 		path := trimMarkdownCode(pathCell)
-		if !strings.HasPrefix(path, "/") || strings.TrimSpace(cells[2]) == "" {
-			return nil, fmt.Errorf("IDEA.md page route row must include a path and description: %s", line)
+		if !strings.HasPrefix(path, "/") || strings.TrimSpace(cells[columns["page or action"]]) == "" || strings.TrimSpace(cells[columns["authentication"]]) == "" {
+			return nil, fmt.Errorf("IDEA.md page route row must include path, page or action, and authentication: %s", line)
 		}
-		method := strings.ToUpper(strings.TrimSpace(cells[1]))
+		method := strings.ToUpper(strings.TrimSpace(cells[columns["method"]]))
 		if !isHTTPMethod(method) {
 			return nil, fmt.Errorf("IDEA.md has invalid page route method %q in %s", method, line)
 		}
+		purpose := strings.ToLower(strings.TrimSpace(cells[columns["purpose"]]))
+		if purpose == "" {
+			return nil, fmt.Errorf("IDEA.md page route row must include its purpose: %s", line)
+		}
+		if method == http.MethodPost && (!strings.Contains(purpose, "fields:") || !strings.Contains(purpose, "paired api route:")) {
+			return nil, fmt.Errorf("IDEA.md POST page action must list form fields and its paired API route or N/A: %s", line)
+		}
 		operations[contractOperation{method: method, path: normalizeContractPath(path, apiVersion)}] = struct{}{}
+	}
+	if len(columns) != 5 {
+		return nil, fmt.Errorf("IDEA.md page route inventory must include method, path, page or action, authentication, and purpose columns")
 	}
 	return sortedContractOperations(operations), nil
 }

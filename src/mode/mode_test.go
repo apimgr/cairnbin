@@ -140,7 +140,7 @@ func TestGetAppModeString(t *testing.T) {
 		{name: "production", appMode: "production", wantText: "production"},
 		{name: "production debugging", appMode: "production", debug: true, wantText: "production [debugging]"},
 		{name: "development", appMode: "development", wantText: "development"},
-		{name: "debug mode", appMode: "debug", debug: true, wantText: "development [debugging]"},
+		{name: "debug mode", appMode: "debug", debug: true, wantText: "debug [debugging]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetMode(t)

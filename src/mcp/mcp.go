@@ -245,12 +245,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	versionHeader := r.Header.Get("MCP-Protocol-Version")
-	if req.Method == "initialize" || (versionHeader != "" && !versionSupported(versionHeader)) {
+	isNotification := len(req.ID) == 0
+	if req.Method == "initialize" || (versionHeader != "" && !versionSupported(versionHeader)) || (isNotification && versionHeader == "") {
 		writeRPCError(w, http.StatusBadRequest, req.ID, codeInvalidRequest, "Unsupported protocol version",
 			map[string]interface{}{"supported": supportedVersions, "requested": versionHeader})
 		return
 	}
-	if len(req.ID) == 0 {
+	if isNotification {
 		writeRPCError(w, http.StatusBadRequest, nil, codeInvalidRequest, "Invalid Request", nil)
 		return
 	}
