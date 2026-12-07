@@ -294,19 +294,19 @@ __check_status "GET /api/v1/server/healthz" GET "${DOCKER_BASE_URL}/api/v1/serve
 # Healthz must include required fields
 __check_body "healthz has version field" "${DOCKER_BASE_URL}/api/v1/server/healthz" "version"
 __check_body "healthz has status field" "${DOCKER_BASE_URL}/api/v1/server/healthz" "ok\|status\|healthy"
-__check_body "healthz reports Tor status" "${DOCKER_BASE_URL}/api/v1/server/healthz" "features.tor.status"
-__check_body "healthz reports I2P status" "${DOCKER_BASE_URL}/api/v1/server/healthz" "features.i2p.status"
+__check_body "healthz reports Tor status" "${DOCKER_BASE_URL}/api/v1/server/healthz" "features.tor: \\(disabled\\|starting\\|healthy\\|unavailable\\)"
+__check_body "healthz reports I2P status" "${DOCKER_BASE_URL}/api/v1/server/healthz" "features.i2p: \\(disabled\\|starting\\|healthy\\|unavailable\\)"
 __check_body "healthz selects i2pd provider in application container" \
-  "${DOCKER_BASE_URL}/api/v1/server/healthz" 'features.i2p.provider[^,]*i2pd'
+  "${DOCKER_BASE_URL}/api/v1/server/healthz" 'features.i2p: .*provider=i2pd'
 
 __wait_overlay_health() {
   local overlay="$1" timeout="$2" waited=0 status provider
   status=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
-    "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}.status\" { print \$2 }'" 2>/dev/null || true)
+    "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}\" { split(\$2, fields, \" \"); print fields[1] }'" 2>/dev/null || true)
   provider=""
   if [[ "${overlay}" == "i2p" ]]; then
     provider=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
-      "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.i2p.provider\" { print \$2 }'" 2>/dev/null || true)
+      "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F'provider=' '\$2 != \"\" { split(\$2, fields, \" \"); print fields[1]; exit }'" 2>/dev/null || true)
   fi
   if [[ "${status}" == "healthy" ]]; then
     if [[ "${overlay}" == "i2p" && "${provider}" != "i2pd" ]]; then
@@ -321,11 +321,11 @@ __wait_overlay_health() {
   fi
   while [[ "${waited}" -lt "${timeout}" ]]; do
     status=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
-      "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}.status\" { print \$2 }'" 2>/dev/null || true)
+      "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}\" { split(\$2, fields, \" \"); print fields[1] }'" 2>/dev/null || true)
     provider=""
     if [[ "${overlay}" == "i2p" ]]; then
       provider=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
-        "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.i2p.provider\" { print \$2 }'" 2>/dev/null || true)
+        "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F'provider=' '\$2 != \"\" { split(\$2, fields, \" \"); print fields[1]; exit }'" 2>/dev/null || true)
     fi
     if [[ "${status}" == "healthy" ]]; then
       if [[ "${overlay}" == "i2p" && "${provider}" != "i2pd" ]]; then

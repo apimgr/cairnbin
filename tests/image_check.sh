@@ -75,7 +75,7 @@ while [ "$(date +%s)" -lt "${IMAGE_CHECK_DEADLINE}" ]; do
   fi
   IMAGE_CHECK_HEALTH="$(docker exec "${IMAGE_CHECK_CONTAINER}" curl -q -LSsf -H 'Accept: text/plain' http://127.0.0.1/server/healthz 2>/dev/null || true)"
   if [ -n "${IMAGE_CHECK_HEALTH}" ]; then
-    IMAGE_CHECK_TOR_STATUS="$(printf '%s\n' "${IMAGE_CHECK_HEALTH}" | awk -F': ' '$1 == "features.tor.status" {print $2; exit}')"
+    IMAGE_CHECK_TOR_STATUS="$(printf '%s\n' "${IMAGE_CHECK_HEALTH}" | awk -F': ' '$1 == "features.tor" {split($2, fields, " "); print fields[1]; exit}')"
     [ -n "${IMAGE_CHECK_TOR_STATUS}" ] || IMAGE_CHECK_TOR_STATUS="error"
     case "${IMAGE_CHECK_TOR_STATUS}" in
       healthy)

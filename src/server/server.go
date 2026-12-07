@@ -185,6 +185,7 @@ type DatabaseFeatureInfo struct {
 type TorInfo struct {
 	Enabled  bool   `json:"enabled"`
 	Running  bool   `json:"running"`
+	State    string `json:"state"`
 	Status   string `json:"status"`
 	Hostname string `json:"hostname"`
 }
@@ -193,6 +194,7 @@ type TorInfo struct {
 type I2PInfo struct {
 	Enabled  bool   `json:"enabled"`
 	Running  bool   `json:"running"`
+	State    string `json:"state"`
 	Status   string `json:"status"`
 	Hostname string `json:"hostname"`
 	// Provider is the active backend: "i2pd", "sam", or "none".
@@ -268,7 +270,6 @@ type StatsInfo struct {
 	RequestsTotal int64 `json:"requests_total"`
 	Requests24h   int64 `json:"requests_24h"`
 	ActiveConns   int   `json:"active_connections"`
-	PastesTotal   int64 `json:"pastes_total"`
 }
 
 // SchedulerStatus provides a read-only task snapshot for the protected debug route.
@@ -3818,7 +3819,7 @@ func (s *Server) startI2PManager() {
 		s.i2pProvider = s.i2pManager.Provider()
 	case err != nil:
 		s.i2pStatus = "unavailable"
-		s.i2pProvider = i2p.ProviderI2Pd
+		s.i2pProvider = s.i2pManager.Provider()
 	default:
 		s.i2pStatus = "disabled"
 		s.i2pProvider = i2p.ProviderNone
@@ -4342,14 +4343,12 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		status = "degraded"
 	}
 	for _, check := range checks.Datasets {
-		if check.Status == "error" || check.Status == "degraded" {
-			if check.Critical {
-				status = "unhealthy"
-				break
-			}
-			if status == "healthy" {
-				status = "degraded"
-			}
+		if check.Status == "error" && check.Critical {
+			status = "unhealthy"
+			break
+		}
+		if (check.Status == "error" || check.Status == "degraded") && status == "healthy" {
+			status = "degraded"
 		}
 	}
 
@@ -4377,12 +4376,6 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 			Since:       snap.Since.UTC(),
 			SelfHealing: sh,
 		}
-	}
-
-	// Fetch total paste count for stats (best-effort — zero on error).
-	var pastesTotal int64
-	if n, err := s.db.CountPastes(); err == nil {
-		pastesTotal = n
 	}
 
 	// Collect pending-restart keys under the lock.
@@ -4447,7 +4440,6 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 			RequestsTotal: s.stats.total.Load(),
 			Requests24h:   s.stats.last24h(),
 			ActiveConns:   int(s.stats.activeConn.Load()),
-			PastesTotal:   pastesTotal,
 		},
 	}
 	return hr
@@ -4456,7 +4448,7 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 // buildTorInfo returns the TorInfo block for health responses.
 func (s *Server) buildTorInfo() TorInfo {
 	if s.torManager == nil || !s.torManager.Enabled() {
-		return TorInfo{Enabled: false, Running: false, Status: "disabled", Hostname: ""}
+		return TorInfo{Enabled: false, Running: false, State: "disabled", Status: "disabled", Hostname: ""}
 	}
 	s.overlayMu.RLock()
 	status, onion := s.torStatus, s.torHostname
@@ -4464,14 +4456,14 @@ func (s *Server) buildTorInfo() TorInfo {
 	if status == "" {
 		status = "starting"
 	}
-	running := status == "healthy"
-	if !running {
-		onion = ""
-	}
+	state, healthStatus := overlayLifecycle(status)
+	running := state == "running"
+	onion = exposedOverlayHostname(onion, running, s.liveCfg().Server.Tor.Expose)
 	return TorInfo{
 		Enabled:  true,
 		Running:  running,
-		Status:   status,
+		State:    state,
+		Status:   healthStatus,
 		Hostname: onion,
 	}
 }
@@ -4479,28 +4471,53 @@ func (s *Server) buildTorInfo() TorInfo {
 // buildI2PInfo returns the I2PInfo block for health responses.
 func (s *Server) buildI2PInfo() I2PInfo {
 	if s.i2pManager == nil {
-		return I2PInfo{Enabled: false, Running: false, Status: "disabled", Hostname: "", Provider: "none"}
+		return I2PInfo{Enabled: false, Running: false, State: "disabled", Status: "disabled", Hostname: "", Provider: "none"}
 	}
 	s.overlayMu.RLock()
 	status, addr, provider := s.i2pStatus, s.i2pHostname, s.i2pProvider
 	s.overlayMu.RUnlock()
-	if !s.i2pManager.Enabled() || status == "disabled" {
-		return I2PInfo{Enabled: false, Running: false, Status: "disabled", Hostname: "", Provider: "none"}
+	if !s.i2pManager.Enabled() {
+		return I2PInfo{Enabled: false, Running: false, State: "disabled", Status: "disabled", Hostname: "", Provider: "none"}
 	}
 	if status == "" {
 		status = "starting"
 	}
-	running := status == "healthy"
-	if !running {
-		addr = ""
+	if provider == i2p.ProviderNone {
+		return I2PInfo{Enabled: false, Running: false, State: "no_provider", Status: "disabled", Hostname: "", Provider: "none"}
 	}
+	state, healthStatus := overlayLifecycle(status)
+	running := state == "running"
+	addr = exposedOverlayHostname(addr, running, s.liveCfg().Server.I2P.Expose)
 	return I2PInfo{
 		Enabled:  true,
 		Running:  running,
-		Status:   status,
+		State:    state,
+		Status:   healthStatus,
 		Hostname: addr,
 		Provider: provider.String(),
 	}
+}
+
+func overlayLifecycle(status string) (string, string) {
+	switch status {
+	case "starting", "building":
+		return status, "starting"
+	case "healthy", "running":
+		return "running", "healthy"
+	case "unavailable", "error":
+		return "error", "unavailable"
+	case "no_provider":
+		return "no_provider", "disabled"
+	default:
+		return "disabled", "disabled"
+	}
+}
+
+func exposedOverlayHostname(hostname string, running, expose bool) string {
+	if !running || !expose {
+		return ""
+	}
+	return hostname
 }
 
 // formatUptime converts a duration to a human-readable string like "2d 5h 30m".
@@ -4587,19 +4604,8 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 			_, _ = fmt.Fprintf(w, "maintenance.self_healing.next_attempt: %s\n", hr.Maintenance.SelfHealing.NextAttempt.UTC().Format(time.RFC3339))
 		}
 	}
-	_, _ = fmt.Fprintf(w, "features.tor.enabled: %t\n", hr.Features.Tor.Enabled)
-	_, _ = fmt.Fprintf(w, "features.tor.running: %t\n", hr.Features.Tor.Running)
-	if hr.Features.Tor.Status != "" {
-		_, _ = fmt.Fprintf(w, "features.tor.status: %s\n", hr.Features.Tor.Status)
-	}
-	if hr.Features.Tor.Hostname != "" {
-		_, _ = fmt.Fprintf(w, "features.tor.hostname: %s\n", hr.Features.Tor.Hostname)
-	}
-	_, _ = fmt.Fprintf(w, "features.i2p.enabled: %t\n", hr.Features.I2P.Enabled)
-	_, _ = fmt.Fprintf(w, "features.i2p.running: %t\n", hr.Features.I2P.Running)
-	_, _ = fmt.Fprintf(w, "features.i2p.status: %s\n", hr.Features.I2P.Status)
-	_, _ = fmt.Fprintf(w, "features.i2p.hostname: %s\n", hr.Features.I2P.Hostname)
-	_, _ = fmt.Fprintf(w, "features.i2p.provider: %s\n", hr.Features.I2P.Provider)
+	writeOverlayHealthText(w, "tor", hr.Features.Tor.Status, hr.Features.Tor.Hostname, "", hr.Features.Tor.State)
+	writeOverlayHealthText(w, "i2p", hr.Features.I2P.Status, hr.Features.I2P.Hostname, hr.Features.I2P.Provider, hr.Features.I2P.State)
 	_, _ = fmt.Fprintf(w, "features.geoip: %s\n", hr.Features.GeoIP)
 	_, _ = fmt.Fprintf(w, "checks.database: %s\n", hr.Checks.Database)
 	_, _ = fmt.Fprintf(w, "checks.cache: %s\n", hr.Checks.Cache)
@@ -4620,6 +4626,23 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 	_, _ = fmt.Fprintf(w, "stats.requests_total: %d\n", hr.Stats.RequestsTotal)
 	_, _ = fmt.Fprintf(w, "stats.requests_24h: %d\n", hr.Stats.Requests24h)
 	_, _ = fmt.Fprintf(w, "stats.active_connections: %d\n", hr.Stats.ActiveConns)
+}
+
+func writeOverlayHealthText(w io.Writer, name, status, hostname, provider, state string) {
+	if status == "" {
+		status = "disabled"
+	}
+	_, _ = fmt.Fprintf(w, "features.%s: %s", name, status)
+	if hostname != "" {
+		_, _ = fmt.Fprintf(w, " %s", hostname)
+	}
+	if provider != "" {
+		_, _ = fmt.Fprintf(w, " provider=%s", provider)
+	}
+	if state != "" {
+		_, _ = fmt.Fprintf(w, " state=%s", state)
+	}
+	_, _ = fmt.Fprintln(w)
 }
 
 func (s *Server) handleHealthzJSON(w http.ResponseWriter, r *http.Request) {

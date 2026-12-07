@@ -2696,6 +2696,46 @@ func TestBuildTorInfo(t *testing.T) {
 	})
 }
 
+func TestOverlayLifecycleHealthMapping(t *testing.T) {
+	cases := []struct {
+		state, wantState, wantStatus string
+	}{
+		{"disabled", "disabled", "disabled"},
+		{"no_provider", "no_provider", "disabled"},
+		{"starting", "starting", "starting"},
+		{"building", "building", "starting"},
+		{"running", "running", "healthy"},
+		{"error", "error", "unavailable"},
+		{"unexpected detail", "disabled", "disabled"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.state, func(t *testing.T) {
+			state, status := overlayLifecycle(tc.state)
+			if state != tc.wantState || status != tc.wantStatus {
+				t.Errorf("overlayLifecycle(%q) = (%q, %q), want (%q, %q)", tc.state, state, status, tc.wantState, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestExposedOverlayHostname(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		running, expose bool
+		want            string
+	}{
+		{"running and exposed", true, true, "public.onion"},
+		{"running but private", true, false, ""},
+		{"not running", false, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := exposedOverlayHostname("public.onion", tc.running, tc.expose); got != tc.want {
+				t.Errorf("exposedOverlayHostname() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // ─── Server.isTrustedPeer ────────────────────────────────────────────────────
 
 func TestIsTrustedPeer(t *testing.T) {
@@ -3106,6 +3146,29 @@ func TestBuildHealthResponseIncludesCredentialDegradedReasons(t *testing.T) {
 	}
 }
 
+func TestHealthTextUsesSingleOverlayLine(t *testing.T) {
+	hr := HealthResponse{Features: FeaturesInfo{
+		Tor: TorInfo{Enabled: true, State: "error", Status: "unavailable"},
+		I2P: I2PInfo{State: "no_provider", Status: "disabled", Provider: "none"},
+	}}
+	w := httptest.NewRecorder()
+	writeHealthText(w, hr)
+	body := w.Body.String()
+	for _, want := range []string{
+		"features.tor: unavailable state=error\n",
+		"features.i2p: disabled provider=none state=no_provider\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("health text missing %q:\n%s", want, body)
+		}
+	}
+	for _, forbidden := range []string{"features.tor.enabled:", "features.tor.status:", "features.i2p.provider:"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("health text contains split overlay field %q:\n%s", forbidden, body)
+		}
+	}
+}
+
 func TestHealthDegradedReasonLabel(t *testing.T) {
 	if got := healthDegradedReasonLabel("en", "server_token_invalid"); got != "Operator token is invalid" {
 		t.Fatalf("operator token label = %q", got)
@@ -3265,6 +3328,58 @@ func TestBuildHealthResponseScheduler(t *testing.T) {
 			t.Error("RestartReason should not be empty")
 		}
 	})
+}
+
+type countTrackingDB struct {
+	*stubDB
+	countCalls int
+}
+
+func (d *countTrackingDB) CountPastes() (int64, error) {
+	d.countCalls++
+	return d.stubDB.CountPastes()
+}
+
+func TestBuildHealthResponseUsesCachedStatsAndDatasetSemantics(t *testing.T) {
+	db := &countTrackingDB{stubDB: &stubDB{pastesCount: 123}}
+	s := newServerWithDB(&config.Config{}, db)
+	s.RefreshCoreHealthChecks()
+	if err := s.datasetChecks.RegisterStatus("critical_data", true, 0, func() (string, time.Time) {
+		return "degraded", time.Time{}
+	}); err != nil {
+		t.Fatalf("register critical dataset check: %v", err)
+	}
+	s.datasetChecks.Refresh(time.Now())
+
+	hr := s.buildHealthResponse("en")
+	if db.countCalls != 0 {
+		t.Errorf("health response queried paste count %d times; want no database query", db.countCalls)
+	}
+	if hr.Status != "degraded" {
+		t.Errorf("status for degraded critical dataset = %q, want degraded", hr.Status)
+	}
+	encoded, err := json.Marshal(hr)
+	if err != nil {
+		t.Fatalf("marshal health response: %v", err)
+	}
+	if bytes.Contains(encoded, []byte(`"pastes_total"`)) {
+		t.Errorf("health response includes an uncached paste count: %s", encoded)
+	}
+}
+
+func TestBuildHealthResponseCriticalDatasetErrorIsUnhealthy(t *testing.T) {
+	s := newServerWithDB(&config.Config{}, &stubDB{})
+	s.RefreshCoreHealthChecks()
+	if err := s.datasetChecks.RegisterStatus("critical_data", true, 0, func() (string, time.Time) {
+		return "error", time.Time{}
+	}); err != nil {
+		t.Fatalf("register critical dataset check: %v", err)
+	}
+	s.datasetChecks.Refresh(time.Now())
+
+	if got := s.buildHealthResponse("en").Status; got != "unhealthy" {
+		t.Errorf("status for critical dataset error = %q, want unhealthy", got)
+	}
 }
 
 // ─── Server.handleHealthz (nil templates path) ────────────────────────────────
@@ -5965,8 +6080,18 @@ func TestCSRFFailureDebugField(t *testing.T) {
 // server with I2P off carries provider "none" (PART 13 I2PInfo).
 func TestBuildI2PInfoDisabledReportsNoneProvider(t *testing.T) {
 	info := (&Server{}).buildI2PInfo()
-	if info.Enabled || info.Status != "disabled" || info.Provider != "none" {
+	if info.Enabled || info.Running || info.State != "disabled" || info.Status != "disabled" || info.Hostname != "" || info.Provider != "none" {
 		t.Errorf("disabled I2P info = %+v, want disabled/none", info)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Server.I2P.Enabled = true
+	s := newMinimalServer(cfg)
+	s.i2pManager = i2p.NewManager(context.Background(), i2p.Config{Enabled: true}, nil)
+	s.i2pStatus = "starting"
+	info = s.buildI2PInfo()
+	if info.Enabled || info.Running || info.State != "no_provider" || info.Status != "disabled" || info.Hostname != "" || info.Provider != "none" {
+		t.Errorf("I2P without a provider = %+v, want disabled/no_provider", info)
 	}
 }
 
