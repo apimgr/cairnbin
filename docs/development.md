@@ -13,11 +13,8 @@
 # Build all binaries (uses Docker toolchain image)
 make build
 
-# Build for the current platform with version metadata
-make local
-
-# Quick development build; prints the temporary output directory
-make dev
+# Build production binaries for all supported platforms
+make release
 
 # Run tests
 make test
@@ -26,10 +23,10 @@ make test
 make docker
 ```
 
-`make dev` writes unversioned binaries to the temporary directory it prints.
-Run the server or client from that directory. `make local` writes binaries to
-`binaries/`. The `docker` target pushes its image to the configured registry;
-it is not a local-only image build.
+`make build` writes debug binaries to `$PROJECT_TMP_DIR/go/bin/`, and
+`make release` writes production binaries, checksums, and a source archive to
+`$PROJECT_TMP_DIR/go/release/`. The `docker` target builds and loads the image
+locally; CI publishes images to the configured registry.
 
 ## Project Structure
 
@@ -70,10 +67,12 @@ tests/             — integration test scripts
 ## Running Locally
 
 ```bash
-# Build and start in development mode
-make dev
-# Run the printed temporary binary path with the documented options:
-<temporary-directory>/cairnbin --mode development --port 8080
+# Build and start in development mode inside a container
+export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
+make build
+docker run --rm -p 8080:8080 \
+  -v "$PROJECT_TMP_DIR/go/bin:/app:ro" \
+  alpine:latest /app/cairnbin --mode development --port 8080
 
 # Docker Compose must run from a project-scoped temporary directory so its
 # relative volume mounts do not write runtime data into the source checkout.
@@ -132,8 +131,8 @@ The built-in scheduler runs the following tasks automatically:
 | `tor_health` | Every 10 min | Tor connectivity check |
 | `i2p_health` | Every 10 min when I2P is enabled | I2P connectivity check; startup is asynchronous and failure degrades health without stopping the HTTP listener |
 
-Configurable cron schedules use `server.scheduler.timezone` (default
-`America/New_York`) and can be overridden under `server.scheduler.tasks` in
+Configurable cron schedules use `scheduler.timezone` (default
+`America/New_York`) and can be overridden under `scheduler.tasks` in
 `server.yml` or the file supplying the scheduler setting. `log_rotation` always uses UTC, and
 `public_ip_refresh` requests each family over HTTP from `ifcfg.us`, then
 `ifconfig.co`, `ifconfig.me`, `api.ipify.org`, `icanhazip.com`, and

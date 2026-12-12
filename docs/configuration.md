@@ -758,7 +758,7 @@ validation or privacy behavior, see the relevant section above and the
 [Security](security.md), [Integrations](integrations.md), and [API](api.md)
 references.
 
-`server.cors.allowed_origins` defaults to `*`; configured origins are checked against the list. An explicit origin may receive `Access-Control-Allow-Credentials: true`; wildcard origins never do. Preflight responses list the exact supported content, authorization, CSRF, and fetch headers.
+`web.cors` defaults to `*`; configured origins are checked against the list. An explicit origin may receive `Access-Control-Allow-Credentials: true`; wildcard origins never do. Preflight responses list the exact supported content, authorization, CSRF, and fetch headers.
 
 Operator page content lives under `server.branding.content` in `server.yml` or a `server.d/` drop-in; see [Branding and SEO](#branding-and-seo-serverbranding-serverseo) for formats and language selection.
 

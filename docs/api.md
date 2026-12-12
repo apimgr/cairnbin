@@ -337,8 +337,9 @@ API routes.
 | Grafana | `/server/metrics/grafana` | `/api/v1/server/metrics/grafana`, `/api/metrics/grafana` |
 
 The root aliases `/metrics`, `/metrics/prometheus`, and `/metrics/grafana`
-also require `server.metrics.root.enabled`. Configure service
-tokens under `server.metrics.auth.tokens`; see [Security](security.md) and
+also require `metrics.root.enabled`. Configure service tokens with
+`metrics.prometheus.token`, `metrics.grafana.token`, and
+`metrics.loki.token.pull` in `secrets.yml`; see [Security](security.md) and
 [Configuration](configuration.md).
 
 ## OpenAPI / Swagger
