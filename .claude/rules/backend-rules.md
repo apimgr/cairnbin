@@ -14,6 +14,7 @@
 - ALWAYS keep Tor non-fatal and auto-enabled when available; I2P follows container-aware defaults and explicit overrides.
 - Own-origin checks (MCP/WebSocket) use configured DOMAIN hosts, exposed Tor/I2P addresses, trusted-proxy-learned hosts, and—only when DOMAIN is empty—the node's localhost, loopback, system hostname, and interface addresses. Never trust the request Host alone; wildcard CORS does not add an origin.
 - Keep paste content escaped/sanitized and metrics private as specified.
+- Cache warming stores only security metadata (blocklist summaries and GeoIP database metadata), never raw rules, credentials, or database contents; use the PART 9 one-hour blocklist and seven-day GeoIP TTLs.
 
 ## KEY RULES SUMMARY
 - A remote libSQL/Turso primary always has a local SQLite mirror; it serves reads and writes during outages, and remote values win during normal reconciliation.

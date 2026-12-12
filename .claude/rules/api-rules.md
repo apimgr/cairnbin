@@ -7,6 +7,7 @@
 - ALWAYS keep REST, OpenAPI, GraphQL, and route registrations synchronized; generated API specs are not hand-edited.
 
 ## CRITICAL - ALWAYS DO
+- Return the request ID in `X-Request-ID` only; JSON error envelopes never contain a request-ID field, and log entries carry the same ID.
 - ALWAYS keep project API routes in IDEA.md `### API routes` and project page/form actions in `### Page routes`; one method/path belongs in exactly one inventory.
 - ALWAYS match both IDEA.md route inventories with the template routes in AI.md and the registered handlers.
 - Parse the methoded AI.md route tables by their column headers; do not infer routes from prose or methodless tables.
@@ -21,6 +22,7 @@
 - Every project-defined route must be documented and covered by route-drift checks.
 - Outbound calls are server-side and restricted to configured hosts; never fetch request-supplied URLs.
 - If no origin resolves, OpenAPI omits `servers` and emits no absolute URL with an empty host.
+- Keep health timestamps in UTC at whole-second precision, and format uptime in whole seconds without rounding.
 
 ---
 For complete details, see AI.md PART 13, 14, 15

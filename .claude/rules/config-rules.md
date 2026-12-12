@@ -5,11 +5,14 @@
 ## CRITICAL - NEVER DO
 - NEVER store generated runtime server.yml/secrets.yml in the repository.
 - NEVER put secrets in server.yml; secret values belong in secrets.yml and must be redacted.
+- NEVER replace unreadable `secrets.yml`; malformed or unfixable world-writable secrets degrade startup without using or regenerating those values.
 
 ## CRITICAL - ALWAYS DO
 - ALWAYS follow the per-setting precedence and reload behavior specified in PART 5; do not assume a universal override order.
 - ALWAYS validate configuration and apply documented sane defaults for invalid values.
 - ALWAYS use exact documented server.* configuration keys and environment variable names.
+- Keep canonical `server.yml`, `server.d/` drop-ins, and `secrets.yml` permissions at the PART 5 values; secrets remain encrypted at rest and unavailable through APIs.
+- Filesystem directory flags preserve absolute paths and use `SafeDirPath`; URL prefixes and resource names use their separate validation contracts.
 - A malformed operator token is preserved, logged by key only, and makes operator auth fail closed; it degrades health without stopping startup.
 - An unreadable or unparseable secrets.yml is never replaced or regenerated over; start degraded with its secrets unavailable.
 - Keep development mode sanitized; debug endpoints require explicit debug activation.

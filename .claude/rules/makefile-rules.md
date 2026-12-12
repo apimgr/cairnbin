@@ -11,6 +11,7 @@
 - ALWAYS use the canonical project-scoped Go module/build cache paths.
 - Keep standard targets and outputs in the stable project temp root, never in the checkout.
 - Keep Makefile help accurate and targets bounded and cleanup-safe.
+- Keep test and lint gates aligned with the actual project packages, assets, and all supported source locales; build outputs and caches stay under the project-scoped temp root.
 
 ## KEY RULES SUMMARY
 - Only one make invocation may run at a time per project.

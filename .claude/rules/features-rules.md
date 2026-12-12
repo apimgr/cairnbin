@@ -13,6 +13,8 @@
 - Every backup manifest records `source_driver`; encrypted manifests are authenticated with the archive and plain manifests are used only to decide seeding, never to skip restore checks.
 - Security alert webhooks carry summaries only and never include report bodies, contacts, or report links. Security email fallback to admin is summary-only; full encrypted reports go only to the explicit security recipient.
 - ALWAYS verify release checksums before applying self-updates.
+- Cache metadata is warmed at startup and after configuration, blocklist, or GeoIP refreshes with the exact PART 9 keys and TTLs; never cache private rule contents.
+- Use the canonical `metrics.root.enabled` key for the metrics root alias.
 - Keep scheduled backup/update/GeoIP/CVE tasks and CLI maintenance behavior aligned with their PARTs.
 - When no public origin resolves, do not send email containing absolute links; log one warning. OAuth sign-in for the affected provider is unavailable with an admin notice, while the server continues starting.
 - Test every hard-coded remote source URL before release with HEAD and ranged GET fallback; fail on 404/410 and explicitly report no-network skips.

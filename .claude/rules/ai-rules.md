@@ -11,6 +11,8 @@
 - ALWAYS read the relevant PART and its cross-references before changing code.
 - ALWAYS follow AI.md over conflicting code, generic conventions, or IDEA.md.
 - ALWAYS keep implementation, IDEA.md, README, docs, API specs, and CLI help in sync.
+- Keep IDEA.md limited to product requirements; implementation rules stay in AI.md, and log AI.md contradictions only in the explicitly authorized template-issues file.
+- Before claiming completion, check the final AI.md checklist and verify the actual behavior; do not infer compliance from names or successful builds.
 - Return to the prior PART after following a cross-reference; do not skip the rest of that section.
 - Report each discovered issue and fix it unless the spec leaves a genuine blocking decision.
 

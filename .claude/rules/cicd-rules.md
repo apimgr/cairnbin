@@ -12,6 +12,8 @@
 - ALWAYS pin actions by full SHA and use Renovate for dependency updates.
 - ALWAYS verify the real provider CI run after a push and fix failures before completion.
 - Go workflows use casjaysdev/go:latest directly without build-image preflight or build-toolchain workflow.
+- Tagged releases include SHA-256 and SHA-512 manifests covering every other asset, release notes for the actual change set, and a machine-readable SBOM; never fake signatures or attestations.
+- Each provider's blocking gates must match actual project tests and build outputs; image scans inspect the image built in that same pipeline.
 
 ## KEY RULES SUMMARY
 - Keep workflow permissions least-privilege and workflow policy checks blocking.

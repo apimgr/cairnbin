@@ -466,3 +466,13 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 - **CVE feed** — refreshed by the `cve_update` scheduled task — see PART 19
 - **GitHub Releases** — polled for self-update version checks — see PART 22
 - **Embedded assets** — templates, CSS, JS, images, fonts, and the eight locale files are compiled into the binary at build time; no security database is ever embedded
+
+### JavaScript features
+
+| Feature | User action | Why HTML and CSS cannot provide it |
+|---------|-------------|------------------------------------|
+| Live server-build detection and safe reload | A visitor keeps the page open while the server updates; the page reports connectivity or a new build and reloads only when the visitor accepts or has no unsaved form. | Detecting network recovery, polling the build stamp, preserving dirty-form state, and coordinating a reload with a waiting service worker require browser APIs and request handling. |
+| Create-form feedback | A visitor selects paste options and receives immediate link-mode feedback while editing. | The hint depends on the live values of multiple form fields; the server-rendered form remains fully usable without it. |
+| Paste-editor Tab indentation | A visitor presses Tab inside the paste-content editor to insert indentation. | A textarea cannot insert text at its current selection while preserving the caret without a browser event handler. |
+| Accessible inline field feedback | A visitor leaves an invalid field or submits an invalid form and receives the browser's validation message beside the field. | HTML validates fields but cannot place the validation message into the shared inline error element or focus the first invalid field after native submit blocking. |
+| API documentation viewers | A visitor opens an operation in the OpenAPI viewer or submits a GraphQL query and sees the response. | The viewer must fetch the OpenAPI schema and issue a user-triggered GraphQL request, then render the result in the current page. |

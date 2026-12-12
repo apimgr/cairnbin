@@ -12,6 +12,8 @@
 - The server maintenance command set is exactly `backup,restore,update,mode,setup,pgp,security,secret,token,scheduler,--help`; do not expose removed maintenance shortcuts.
 - ALWAYS build static binaries for the required eight OS/architecture targets.
 - ALWAYS keep client setup, API operations, context detection, and first-run behavior aligned with PART 32.
+- Compare stable and beta versions by their declared ordering; devel versions require an exact commit match. Retry only idempotent HTTP methods with exponential backoff, jitter, and `Retry-After` precedence.
+- TUI and GUI requests use the same resolved timeout and retry policy as CLI requests.
 - Run binaries in Docker or Incus; never execute project binaries locally.
 
 ## KEY RULES SUMMARY

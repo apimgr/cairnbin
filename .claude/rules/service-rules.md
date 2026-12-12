@@ -6,6 +6,7 @@
 - NEVER install or uninstall system services without the privilege checks specified by the spec.
 - NEVER purge data during uninstall without interactive confirmation.
 - ALWAYS use platform-native service definitions for systemd, launchd, and Windows SCM.
+- Prefer a dedicated service account and privilege drop whenever supported; permanent root is allowed only for the documented product exception.
 
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep lifecycle commands and service templates consistent across supported platforms.

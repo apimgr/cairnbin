@@ -14,6 +14,7 @@
 - ALWAYS preserve accessibility, language selection, RTL handling, and English fallback behavior.
 - Write tests from observable AI.md rules; test required ordering and each defined UI state, not just the final outcome.
 - Homepage tests assert the declared data model and exact shared component structure, including that undeclared features are absent.
+- Text-node and accessible-name key-shape checks skip only literal content inside `<code>` or `translate="no"`; translation keys used by templates and handlers must exist in the default locale.
 - Duplicate state-changing HTML POSTs replay their original response without repeating the action; test single and concurrent duplicates.
 - Keep test resources under the project-scoped temp root and clean only task-owned resources.
 
