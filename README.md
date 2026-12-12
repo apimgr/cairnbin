@@ -14,7 +14,7 @@ default or optional remote libSQL/Turso.
 
 ## Official Site
 
-**[https://pste.us](https://pste.us)** — the official hosted instance. The CLI client
+**[https://pste.us](https://pste.us)** — the official public instance. The CLI client
 uses it as the default server; use `--server <url>` to target your own instance.
 
 ## Features
@@ -176,7 +176,7 @@ matching configuration values. `DATABASE_DRIVER`, `DATABASE_URL`, and
 | `PORT` | Random 64xxx | Listen port (80 in container) |
 | `LISTEN` | `[::]` | Dual-stack listen address; falls back to IPv4 only when IPv6 is unsupported; `0.0.0.0` selects IPv4 only |
 | `BASE_URL` | `/` | Public URL path prefix (for example, `/cairnbin`) |
-| `DOMAIN` | Host detection | Primary hostname for links and certificates; accepts a comma-separated list and uses the first entry |
+| `DOMAIN` | Hostname detection | Primary hostname for links and certificates; accepts a comma-separated list and uses the first entry |
 | `MODE` | `production` | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG` | `false` | Enable development diagnostics and debug endpoints |
 | `TZ` | `America/New_York` | Process timezone |
@@ -206,8 +206,8 @@ Platform default paths:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `CAIRNBIN_SERVER_PRIMARY` | unset | Project-specific server URL, checked before `DOMAIN` |
-| `DOMAIN` | unset | Server host or full URL; a host uses HTTPS unless `PORT=80` |
-| `PORT` | unset | Port added to `DOMAIN` when it contains a host rather than a full URL |
+| `DOMAIN` | unset | Server domain or full URL; a domain uses HTTPS unless `PORT=80` |
+| `PORT` | unset | Port added to `DOMAIN` when it contains a domain rather than a full URL |
 | `CAIRNBIN_TOKEN` | unset | Operator/owner API token; takes precedence over `TOKEN`, then `cli.yml` `auth.token` |
 | `TOKEN` | unset | Generic API token fallback after `CAIRNBIN_TOKEN`; never saved to `cli.yml` |
 | `CAIRNBIN_SERVER_TIMEOUT` | `cli.yml` value | Server request timeout override |

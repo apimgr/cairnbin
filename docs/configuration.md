@@ -116,7 +116,7 @@ The sections below document Cairnbin's settings, defaults, behavior, and reload 
 ```yaml
 server:
   address: "[::]"
-  port: "64123"
+  port: 64123
   mode: production
   baseurl: "/"
 web:
@@ -330,7 +330,7 @@ settings hot-reload after a configuration file change.
 | `notify.webui.duration` | `int` | `3` | No (hot reload) | Sets duration for server notifications webui. |
 | `notify.webui.warning_duration` | `int` | `5` | No (hot reload) | Sets warning duration for server notifications webui. |
 | `notify.email.enabled` | `bool` | `false` | No (hot reload) | Enables or disables server notifications email. |
-| `notify.email.smtp_host` | `string` | `""` | No (hot reload) | Sets host for server notifications email smtp. |
+| `notify.email.smtp_host` | `string` | `""` | No (hot reload) | Sets the SMTP server name for notifications. |
 | `notify.email.smtp_port` | `int` | `587` | No (hot reload) | Sets the port used by the server notifications email smtp listener. |
 | `notify.email.smtp_username` | `string` | `""` | No (hot reload) | Sets username for server notifications email smtp. |
 | `notify.email.smtp_password` | `string` | `""` | No (hot reload) | Sets password for server notifications email smtp. |
@@ -402,7 +402,7 @@ settings hot-reload after a configuration file change.
 | `server.i18n.cookie_max_age` | `string` | `365d` | No (hot reload) | Sets cookie max age for server i18n. |
 | `cache.type` | `string` | `memory` | No (hot reload) | Sets type for server cache. |
 | `cache.url` | `string` | `""` | No (hot reload) | Sets url for server cache. |
-| `cache.host` | `string` | `localhost` | No (hot reload) | Sets host for server cache. |
+| `cache.host` | `string` | `localhost` | No (hot reload) | Sets the cache server name. |
 | `cache.port` | `int` | `6379` | No (hot reload) | Sets the port used by the server cache listener. |
 | `cache.username` | `string` | `""` | No (hot reload) | Sets username for server cache. |
 | `cache.password` | `string` | `""` | No (hot reload) | Sets password for server cache. |
@@ -643,7 +643,7 @@ settings hot-reload after a configuration file change.
 | `contact.{admin,security,abuse,general}` | `email`, `webhooks` | Admin email is required for operator email alerts and has no generated default. Empty security email falls back to admin for internal delivery, while public security pages omit the email; abuse/general follow their documented delivery fallback and never publish admin. Webhook URLs and signing secrets are private and live in `secrets.yml`. |
 | `contact.dpo` | `name`, `email` | Public data-protection contact. An empty email falls back to the general contact address; the administrator address is never shown on the public DPO page. |
 | `page.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, `antispam.*`, `success_message` | Contact form behavior. Help content remains configuration-driven; other page content uses `branding.content`. |
-| `db` | `driver`, `url`, `token`, `ssl_ca`, `pool.max_open`, `pool.max_idle`, `pool.max_lifetime`, `pool.max_idle_time` | SQLite or remote libSQL/Turso storage and connection pooling. SQLite is the local default. `ssl_ca` is ignored by libSQL, which uses the host trust store. |
+| `db` | `driver`, `url`, `token`, `ssl_ca`, `pool.max_open`, `pool.max_idle`, `pool.max_lifetime`, `pool.max_idle_time` | SQLite or remote libSQL/Turso storage and connection pooling. SQLite is the local default. `ssl_ca` is ignored by libSQL, which uses the system trust store. |
 | `paste` | `max_size`, `default_expiry`, `default_language`, `max_burn_after`, `allow_unlisted` | Paste size, expiry, language, burn-after-read, and whether unlisted visibility is allowed. Per-owner default visibility is managed in Preferences. `max_size` defaults to `10mb`, hot-reloads from config files, and accepts `0` for unlimited native pastes. |
 | `cache` | `type`, `url`, `host`, `port`, `username`, `password`, `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl` | In-memory or remote Redis/Valkey cache. `url` takes precedence over individual connection fields. TLS file paths are resolved inside `{config_dir}/ssl/`; referenced CA and client-certificate files are included in backups automatically, even without `--include-ssl`. |
 | `metrics` | `enabled`, `include_system`, `include_runtime`, `token` (legacy Prometheus token), `auth.allow_unauthenticated`, `auth.tokens.{prometheus,grafana}`, `root.enabled`, `duration_buckets`, `size_buckets` | Prometheus and Grafana metrics services, their credentials, and optional `/metrics` alias. Empty per-service tokens are generated at startup and saved in owner-only `secrets.yml`. |
@@ -783,7 +783,7 @@ an `id`, `type` (`ip` or `domain`), an HTTPS `url` or local file, and an
 `enabled` flag. Domain entries are normalized to lowercase ASCII IDNA names;
 `example.com` matches exactly, while `*.example.com` matches its subdomains
 only. Wildcards over public suffixes are rejected. Domain filtering checks the
-host from `Origin`, or `Referer` when no `Origin` exists, submitted email
+authority from `Origin`, or `Referer` when no `Origin` exists, submitted email
 domains, and URL-valued request fields. It never checks the request `Host` or
 performs reverse DNS. A match rejects the request with `403` before its
 handler runs. The built-in `firehol_level1` IP source remains active.
@@ -896,7 +896,7 @@ is skipped (with a `backup.skipped_disk_full` audit event) when free
 space is less than 2x the last backup size or disk usage exceeds
 `maintenance.cleanup.disk_threshold` (default 90%).
 
-`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the always-on local mirror snapshot as `server.db`. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target host's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
+`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the always-on local mirror snapshot as `server.db`. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target installation's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
 
 The individual files referenced by `cache.tls_ca`, `cache.tls_cert`, and `cache.tls_key` are always included from `{config_dir}/ssl/`, whether or not `--include-ssl` is set. When `ssl.cert` or `ssl.key` points outside that directory, only the referenced file is included under `ssl-external/`; restore places it in `{config_dir}/ssl/external/`, keeps the key owner-only, and rewrites the restored setting to that path. Files inside `{config_dir}/ssl/` are covered by `--include-ssl` instead.
 
@@ -979,7 +979,7 @@ remain empty rather than substituting `localhost`.
 |----------|-------------|
 | `PORT`   | Override listen port (dual format `"8090,8443"` supported) |
 | `LISTEN` | Listen address (default `[::]`, dual-stack; falls back only if IPv6 is unsupported; `0.0.0.0` is IPv4-only) |
-| `DOMAIN` | Optional comma-separated host list for public URLs and certificates; an `http://` or `https://` scheme, path, query, fragment, port, and trailing dot are removed, names are lowercased and deduplicated, and the first valid entry is primary. Other schemes and URL userinfo are invalid. Without it, the server detects a host from a trusted request source, machine hostname, `HOSTNAME`, or a public IP. |
+| `DOMAIN` | Optional comma-separated domain list for public URLs and certificates; an `http://` or `https://` scheme, path, query, fragment, port, and trailing dot are removed, names are lowercased and deduplicated, and the first valid entry is primary. Other schemes and URL userinfo are invalid. Without it, the server detects a domain from a trusted request source, machine hostname, `HOSTNAME`, or a public IP. |
 | `HOSTNAME` | OS/container-provided fallback after `os.Hostname()`; never set by the operator for this application and never persisted |
 | `MODE`   | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG`  | Enable debug endpoints when truthy |
@@ -1016,7 +1016,7 @@ For a local Valkey or Redis socket, use `unix:///run/valkey/valkey.sock?db=0`. T
 
 | Variable | Description |
 |----------|-------------|
-| `SMTP_HOST` | SMTP server host (empty = autodetect) |
+| `SMTP_HOST` | SMTP server name (empty = autodetect) |
 | `SMTP_PORT` | SMTP server port (default: `587`) |
 | `SMTP_USERNAME` | SMTP auth username |
 | `SMTP_PASSWORD` | SMTP auth password |

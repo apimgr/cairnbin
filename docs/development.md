@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Docker (all builds and tests run in the `casjaysdev/go:latest` toolchain
-  image, which always carries the latest stable Go — no host Go install is
+  image, which always carries the latest stable Go — no local Go install is
   required or supported)
 - make
 
@@ -32,31 +32,25 @@ locally; CI publishes images to the configured registry.
 
 ```
 src/
-  main.go          — server binary entry point
-  client/          — cairnbin-cli client binary
-  config/          — configuration loading
-  database/        — SQLite and libSQL database layer
-  handler/         — HTTP request handlers
-  model/           — data models
-  paths/           — platform-aware path resolution
-  pid/             — PID file management
-  scheduler/       — built-in scheduler
-  task/            — scheduled task implementations
-  server/          — HTTP server, pages, templates, and routing
-  server/static/   — embedded CSS and JavaScript
-  server/template/ — embedded HTML and email templates
-  common/          — shared i18n, terminal, theme, URL, and HTTP utilities
-  client/tui/      — interactive terminal client
-  client/gui/      — graphical client
-  graphql/         — GraphQL API and browser UI
-  swagger/         — OpenAPI generation and browser UI
-  mcp/             — Model Context Protocol API
-  geoip/           — GeoIP database and request filtering
-  tor/, i2p/       — optional overlay network services
-  service/         — operating-system service management
-  maintenance/     — administrative maintenance operations
-  updater/         — binary update support
-  shell/           — shell completion generation
+  main.go           — server binary entry point
+  app/              — application startup and lifecycle
+  client/           — CLI, TUI, GUI, and client setup
+  common/           — shared i18n, HTTP, URL, theme, terminal, and display code
+  config/           — configuration parsing, defaults, and migration
+  database/         — SQLite and libSQL storage
+  data/             — embedded reference data
+  handler/          — reusable HTTP handlers
+  model/            — shared data models
+  server/           — routing, handlers, pages, templates, and embedded assets
+    static/         — embedded frontend assets
+    template/       — embedded server and email templates
+  maintenance/      — operator commands, backups, updates, and security reports
+  scheduler/        — scheduled task execution
+  task/              — task implementations
+  geoip/, tor/, i2p/ — GeoIP and overlay services
+  graphql/, swagger/, mcp/ — API and protocol interfaces
+  audit/, cache/, daemon/, health/, logging/, metric/, mode/, notify/, pgp/
+  paths/, pid/, shell/, signal/, ssl/, svcmgr/, updater/ — shared subsystems
 docker/
   Dockerfile       — production container (:latest)
   Dockerfile.dev   — development container (:devel)
@@ -102,7 +96,7 @@ bash tests/incus.sh
 ```
 
 Go build and test commands run inside the project Docker toolchain image;
-use the Makefile targets instead of running `go` directly on the host.
+use the Makefile targets instead of running `go` directly on the local machine.
 
 ## Scheduler Tasks
 

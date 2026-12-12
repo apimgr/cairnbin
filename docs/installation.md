@@ -26,7 +26,10 @@ chmod +x cairnbin
 Available platforms: `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
 `windows-amd64.exe`, `windows-arm64.exe`, `freebsd-amd64`, `freebsd-arm64`.
 
-For an automated Linux/macOS install, run the project installer:
+The installer downloads the release for the current OS and architecture,
+places it in `INSTALL_DIR` (default `/usr/local/bin`), and prints its version.
+Review the [installer script](https://github.com/apimgr/cairnbin/raw/main/scripts/install.sh)
+before running it. For an automated Linux/macOS install:
 
 ```bash
 curl -q -LSsf https://github.com/apimgr/cairnbin/raw/main/scripts/install.sh | bash
@@ -65,10 +68,12 @@ Requires Docker only — no local Go installation needed.
 ```bash
 git clone https://github.com/apimgr/cairnbin
 cd cairnbin
-make build        # all 8 platforms → binaries/
-make local        # current platform → binaries/
-make dev          # quick dev build → /tmp/apimgr/cairnbin-XXXXXX/
+make build        # debug binaries → $PROJECT_TMP_DIR/go/bin/
+make release      # production binaries and checksums → $PROJECT_TMP_DIR/go/release/
 ```
+
+Both targets run the Go toolchain inside Docker; no local Go installation is
+needed. Set `PROJECT_TMP_DIR` to choose the task-scoped output directory.
 
 ## First Run
 

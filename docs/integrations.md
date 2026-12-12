@@ -105,7 +105,7 @@ curl -q -LSsf -X POST https://pste.us/mcp -H 'Content-Type: application/json' \
 | `/.well-known/llms.txt`, `/llms.txt` | AI-agent discovery document |
 | `/sitemap.xml`, `/robots.txt`, `/feed.xml`, `/rss.xml` | Search and syndication metadata |
 | `/manifest.json`, `/sw.js` | Base-path-aware PWA manifest and service worker; a 10-second boot watchdog clears stale service workers and Cache API entries once before reloading, then shows the static offline page if recovery fails; updates wait for user acceptance before reloading |
-| `9999/tcp` | termbin/fiche raw-TCP listener (`echo text \| nc host 9999`); disable with `termbin.enabled: false` in configuration |
+| `9999/tcp` | termbin/fiche raw-TCP listener (`echo text \| nc <server> 9999`); disable with `termbin.enabled: false` in configuration |
 
 ## External Identity
 

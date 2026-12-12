@@ -26,7 +26,7 @@ The CLI reads these environment variables; explicit flags override their matchin
 | Variable | Purpose |
 |----------|---------|
 | `CAIRNBIN_SERVER_PRIMARY` | Project-specific server URL, checked before `DOMAIN` |
-| `DOMAIN`, `PORT` | Server host or full URL; `PORT` is used only with a host (`80` selects HTTP) |
+| `DOMAIN`, `PORT` | Server domain or full URL; `PORT` is used only with a domain (`80` selects HTTP) |
 | `CAIRNBIN_TOKEN`, `TOKEN` | API token; `CAIRNBIN_TOKEN` takes precedence and neither is saved to `cli.yml` |
 | `CAIRNBIN_SERVER_API_VERSION` | API version override |
 | `CAIRNBIN_SERVER_TIMEOUT` | Request timeout override |

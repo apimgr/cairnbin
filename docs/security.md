@@ -100,7 +100,7 @@ DB-IP attribution is always shown on `/server/about`; license and source details
 in `LICENSE.md`.
 
 GeoIP only denies requests when the configured country, successful-unknown
-lookup, or runtime Tor-host policy explicitly matches. Missing databases and
+lookup, or runtime onion-traffic policy explicitly matches. Missing databases and
 lookup errors fail open, and private, internal, and loopback addresses are
 never looked up or country-blocked. GeoIP runs after the blocklist and rate
 limiter; every request that passes it still requires normal authentication and
@@ -114,9 +114,9 @@ source has never loaded.
 
 ## Domain Blocklists
 
-Operator-managed domain sources match the host from `Origin`, or `Referer` if
+Operator-managed domain sources match the authority from `Origin`, or `Referer` if
 `Origin` is absent, plus submitted email domains and URL-valued request fields.
-They do not match the request `Host` and do not use reverse DNS. Hostnames are
+They do not match the request `Host` header and do not use reverse DNS. Domains are
 trimmed, lowercased, converted to ASCII IDNA form, and stripped of a trailing
 dot, port, and URL userinfo; IP literals are ignored by domain lists. Exact
 entries match only themselves. A `*.example.com` entry matches subdomains at

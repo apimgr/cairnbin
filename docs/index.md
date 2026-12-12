@@ -7,7 +7,7 @@ binary with local SQLite by default or optional remote libSQL/Turso.
 
 ## Official Site
 
-**[https://pste.us](https://pste.us)** — the official hosted instance. The CLI client
+**[https://pste.us](https://pste.us)** — the official public instance. The CLI client
 uses it as the default server; use `--server <url>` to target your own instance.
 
 ## Features
