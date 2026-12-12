@@ -95,7 +95,7 @@ curl -q -LSsf -X POST https://pste.us/mcp -H 'Content-Type: application/json' \
 
 | Endpoint | Purpose |
 |----------|---------|
-| `/api/autodiscover` | Unversioned client bootstrap: `name`, `version`, `api`, `urls`, `cli_versions`, and `cli_min_version`; live onion and I2P addresses appear only when that overlay is enabled, its `server.tor.expose` or `server.i2p.expose` setting is true, and the address is available. No settings or config schema is returned. |
+| `/api/autodiscover` | Unversioned client bootstrap: `name`, `version`, `api`, `urls`, `cli_versions`, and `cli_min_version`; live onion and I2P addresses appear only when that overlay is enabled, its `tor.expose` or `i2p.expose` setting is true, and the address is available. No settings or config schema is returned. |
 | `/server/docs/swagger`, `/server/docs/graphql` | Swagger UI and GraphiQL |
 | `/server/help`, `/server/help/mcp` | General API help and the MCP connection guide |
 | `/server/preferences`, `/server/preferences/tokens` | Guest preferences and owner-token management |
@@ -105,7 +105,7 @@ curl -q -LSsf -X POST https://pste.us/mcp -H 'Content-Type: application/json' \
 | `/.well-known/llms.txt`, `/llms.txt` | AI-agent discovery document |
 | `/sitemap.xml`, `/robots.txt`, `/feed.xml`, `/rss.xml` | Search and syndication metadata |
 | `/manifest.json`, `/sw.js` | Base-path-aware PWA manifest and service worker; a 10-second boot watchdog clears stale service workers and Cache API entries once before reloading, then shows the static offline page if recovery fails; updates wait for user acceptance before reloading |
-| `9999/tcp` | termbin/fiche raw-TCP listener (`echo text \| nc host 9999`); disable with `server.termbin.enabled: false` in configuration |
+| `9999/tcp` | termbin/fiche raw-TCP listener (`echo text \| nc host 9999`); disable with `termbin.enabled: false` in configuration |
 
 ## External Identity
 
@@ -113,7 +113,7 @@ None enabled. The service has no user accounts, no federated or machine-to-machi
 
 ## Platform Integrations
 
-None enabled: no Android App Links, Apple Universal Links, WebFinger, OpenID Provider metadata, MTA-STS, inbound webhooks or federation. Outbound operator notifications are optional: email settings live under `server.notifications.email` in `server.yml` or a `server.d/` drop-in; role-specific webhook destinations live under `server.contact.{admin,security,abuse,general}.webhooks` in `server.yml` or a `server.d/` drop-in. Built-in webhook transports include Telegram, Discord, Slack, Mattermost, Pushover, and Gotify; `generic` sends JSON by HTTPS POST. The server signs each delivery; webhook payloads contain summaries only and never include report bodies or contact details. See the [configuration reference](configuration.md) for the contact-role fallback rules and secret handling.
+None enabled: no Android App Links, Apple Universal Links, WebFinger, OpenID Provider metadata, MTA-STS, inbound webhooks or federation. Outbound operator notifications are optional: email settings live under `notify.email` in `server.yml` or a `server.d/` drop-in; role-specific webhook destinations live under `contact.{admin,security,abuse,general}.webhooks` in `server.yml` or a `server.d/` drop-in. Built-in webhook transports include Telegram, Discord, Slack, Mattermost, Pushover, and Gotify; `generic` sends JSON by HTTPS POST. The server signs each delivery; webhook payloads contain summaries only and never include report bodies or contact details. See the [configuration reference](configuration.md) for the contact-role fallback rules and secret handling.
 
 ## Operator Notes
 

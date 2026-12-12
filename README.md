@@ -50,7 +50,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Built-in scheduler for expiry cleanup, backups, database health probes, low-disk alerts, security-database updates, and self-update checks (no external cron)
 - Backup and restore with optional AES-256-GCM encryption (Argon2id key derivation)
 - Self-update with SHA-256 verification, privileged staging, and startup-readiness rollback (stable/beta/devel channels)
-- Internal metrics services at `/server/metrics`; the `/metrics[/{service}]` root aliases are gated by `server.metrics.root.enabled` (enabled by default)
+- Internal metrics services at `/server/metrics`; the `/metrics[/{service}]` root aliases are gated by `metrics.root.enabled` (enabled by default)
 - Always-on GeoIP request classification and country blocking
 - Rate limiting per read/write/health class
 - Tor hidden-service support (auto-enabled when the `tor` binary is present) and I2P eepsite support (enabled by default in containers when a provider is available; explicit configuration overrides the default). Both start asynchronously without delaying the HTTP listener.
@@ -99,7 +99,7 @@ cd /srv/cairnbin && docker compose up -d
 Compose uses zero-configuration defaults. Operators may override `IMAGE_TAG`,
 `HOST_BIND`, `HTTP_PORT`, `TERMBIN_PORT`, `CONFIG_PATH`, and `DATA_PATH` through
 their shell environment or a locally supplied `.env` file.
-The termbin listener is enabled by default; set `server.termbin.enabled: false`
+The termbin listener is enabled by default; set `termbin.enabled: false`
 in `server.yml` to disable it.
 
 ### Binary

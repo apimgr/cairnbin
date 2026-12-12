@@ -326,7 +326,7 @@ bodies and URLs are never logged or echoed. See
 
 ### Internal metrics
 
-Metrics are available only when `server.metrics.enabled` is enabled. Each
+Metrics are available only when `metrics.enabled` is enabled. Each
 service endpoint is protected by its configured service-specific Bearer token;
 these endpoints are intended for internal scrapers and are not public paste
 API routes.

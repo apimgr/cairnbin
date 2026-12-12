@@ -62,9 +62,9 @@ target token only when the target has no existing token.
 ## Rate Limiting
 
 - Rate limiting is always on. Defaults: 120 reads/minute, 10 writes/minute, 120 health checks/minute, and a 240/minute global burst. Anonymous requests use per-IP counters; valid Bearer requests use per-token counters; failed Bearer authentication is counted per IP.
-- `server.rate_limit.strict` limits token reveal, rotation, and restore to 10 attempts per IP or owner per 15 minutes. `auth_failures` locks an IP after 5 invalid, revoked, or expired Bearer tokens in 15 minutes, and also applies a 20-attempt budget to each existing token prefix and a 1,000-attempt server-wide budget. Valid credentials are never blocked by the shared prefix or global budgets.
+- `limit.strict` limits token reveal, rotation, and restore to 10 attempts per IP or owner per 15 minutes. `auth_failures` locks an IP after 5 invalid, revoked, or expired Bearer tokens in 15 minutes, and also applies a 20-attempt budget to each existing token prefix and a 1,000-attempt server-wide budget. Valid credentials are never blocked by the shared prefix or global budgets.
 - Configure all classes under `server.rate_limit`. Sliding-window counters persist in `server.db` by default or use the configured Redis/Valkey cache. If an external cache fails, the server falls back to per-instance memory counters and reports degraded cache health.
-- A client that sends more than 10x the read limit in a minute is blocked for an hour (`server.security.abuse_detection`)
+- A client that sends more than 10x the read limit in a minute is blocked for an hour (`security.abuse_detection`)
 - Rate limiting protects the server against abuse — it is not a usage cap
 
 ## Public Security Endpoints
@@ -131,9 +131,9 @@ invalid. A match is rejected with `403` before the request handler runs.
 - Contact fields are length-checked after trimming by Unicode character count. Standard name/email/subject/message limits are 100/254/200/5000. Security reports cap GPG input at 16384 characters (2048 for an HTTPS URL), component/free text at 255, endpoint at 2048, summary at 200, steps at 10000, impact/suggested fix at 5000, and credit handle at 100. A handle is required only for the handle credit choice and is stored only for that choice.
 - `/server/security` explains the process in plain language and `/server/security/policy` states the disclosure policy.
 - The operator manages reports with `cairnbin --maintenance security list [--status STATUS]`, `show TRACKING_ID`, `export TRACKING_ID [--output FILE]`, and `update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]`. These commands require root or the operator token. List and show expose metadata only; export writes encrypted content to a new mode-0600 file and does not overwrite existing files. Updates advance status monotonically and send a content-free status or CVE notice when SMTP and the encrypted researcher contact are available. Notices are PGP-encrypted to the researcher's supplied key; invalid keys prevent delivery rather than downgrading the message to plaintext.
-- Closed reports (`disclosed` or `wont_fix`) are removed after `server.security.reports.retention_days` (365 days by default); open reports are never purged. The daily `security_cleanup` task runs at 03:30 and also removes a rotated PGP private key after its 30-day in-flight grace period.
+- Closed reports (`disclosed` or `wont_fix`) are removed after `security.reports.retention_days` (365 days by default); open reports are never purged. The daily `security_cleanup` task runs at 03:30 and also removes a rotated PGP private key after its 30-day in-flight grace period.
 - PGP key rotation re-encrypts retained PGP-protected report bodies and stores the new fingerprint commit marker in one database transaction. Key files are staged before that transaction; startup recovery completes a committed file swap or discards uncommitted staging before reports are accepted. If any report cannot be decrypted and re-encrypted, rotation aborts and the old key remains active. A second rotation replaces the prior `.old` key and restarts its 30-day grace period.
-- When `server.security.publish_pgp_key` is enabled, the public key is submitted to each configured `server.security.keyservers` endpoint. Transient network, rate-limit, and server errors are saved in `security/keyservers.state` and retried by the `keyserver_retry` task, up to eight attempts with exponential backoff capped at six hours; permanent 4xx responses are recorded as final. The state file is written with owner-only permissions so retries survive restarts.
+- When `security.publish_pgp_key` is enabled, the public key is submitted to each configured `security.keyservers` endpoint. Transient network, rate-limit, and server errors are saved in `security/keyservers.state` and retried by the `keyserver_retry` task, up to eight attempts with exponential backoff capped at six hours; permanent 4xx responses are recorded as final. The state file is written with owner-only permissions so retries survive restarts.
 
 ## Audit Records
 
@@ -152,7 +152,7 @@ treated as Tor hidden-service traffic:
 - All absolute URLs (base URL, `security.txt` links, pagination, API
   docs) use `http://{onion}` — the clearnet FQDN never appears
 - `/.well-known/security.txt` serves a Tor variant: onion URLs only,
-  `Contact: mailto:` uses `server.tor.contact_email` (omitted entirely when
+  `Contact: mailto:` uses `tor.contact_email` (omitted entirely when
   unset — never the clearnet email), and `Preferred-Languages` is
   omitted to reduce fingerprinting; on clearnet it is derived from the
   configured available languages with the default first, and omitted when
@@ -160,7 +160,7 @@ treated as Tor hidden-service traffic:
 - CORS headers answer with the onion origin; the clearnet or
   operator-configured origin is never emitted on Tor responses
 - Contact, abuse, and security emails shown on Tor pages come from
-  `server.tor.contact_email` only; when unset, no email is disclosed
+  `tor.contact_email` only; when unset, no email is disclosed
 
 ## Secret Rotation
 

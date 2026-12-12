@@ -112,13 +112,13 @@ The `expires` field (hours) is honored for the file-upload form. Bodies are capp
 
 ## termbin / fiche (raw TCP)
 
-A raw-TCP listener speaking the termbin/fiche protocol is enabled by default on port `9999`. Disable it with `server.termbin.enabled: false` in `server.yml` or a drop-in. Pipe content over a socket and receive the paste URL back:
+A raw-TCP listener speaking the termbin/fiche protocol is enabled by default on port `9999`. Disable it with `termbin.enabled: false` in `server.yml` or a drop-in. Pipe content over a socket and receive the paste URL back:
 
 ```bash
 echo "hello" | nc pste.us 9999
 ```
 
-Uploads are capped at `server.termbin.max_size` bytes (default 32768), with an idle/read timeout of `server.termbin.timeout` (default `5s`). Configure via `server.termbin.enabled`, `server.termbin.port`, `server.termbin.max_size`, and `server.termbin.timeout`.
+Uploads are capped at `termbin.max_size` bytes (default 32768), with an idle/read timeout of `termbin.timeout` (default `5s`). Configure via `termbin.enabled`, `termbin.port`, `termbin.max_size`, and `termbin.timeout`.
 
 ## Auth Stub Routes
 
