@@ -9,7 +9,8 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS embed templates, CSS, JS, images, fonts, and shipped locale assets.
 - ALWAYS support the exact server CLI flags, commands, output streams, exit codes, and NO_COLOR behavior in PART 8.
-- The server maintenance command set is exactly `backup,restore,update,mode,setup,pgp,security,secret,token,scheduler,--help`; do not expose removed maintenance shortcuts.
+- The server maintenance command set is exactly `backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help`; do not expose removed maintenance shortcuts.
+- Never create or check server PID files on Windows or inside application containers; Windows uses the SCM and containers use runtime supervision.
 - ALWAYS build static binaries for the required eight OS/architecture targets.
 - ALWAYS keep client setup, API operations, context detection, and first-run behavior aligned with PART 32.
 - Compare stable and beta versions by their declared ordering; devel versions require an exact commit match. Retry only idempotent HTTP methods with exponential backoff, jitter, and `Retry-After` precedence.

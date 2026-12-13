@@ -33,7 +33,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - GraphQL at `/api/v1/server/graphql` (GraphiQL UI at `/server/docs/graphql`, read-only)
 - MCP tools through `/api/v1/server/mcp`
 - Sitemap, Atom, and RSS discovery feeds for public pages and recent public pastes
-- Internal-only Prometheus metrics and per-endpoint rate limiting
+- Internal-only Prometheus metrics, Grafana dashboards, Loki delivery status, and per-endpoint rate limiting
 - Compatibility routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, curl-upload services, and termbin/fiche
 - Termbin/fiche raw TCP listener on port 9999, enabled by default
 - Tor hidden-service support and I2P eepsite support; both start asynchronously, and I2P uses the computed container default unless explicitly configured

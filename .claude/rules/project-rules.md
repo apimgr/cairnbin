@@ -16,6 +16,7 @@
 
 ## KEY RULES SUMMARY
 - Runtime config/data/logs belong in OS-specific locations, not source directories.
+- On Windows system installs, config lives under `%ProgramData%/{internal_org}/{internal_name}/config/`; do not flatten it into the application directory.
 
 ---
 For complete details, see AI.md PART 2, 3, 4

@@ -50,7 +50,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Built-in scheduler for expiry cleanup, backups, database health probes, low-disk alerts, security-database updates, and self-update checks (no external cron)
 - Backup and restore with optional AES-256-GCM encryption (Argon2id key derivation)
 - Self-update with SHA-256 verification, privileged staging, and startup-readiness rollback (stable/beta/devel channels)
-- Internal metrics services at `/server/metrics`; the `/metrics[/{service}]` root aliases are gated by `metrics.root.enabled` (enabled by default)
+- Internal Prometheus exposition, Grafana dashboard JSON, and read-only Loki delivery status at `/server/metrics`; the `/metrics[/{service}]` root aliases are gated by `metrics.root.enabled` (enabled by default)
 - Always-on GeoIP request classification and country blocking
 - Rate limiting per read/write/health class
 - Tor hidden-service support (auto-enabled when the `tor` binary is present) and I2P eepsite support (enabled by default in containers when a provider is available; explicit configuration overrides the default). Both start asynchronously without delaying the HTTP listener.
@@ -73,6 +73,30 @@ cairnbin --maintenance scheduler run backup_daily
 The scheduler commands also support `show`, `enable`, and `disable`; see the
 [CLI reference](docs/cli.md#scheduler-maintenance) for details. Scheduler
 management is local to the server binary and is not exposed as an HTTP API.
+
+### Configuration and Tor maintenance
+
+Print the merged configuration with the source layer for each setting. Secret
+values and credentials in connection URLs are masked:
+
+```bash
+cairnbin --maintenance config show
+```
+
+Manage the Tor service owned by the running server through its loopback-only
+control channel:
+
+```bash
+cairnbin --maintenance tor status
+cairnbin --maintenance tor validate
+cairnbin --maintenance tor restart
+cairnbin --maintenance tor vanity start cairn
+```
+
+Tor control requires root or the operator token. Root reads the token from
+`secrets.yml`; other operators enter it at the prompt. Tor status and
+validation can inspect disk state when the server is stopped; mutating
+operations require a running server.
 
 ## Production
 
@@ -188,6 +212,11 @@ matching configuration values. `DATABASE_DRIVER`, `DATABASE_URL`, and
 | `CAIRNBIN_OUTPUT_COLOR` | Automatic | Command-scoped color override (`yes` or `no`; `TERM=dumb` remains disabled) |
 | `CAIRNBIN_OUTPUT_EMOJI` | Automatic | Command-scoped emoji override (`true` or `false`; `TERM=dumb` remains disabled) |
 | `_DAEMON_CHILD` | unset | Internal: set by `--daemon` to mark the child process |
+
+The server's `--debug` flag accepts explicit boolean values. An explicit
+`--debug=false` overrides `MODE=debug` or `--mode debug` and keeps debug
+endpoints disabled; without an explicit flag, `MODE=debug` enables them by
+default unless `DEBUG` is set to a non-empty false value.
 
 The [Configuration Reference](docs/configuration.md#environment-variables) lists the complete server environment-variable set, including SMTP, termbin, and I2P settings.
 

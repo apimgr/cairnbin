@@ -335,12 +335,15 @@ API routes.
 |---------|----------------|---------|
 | Prometheus | `/server/metrics/prometheus` | `/server/metrics`, `/api/v1/server/metrics/prometheus`, `/api/v1/server/metrics`, `/api/metrics/prometheus`, `/api/metrics`, and `/metrics` |
 | Grafana | `/server/metrics/grafana` | `/api/v1/server/metrics/grafana`, `/api/metrics/grafana` |
+| Loki delivery status | `/server/metrics/loki` | `/api/v1/server/metrics/loki`, `/api/metrics/loki`, and `/metrics/loki` |
 
-The root aliases `/metrics`, `/metrics/prometheus`, and `/metrics/grafana`
-also require `metrics.root.enabled`. Configure service tokens with
-`metrics.prometheus.token`, `metrics.grafana.token`, and
-`metrics.loki.token.pull` in `secrets.yml`; see [Security](security.md) and
-[Configuration](configuration.md).
+Root aliases `/metrics[/{service}]` also require `metrics.root.enabled`. The
+Loki route returns read-only delivery status and never exposes log content,
+target URLs, or credentials. Each route uses its service-specific Bearer token
+unless `metrics.allow_unauthenticated` is explicitly enabled for a firewalled
+internal network. Configure pull tokens with `metrics.prometheus.token`,
+`metrics.grafana.token`, and `metrics.loki.token.pull` in `secrets.yml`; see
+[Security](security.md) and [Configuration](configuration.md).
 
 ## OpenAPI / Swagger
 
