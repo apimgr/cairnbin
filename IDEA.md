@@ -306,7 +306,6 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/auth/{id}` | Page | None | Redirect the unsupported legacy authentication route to the homepage. |
 | GET | `/auth_raw/{id}` | Page | None | Redirect the unsupported legacy raw-authentication route to the homepage. |
 | GET | `/auth_remove_private/{id}` | Page | None | Redirect the unsupported legacy private-delete route to the homepage. |
-| GET | `/u/{username}` | Page | None | Redirect the unsupported legacy user route to the homepage. |
 | GET | `/{id}` | Page | None | Render a paste by its short ID. |
 ### FAQ
 

@@ -16,7 +16,6 @@ to delete compat-created pastes.
 | `GET https://pste.us/raw/{key}` | Raw paste text |
 | `GET https://pste.us/archive` | Recent public pastes |
 | `GET https://pste.us/trends` | Recent public pastes |
-| `GET https://pste.us/u/{username}` | Redirect 302 to `/` |
 
 ## pastebin.com API
 
@@ -50,6 +49,7 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/p/{id}` | View paste |
 | `GET https://pste.us/raw/{id}` | Raw text |
 | `GET https://pste.us/url/{id}` | Redirect if content is URL |
+| `GET https://pste.us/u/{id}` | Microbin short-link alias; redirect if content is URL |
 | `GET https://pste.us/file/{id}` | Download paste |
 | `GET https://pste.us/qr/{id}` | QR code page |
 | `GET https://pste.us/qr/{id}/image` | QR code PNG image |
