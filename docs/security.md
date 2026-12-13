@@ -65,7 +65,8 @@ token.
 - Rate limiting is always on. Defaults: 120 reads/minute, 10 writes/minute, 120 health checks/minute, and a 240/minute global burst. Anonymous requests use per-IP counters; valid Bearer requests use per-token counters; failed Bearer authentication is counted per IP.
 - `limit.strict` limits token reveal, rotation, and restore to 10 attempts per IP or owner per 15 minutes. `auth_failures` locks an IP after 5 invalid, revoked, or expired Bearer tokens in 15 minutes, and also applies a 20-attempt budget to each existing token prefix and a 1,000-attempt server-wide budget. Valid credentials are never blocked by the shared prefix or global budgets.
 - Configure all classes under `limit`. Sliding-window counters persist in `server.db` by default or use the configured Redis/Valkey cache. If an external cache fails, the server falls back to per-instance memory counters and reports degraded cache health.
-- A client that sends more than 10x the read limit in a minute is blocked for an hour (`security.abuse_detection`)
+- Abuse detection is always on and has no configuration settings. Within 60 seconds, an IP is blocked for one hour when its requests exceed 10 times a read, write, or health limit, or 10 times the global burst limit. Requests rejected with `429` still count; allowlisted IPs are never counted. The server audits `abuse.request_flood` and sends a security alert.
+- A valid Bearer token that exceeds 10 times its endpoint-class limit in 60 seconds is throttled for one hour and triggers a security alert. This signal is scoped to the token and never blocks a shared IP by itself. Anonymous requests do not trigger token abuse detection.
 - Rate limiting protects the server against abuse — it is not a usage cap
 
 ## Public Security Endpoints
