@@ -465,6 +465,7 @@
     "never_sell": "データを販売しません",
     "may_sell": "データが販売される可能性があります",
     "you_control": "データを管理できます",
+    "owner_token_deletion": "所有者トークンを使って、作成したリソースをいつでも削除できます。",
     "cookie_policy": "クッキーポリシー",
     "essential_cookies": "必須クッキー",
     "preference_cookies": "設定クッキー",
@@ -534,7 +535,8 @@
     "default_data_usage": "**情報は次の目的で使用します:**\n\n- 設定および該当する削除トークンに従い、貼り付けを作成、表示、取得、削除する\n- 有効期限と閲覧後削除を適用する\n- サービス運用、レート制限、不正利用防止、セキュリティ事象の調査\n- 訪問者の設定を保存し、同意を記録する\n- 運営者がプロバイダーを設定し、訪問者が同意した場合に限り分析を提供する\n- メール送信が有効な場合、問い合わせフォームの内容を設定済みの宛先へ送る\n\nCairnbinにはユーザーアカウント、有料プラン、ターゲティング広告はありません。",
     "default_data_usage_sold": "**情報は次の目的で使用します:**\n\n- 設定および該当する削除トークンに従い、貼り付けを作成、表示、取得、削除する\n- 有効期限と閲覧後削除を適用する\n- サービス運用、レート制限、不正利用防止、セキュリティ事象の調査\n- 訪問者の設定を保存し、同意を記録する\n- 運営者がプロバイダーを設定し、訪問者が同意した場合に限り分析を提供する\n- メール送信が有効な場合、問い合わせフォームの内容を設定済みの宛先へ送る\n\n運営者はこのインスタンスでデータの販売または共有を設定しています。カテゴリと条件は以下に記載しています。このページのオプトアウト操作でこの端末の選択を記録できます。",
     "default_data_security": "**情報の保護方法:**\n\n- 削除トークンはハッシュとして保存し、所有者トークンには暗号化された復元用コピーも保存します\n- 貼り付けとトークンは運営者が設定したデータベース（既定ではローカルSQLite、設定時はリモートlibSQL/Turso）に保存します\n- 公開サイト接続にはHTTPS/TLSを使い、TorおよびI2Pアドレスには各オーバーレイネットワークの通信を使います\n- 運営者の操作にはアクセス制御と監査ログを適用します\n- 運営者はバックアップを暗号化できます",
-    "data_stored_offsite": "このインスタンスは、運営者自身のサーバー外にデータを保存するよう設定されています。共有の詳細は以下をご覧ください。"
+    "data_stored_offsite": "このインスタンスは、運営者自身のサーバー外にデータを保存するよう設定されています。共有の詳細は以下をご覧ください。",
+    "data_stored_offsite_title": "データはこのサーバーの外部に保存されます"
   },
   "terms": {
     "title": "利用規約",
@@ -1048,7 +1050,7 @@
     "error_no_completion_shell": "{shell} はプログラム可能な補完に対応していません",
     "requires_privileges": "{action} には管理者権限が必要です。",
     "escalate_prompt": "権限を昇格しますか？ [Y/n]: ",
-    "running_in_mode_label": "実行モード",
+    "running_in_mode_label": "モード",
     "client": {
       "err_connect": "エラー: サーバー {server} に接続できません",
       "err_connect_hint_network": "ネットワーク接続とサーバーアドレスを確認してください。",
@@ -1533,8 +1535,10 @@
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
     "banner_listening_label": "待受先",
-    "banner_started_label": "サーバー起動日時",
-    "banner_admin_token_label": "管理者トークン（一度だけ表示）"
+    "banner_started_label": "開始日時",
+    "banner_admin_token_label": "トークン",
+    "banner_running_as_label": "実行ユーザー",
+    "banner_shown_once": "一度だけ表示"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

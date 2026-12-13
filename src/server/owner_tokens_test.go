@@ -462,6 +462,23 @@ func TestForgetOwnerTokenClearsBrowserCredentials(t *testing.T) {
 	}
 }
 
+func TestPrimaryTokenRevocationUsesConfiguredClearSiteData(t *testing.T) {
+	s, primary := ownerTokenTestServer(t)
+	s.cfg.Web.Headers.ClearSiteData.OnTokenRevocation = true
+	s.cfg.Web.Headers.ClearSiteData.ExecutionContexts = true
+	req := httptest.NewRequest(http.MethodPost, "/server/preferences/token/revoke", strings.NewReader("confirm=0000"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	rec := httptest.NewRecorder()
+	s.handleOwnerTokenRevoke(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("revoke response status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if got, want := rec.Header().Get("Clear-Site-Data"), `"cache", "storage", "executionContexts"`; got != want {
+		t.Fatalf("Clear-Site-Data = %q, want %q", got, want)
+	}
+}
+
 func TestOwnerCookieMiddlewareMigratesLegacyPrimaryCookie(t *testing.T) {
 	s, primary := ownerTokenTestServer(t)
 	s.ownerCookieLegacyUntil = time.Now().Add(time.Hour)

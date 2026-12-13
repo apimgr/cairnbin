@@ -2,6 +2,8 @@ package tui
 
 import (
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Tests for theme.go: TUIStyles, StylesFromTerminalPalette, DarkTheme, LightTheme
@@ -16,6 +18,17 @@ func TestDarkThemeReturnsExpectedPalette(t *testing.T) {
 	}
 	if palette.Error == "" {
 		t.Error("DarkTheme().Error is empty")
+	}
+}
+
+func TestStylesFromTerminalPaletteHonorsColorOff(t *testing.T) {
+	t.Setenv("CAIRNBIN_OUTPUT_COLOR_DISABLED", "1")
+	styles := StylesFromTerminalPalette(DarkTheme())
+	if _, ok := styles.Title.GetForeground().(lipgloss.NoColor); !ok {
+		t.Fatal("title foreground color remains enabled when color output is disabled")
+	}
+	if _, ok := styles.Border.GetBorderTopForeground().(lipgloss.NoColor); !ok {
+		t.Fatal("border foreground color remains enabled when color output is disabled")
 	}
 }
 

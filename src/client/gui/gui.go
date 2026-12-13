@@ -7,7 +7,6 @@ import (
 
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/ui/app"
-	"github.com/gogpu/ui/core/checkbox"
 	"github.com/gogpu/ui/core/textfield"
 	"github.com/gogpu/ui/desktop"
 

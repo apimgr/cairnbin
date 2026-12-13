@@ -69,8 +69,8 @@ func TestMaxActiveRequestsRejectsWithoutQueueing(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("API capacity error is not JSON: %v", err)
 	}
-	if body["error"] != "SERVICE_UNAVAILABLE" {
-		t.Fatalf("API capacity error = %#v, want SERVICE_UNAVAILABLE", body["error"])
+	if body["error"] != "MAINTENANCE" {
+		t.Fatalf("API capacity error = %#v, want MAINTENANCE", body["error"])
 	}
 
 	close(release)

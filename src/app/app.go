@@ -2319,31 +2319,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			cancel()
 		}()
 
-		// Resolve public and bound URLs now; the server invokes the banner callback
+		// Resolve public URLs now; the server invokes the banner callback
 		// only after privilege drop, overlay startup, and listener startup.
-		proto := startupScheme(cfg)
 		publicURL := startupBaseURL(cfg)
-		listenHost := strings.TrimSpace(cfg.Server.Address)
-		switch listenHost {
-		case "", "0.0.0.0", "::", "[::]":
-			listenHost = cfg.ResolveFQDN()
-		}
-		listenPort := cfg.Server.Port
-		if strings.Contains(listenPort, ",") {
-			listenPort = ""
-		} else if (proto == "http" && listenPort == "80") || (proto == "https" && listenPort == "443") {
-			listenPort = ""
-		}
-		listenURL := ""
-		if listenHost != "" {
-			if strings.Contains(listenHost, ":") && !strings.HasPrefix(listenHost, "[") {
-				listenHost = "[" + listenHost + "]"
-			}
-			listenURL = proto + "://" + listenHost
-			if listenPort != "" {
-				listenURL += ":" + listenPort
-			}
-		}
 		srv.SetStartupBannerFn(func() {
 			// Overlay URLs are only included after their managed services finish
 			// startup, so the banner reflects the address actually serving traffic.
@@ -2355,21 +2333,32 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			if address := srv.I2PAddress(); address != "" {
 				overlayURLs = append(overlayURLs, "http://"+address)
 			}
-			urls := []string{publicURL}
-			if strings.TrimSpace(publicURL) == "" {
-				urls = []string{listenURL}
+			urls := []string{}
+			if strings.TrimSpace(publicURL) != "" {
+				urls = append(urls, publicURL)
+			}
+			var listening []string
+			if publicIP := config.PublicIP(); publicIP != "" {
+				for _, port := range strings.Split(cfg.Server.Port, ",") {
+					port = strings.TrimSpace(port)
+					if port != "" {
+						listening = append(listening, net.JoinHostPort(publicIP, port))
+					}
+				}
 			}
 			adminToken := startupAdminToken(cfg)
 			emitStartupOutput(os.Stdout, banner.ServerBannerInfo{
 				AppName:         appName,
 				Version:         Version,
 				AppMode:         mode.GetAppModeString(),
-				StartupDatetime: i18n.FormatTimeInZone(time.Now(), activeLang, serverTimezone()),
+				StartupDatetime: startupBannerTime(time.Now(), serverTimezone()),
 				URLs:            urls,
 				OnionURL:        torURL,
 				I2PURL:          strings.Join(overlayURLs, ", "),
 				AdminToken:      adminToken,
 				Lang:            activeLang,
+				RunningAs:       effectiveIdentity(),
+				Listening:       listening,
 			}, cfg.FirstRun, addr, cfgFile)
 		})
 		if err := srv.Run(ctx, addr); err != nil {
@@ -2427,7 +2416,7 @@ func secureDatabaseMirrorDirectory(path string) error {
 // image while the service is stopped, then starts that restored service.
 func superviseWindowsServiceUpdate(binary, dataDir, candidateVersion string, startErr error) error {
 	if startErr == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		readyErr := updater.WaitForReadyMarker(ctx, dataDir, candidateVersion)
 		cancel()
 		if readyErr == nil {
@@ -3121,18 +3110,21 @@ func applyColor(v string, cliExplicit ...bool) {
 			v = envColor
 		}
 	}
-	allowDumbTerminalColor := explicitCLI && (v == "yes" || v == "always")
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") && !allowDumbTerminalColor {
-		_ = os.Setenv("NO_COLOR", "1")
+	colorValue := strings.ToLower(strings.TrimSpace(v))
+	colorOn := colorValue == "on" || colorValue == "yes" || colorValue == "true" || colorValue == "1" || colorValue == "always"
+	colorOff := colorValue == "off" || colorValue == "no" || colorValue == "false" || colorValue == "0" || colorValue == "never"
+	if colorOff {
+		_ = os.Setenv("CAIRNBIN_OUTPUT_COLOR_DISABLED", "1")
+	} else {
+		_ = os.Unsetenv("CAIRNBIN_OUTPUT_COLOR_DISABLED")
+	}
+	_ = os.Unsetenv("CAIRNBIN_OUTPUT_COLOR_FORCE")
+	if os.Getenv("NO_COLOR") != "" {
 		return
 	}
-	switch v {
-	case "never", "no":
-		_ = os.Setenv("NO_COLOR", "1")
-	case "always", "yes":
-		_ = os.Unsetenv("NO_COLOR")
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") && explicitCLI && colorOn {
+		_ = os.Setenv("CAIRNBIN_OUTPUT_COLOR_FORCE", "1")
 	}
-	// "auto" or empty: leave NO_COLOR as-is
 }
 
 // printHelp writes usage information to w.
@@ -3583,10 +3575,7 @@ func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.Notif
 	}
 }
 
-// startupScheme returns the config-derived {proto} for contexts without an
-// HTTP request (PART 12/15).
 func emitStartupOutput(w io.Writer, cfg banner.ServerBannerInfo, firstRun bool, address, configPath string) {
-	banner.WriteServerStartupBanner(w, cfg)
 	log.Printf("Listening on %s", address)
 	log.Printf("Mode: %s", cfg.AppMode)
 	if cfg.OnionURL != "" {
@@ -3598,10 +3587,11 @@ func emitStartupOutput(w io.Writer, cfg banner.ServerBannerInfo, firstRun bool, 
 	if firstRun {
 		log.Printf("first run: generated config at %s", configPath)
 	}
+	banner.WriteServerStartupBanner(w, cfg)
 }
 
 func startupAdminToken(cfg *config.Config) string {
-	if cfg == nil || !cfg.FirstRun || !cfg.ServerTokenGenerated {
+	if cfg == nil || !cfg.ServerTokenGenerated {
 		return ""
 	}
 	return cfg.Server.Token
@@ -3616,6 +3606,14 @@ func serverTimezone() string {
 		return "America/New_York"
 	}
 	return zone
+}
+
+func startupBannerTime(value time.Time, zone string) string {
+	location, err := time.LoadLocation(strings.TrimSpace(zone))
+	if err != nil {
+		location = time.UTC
+	}
+	return value.In(location).Format("January 02, 2006 at 15:04:05 MST")
 }
 
 func earlyPortOverride(flagValue string) string {
@@ -3649,10 +3647,6 @@ func earlyListenAddresses(address, portSpec string) []string {
 		addrs = append(addrs, net.JoinHostPort(address, port))
 	}
 	return addrs
-}
-
-func startupScheme(cfg *config.Config) string {
-	return cfg.StartupScheme()
 }
 
 // startupBaseURL builds the canonical base URL from config when no HTTP

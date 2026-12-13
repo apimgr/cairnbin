@@ -2,8 +2,6 @@ package tui
 
 import (
 	"strings"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 // helpEntry is a single keybinding row in the help overlay.
@@ -38,10 +36,7 @@ func viewHelp(styles TUIStyles, width, height int) string {
 	rows = append(rows, title)
 	rows = append(rows, divider)
 	for _, e := range allHelpEntries() {
-		key := lipgloss.NewStyle().
-			Foreground(lipgloss.Color(CurrentTheme.Primary)).
-			Width(12).
-			Render(e.key)
+		key := styles.Title.Width(12).Render(e.key)
 		desc := styles.Normal.Render(e.desc)
 		rows = append(rows, key+desc)
 	}

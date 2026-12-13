@@ -465,6 +465,7 @@
     "never_sell": "Nous ne vendons jamais vos données",
     "may_sell": "Vos données peuvent être vendues",
     "you_control": "Vous contrôlez vos données",
+    "owner_token_deletion": "Supprimez à tout moment les ressources que vous avez créées avec votre jeton propriétaire.",
     "cookie_policy": "Politique des cookies",
     "essential_cookies": "Cookies essentiels",
     "preference_cookies": "Cookies de préférence",
@@ -534,7 +535,8 @@
     "default_data_usage": "**Les informations servent à :**\n\n- Créer, afficher, récupérer et supprimer les dépôts selon leurs paramètres et le jeton de suppression applicable\n- Appliquer l’expiration et la suppression après lecture\n- Exploiter le service, limiter le débit, prévenir les abus et enquêter sur les événements de sécurité\n- Enregistrer les préférences du visiteur et ses choix de consentement\n- Fournir des statistiques uniquement si l’opérateur a configuré un fournisseur et si le visiteur y a consenti\n- Transmettre les messages du formulaire de contact au destinataire configuré lorsque l’envoi de courriels est activé\n\nCairnbin ne propose ni compte utilisateur, ni offre payante, ni publicité ciblée.",
     "default_data_usage_sold": "**Les informations servent à :**\n\n- Créer, afficher, récupérer et supprimer les dépôts selon leurs paramètres et le jeton de suppression applicable\n- Appliquer l’expiration et la suppression après lecture\n- Exploiter le service, limiter le débit, prévenir les abus et enquêter sur les événements de sécurité\n- Enregistrer les préférences du visiteur et ses choix de consentement\n- Fournir des statistiques uniquement si l’opérateur a configuré un fournisseur et si le visiteur y a consenti\n- Transmettre les messages du formulaire de contact au destinataire configuré lorsque l’envoi de courriels est activé\n\nL’opérateur a configuré cette instance pour vendre ou partager des données. Les catégories et conditions sont indiquées ci-dessous ; utilisez le contrôle de retrait sur cette page pour enregistrer le retrait de cet appareil.",
     "default_data_security": "**Protection des informations :**\n\n- Les jetons de suppression du propriétaire et des protocoles compatibles sont stockés sous forme de hachages ; les jetons du propriétaire ont aussi une copie récupérable chiffrée\n- Les dépôts et jetons sont stockés dans la base configurée par l’opérateur (SQLite local par défaut, ou libSQL/Turso distant si configuré)\n- Les connexions au site public utilisent HTTPS/TLS ; les adresses Tor et I2P utilisent leur transport de réseau superposé\n- Les actions de l’opérateur sont soumises à des contrôles d’accès et à des journaux d’audit\n- L’opérateur peut chiffrer les sauvegardes",
-    "data_stored_offsite": "L’opérateur a configuré cette instance pour stocker les données en dehors de son propre serveur ; consultez les détails de partage ci-dessous."
+    "data_stored_offsite": "L’opérateur a configuré cette instance pour stocker les données en dehors de son propre serveur ; consultez les détails de partage ci-dessous.",
+    "data_stored_offsite_title": "Vos données sont stockées en dehors de ce serveur"
   },
   "terms": {
     "title": "Conditions d'utilisation",
@@ -1048,7 +1050,7 @@
     "error_no_completion_shell": "{shell} ne prend pas en charge la complétion programmable",
     "requires_privileges": "{action} nécessite des privilèges élevés.",
     "escalate_prompt": "Escalader ? [O/n] : ",
-    "running_in_mode_label": "Exécution en mode",
+    "running_in_mode_label": "mode",
     "client": {
       "err_connect": "Erreur : impossible de se connecter au serveur {server}",
       "err_connect_hint_network": "Vérifiez votre connexion réseau et l'adresse du serveur.",
@@ -1532,9 +1534,11 @@
     "banner_onion_label": "Tor",
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
-    "banner_listening_label": "Écoute sur",
-    "banner_started_label": "Serveur démarré le",
-    "banner_admin_token_label": "Jeton administrateur (affiché une seule fois)"
+    "banner_listening_label": "écoute sur",
+    "banner_started_label": "démarré le",
+    "banner_admin_token_label": "jeton",
+    "banner_running_as_label": "exécuté en tant que",
+    "banner_shown_once": "affiché une fois"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

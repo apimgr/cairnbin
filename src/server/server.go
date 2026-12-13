@@ -2609,7 +2609,11 @@ func (s *Server) maxRequestBodyMiddleware(next http.Handler) http.Handler {
 		if r.ContentLength < 0 {
 			body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 			if err != nil {
-				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				if strings.HasPrefix(r.URL.Path, "/api/") {
+					writeAPIError(w, r, http.StatusBadRequest, "BAD_REQUEST", "errors.bad_request")
+				} else {
+					s.renderErrorPage(w, r, http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.bad_request"))
+				}
 				return
 			}
 			if int64(len(body)) > limit {
@@ -2637,10 +2641,17 @@ func (s *Server) rejectOversizedRequestBody(w http.ResponseWriter, r *http.Reque
 func (s *Server) rejectMaxActiveRequest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Retry-After", "1")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		writeAPIError(w, r, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "errors.maintenance_mode")
+		writeAPIError(w, r, http.StatusServiceUnavailable, "MAINTENANCE", "errors.maintenance_mode")
 		return
 	}
-	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+	message := i18n.Translate(i18n.LangFromRequest(r), "errors.maintenance_mode")
+	if detectClientType(r) == "text" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = fmt.Fprintf(w, "ERROR: MAINTENANCE: %s\n", message)
+		return
+	}
+	s.renderErrorPage(w, r, http.StatusServiceUnavailable, message)
 }
 
 func maxActiveRequests(override *int) int {
@@ -3454,7 +3465,7 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 		}
 		if len(s.csrfSecret) == 0 {
 			log.Printf("csrf: signing secret unavailable")
-			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 			return
 		}
 
@@ -3476,7 +3487,7 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 			t, err := s.generateCSRFToken(ownerCookieValue)
 			if err != nil {
 				log.Printf("csrf: token generation failed: %v", err)
-				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 				return
 			}
 			token = t

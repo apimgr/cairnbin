@@ -10,18 +10,33 @@
         <p>{{t .Lang "privacy.last_updated"}} {{.BuildDate}}</p>
       </header>
 
-          <section id="summary" class="section-card" aria-labelledby="summary-heading">
+          <section id="summary" class="section-card privacy-summary" aria-labelledby="summary-heading">
           <h2 id="summary-heading">{{t .Lang "common.summary"}}</h2>
-          <p>
+          <div class="grid key-points">
+            <div class="alert alert-info key-point">
+              <span class="icon" aria-hidden="true">🔒</span>
+              <strong>{{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.data_stored"}}{{else}}{{t .Lang "privacy.data_stored_offsite_title"}}{{end}}</strong>
+              <p>{{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.stored_own_servers"}}{{else}}{{t .Lang "privacy.data_stored_offsite"}}{{end}}</p>
+            </div>
             {{if .Privacy.Data.Sold}}
+            <div class="alert alert-warning key-point key-point-warning">
+              <span class="icon" aria-hidden="true">⚠️</span>
               <strong>{{t .Lang "privacy.data_may_be_sold"}}</strong>
-              {{t .Lang "privacy.see_sections_prefix"}} <a href="#ccpa-opt-out">"{{t .Lang "privacy.ccpa_do_not_sell"}}"</a> {{t .Lang "privacy.see_sections_suffix"}}
-              {{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.stored_own_servers"}}{{else}}{{t .Lang "privacy.data_stored_offsite"}}{{end}}
+              <p>{{t .Lang "privacy.see_sections_prefix"}} <a href="#ccpa-opt-out">{{t .Lang "privacy.ccpa_do_not_sell"}}</a> {{t .Lang "privacy.see_sections_suffix"}}</p>
+            </div>
             {{else}}
+            <div class="alert alert-info key-point">
+              <span class="icon" aria-hidden="true">🚫</span>
               <strong>{{t .Lang "privacy.never_sell"}}</strong>
-              {{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.stored_own_servers"}}{{else}}{{t .Lang "privacy.data_stored_offsite"}}{{end}}
+              <p>{{t .Lang "privacy.ccpa_not_applicable"}}</p>
+            </div>
             {{end}}
-          </p>
+            <div class="alert alert-info key-point">
+              <span class="icon" aria-hidden="true">🎛️</span>
+              <strong>{{t .Lang "privacy.you_control"}}</strong>
+              <p>{{t .Lang "privacy.owner_token_deletion"}} <a href="#your-rights">{{t .Lang "privacy.your_rights"}}</a></p>
+            </div>
+          </div>
           </section>
 
           <section id="data-collection" class="section-card" aria-labelledby="data-collection-heading">

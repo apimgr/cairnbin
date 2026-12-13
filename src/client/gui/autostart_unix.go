@@ -51,6 +51,10 @@ func setAutostartDarwin(enabled bool, executable string) error {
 	return writeAutostartFile(entry, body.Bytes())
 }
 
+func setAutostartWindows(bool, string) error {
+	return fmt.Errorf("Windows autostart is unavailable on this platform")
+}
+
 func writeAutostartFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create login autostart directory: %w", err)

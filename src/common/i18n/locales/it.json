@@ -612,6 +612,7 @@
     "never_sell": "Non vendiamo mai i tuoi dati",
     "may_sell": "I tuoi dati potrebbero essere venduti",
     "you_control": "Sei tu a controllare i tuoi dati",
+    "owner_token_deletion": "Elimina in qualsiasi momento le risorse che hai creato con il tuo token proprietario.",
     "cookie_policy": "Politica sui cookie",
     "essential_cookies": "cookie essenziali",
     "preference_cookies": "cookie di preferenza",
@@ -681,7 +682,8 @@
     "default_data_usage": "**Le informazioni vengono utilizzate per:**\n\n- Crea, visualizza, recupera ed elimina le paste in base alle relative impostazioni e al proprietario applicabile o al token di eliminazione della compatibilità\n- Applica la scadenza e l'eliminazione della masterizzazione dopo la lettura\n- Gestire il servizio, applicare limiti di velocità, prevenire abusi e indagare su eventi di sicurezza\n- Memorizzare le preferenze dei visitatori e registrare le scelte di consenso\n- Fornire analisi solo quando un operatore ha configurato un fornitore e il visitatore ha acconsentito\n- Consegna dei messaggi del modulo di contatto al destinatario configurato quando è abilitata la consegna della posta elettronica\n\nCairnbin non ha account utente, livelli a pagamento o pubblicità mirata.",
     "default_data_usage_sold": "**Le informazioni vengono utilizzate per:**\n\n- Crea, visualizza, recupera ed elimina le paste in base alle relative impostazioni e al proprietario applicabile o al token di eliminazione della compatibilità\n- Applica la scadenza e l'eliminazione della masterizzazione dopo la lettura\n- Gestire il servizio, applicare limiti di velocità, prevenire abusi e indagare su eventi di sicurezza\n- Memorizzare le preferenze dei visitatori e registrare le scelte di consenso\n- Fornire analisi solo quando un operatore ha configurato un fornitore e il visitatore ha acconsentito\n- Consegna dei messaggi del modulo di contatto al destinatario configurato quando è abilitata la consegna della posta elettronica\n\nL'operatore ha configurato questa istanza per vendere o condividere dati. Le categorie e le condizioni sono elencate nella sezione di condivisione dei dati di seguito; utilizzare il controllo di rinuncia in questa pagina per registrare una rinuncia a livello di dispositivo.",
     "default_data_security": "**Come vengono protette le informazioni:**\n\n- I token di eliminazione del proprietario e della compatibilità vengono archiviati come hash; i token del proprietario hanno anche una copia recuperabile crittografata\n- I dati incolla e token vengono archiviati nel database configurato dall'operatore (SQLite locale per impostazione predefinita o libSQL/Turso remoto quando configurato)\n- Le connessioni al sito pubblico utilizzano HTTPS/TLS; Gli indirizzi Tor e I2P utilizzano il trasporto di rete overlay\n- Le azioni dell'operatore sono soggette a controlli di accesso e registrazione di audit\n- I backup possono essere crittografati dall'operatore",
-    "data_stored_offsite": "L’operatore ha configurato questa istanza per archiviare i dati al di fuori del proprio server; consulta i dettagli di condivisione qui sotto."
+    "data_stored_offsite": "L’operatore ha configurato questa istanza per archiviare i dati al di fuori del proprio server; consulta i dettagli di condivisione qui sotto.",
+    "data_stored_offsite_title": "I dati sono archiviati al di fuori di questo server"
   },
   "terms": {
     "title": "Termini di servizio",
@@ -1195,7 +1197,7 @@
     "error_no_completion_shell": "{shell} non supporta il completamento programmabile",
     "requires_privileges": "{action} richiede privilegi elevati.",
     "escalate_prompt": "Inasprire? [S/n]:",
-    "running_in_mode_label": "In esecuzione in modalità",
+    "running_in_mode_label": "modalità",
     "client": {
       "err_connect": "Errore: impossibile connettersi al server su {server}",
       "err_connect_hint_network": "controlla la connessione di rete e l'indirizzo del server.",
@@ -1679,9 +1681,11 @@
     "banner_onion_label": "Tor",
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
-    "banner_listening_label": "In ascolto su",
-    "banner_started_label": "Server avviato il",
-    "banner_admin_token_label": "Token amministratore (mostrato una sola volta)"
+    "banner_listening_label": "in ascolto su",
+    "banner_started_label": "avviato il",
+    "banner_admin_token_label": "token",
+    "banner_running_as_label": "in esecuzione come",
+    "banner_shown_once": "mostrato una volta"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

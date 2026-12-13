@@ -545,6 +545,9 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 		"scope": "owner", "tokens": tokenCount, "resources": resourceCount,
 		"source": requestTokenSource(r),
 	})
+	if csd := s.liveCfg().Web.Headers.ClearSiteData; csd.OnTokenRevocation {
+		w.Header().Set("Clear-Site-Data", clearSiteDataValue(csd))
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]int64{"tokens": tokenCount, "resources": resourceCount}})
 		return
@@ -557,7 +560,6 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	}
 	s.clearTokenViewCookie(w, r)
-	w.Header().Set("Clear-Site-Data", `"storage"`)
 	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
 }
 
@@ -1147,7 +1149,7 @@ func (s *Server) handleLinkedTokenRevoke(w http.ResponseWriter, r *http.Request)
 	}
 	s.tokenAudit(r, "token.revoked", "linked", token.TokenPrefix)
 	s.setOwnerTokenFlash(w, r, "owner_token_revoked")
-	// Token revocation purges the browser's cache/cookies/storage (PART 11).
+	// Token revocation purges the browser's cache and storage (PART 11).
 	if csd := s.liveCfg().Web.Headers.ClearSiteData; csd.OnTokenRevocation {
 		w.Header().Set("Clear-Site-Data", clearSiteDataValue(csd))
 	}

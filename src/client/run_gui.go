@@ -10,12 +10,16 @@ import (
 	"github.com/apimgr/cairnbin/src/client/gui"
 	"github.com/apimgr/cairnbin/src/client/paths"
 	"github.com/apimgr/cairnbin/src/client/setup"
+	"github.com/apimgr/cairnbin/src/common/banner"
 )
 
 // runGUI launches the native GUI window. When no server is configured, the
 // GUI's setup screen collects it — the same contract as runTUI's wizard, so
 // the two modes behave identically on a fresh install.
 func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Duration, retries int, retryDelay time.Duration) {
+	banner.WriteStartupBanner(os.Stdout, banner.BannerConfig{
+		AppName: binName(), Version: Version, PublicURL: server, Lang: lang,
+	})
 	gui.SetRequestPolicy(timeout, retries, retryDelay)
 	guiCfg := gui.Config{
 		Server: server,

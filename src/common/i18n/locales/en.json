@@ -612,6 +612,7 @@
     "never_sell": "We never sell your data",
     "may_sell": "Your data may be sold",
     "you_control": "You control your data",
+    "owner_token_deletion": "Delete resources you created anytime with your owner token.",
     "cookie_policy": "Cookie Policy",
     "essential_cookies": "Essential cookies",
     "preference_cookies": "Preference cookies",
@@ -681,7 +682,8 @@
     "default_data_usage": "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nCairnbin has no user accounts, paid tiers, or targeted advertising.",
     "default_data_usage_sold": "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nThe operator has configured this instance to sell or share data. The categories and conditions are listed in the data-sharing section below; use the opt-out control on this page to record a device-level opt-out.",
     "default_data_security": "**How information is protected:**\n\n- Owner and compatibility delete tokens are stored as hashes; owner tokens also have an encrypted recoverable copy\n- Paste and token data are stored in the database configured by the operator (local SQLite by default, or remote libSQL/Turso when configured)\n- Public-site connections use HTTPS/TLS; Tor and I2P addresses use their overlay network transport\n- Operator actions are subject to access controls and audit logging\n- Backups can be encrypted by the operator",
-    "data_stored_offsite": "The operator configured this instance to store data outside its own server; see the sharing details below."
+    "data_stored_offsite": "The operator configured this instance to store data outside its own server; see the sharing details below.",
+    "data_stored_offsite_title": "Your data is stored outside this server"
   },
   "terms": {
     "title": "Terms of Service",
@@ -1195,7 +1197,7 @@
     "error_no_completion_shell": "{shell} has no programmable completion",
     "requires_privileges": "{action} requires elevated privileges.",
     "escalate_prompt": "Escalate? [Y/n]: ",
-    "running_in_mode_label": "Running in mode",
+    "running_in_mode_label": "mode",
     "client": {
       "err_connect": "Error: cannot connect to server at {server}",
       "err_connect_hint_network": "Check your network connection and server address.",
@@ -1678,10 +1680,12 @@
     "command_failed": "{binary}: command failed; see the server log for details.",
     "banner_onion_label": "Tor",
     "banner_i2p_label": "I2P",
-    "banner_smtp_label": "SMTP",
-    "banner_listening_label": "Listening on",
-    "banner_started_label": "Server started on",
-    "banner_admin_token_label": "Admin token (shown once)"
+    "banner_smtp_label": "smtp",
+    "banner_listening_label": "listening on",
+    "banner_started_label": "started on",
+    "banner_admin_token_label": "token",
+    "banner_running_as_label": "running as",
+    "banner_shown_once": "shown once"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

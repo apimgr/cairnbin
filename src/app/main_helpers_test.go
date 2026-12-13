@@ -81,41 +81,41 @@ func TestNormalizeArgs(t *testing.T) {
 	}
 }
 
-// TestApplyColor verifies the --color flag mutates NO_COLOR per spec PART 8.
+// TestApplyColor verifies that color selection preserves NO_COLOR and never changes layout.
 func TestApplyColor(t *testing.T) {
 	t.Setenv("CAIRNBIN_OUTPUT_COLOR", "")
+	t.Setenv("CAIRNBIN_OUTPUT_COLOR_DISABLED", "")
+	t.Setenv("CAIRNBIN_OUTPUT_COLOR_FORCE", "")
 	t.Setenv("TERM", "xterm")
-	t.Run("no sets NO_COLOR", func(t *testing.T) {
+	t.Run("no disables color only", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "")
-		_ = os.Unsetenv("NO_COLOR")
 		applyColor("no", true)
-		if os.Getenv("NO_COLOR") != "1" {
-			t.Fatalf("applyColor(no): NO_COLOR = %q, want 1", os.Getenv("NO_COLOR"))
+		if os.Getenv("NO_COLOR") != "" || os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED") != "1" {
+			t.Fatalf("applyColor(no): NO_COLOR=%q color-disabled=%q", os.Getenv("NO_COLOR"), os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED"))
 		}
 	})
 
-	t.Run("never alias sets NO_COLOR", func(t *testing.T) {
+	t.Run("never alias disables color only", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "")
-		_ = os.Unsetenv("NO_COLOR")
 		applyColor("never", true)
-		if os.Getenv("NO_COLOR") != "1" {
-			t.Fatalf("applyColor(never): NO_COLOR = %q, want 1", os.Getenv("NO_COLOR"))
+		if os.Getenv("NO_COLOR") != "" || os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED") != "1" {
+			t.Fatalf("applyColor(never): NO_COLOR=%q color-disabled=%q", os.Getenv("NO_COLOR"), os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED"))
 		}
 	})
 
-	t.Run("yes unsets NO_COLOR", func(t *testing.T) {
+	t.Run("yes cannot override NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "1")
 		applyColor("yes", true)
-		if _, ok := os.LookupEnv("NO_COLOR"); ok {
-			t.Fatalf("applyColor(yes): NO_COLOR should be unset")
+		if os.Getenv("NO_COLOR") != "1" || os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED") != "" {
+			t.Fatalf("applyColor(yes): NO_COLOR=%q color-disabled=%q", os.Getenv("NO_COLOR"), os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED"))
 		}
 	})
 
-	t.Run("always alias unsets NO_COLOR", func(t *testing.T) {
+	t.Run("always alias cannot override NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "1")
 		applyColor("always", true)
-		if _, ok := os.LookupEnv("NO_COLOR"); ok {
-			t.Fatalf("applyColor(always): NO_COLOR should be unset")
+		if os.Getenv("NO_COLOR") != "1" {
+			t.Fatalf("applyColor(always): NO_COLOR=%q, want preserved", os.Getenv("NO_COLOR"))
 		}
 	})
 
@@ -135,12 +135,12 @@ func TestApplyColor(t *testing.T) {
 			t.Fatalf("applyColor(empty): NO_COLOR should remain unset")
 		}
 	})
-	t.Run("environment yes overrides NO_COLOR", func(t *testing.T) {
+	t.Run("environment yes cannot override NO_COLOR", func(t *testing.T) {
 		t.Setenv("NO_COLOR", "1")
 		t.Setenv("CAIRNBIN_OUTPUT_COLOR", "yes")
 		applyColor("auto")
-		if _, ok := os.LookupEnv("NO_COLOR"); ok {
-			t.Fatal("CAIRNBIN_OUTPUT_COLOR=yes did not override NO_COLOR")
+		if os.Getenv("NO_COLOR") != "1" {
+			t.Fatal("CAIRNBIN_OUTPUT_COLOR=yes overrode NO_COLOR")
 		}
 	})
 	t.Run("environment cannot override dumb terminal", func(t *testing.T) {
@@ -148,8 +148,16 @@ func TestApplyColor(t *testing.T) {
 		t.Setenv("TERM", "dumb")
 		t.Setenv("CAIRNBIN_OUTPUT_COLOR", "yes")
 		applyColor("auto")
-		if os.Getenv("NO_COLOR") != "1" {
-			t.Fatal("CAIRNBIN_OUTPUT_COLOR=yes enabled color for TERM=dumb")
+		if os.Getenv("NO_COLOR") != "" || os.Getenv("CAIRNBIN_OUTPUT_COLOR_FORCE") != "" {
+			t.Fatal("CAIRNBIN_OUTPUT_COLOR=yes overrode TERM=dumb")
+		}
+	})
+	t.Run("explicit on enables color only for TERM dumb", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "")
+		t.Setenv("TERM", "dumb")
+		applyColor("on", true)
+		if os.Getenv("CAIRNBIN_OUTPUT_COLOR_FORCE") != "1" {
+			t.Fatal("explicit --color=on did not set the TERM=dumb color override")
 		}
 	})
 }

@@ -465,6 +465,7 @@
     "never_sell": "Nunca vendemos sus datos",
     "may_sell": "Sus datos pueden ser vendidos",
     "you_control": "Usted controla sus datos",
+    "owner_token_deletion": "Elimine en cualquier momento los recursos que haya creado con su token de propietario.",
     "cookie_policy": "Política de cookies",
     "essential_cookies": "Cookies esenciales",
     "preference_cookies": "Cookies de preferencia",
@@ -534,7 +535,8 @@
     "default_data_usage": "**La información se usa para:**\n\n- Crear, mostrar, recuperar y borrar publicaciones según sus ajustes y el token de borrado aplicable\n- Aplicar la caducidad y el borrado tras lectura\n- Operar el servicio, limitar solicitudes, prevenir abusos e investigar incidentes de seguridad\n- Guardar preferencias del visitante y registrar decisiones de consentimiento\n- Ofrecer analítica solo si el operador configuró un proveedor y el visitante dio su consentimiento\n- Enviar mensajes del formulario de contacto al destinatario configurado cuando el correo está habilitado\n\nCairnbin no tiene cuentas de usuario, planes de pago ni publicidad dirigida.",
     "default_data_usage_sold": "**La información se usa para:**\n\n- Crear, mostrar, recuperar y borrar publicaciones según sus ajustes y el token de borrado aplicable\n- Aplicar la caducidad y el borrado tras lectura\n- Operar el servicio, limitar solicitudes, prevenir abusos e investigar incidentes de seguridad\n- Guardar preferencias del visitante y registrar decisiones de consentimiento\n- Ofrecer analítica solo si el operador configuró un proveedor y el visitante dio su consentimiento\n- Enviar mensajes del formulario de contacto al destinatario configurado cuando el correo está habilitado\n\nEl operador configuró esta instancia para vender o compartir datos. Las categorías y condiciones aparecen abajo; usa el control de exclusión de esta página para registrar la exclusión de este dispositivo.",
     "default_data_security": "**Cómo se protege la información:**\n\n- Los tokens de borrado se guardan como hashes; los tokens de propietario también tienen una copia recuperable cifrada\n- Las publicaciones y los tokens se guardan en la base configurada por el operador (SQLite local por defecto o libSQL/Turso remoto si se configura)\n- Las conexiones al sitio público usan HTTPS/TLS; las direcciones Tor e I2P usan su transporte de red superpuesta\n- Las acciones del operador están sujetas a controles de acceso y registros de auditoría\n- El operador puede cifrar las copias de seguridad",
-    "data_stored_offsite": "El operador configuró esta instancia para almacenar datos fuera de su propio servidor; consulte los detalles de uso compartido a continuación."
+    "data_stored_offsite": "El operador configuró esta instancia para almacenar datos fuera de su propio servidor; consulte los detalles de uso compartido a continuación.",
+    "data_stored_offsite_title": "Tus datos se almacenan fuera de este servidor"
   },
   "terms": {
     "title": "Términos de servicio",
@@ -1048,7 +1050,7 @@
     "error_no_completion_shell": "{shell} no tiene autocompletado programable",
     "requires_privileges": "{action} requiere privilegios elevados.",
     "escalate_prompt": "¿Escalar? [S/n]: ",
-    "running_in_mode_label": "En ejecución en modo",
+    "running_in_mode_label": "modo",
     "client": {
       "err_connect": "Error: no se puede conectar al servidor en {server}",
       "err_connect_hint_network": "Compruebe su conexión de red y la dirección del servidor.",
@@ -1532,9 +1534,11 @@
     "banner_onion_label": "Tor",
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
-    "banner_listening_label": "Escuchando en",
-    "banner_started_label": "Servidor iniciado el",
-    "banner_admin_token_label": "Token de administrador (se muestra una vez)"
+    "banner_listening_label": "escuchando en",
+    "banner_started_label": "iniciado el",
+    "banner_admin_token_label": "token",
+    "banner_running_as_label": "ejecutándose como",
+    "banner_shown_once": "se muestra una vez"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

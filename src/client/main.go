@@ -378,14 +378,20 @@ func configureEmojiEnvironment(emoji, term string) {
 
 func configureColorEnvironment(color, term string, cliExplicit ...bool) {
 	explicitCLI := len(cliExplicit) > 0 && cliExplicit[0]
-	switch color {
-	case "never", "no":
-		_ = os.Setenv("NO_COLOR", "1")
-	case "always", "yes":
-		_ = os.Unsetenv("NO_COLOR")
+	value := strings.ToLower(strings.TrimSpace(color))
+	colorOn := value == "on" || value == "yes" || value == "true" || value == "1" || value == "always"
+	colorOff := value == "off" || value == "no" || value == "false" || value == "0" || value == "never"
+	if colorOff {
+		_ = os.Setenv("CAIRNBIN_OUTPUT_COLOR_DISABLED", "1")
+	} else {
+		_ = os.Unsetenv("CAIRNBIN_OUTPUT_COLOR_DISABLED")
 	}
-	if strings.EqualFold(strings.TrimSpace(term), "dumb") && !explicitCLI {
-		_ = os.Setenv("NO_COLOR", "1")
+	_ = os.Unsetenv("CAIRNBIN_OUTPUT_COLOR_FORCE")
+	if os.Getenv("NO_COLOR") != "" {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(term), "dumb") && explicitCLI && colorOn {
+		_ = os.Setenv("CAIRNBIN_OUTPUT_COLOR_FORCE", "1")
 	}
 }
 

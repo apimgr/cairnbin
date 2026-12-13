@@ -78,11 +78,11 @@ func TestStartupOutputContract(t *testing.T) {
 		URLs:            []string{"http://pste.us"},
 		AdminToken:      oneTimeToken,
 	}, true, "0.0.0.0:64080", "server.yml")
-	if !strings.Contains(firstRunConsole.String(), "Admin token (shown once): "+oneTimeToken+"\n") {
+	if !strings.Contains(firstRunConsole.String(), "token: "+oneTimeToken+" (shown once)\n") {
 		t.Errorf("first-run banner omitted the one-time token disclosure: %q", firstRunConsole.String())
 	}
-	if !strings.HasSuffix(firstRunConsole.String(), "Admin token (shown once): "+oneTimeToken+"\n") {
-		t.Errorf("first-run token line was not printed after the banner: %q", firstRunConsole.String())
+	if !strings.HasSuffix(firstRunConsole.String(), "started on December 04, 2026 at 18:19:15 EST\n") {
+		t.Errorf("startup banner did not end with the timestamp: %q", firstRunConsole.String())
 	}
 	if got, want := logOutput.String(), "Listening on 0.0.0.0:64080\nMode: production\nfirst run: generated config at server.yml\n"; got != want {
 		t.Errorf("first-run startup logs = %q, want each event once: %q", got, want)
@@ -101,7 +101,7 @@ func TestStartupOutputContract(t *testing.T) {
 	}
 }
 
-func TestStartupAdminTokenDisclosureIsFirstRunOnly(t *testing.T) {
+func TestStartupAdminTokenDisclosureOccursOnlyWhenGenerated(t *testing.T) {
 	token := "adm_12345678901234567890123456789012"
 	tests := []struct {
 		name string
@@ -118,11 +118,12 @@ func TestStartupAdminTokenDisclosureIsFirstRunOnly(t *testing.T) {
 			want: token,
 		},
 		{
-			name: "later start with regenerated token",
+			name: "token regenerated on this start",
 			cfg: config.Config{
 				ServerTokenGenerated: true,
 				Server:               config.ServerConfig{Token: token},
 			},
+			want: token,
 		},
 		{
 			name: "first run with existing token",
@@ -138,7 +139,7 @@ func TestStartupAdminTokenDisclosureIsFirstRunOnly(t *testing.T) {
 	}
 }
 
-func TestStartupStatusLinesFollowBanner(t *testing.T) {
+func TestStartupBannerIsLastOutput(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	var output bytes.Buffer
 	oldWriter, oldFlags := log.Writer(), log.Flags()
@@ -158,12 +159,12 @@ func TestStartupStatusLinesFollowBanner(t *testing.T) {
 		I2PURL:          "http://example.b32.i2p",
 	}, false, "0.0.0.0:64080", "server.yml")
 	text := output.String()
-	started := strings.Index(text, "Server started on December 04")
+	started := strings.Index(text, "started on December 04")
 	listening := strings.Index(text, "Listening on 0.0.0.0:64080")
-	modeLine := strings.Index(text, "Mode: development")
-	torLine := strings.Index(text, "Tor: example.onion")
-	i2pLine := strings.LastIndex(text, "I2P: http://example.b32.i2p")
-	if started < 0 || listening <= started || modeLine <= listening || torLine <= modeLine || i2pLine <= torLine {
+	modeLine := strings.LastIndex(text, "mode: development")
+	torLine := strings.LastIndex(text, "http://example.onion")
+	i2pLine := strings.LastIndex(text, "http://example.b32.i2p")
+	if started < 0 || listening < 0 || modeLine < listening || torLine <= modeLine || i2pLine <= torLine || started <= i2pLine {
 		t.Fatalf("startup sequence is incomplete or out of order: %q", text)
 	}
 }

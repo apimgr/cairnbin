@@ -51,14 +51,7 @@ func (s *Server) maintenanceMiddleware(next http.Handler) http.Handler {
 			if mirror, ok := s.db.(interface{ MirrorStatus() (bool, bool, bool) }); ok {
 				_, syncing, _ := mirror.MirrorStatus()
 				if syncing {
-					w.Header().Set("Retry-After", "5")
-					w.Header().Set("X-Maintenance-Mode", "true")
-					w.Header().Set("X-Maintenance-Reason", "database_sync")
-					writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-						"ok": false, "error": "MAINTENANCE",
-						"message": i18n.Translate(i18n.LangFromRequest(r), "errors.maintenance_mode"),
-						"details": map[string]any{"reason": "database_sync"},
-					})
+					s.writeMaintenanceResponse(w, r, "database_sync", false, 5)
 					return
 				}
 			}
@@ -73,18 +66,35 @@ func (s *Server) maintenanceMiddleware(next http.Handler) http.Handler {
 		}
 
 		snap := s.maintenance.Snapshot()
-		w.Header().Set("Retry-After", strconv.Itoa(snap.RetrySeconds()))
-		w.Header().Set("X-Maintenance-Mode", "true")
-		w.Header().Set("X-Maintenance-Reason", snap.Reason)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"ok":      false,
-			"error":   "MAINTENANCE",
-			"message": i18n.Translate(i18n.LangFromRequest(r), "errors.maintenance_mode"),
-			"details": map[string]any{
-				"reason":       snap.Reason,
-				"self_healing": snap.SelfHealingEnabled,
-			},
-		})
+		s.writeMaintenanceResponse(w, r, snap.Reason, snap.SelfHealingEnabled, snap.RetrySeconds())
+	})
+}
+
+func (s *Server) writeMaintenanceResponse(w http.ResponseWriter, r *http.Request, reason string, selfHealing bool, retrySeconds int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retrySeconds))
+	w.Header().Set("X-Maintenance-Mode", "true")
+	w.Header().Set("X-Maintenance-Reason", reason)
+	message := i18n.Translate(i18n.LangFromRequest(r), "errors.maintenance_mode")
+	clientType := detectClientType(r)
+	if !strings.HasPrefix(r.URL.Path, "/api/") && clientType == "html" {
+		s.renderErrorPage(w, r, http.StatusServiceUnavailable, message)
+		return
+	}
+	if clientType == "text" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = fmt.Fprintf(w, "ERROR: MAINTENANCE: %s\n", message)
+		return
+	}
+	details := map[string]any{"reason": reason}
+	if reason != "database_sync" {
+		details["self_healing"] = selfHealing
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"ok":      false,
+		"error":   "MAINTENANCE",
+		"message": message,
+		"details": details,
 	})
 }
 

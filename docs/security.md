@@ -19,13 +19,14 @@
 
 The server operator token (`server.token`) is stored in `secrets.yml` with
 owner-only permissions. If it is absent or blank, the server generates and
-persists a stable token before serving requests. The startup banner prints a
-new token once as `Admin token (shown once): ...` only when creating the
-initial configuration. Later starts print no token line, including when a
-missing setting causes a replacement token to be generated. To recover a
-token, read it from `secrets.yml`; blank the setting and restart to invalidate
-it and generate a replacement. A successful restore prints a newly generated
-target token only when the target has no existing token.
+persists a stable token before serving requests. The startup banner discloses
+a token only on the start that generated it. Regular layouts show
+`token: ... (shown once)`; the small layout prints the token value on its own
+line. Later starts do not disclose the token. To recover a token, read it from
+`secrets.yml`; remove only the `server.token` key and restart to invalidate it
+and generate a replacement, which is disclosed once. A successful restore
+prints a newly generated target token only when the target has no existing
+token.
 
 ## Paste Content
 

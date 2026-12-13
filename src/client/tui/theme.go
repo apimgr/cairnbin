@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"strings"
 
 	"github.com/apimgr/cairnbin/src/common/theme"
@@ -64,7 +65,7 @@ func StylesFromTerminalPalette(p theme.TerminalPalette) TUIStyles {
 	muted := lipgloss.Color(p.Muted)
 	border := lipgloss.Color(p.Border)
 
-	return TUIStyles{
+	styles := TUIStyles{
 		Base: lipgloss.NewStyle().
 			Foreground(fg),
 
@@ -108,6 +109,20 @@ func StylesFromTerminalPalette(p theme.TerminalPalette) TUIStyles {
 			BorderForeground(muted).
 			Padding(0, 1),
 	}
+	if os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED") == "1" {
+		styles.Base = styles.Base.UnsetForeground()
+		styles.Title = styles.Title.UnsetForeground()
+		styles.Header = styles.Header.UnsetForeground()
+		styles.Normal = styles.Normal.UnsetForeground()
+		styles.Muted = styles.Muted.UnsetForeground()
+		styles.Error = styles.Error.UnsetForeground()
+		styles.Success = styles.Success.UnsetForeground()
+		styles.Warning = styles.Warning.UnsetForeground()
+		styles.Border = styles.Border.UnsetBorderForeground()
+		styles.Help = styles.Help.UnsetForeground()
+		styles.Input = styles.Input.UnsetForeground().UnsetBorderForeground()
+	}
+	return styles
 }
 
 // DarkTheme returns the dark ANSI-mapped palette.

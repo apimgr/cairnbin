@@ -7,6 +7,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/apimgr/cairnbin/src/common/banner"
 	"github.com/apimgr/cairnbin/src/common/terminal"
 	"github.com/apimgr/cairnbin/src/common/theme"
 	tea "github.com/charmbracelet/bubbletea"
@@ -293,18 +294,27 @@ func (m Model) View() string {
 
 // viewSetup renders the setup wizard centred on screen.
 func (m Model) viewSetup() string {
+	header := m.clientHeader()
 	content := m.setup.view(m.styles)
 	lines := strings.Split(content, "\n")
 	contentH := len(lines)
-	top := (m.height - contentH) / 2
+	headerH := strings.Count(header, "\n")
+	top := (m.height - headerH - contentH) / 2
 	if top < 0 {
 		top = 0
 	}
-	return strings.Repeat("\n", top) + content
+	return strings.TrimSuffix(header, "\n") + "\n" + strings.Repeat("\n", top) + content
 }
 
 // viewListing renders the header + list view + help line.
 func (m Model) viewListing() string {
+	header := m.clientHeader()
+	listContent := m.list.view(m.styles, m.width, m.height-6, m.mode)
+	helpLine := m.styles.Help.Render(helpLineForMode(m.mode))
+	return strings.TrimSuffix(header, "\n") + "\n" + listContent + "\n" + helpLine
+}
+
+func (m Model) clientHeader() string {
 	binaryName := m.cfg.BinaryName
 	if binaryName == "" {
 		binaryName = "cairnbin-cli"
@@ -313,16 +323,19 @@ func (m Model) viewListing() string {
 	if version == "" {
 		version = clientVersion
 	}
-	header := m.styles.Title.Render(binaryName+" · "+version) +
-		m.styles.Muted.Render("  Server: "+m.cfg.Server)
-	listContent := m.list.view(m.styles, m.width, m.height-3, m.mode)
-	helpLine := m.styles.Help.Render(helpLineForMode(m.mode))
-	return header + "\n" + listContent + "\n" + helpLine
+	header := banner.RenderAtWidthForTerminal(banner.Banner{
+		Groups: [][]banner.Line{{
+			{Icon: "🚀", Plain: binaryName + ": " + version, Fancy: "🚀 " + binaryName + ": 📦 " + version},
+			{Icon: "📡", Plain: "server: " + m.cfg.Server},
+		}},
+		Micro: strings.TrimSpace(binaryName + " " + m.cfg.Server),
+	}, m.width)
+	return header
 }
 
-// viewDetail renders the paste detail with header.
+// viewDetail renders the paste detail with the shared client header.
 func (m Model) viewDetail() string {
-	return m.detail.view(m.styles, m.width)
+	return strings.TrimSuffix(m.clientHeader(), "\n") + "\n" + m.detail.view(m.styles, m.width)
 }
 
 // viewHelpOverlay renders the help overlay on top of the current background view.

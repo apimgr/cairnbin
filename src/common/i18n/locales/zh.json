@@ -465,6 +465,7 @@
     "never_sell": "我们从不出售您的数据",
     "may_sell": "您的数据可能会被出售",
     "you_control": "您控制您的数据",
+    "owner_token_deletion": "您可以随时使用所有者令牌删除自己创建的资源。",
     "cookie_policy": "Cookie 政策",
     "essential_cookies": "必要 Cookie",
     "preference_cookies": "偏好 Cookie",
@@ -534,7 +535,8 @@
     "default_data_usage": "**信息用于：**\n\n- 根据粘贴设置和适用的删除令牌创建、显示、获取和删除粘贴\n- 应用过期和阅后即焚删除\n- 运营服务、执行速率限制、防止滥用并调查安全事件\n- 存储访客偏好并记录同意选择\n- 仅在运营者配置服务提供商且访客同意时提供分析\n- 启用邮件发送时，将联系表单消息发送到配置的收件人\n\nCairnbin 没有用户账户、付费套餐或定向广告。",
     "default_data_usage_sold": "**信息用于：**\n\n- 根据粘贴设置和适用的删除令牌创建、显示、获取和删除粘贴\n- 应用过期和阅后即焚删除\n- 运营服务、执行速率限制、防止滥用并调查安全事件\n- 存储访客偏好并记录同意选择\n- 仅在运营者配置服务提供商且访客同意时提供分析\n- 启用邮件发送时，将联系表单消息发送到配置的收件人\n\n运营者已将此实例配置为出售或共享数据。类别和条件列于下方；请使用此页面的退出控件记录此设备的退出选择。",
     "default_data_security": "**信息保护方式：**\n\n- 所有者和兼容协议删除令牌以哈希形式存储；所有者令牌另有加密的可恢复副本\n- 粘贴和令牌数据存储在运营者配置的数据库中（默认本地 SQLite，配置后可使用远程 libSQL/Turso）\n- 公网站点连接使用 HTTPS/TLS；Tor 和 I2P 地址使用各自的覆盖网络传输\n- 运营者操作受访问控制和审计日志约束\n- 运营者可以加密备份",
-    "data_stored_offsite": "运营者已将此实例配置为在其自有服务器之外存储数据；请参阅下方的共享详情。"
+    "data_stored_offsite": "运营者已将此实例配置为在其自有服务器之外存储数据；请参阅下方的共享详情。",
+    "data_stored_offsite_title": "您的数据存储在此服务器之外"
   },
   "terms": {
     "title": "服务条款",
@@ -1048,7 +1050,7 @@
     "error_no_completion_shell": "{shell} 不支持可编程补全",
     "requires_privileges": "{action} 需要提升的权限。",
     "escalate_prompt": "提升权限？[Y/n]：",
-    "running_in_mode_label": "运行模式",
+    "running_in_mode_label": "模式",
     "client": {
       "err_connect": "错误：无法连接到服务器 {server}",
       "err_connect_hint_network": "请检查网络连接和服务器地址。",
@@ -1533,8 +1535,10 @@
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
     "banner_listening_label": "监听地址",
-    "banner_started_label": "服务器启动时间",
-    "banner_admin_token_label": "管理员令牌（仅显示一次）"
+    "banner_started_label": "启动时间",
+    "banner_admin_token_label": "令牌",
+    "banner_running_as_label": "运行身份",
+    "banner_shown_once": "仅显示一次"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

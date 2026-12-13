@@ -5,27 +5,41 @@ import (
 	"testing"
 )
 
-func TestConfigureColorEnvironmentAllowsExplicitColorOnDumbTerminal(t *testing.T) {
+func TestConfigureColorEnvironmentDoesNotOverrideNoColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	configureColorEnvironment("yes", "dumb", true)
-	if _, exists := os.LookupEnv("NO_COLOR"); exists {
-		t.Fatal("--color=yes did not clear NO_COLOR for TERM=dumb")
+	if os.Getenv("NO_COLOR") != "1" {
+		t.Fatal("--color=yes overrode NO_COLOR")
+	}
+	if os.Getenv("CAIRNBIN_OUTPUT_COLOR_FORCE") != "" {
+		t.Fatal("--color=yes enabled ANSI color while NO_COLOR was set")
 	}
 }
 
 func TestConfigureColorEnvironmentDoesNotLetConfigOverrideDumbTerminal(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	configureColorEnvironment("yes", "dumb", false)
-	if os.Getenv("NO_COLOR") != "1" {
-		t.Fatal("config color override enabled colors for TERM=dumb")
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("CAIRNBIN_OUTPUT_COLOR_FORCE") != "" {
+		t.Fatal("config color override enabled ANSI color for TERM=dumb")
 	}
 }
 
 func TestConfigureColorEnvironmentKeepsDumbTerminalPlainByDefault(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	configureColorEnvironment("auto", "dumb")
-	if got := os.Getenv("NO_COLOR"); got != "1" {
-		t.Fatalf("NO_COLOR = %q, want 1", got)
+	if got := os.Getenv("NO_COLOR"); got != "" {
+		t.Fatalf("NO_COLOR = %q, want unchanged", got)
+	}
+	if os.Getenv("CAIRNBIN_OUTPUT_COLOR_FORCE") != "" {
+		t.Fatal("auto enabled ANSI color for TERM=dumb")
+	}
+}
+
+func TestConfigureColorEnvironmentAllowsExplicitOnForDumbTerminal(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	configureColorEnvironment("on", "dumb", true)
+	if os.Getenv("CAIRNBIN_OUTPUT_COLOR_FORCE") != "1" {
+		t.Fatal("explicit --color=on did not enable the dumb-terminal color override")
 	}
 }
 

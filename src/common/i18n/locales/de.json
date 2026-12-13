@@ -465,6 +465,7 @@
     "never_sell": "Wir verkaufen Ihre Daten niemals",
     "may_sell": "Ihre Daten können verkauft werden",
     "you_control": "Sie kontrollieren Ihre Daten",
+    "owner_token_deletion": "Löschen Sie jederzeit mit Ihrem Eigentümer-Token die von Ihnen erstellten Ressourcen.",
     "cookie_policy": "Cookie-Richtlinie",
     "essential_cookies": "Wesentliche Cookies",
     "preference_cookies": "Präferenz-Cookies",
@@ -534,7 +535,8 @@
     "default_data_usage": "**Informationen werden verwendet, um:**\n\n- Pastes gemäß ihren Einstellungen und dem jeweiligen Lösch-Token zu erstellen, anzuzeigen, abzurufen und zu löschen\n- Ablaufzeiten und Löschen nach dem Lesen umzusetzen\n- den Dienst zu betreiben, Anfragen zu begrenzen, Missbrauch zu verhindern und Sicherheitsereignisse zu untersuchen\n- Besuchereinstellungen zu speichern und Einwilligungen festzuhalten\n- Analysen nur bereitzustellen, wenn der Betreiber einen Anbieter konfiguriert hat und Besucher zugestimmt haben\n- Kontaktformularnachrichten bei aktiviertem E-Mail-Versand an den konfigurierten Empfänger zu senden\n\nCairnbin hat keine Benutzerkonten, kostenpflichtigen Tarife oder gezielte Werbung.",
     "default_data_usage_sold": "**Informationen werden verwendet, um:**\n\n- Pastes gemäß ihren Einstellungen und dem jeweiligen Lösch-Token zu erstellen, anzuzeigen, abzurufen und zu löschen\n- Ablaufzeiten und Löschen nach dem Lesen umzusetzen\n- den Dienst zu betreiben, Anfragen zu begrenzen, Missbrauch zu verhindern und Sicherheitsereignisse zu untersuchen\n- Besuchereinstellungen zu speichern und Einwilligungen festzuhalten\n- Analysen nur bereitzustellen, wenn der Betreiber einen Anbieter konfiguriert hat und Besucher zugestimmt haben\n- Kontaktformularnachrichten bei aktiviertem E-Mail-Versand an den konfigurierten Empfänger zu senden\n\nDer Betreiber hat diese Instanz so konfiguriert, dass Daten verkauft oder geteilt werden. Kategorien und Bedingungen stehen unten; verwenden Sie die Abwahl auf dieser Seite, um eine Abwahl für dieses Gerät zu speichern.",
     "default_data_security": "**Schutz der Informationen:**\n\n- Lösch-Tokens werden als Hashes gespeichert; Inhaber-Tokens besitzen zusätzlich eine verschlüsselte wiederherstellbare Kopie\n- Paste- und Token-Daten liegen in der vom Betreiber konfigurierten Datenbank (standardmäßig lokales SQLite oder bei entsprechender Konfiguration entferntes libSQL/Turso)\n- Verbindungen zur öffentlichen Website verwenden HTTPS/TLS; Tor- und I2P-Adressen nutzen ihren jeweiligen Overlay-Transport\n- Betreiberaktionen unterliegen Zugriffskontrollen und Audit-Protokollen\n- Backups können vom Betreiber verschlüsselt werden",
-    "data_stored_offsite": "Der Betreiber hat diese Instanz so eingerichtet, dass Daten außerhalb des eigenen Servers gespeichert werden; Details dazu stehen unten."
+    "data_stored_offsite": "Der Betreiber hat diese Instanz so eingerichtet, dass Daten außerhalb des eigenen Servers gespeichert werden; Details dazu stehen unten.",
+    "data_stored_offsite_title": "Ihre Daten werden außerhalb dieses Servers gespeichert"
   },
   "terms": {
     "title": "Nutzungsbedingungen",
@@ -1048,7 +1050,7 @@
     "error_no_completion_shell": "{shell} unterstützt keine programmierbare Vervollständigung",
     "requires_privileges": "{action} erfordert erhöhte Berechtigungen.",
     "escalate_prompt": "Eskalieren? [J/n]: ",
-    "running_in_mode_label": "Läuft im Modus",
+    "running_in_mode_label": "Modus",
     "client": {
       "err_connect": "Fehler: Verbindung zum Server {server} nicht möglich",
       "err_connect_hint_network": "Prüfen Sie Ihre Netzwerkverbindung und die Serveradresse.",
@@ -1532,9 +1534,11 @@
     "banner_onion_label": "Tor",
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
-    "banner_listening_label": "Lauscht auf",
-    "banner_started_label": "Server gestartet am",
-    "banner_admin_token_label": "Admin-Token (einmalig angezeigt)"
+    "banner_listening_label": "lauscht auf",
+    "banner_started_label": "gestartet am",
+    "banner_admin_token_label": "Token",
+    "banner_running_as_label": "läuft als",
+    "banner_shown_once": "einmal angezeigt"
   },
   "version": {
     "name_version": "{project_name} {projectversion}",

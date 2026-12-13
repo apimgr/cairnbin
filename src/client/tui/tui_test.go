@@ -479,8 +479,8 @@ func TestModelViewListing(t *testing.T) {
 	m.list.filtered = m.list.items
 
 	view := m.View()
-	if !strings.Contains(view, "cairnbin") {
-		t.Error("listing view should contain cairnbin title")
+	if !strings.Contains(view, "cairnbin-cli") || !strings.Contains(view, "server: https://example.com") {
+		t.Error("listing view should contain the shared client banner lines")
 	}
 }
 
@@ -539,17 +539,12 @@ func TestViewSetupCentersContent(t *testing.T) {
 
 	view := m.viewSetup()
 	lines := strings.Split(view, "\n")
-	// First lines should be empty for vertical centering
-	emptyCount := 0
-	for _, l := range lines {
-		if strings.TrimSpace(l) == "" {
-			emptyCount++
-		} else {
-			break
-		}
+	if !strings.Contains(lines[0], "cairnbin-cli") {
+		t.Error("viewSetup should begin with the shared client banner")
 	}
-	if emptyCount == 0 {
-		t.Error("viewSetup should have leading newlines for centering")
+	setupIndex := strings.Index(view, "cairnbin-cli setup")
+	if setupIndex < 0 || !strings.Contains(view[:setupIndex], "\n\n") {
+		t.Error("viewSetup should center setup content below the shared banner")
 	}
 }
 
