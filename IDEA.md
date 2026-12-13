@@ -129,9 +129,9 @@ The server must be 100% wire-compatible with the following services — existing
 | Target | Guarantee |
 |--------|-----------|
 | **pastebin.com public API** | Paste creation, retrieval, and login-stub endpoints match the pastebin.com wire protocol (URL paths, request fields, response fields, HTTP status codes, content types) |
-| **lenpaste** (protocol reference: `forkmgr/lcomrade-lenpaste`) | `POST /` on the Lenpaste target Host accepts its browser form (`title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, `authorURL`) and redirects 302 to `/{id}`; `POST /api/v1/new` accepts the same content and metadata fields and returns `id`, `createTime`, and `deleteTime`; `GET /api/v1/get?id=` returns the paste record and supports `openOneUse=true`; `GET /api/v1/getServerInfo` returns server metadata. The pinned API dispatcher returns HTTP 404 `{"code":404,"error":"Not Found"}` for `GET /api/v1/`; AI.md's fixed API-root trailing-slash normalization shadows that target response. |
+| **lenpaste** (protocol reference: `forkmgr/lcomrade-lenpaste`) | `POST /` on the Lenpaste target Host accepts its form fields (`title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, `authorURL`) and redirects 302 to `/{id}`; `POST /api/v1/new` accepts the same content and metadata fields and returns `id`, `createTime`, and `deleteTime`; `GET /api/v1/get?id=` returns the paste record and supports `openOneUse=true`; `GET /api/v1/getServerInfo` returns server metadata. The target's `GET /api/v1/` JSON not-found response is shadowed by AI.md's fixed trailing-slash normalization for the canonical API root. |
 | **microbin** | `POST /api/v1/pasta` (form-urlencoded, multipart, or JSON with `content`/`title`/`visibility`/`expiry`/`burn_after`) creates a paste — e.g. `curl -d "content=Hello" {base}/api/v1/pasta`; `GET /api/v1/pasta` lists, `GET /api/v1/pasta/{id}` retrieves, `DELETE /api/v1/pasta/{id}` deletes; text for plain clients, JSON when `Accept: application/json` |
-| **stikked** | `POST /api/create` (form-urlencoded `text`/`title`/`name`/`lang`/`expire`/`private`; `apikey` accepted and ignored) returns the view URL `{base}/view/{id}` or `Error: <msg>` with a trailing newline and `application/json; charset=utf-8`; `GET /view/raw/{id}` raw content; `GET /view/{id}` renders the native paste-detail view directly (no redirect — even for link pastes, which `/pastes/{id}` redirects to their target); `GET /api/paste/{id}` is unsupported and returns the documented `{"message":"Not found"}` body with HTTP 200 because Stikked returns a deployment-dependent record with rendered syntax output, reply metadata, and configuration-derived URL fields that are not represented by the shared paste model. The pinned sources are [`Api.php`](https://github.com/claudehohl/Stikked/blob/6d2313d3a26269e4d49084bbd038855bd74a2309/htdocs/application/controllers/Api.php), [`Pastes.php`](https://github.com/claudehohl/Stikked/blob/6d2313d3a26269e4d49084bbd038855bd74a2309/htdocs/application/models/Pastes.php), and [`view/api.php`](https://github.com/claudehohl/Stikked/blob/6d2313d3a26269e4d49084bbd038855bd74a2309/htdocs/themes/default/views/view/api.php). |
+| **stikked** | `POST /api/create` (form-urlencoded `text`/`title`/`name`/`lang`/`expire`/`private`; `apikey` accepted and ignored) returns the view URL `{base}/view/{id}` or `Error: <msg>` with a trailing newline and `application/json; charset=utf-8`; `GET /view/raw/{id}` returns raw content; `GET /view/{id}` uses Cairnbin's normal negotiated paste page, including its link-paste redirect; `GET /api/paste/{id}` is unsupported and returns the documented `{"message":"Not found"}` body with HTTP 200 because Stikked returns a deployment-dependent record with rendered syntax output, reply metadata, and configuration-derived URL fields that are not represented by the shared paste model. The pinned sources are [`Api.php`](https://github.com/claudehohl/Stikked/blob/6d2313d3a26269e4d49084bbd038855bd74a2309/htdocs/application/controllers/Api.php), [`Pastes.php`](https://github.com/claudehohl/Stikked/blob/6d2313d3a26269e4d49084bbd038855bd74a2309/htdocs/application/models/Pastes.php), and [`view/api.php`](https://github.com/claudehohl/Stikked/blob/6d2313d3a26269e4d49084bbd038855bd74a2309/htdocs/themes/default/views/view/api.php). |
 | **hastebin / haste-server** | `POST /documents` accepts a raw request body or multipart `data` field and returns `{"key":"<id>"}`; empty documents are accepted; the default key length is 10 and the default maximum is 400,000 characters. `GET /documents/{key}` returns `{"data":"...","key":"..."}` (404 `{"message":"Document not found."}`); `GET /raw/{key}` shares the raw-content compatibility route; see the collision table for target-specific error-shape limits |
 | **dpaste** | Current documented API: `POST /api/v2/` creates a paste and returns HTTP 201, `Location`, and the item URL body; `GET /api/item_detail/{id}` returns public metadata. User-item listing and authenticated deletion routes are listed as unsupported because Cairnbin has no user accounts. |
 | **curl-upload family** (0x0.st, sprunge.us, ix.io) | `POST /` dispatches by field: multipart `file` (0x0.st, returns an `X-Token` header), form `sprunge` (sprunge.us), or form `f:1` (ix.io); each returns a bare raw-content URL `{base}/raw/{id}` followed by a newline. Absent any of these fields, the request falls through to the native paste-create handler |
@@ -182,21 +182,20 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | GET | `/guide` | Frontend | No Cairnbin guide page exists; normal frontend not-found behavior applies. |
 | GET | `/recent` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
 | GET | `/list` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
-| GET | `/file/{id}` | Implemented | Uses the shared paste download handler. |
+| GET | `/file/{id}` | Frontend | Uses Cairnbin's normal smart frontend download behavior. |
 | GET | `/p/{id}` | Frontend | Uses Cairnbin's normal paste view and smart content negotiation. |
 | POST | `/p/{id}` | Frontend | No Cairnbin password-auth action exists; normal frontend not-found behavior applies. |
 | GET | `/qr/{id}` | Frontend | Uses Cairnbin's shared QR page and smart content negotiation. |
-| GET | `/qr/{id}/image` | Implemented | Returns the shared QR image response. |
+| GET | `/qr/{id}/image` | Frontend | Returns Cairnbin's shared QR image response. |
 | GET | `/raw/{id}` | Implemented | Returns raw text with MicroBin's `text/plain; charset=utf-8` success header and its pinned 404 HTML body and status for missing content. |
 | POST | `/raw/{id}` | Not supported | Password-protected raw access is not implemented. |
-| GET | `/u/{id}` | Implemented | Uses the shared URL-paste redirect handler. |
-| GET | `/url/{id}` | Implemented | Uses the shared URL-paste redirect handler. |
-| GET | `/upload/{id}` | Implemented | Uses the shared paste view handler. |
+| GET | `/u/{id}` | Frontend | Uses Cairnbin's normal smart frontend URL-paste redirect behavior. |
+| GET | `/url/{id}` | Frontend | Uses Cairnbin's normal smart frontend URL-paste redirect behavior. |
+| GET | `/upload/{id}` | Frontend | Uses Cairnbin's normal negotiated paste page. |
 | POST | `/upload/{id}` | Not supported | Password-protected paste retrieval is not implemented. |
 | POST | `/secure_file/{id}` | Not supported | Password-protected file access is not implemented. |
 | GET | `/remove/{id}` | Frontend | Renders Cairnbin's owner-token deletion confirmation page; GET does not mutate state. |
-| POST | `/remove/{id}` | Frontend | Submits Cairnbin's CSRF-protected owner-token deletion action. |
-| POST | `/upload` | Implemented | Accepts the MicroBin browser multipart form, creates through the shared service and redirects to `/upload/{id}`. |
+| POST | `/upload` | Implemented | Program compatibility route; accepts the target multipart form, creates through the shared service and returns HTTP 302 to `/upload/{id}`. Browser requests use normal frontend behavior. |
 
 ### Other compatibility route inventories
 
@@ -230,7 +229,7 @@ Target source: [forkmgr/lcomrade-lenpaste at `e68a86b06b8b4a6e63a392335939cce5cf
 | POST | `/api/v1/new` | Implemented | Accepts `title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, and `authorURL`; persists shared-paste data and returns the target's `id`, `createTime`, and `deleteTime` fields. |
 | GET | `/api/v1/get` | Implemented | Retrieves the paste in the Lenpaste storage-record JSON shape. |
 | GET | `/api/v1/getServerInfo` | Implemented | Returns the lenpaste server-info shape. |
-| GET | `/api/v1/` | Not supported | The pinned dispatcher returns the target JSON 404 `{"code":404,"error":"Not Found"}` at this exact path. |
+| GET | `/api/v1/` | Not supported | Shadowed by AI.md's fixed trailing-slash normalization for the canonical API root, so Lenpaste's JSON 404 response cannot be returned. |
 | GET | `/about` | Frontend | Uses Cairnbin's normal about-page redirect and smart content negotiation. |
 | GET | `/emb_help/` | Frontend | Uses Cairnbin's normal help-page redirect and smart content negotiation. |
 
@@ -329,7 +328,7 @@ Every subdomain-forced compat create path continues to honor the operator-config
 - Deletion before natural expiry requires the paste's owner token; the operator token deletes any paste unconditionally; compat-created pastes use their protocol's own delete token and the two systems are never mixed
 - An owner token may be reused across multiple pastes by the same caller; the server verifies the token is active before linking a new paste to it
 - The termbin/fiche raw-TCP listener is enabled by default on port 9999, capped at `server.termbin.max_size` (default 32768 bytes) with a `server.termbin.timeout` idle timeout (default `5s`)
-- Compat API routes use the protocol anonymous and tokenless behavior and never receive or require CSRF tokens or cookies. The server excludes `/api/**` and compatibility-handler routes from CSRF and Sec-Fetch validation directly; they are not entries in frontend-only `server.csrf.exempt_paths`. `POST /upload` uses the MicroBin compatibility handler and its compatibility delete token. `POST /` is the curl-upload compatibility dispatcher. Browser form aliases such as `POST /create`, `POST /pastes`, and `POST /pastes/{id}/delete` remain CSRF-protected.
+- Compat API routes use the protocol anonymous and tokenless behavior and never receive or require CSRF tokens or cookies. The server excludes `/api/**` and compatibility-handler routes from CSRF and Sec-Fetch validation directly; they are not entries in frontend-only `server.csrf.exempt_paths`. Program `POST /upload` uses the MicroBin compatibility handler and its compatibility delete token; browser requests use normal frontend handling. Program `POST /` is the curl-upload compatibility dispatcher. Browser form routes such as `POST /create`, `POST /pastes`, and `POST /pastes/{id}/delete` remain CSRF-protected.
 - All token, hash, and signature comparisons are constant-time; plain equality comparison is never used for a security-sensitive value
 
 ### Endpoints (WHAT, not paths — see PART 14)
@@ -368,6 +367,7 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | POST | `/api/api_post.php` | Pastebin protocol fields; no account required | Create a paste using the pastebin.com public API form fields; returns the pastebin-compatible URL or error response. |
 | GET | `/api/api_raw.php` | None | Retrieve a paste using pastebin.com API query fields; returns raw paste text or the protocol error response. |
 | POST | `/api/api_login.php` | None | Pastebin-compatible login stub; returns the anonymous protocol response. |
+| POST | `/upload` | None; compatibility delete token is returned | Create a MicroBin-compatible paste using the target multipart request and return HTTP 302 to `/upload/{id}`. Program requests use this declared compatibility route; browser requests use normal frontend handling. |
 | POST | `/api/v1/new` | None | Create a Lenpaste-compatible paste from the target fields and return `id`, `createTime`, and `deleteTime`. |
 | GET | `/api/v1/get` | None | Retrieve the Lenpaste paste record by query ID; supports the target `openOneUse` behavior. |
 | GET | `/api/v1/getServerInfo` | None | Return the Lenpaste-compatible server information JSON. |
@@ -420,13 +420,12 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/pastes/{id}/raw` | Page | None | Return literal content through the native raw route. |
 | GET | `/pastes/{id}/delete` | Page | None | Render the native paste deletion form. |
 | POST | `/pastes/{id}/delete` | Delete action | Owner token cookie or operator token | Delete the paste before expiry; fields: `csrf_token` (owner credential is supplied by the token cookie); paired API route: `DELETE /api/{api_version}/pastes/{id}`. |
-| POST | `/upload` | Compatibility action | None; compatibility delete token is returned | Create a MicroBin-compatible paste; fields: multipart `file` and protocol-compatible paste options; paired API route: `POST /api/v1/pasta`. |
 | GET | `/upload/{id}` | Page | None | Render a microbin-compatible paste view. |
 | GET | `/p/{id}` | Page | None | Render a paste through the Microbin short URL. |
 | GET | `/{id}/raw` | Page | None | Return literal paste content through the Pastebin-compatible raw alias. |
 | GET | `/url/{id}` | Page | None | Redirect a short link to its target. |
 | GET | `/u/{id}` | Page | None | Redirect a short link through the Microbin alias. |
-| GET | `/view/{id}` | Page | None | Render a Stikked-compatible paste view without redirecting links. |
+| GET | `/view/{id}` | Page | None | Render Cairnbin's normal negotiated paste page; link pastes redirect to their target. |
 | GET | `/.well-known/llms.txt` | Page | None | Return the service's machine-readable description. |
 | GET | `/server/about` | Page | None | Render server information. |
 | GET | `/server/auth/login` | Page | None | Redirect the unsupported login route to the homepage. |
