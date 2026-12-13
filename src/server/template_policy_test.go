@@ -79,23 +79,26 @@ func TestFrontendValidationAndToastContracts(t *testing.T) {
 	for _, required := range []string{
 		"form input:not([type=\"hidden\"]):not([type=\"submit\"]):not([type=\"button\"]):not([type=\"reset\"]), form select, form textarea",
 		"el.value = el.value.trim()",
-		"el.setCustomValidity(hasEdgeWhitespace ? t('password_whitespace') : '')",
+		"el.setCustomValidity(hasEdgeWhitespace ? el.dataset.passwordWhitespace : '')",
 		"form.requestSubmit(event.submitter || undefined)",
 		"function showToast(message, type, requestedDuration)",
 		"requestedDuration === undefined ? TOAST_DURATIONS[toastType] : Number(requestedDuration)",
 		"configuredToastDuration('duration', 3000)",
 		"configuredToastDuration('warningDuration', 5000)",
 		"function updateToastProgress(toast)",
-		"progress.className = 'toast-progress'",
 		"if (duration > 0) armToastTimer(toast, duration)",
 		"if (toast.__toastDuration > 0) armToastTimer(toast, toast.__toastDuration)",
 		"function requestClosePreferences()",
-		"t('unsaved_changes')",
 		"dialog.__requestClose = requestClosePreferences",
+		"main.dataset.offlineHeadingText",
+		"main.dataset.offlineBody",
 	} {
 		if !strings.Contains(script, required) {
 			t.Errorf("app.js is missing frontend contract %q", required)
 		}
+	}
+	if strings.Contains(script, "I18N_FALLBACK") || strings.Contains(script, "loadI18nBundle") {
+		t.Error("app.js must use server-rendered, element-local translations")
 	}
 }
 

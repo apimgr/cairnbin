@@ -74,44 +74,44 @@ func TestLoadSkipsInvalidDropInValuesAndUsesLowerLayer(t *testing.T) {
 func TestInvalidBooleanDropInFallsThroughToRoot(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(root, []byte("server:\n  csrf:\n    enabled: true\n"), 0o600); err != nil {
+	if err := os.WriteFile(root, []byte("web:\n  csrf:\n    enabled: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dropDir, "10-invalid.yml"), []byte("server:\n  csrf:\n    enabled: perhaps\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dropDir, "10-invalid.yml"), []byte("web:\n  csrf:\n    enabled: perhaps\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Server.CSRF.Enabled || cfg.SourceFile("server.csrf.enabled") != root {
-		t.Fatalf("invalid boolean did not fall through to root: enabled=%t source=%q", cfg.Server.CSRF.Enabled, cfg.SourceFile("server.csrf.enabled"))
+	if !cfg.Server.CSRF.Enabled || cfg.SourceFile("web.csrf.enabled") != root {
+		t.Fatalf("invalid boolean did not fall through to root: enabled=%t source=%q", cfg.Server.CSRF.Enabled, cfg.SourceFile("web.csrf.enabled"))
 	}
 }
 
 func TestSemanticallyInvalidDropInFallsThroughToRoot(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(root, []byte("server:\n  tokens:\n    max_linked: 9\n"), 0o600); err != nil {
+	if err := os.WriteFile(root, []byte("token:\n  max_linked: 9\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dropDir, "10-invalid.yml"), []byte("server:\n  tokens:\n    max_linked: 0\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dropDir, "10-invalid.yml"), []byte("token:\n  max_linked: 0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.Tokens.MaxLinked != 9 || cfg.SourceFile("server.tokens.max_linked") != root {
-		t.Fatalf("invalid semantic value did not fall through to root: max_linked=%d source=%q", cfg.Server.Tokens.MaxLinked, cfg.SourceFile("server.tokens.max_linked"))
+	if cfg.Server.Tokens.MaxLinked != 9 || cfg.SourceFile("token.max_linked") != root {
+		t.Fatalf("invalid semantic value did not fall through to root: max_linked=%d source=%q", cfg.Server.Tokens.MaxLinked, cfg.SourceFile("token.max_linked"))
 	}
 }
 
@@ -146,6 +146,47 @@ func TestLoadSecuresWritableDropInBeforeReading(t *testing.T) {
 	}
 }
 
+func TestLoadReadsExternalSymlinkedDropInWithoutChangingTarget(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(root, []byte("server:\n  address: 127.0.0.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "server.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "external.yml")
+	data := []byte("server:\n  address: 127.0.0.2\n")
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "server.d", "10-external.yml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Address != "127.0.0.2" {
+		t.Errorf("address = %q, want external symlink value", cfg.Server.Address)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(data) {
+		t.Errorf("symlink target content changed: got %q, want %q", got, data)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Errorf("symlink target mode = %04o, want unchanged 0644", got)
+	}
+}
+
 func TestSEOFeedDefaultsAndValidation(t *testing.T) {
 	cfg := DefaultConfig()
 	if cfg.Server.SEO.Feed.MaxItems != 50 {
@@ -168,8 +209,8 @@ func TestSettingsRemainInTheirOriginalConfigurationFiles(t *testing.T) {
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rootData := []byte("server:\n  branding:\n    title: Base\n")
-	dropData := []byte("server:\n  branding:\n    tagline: Override\n")
+	rootData := []byte("branding:\n  title: Base\n")
+	dropData := []byte("branding:\n  tagline: Override\n")
 	if err := os.WriteFile(root, rootData, 0o600); err != nil {
 		t.Fatal(err)
 	}

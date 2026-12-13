@@ -14,9 +14,9 @@
     {{end}}
   </div>
   {{end}}{{end}}
-  <div id="banner-dock" class="banner-dock" aria-live="polite">
+  <div id="banner-dock" class="banner-dock" aria-live="polite" data-update-available="{{t .Lang "update.available"}}" data-update-now="{{t .Lang "update.now"}}" data-update-later="{{t .Lang "update.later"}}">
     {{if and (not .HasConsented) (ne .CurrentPath (path "/server/preferences"))}}
-    <div id="cookie-consent" class="cookie-banner" data-sold="{{if $c.DataSold}}true{{else}}false{{end}}">
+    <div id="cookie-consent" class="cookie-banner">
       <div class="cookie-banner-content">
         <span class="cookie-message">{{$c.Message}} <a href="{{$c.PolicyURL}}" class="policy-link">{{$c.PolicyText}}</a>{{if $c.ShowPreferences}} · <a href="{{ path "/server/privacy" }}#cookie-preferences" class="policy-link" data-js-cookie-preferences>{{$c.PreferencesText}}</a>{{end}}</span>
         <div class="cookie-buttons">
@@ -35,5 +35,14 @@
     </div>
     {{end}}
     <div id="pwa-update-banner-slot" aria-live="polite"></div>
+    <template id="pb-reconnect-banner-template">
+      <div id="server-reconnecting-banner" class="site-banner site-banner-warning" role="status" aria-live="polite" data-reconnecting="{{t .Lang "js.reconnecting"}}"><span class="site-banner-text" data-banner-message></span></div>
+    </template>
+    <template id="pb-build-update-banner-template">
+      <div id="build-update-banner" class="site-banner site-banner-info" role="status" aria-live="polite" data-update-available="{{t .Lang "update.available"}}" data-update-now="{{t .Lang "update.now"}}"><span class="site-banner-text" data-banner-message></span><button type="button" class="btn btn-primary" data-banner-reload></button></div>
+    </template>
+    <template id="pb-sw-update-banner-template">
+      <div id="sw-update-banner" class="site-banner site-banner-info" role="status" aria-live="polite"><span class="site-banner-text" data-banner-message></span><button type="button" class="btn btn-primary btn-sm" data-banner-update></button><button type="button" class="btn btn-secondary btn-sm" data-banner-later></button></div>
+    </template>
   </div>
 {{end}}

@@ -52,6 +52,25 @@ func TestContactFormTokenAgeAndSignature(t *testing.T) {
 	}
 }
 
+func TestStandardContactShapeAcceptsProviderCaptchaFields(t *testing.T) {
+	base := map[string]string{
+		"name": "Alice", "email": "alice@example.net", "subject": "Report", "message": "Details",
+		"type": "privacy", "request_kind": "access", "csrf_token": "csrf", "form_token": "form", "website": "",
+	}
+	for _, field := range []string{"g-recaptcha-response", "h-captcha-response"} {
+		t.Run(field, func(t *testing.T) {
+			fields := make(map[string]string, len(base)+1)
+			for key, value := range base {
+				fields[key] = value
+			}
+			fields[field] = "provider-response"
+			if got := standardContactShapeError(fields); got != "" {
+				t.Fatalf("provider field %q rejected with shape error %q", field, got)
+			}
+		})
+	}
+}
+
 func TestContactStrikeBanAfterThirdRejection(t *testing.T) {
 	s := &Server{cfg: config.DefaultConfig()}
 	a := config.ContactAntispamConfig{Window: "1h", Strikes: 3, BanHours: 24}
@@ -97,10 +116,15 @@ func TestContactHoneypotSilentlyDrops(t *testing.T) {
 	form := url.Values{
 		"csrf_token": {"test"}, "form_token": {s.issueContactFormToken(time.Now().Add(-5*time.Second), contactAntispam(s.cfg))},
 		"website": {"filled by a bot"}, "name": {"bot"}, "email": {"bot@example.net"},
-		"type": {"privacy"}, "reported_url": {""}, "reason": {""}, "copyrighted_work": {""},
-		"good_faith": {"0"}, "accuracy": {"0"}, "signature": {""}, "request_kind": {"access"},
+		"type": {"privacy"}, "request_kind": {"access"},
 		"subject": {"message"}, "message": {"payload"},
 	}
+	challenge, err := s.generateSimpleCaptcha()
+	if err != nil {
+		t.Fatal(err)
+	}
+	form.Set("captcha_id", challenge.Token)
+	form.Set("captcha_answer", "invalid")
 	req := httptest.NewRequest(http.MethodPost, "/server/contact", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://example.com")
@@ -119,10 +143,9 @@ func TestContactThirdCaptchaFailureBansIP(t *testing.T) {
 		form := url.Values{
 			"csrf_token": {"test"}, "form_token": {s.issueContactFormToken(time.Now().Add(-5*time.Second), contactAntispam(s.cfg))},
 			"website": {""}, "name": {"Alice"}, "email": {fmt.Sprintf("alice%d@example.net", i)},
-			"type": {"privacy"}, "reported_url": {""}, "reason": {""}, "copyrighted_work": {""},
-			"good_faith": {"0"}, "accuracy": {"0"}, "signature": {""}, "request_kind": {"access"},
+			"type": {"privacy"}, "request_kind": {"access"},
 			"subject": {fmt.Sprintf("subject %d", i)}, "message": {fmt.Sprintf("message %d", i)},
-			"captcha_token": {"invalid"}, "captcha": {"wrong"},
+			"captcha_id": {"invalid"}, "captcha_answer": {"wrong"},
 		}
 		req := httptest.NewRequest(http.MethodPost, "/server/contact", strings.NewReader(form.Encode()))
 		req.RemoteAddr = "203.0.113.21:4567"
@@ -156,10 +179,9 @@ func TestAcceptedContactSubmissionSendsOneConfiguredSenderEmail(t *testing.T) {
 	form := url.Values{
 		"csrf_token": {"test"}, "form_token": {s.issueContactFormToken(time.Now().Add(-5*time.Second), contactAntispam(s.cfg))},
 		"website": {""}, "name": {"Alice Example"}, "email": {"alice@example.net"},
-		"type": {"privacy"}, "reported_url": {""}, "reason": {""}, "copyrighted_work": {""},
-		"good_faith": {"0"}, "accuracy": {"0"}, "signature": {""}, "request_kind": {"access"},
+		"type": {"privacy"}, "request_kind": {"access"},
 		"subject": {"Question"}, "message": {"Please contact me about the service."},
-		"captcha_token": {challenge.Token}, "captcha": {fmt.Sprint(left + right)},
+		"captcha_id": {challenge.Token}, "captcha_answer": {fmt.Sprint(left + right)},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/server/contact", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -181,8 +203,8 @@ func TestAcceptedContactSubmissionSendsOneConfiguredSenderEmail(t *testing.T) {
 	form.Set("review_token", value("review_token"))
 	form.Set("step", "confirm")
 	form.Set("confirmed", "1")
-	form.Del("captcha_token")
-	form.Del("captcha")
+	form.Del("captcha_id")
+	form.Del("captcha_answer")
 	confirm := httptest.NewRequest(http.MethodPost, "/server/contact", strings.NewReader(form.Encode()))
 	confirm.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	confirm.Header.Set("Origin", "http://example.com")

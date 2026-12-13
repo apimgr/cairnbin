@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,92 +8,51 @@ import (
 	"github.com/apimgr/cairnbin/src/config"
 )
 
-// TestRenderTrackingScript verifies each analytics platform emits its expected
-// embed and that disabled/unknown tracking yields nothing (PART 31).
+// TestRenderTrackingScript verifies provider tags stay external while executable
+// provider configuration is served only from the same-origin endpoint.
 func TestRenderTrackingScript(t *testing.T) {
 	cases := []struct {
-		name    string
-		track   config.TrackingConfig
-		want    []string
-		wantErr bool
+		name     string
+		track    config.TrackingConfig
+		wantTags []string
+		wantBody []string
 	}{
-		{"disabled empty", config.TrackingConfig{}, nil, false},
-		{"disabled none", config.TrackingConfig{Type: "none"}, nil, false},
-		{"unknown type", config.TrackingConfig{Type: "bogus", ID: "x"}, nil, false},
-		{
-			"google ga4",
-			config.TrackingConfig{Type: "google", ID: "G-ABC123"},
-			[]string{"googletagmanager.com/gtag/js?id=G-ABC123", "gtag('config', 'G-ABC123')"},
-			false,
-		},
-		{
-			"google legacy ua",
-			config.TrackingConfig{Type: "google", ID: "UA-123-1"},
-			[]string{"google-analytics.com/analytics.js", "ga('create', 'UA-123-1'"},
-			false,
-		},
-		{
-			"matomo",
-			config.TrackingConfig{Type: "matomo", ID: "3", URL: "https://m.example.com"},
-			[]string{"m.example.com/", "matomo.php", "setSiteId', '3'"},
-			false,
-		},
-		{
-			"piwik",
-			config.TrackingConfig{Type: "piwik", ID: "7", URL: "https://p.example.com/"},
-			[]string{"p.example.com/", "matomo.js", "setSiteId', '7'"},
-			false,
-		},
-		{
-			"owa",
-			config.TrackingConfig{Type: "owa", ID: "site1", URL: "https://owa.example.com"},
-			[]string{"owa.example.com/", "setSiteId', 'site1'"},
-			false,
-		},
-		{
-			"fathom cloud",
-			config.TrackingConfig{Type: "fathom", ID: "ABCDEF"},
-			[]string{"cdn.usefathom.com/script.js", `data-site="ABCDEF"`},
-			false,
-		},
-		{
-			"plausible cloud",
-			config.TrackingConfig{Type: "plausible", ID: "example.com"},
-			[]string{"plausible.io/js/script.js", `data-domain="example.com"`},
-			false,
-		},
-		{
-			"umami",
-			config.TrackingConfig{Type: "umami", ID: "uuid-1", URL: "https://u.example.com"},
-			[]string{"u.example.com/script.js", `data-website-id="uuid-1"`},
-			false,
-		},
-		{
-			"simple",
-			config.TrackingConfig{Type: "simple", ID: ""},
-			[]string{"simpleanalyticscdn.com/latest.js"},
-			false,
-		},
-		{
-			"cloudflare",
-			config.TrackingConfig{Type: "cloudflare", ID: "tok123"},
-			[]string{"cloudflareinsights.com/beacon.min.js", `"token": "tok123"`},
-			false,
-		},
+		{name: "disabled empty"},
+		{name: "disabled none", track: config.TrackingConfig{Type: "none"}},
+		{name: "unknown type", track: config.TrackingConfig{Type: "bogus", ID: "x"}},
+		{name: "google ga4", track: config.TrackingConfig{Type: "google", ID: "G-ABC123"}, wantTags: []string{"googletagmanager.com/gtag/js?id=G-ABC123", "/mount/server/tracking.js"}, wantBody: []string{"gtag('config',\"G-ABC123\")"}},
+		{name: "google legacy", track: config.TrackingConfig{Type: "google", ID: "UA-123-1"}, wantTags: []string{"google-analytics.com/analytics.js", "/mount/server/tracking.js"}, wantBody: []string{"ga('create',\"UA-123-1\",'auto')"}},
+		{name: "matomo", track: config.TrackingConfig{Type: "matomo", ID: "3", URL: "https://m.example.com"}, wantTags: []string{"/mount/server/tracking.js"}, wantBody: []string{"m.example.com/matomo.php", "m.example.com/matomo.js", `setSiteId',"3"`}},
+		{name: "piwik", track: config.TrackingConfig{Type: "piwik", ID: "7", URL: "https://p.example.com/"}, wantTags: []string{"/mount/server/tracking.js"}, wantBody: []string{"p.example.com/matomo.js", `setSiteId',"7"`}},
+		{name: "owa", track: config.TrackingConfig{Type: "owa", ID: "site1", URL: "https://owa.example.com"}, wantTags: []string{"/mount/server/tracking.js"}, wantBody: []string{"owa.example.com/", `setSiteId',"site1"`}},
+		{name: "fathom cloud", track: config.TrackingConfig{Type: "fathom", ID: "ABCDEF"}, wantTags: []string{"cdn.usefathom.com/script.js", `data-site="ABCDEF"`}},
+		{name: "plausible cloud", track: config.TrackingConfig{Type: "plausible", ID: "example.com"}, wantTags: []string{"plausible.io/js/script.js", `data-domain="example.com"`}},
+		{name: "umami", track: config.TrackingConfig{Type: "umami", ID: "uuid-1", URL: "https://u.example.com"}, wantTags: []string{"u.example.com/script.js", `data-website-id="uuid-1"`}},
+		{name: "simple", track: config.TrackingConfig{Type: "simple"}, wantTags: []string{"scripts.simpleanalyticscdn.com/latest.js"}},
+		{name: "cloudflare", track: config.TrackingConfig{Type: "cloudflare", ID: "tok123"}, wantTags: []string{"cloudflareinsights.com/beacon.min.js", `&#34;token&#34;:&#34;tok123&#34;`}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := string(renderTrackingScript(tc.track))
-			if len(tc.want) == 0 {
-				if got != "" {
-					t.Fatalf("want empty, got %q", got)
-				}
-				return
+			got := string(renderTrackingScript(tc.track, "/mount"))
+			if len(tc.wantTags) == 0 && got != "" {
+				t.Fatalf("want no tracking tags, got %q", got)
 			}
-			for _, sub := range tc.want {
-				if !strings.Contains(got, sub) {
-					t.Errorf("output missing %q:\n%s", sub, got)
+			if strings.Contains(got, "<script>") {
+				t.Fatalf("tracking tags contain inline executable script: %s", got)
+			}
+			for _, want := range tc.wantTags {
+				if !strings.Contains(got, want) {
+					t.Errorf("tags missing %q: %s", want, got)
+				}
+			}
+			body := trackingScriptBody(tc.track)
+			if len(tc.wantBody) == 0 && body != "" {
+				t.Fatalf("want no tracking body, got %q", body)
+			}
+			for _, want := range tc.wantBody {
+				if !strings.Contains(body, want) {
+					t.Errorf("tracking body missing %q: %s", want, body)
 				}
 			}
 		})
@@ -189,25 +147,6 @@ func TestBuildConsentClientConfigLocalizesDefaultsAndPreservesOverrides(t *testi
 	got := buildConsentClientConfig(cfg, "es")
 	if got.Message != "Operator consent copy" || got.Descriptions.Essential != "Operator cookie description" {
 		t.Errorf("operator overrides were translated: message=%q essential=%q", got.Message, got.Descriptions.Essential)
-	}
-}
-
-// TestRenderConsentConfig verifies the emitted JSON is valid and carries the
-// banner text.
-func TestRenderConsentConfig(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Server.Privacy.Consent.ShowUntilAcknowledged = true
-
-	js := string(renderConsentConfig(cfg, "es"))
-	var decoded map[string]any
-	if err := json.Unmarshal([]byte(js), &decoded); err != nil {
-		t.Fatalf("emitted config is not valid JSON: %v\n%s", err, js)
-	}
-	if decoded["message"] != i18n.Translate("es", "privacy.consent_banner") {
-		t.Errorf("message = %v, want translated Spanish default", decoded["message"])
-	}
-	if decoded["showUntilAcknowledged"] != true {
-		t.Errorf("showUntilAcknowledged = %v, want true", decoded["showUntilAcknowledged"])
 	}
 }
 

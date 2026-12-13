@@ -297,7 +297,7 @@ func Dashboard() map[string]any {
 		"tags":          []string{"cairnbin", "auto-generated"},
 		"timezone":      "browser",
 		"editable":      true,
-		"schemaVersion": 39,
+		"schemaVersion": 42,
 		"version":       1,
 		"refresh":       "30s",
 		"time": map[string]any{

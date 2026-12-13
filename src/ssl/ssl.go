@@ -93,7 +93,7 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 	}
 	if m.config.Cert != "" || m.config.Key != "" {
 		if m.config.Cert == "" || m.config.Key == "" {
-			return nil, fmt.Errorf("ssl: server.ssl.cert and server.ssl.key must be configured together")
+			return nil, fmt.Errorf("ssl: ssl.cert and ssl.key must be configured together")
 		}
 		return tlsConfigFromFiles(m.config.Cert, m.config.Key)
 	}

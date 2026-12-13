@@ -168,7 +168,7 @@ func Backup(opts BackupOptions) error {
 				Reason:   ErrComplianceBackupBlocked.Error(),
 			})
 		}
-		return fmt.Errorf("%w (set backup.encryption_password / backup.encryption.enabled in server.yml)", ErrComplianceBackupBlocked)
+		return fmt.Errorf("%w (set backup.encryption.password in secrets.yml)", ErrComplianceBackupBlocked)
 	}
 
 	if err := os.MkdirAll(opts.BackupDir, 0o700); err != nil {

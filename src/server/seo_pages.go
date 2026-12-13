@@ -284,7 +284,7 @@ func (s *Server) handleLLMs(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "## Schemas\n")
 		fmt.Fprintf(&b, "Success envelope: {\"ok\": true, \"data\": {...}}\n")
 		fmt.Fprintf(&b, "Error envelope: {\"ok\": false, \"error\": \"CODE\", \"message\": \"...\", \"details\": {}}\n")
-		fmt.Fprintf(&b, "Paste create request: {\"title\": string, \"content\": string, \"language\": string, \"visibility\": int, \"burn_after\": int, \"expires_at\": RFC3339 timestamp (optional)}\n")
+		fmt.Fprintf(&b, "Paste create request: {\"title\": string, \"content\": string, \"language\": string, \"visibility\": string (public|unlisted), \"burn_after\": int, \"expires_at\": RFC3339 timestamp (optional)}\n")
 		fmt.Fprintf(&b, "Paste response: {\"id\": string, \"title\": string, \"language\": string, \"visibility\": int, \"is_link\": bool, \"burn_after\": int, \"expires_at\": RFC3339 timestamp (optional), \"views\": int, \"created_at\": RFC3339 timestamp, \"link\": URL, \"owner_token\": string (create only)}\n")
 		fmt.Fprintf(&b, "Paste list item: {\"id\": string, \"title\": string, \"language\": string, \"views\": int, \"expires_at\": RFC3339 timestamp (optional), \"burn_after\": int, \"created_at\": RFC3339 timestamp}\n")
 		fmt.Fprintf(&b, "List envelope: {\"ok\": true, \"data\": [...], \"pagination\": {\"page\": int, \"limit\": int, \"total\": int, \"pages\": int}}\n")

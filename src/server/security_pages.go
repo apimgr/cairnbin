@@ -111,12 +111,14 @@ func (s *Server) handleSecurityOverview(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleSecurityPolicy(w http.ResponseWriter, r *http.Request) {
 	cfg := s.liveCfg()
 	data := map[string]interface{}{
-		"SiteTitle":      cfg.Web.SiteTitle,
-		"Theme":          cfg.Web.Theme,
-		"BaseURL":        s.baseURL(r),
-		"DisclosureDays": defaultDisclosureDays,
-		"SecurityEmail":  s.publicSecurityEmail(r),
-		"HasPGPKey":      s.hasPGPKey(),
+		"SiteTitle":       cfg.Web.SiteTitle,
+		"Theme":           cfg.Web.Theme,
+		"BaseURL":         s.baseURL(r),
+		"DisclosureDays":  defaultDisclosureDays,
+		"SecurityEmail":   s.publicSecurityEmail(r),
+		"HasPGPKey":       s.hasPGPKey(),
+		"CustomPolicy":    renderMarkdown(cfg.Web.Security.Policy),
+		"HasCustomPolicy": strings.TrimSpace(cfg.Web.Security.Policy) != "",
 	}
 	if detectClientType(r) == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

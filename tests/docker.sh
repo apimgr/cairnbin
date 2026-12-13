@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # tests/docker.sh — binary validation in a disposable Alpine container.
 # Usage: bash tests/docker.sh
 
@@ -25,7 +25,7 @@ DOCKER_TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}"
 DOCKER_PROJECT_TMP_DIR="${DOCKER_TMP_ROOT}/${DOCKER_PROJECT_ORG}/${DOCKER_INTERNAL_NAME}"
 DOCKER_GO_CACHE="${DOCKER_PROJECT_TMP_DIR}/go/mod"
 DOCKER_GO_BUILD="${DOCKER_PROJECT_TMP_DIR}/go/build"
-DOCKER_BIN_DIR="${DOCKER_PROJECT_TMP_DIR}/go/bin"
+DOCKER_BIN_DIR=""
 DOCKER_COMMIT_ID="$(git -C "${DOCKER_PROJECT_DIR}" rev-parse --short=7 HEAD)"
 DOCKER_VERSION="${VERSION:-$(sed -n 's/[[:space:]]//gp' "${DOCKER_PROJECT_DIR}/release.txt" 2>/dev/null | head -n1)}"
 DOCKER_BUILD_EPOCH="$(date -u +%s)"
@@ -129,8 +129,10 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
 fi
 
 # ── Build host-platform binaries with the Docker toolchain ───────────────────
-mkdir -p "${DOCKER_PROJECT_TMP_DIR}/runs" "${DOCKER_BIN_DIR}" "${DOCKER_GO_CACHE}" "${DOCKER_GO_BUILD}"
+mkdir -p "${DOCKER_PROJECT_TMP_DIR}/runs" "${DOCKER_GO_CACHE}" "${DOCKER_GO_BUILD}"
 DOCKER_RUN_DIR="$(mktemp -d "${DOCKER_PROJECT_TMP_DIR}/runs/${DOCKER_INTERNAL_NAME}-XXXXXX")"
+DOCKER_BIN_DIR="${DOCKER_RUN_DIR}/bin"
+mkdir -p "${DOCKER_BIN_DIR}"
 mkdir -p "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/data/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}" \

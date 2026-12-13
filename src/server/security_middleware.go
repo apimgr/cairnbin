@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/common/domainutil"
+	"github.com/go-chi/chi/v5"
 )
 
 // ctxKeyType is an unexported type for context keys to avoid collisions.
@@ -71,6 +72,9 @@ func (s *Server) pathSecurityMiddleware(next http.Handler) http.Handler {
 		}
 
 		r.URL.Path = cleaned
+		if routeCtx := chi.RouteContext(r.Context()); routeCtx != nil {
+			routeCtx.RoutePath = cleaned
+		}
 		next.ServeHTTP(w, r)
 	})
 }

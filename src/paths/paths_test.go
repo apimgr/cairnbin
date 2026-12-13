@@ -34,12 +34,15 @@ func TestGetDataDir_EnvOverride(t *testing.T) {
 	}
 }
 
-// TestGetLogsDir_EnvOverride verifies that LOGS_DIR overrides the computed path.
-func TestGetLogsDir_EnvOverride(t *testing.T) {
+// TestGetLogsDirIgnoresUndocumentedAlias verifies only LOG_DIR is supported.
+func TestGetLogsDirIgnoresUndocumentedAlias(t *testing.T) {
 	t.Setenv("LOGS_DIR", "/tmp/test-logs")
+	_ = os.Unsetenv("LOG_DIR")
 	got := paths.GetLogsDir("cairnbin")
-	if got != "/tmp/test-logs" {
-		t.Errorf("GetLogsDir: got %q, want %q", got, "/tmp/test-logs")
+	_ = os.Unsetenv("LOGS_DIR")
+	want := paths.GetLogsDir("cairnbin")
+	if got != want {
+		t.Errorf("GetLogsDir with undocumented LOGS_DIR = %q, want computed path %q", got, want)
 	}
 }
 
@@ -72,10 +75,16 @@ func TestGetBackupDir_EnvOverride(t *testing.T) {
 	}
 }
 
-// TestGetPIDFile_EnvOverride verifies that PID_FILE overrides the computed path.
+// TestGetPIDFile_EnvOverride verifies PID_FILE overrides supported host paths.
 func TestGetPIDFile_EnvOverride(t *testing.T) {
 	t.Setenv("PID_FILE", "/tmp/test-cairnbin.pid")
 	got := paths.GetPIDFile("cairnbin")
+	if !paths.PIDFilesSupported() {
+		if got != "" {
+			t.Errorf("GetPIDFile in an unsupported environment = %q, want empty", got)
+		}
+		return
+	}
 	if got != "/tmp/test-cairnbin.pid" {
 		t.Errorf("GetPIDFile: got %q, want %q", got, "/tmp/test-cairnbin.pid")
 	}
@@ -186,6 +195,69 @@ func TestEnforcePrivatePathRepairsTree(t *testing.T) {
 		if got := info.Mode().Perm(); got != want {
 			t.Errorf("%s mode = %04o, want %04o", path, got, want)
 		}
+	}
+}
+
+func TestEnforcePrivatePathRepairsSymlinkTargetAndSkipsNestedLinks(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	nested := filepath.Join(target, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(nested, "secret")
+	if err := os.WriteFile(secret, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	external := filepath.Join(base, "external")
+	if err := os.WriteFile(external, []byte("external"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(external, filepath.Join(target, "linked-secret")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "private")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.EnforcePrivatePath(link, false); err != nil {
+		t.Fatalf("EnforcePrivatePath: %v", err)
+	}
+	for path, want := range map[string]os.FileMode{target: 0o700, nested: 0o700, secret: 0o600} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %04o, want %04o", path, got, want)
+		}
+	}
+	info, err := os.Stat(external)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Errorf("nested symlink target mode = %04o, want unchanged 0644", got)
+	}
+}
+
+func TestEnforcePrivatePathCreatesDanglingSymlinkDirectoryTarget(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "missing", "config")
+	link := filepath.Join(base, "config-link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "server.d")
+	if err := paths.EnforcePrivatePath(path, true); err != nil {
+		t.Fatalf("EnforcePrivatePath: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(target, "server.d"))
+	if err != nil {
+		t.Fatalf("dangling target directory was not created: %v", err)
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Errorf("target directory mode = %v, want directory mode 0700", info.Mode())
 	}
 }
 
@@ -448,6 +520,9 @@ func TestAllPathFunctions_ReturnAbsolutePaths(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.fn()
+			if tc.name == "GetPIDFile" && got == "" {
+				return
+			}
 			if !filepath.IsAbs(got) {
 				t.Errorf("%s returned non-absolute path: %q", tc.name, got)
 			}
@@ -468,13 +543,48 @@ func TestSafeFilePath(t *testing.T) {
 		t.Errorf("paths.SafeFilePath = %q, want %q", got, want)
 	}
 
-	if got, err := paths.SafeFilePath(base, ""); err != nil || got != base {
-		t.Errorf("empty path = (%q, %v), want (%q, nil)", got, err, base)
+	if _, err := paths.SafeFilePath(base, ""); err == nil {
+		t.Error("empty path accepted, want error")
+	}
+	if got, err := paths.SafeFilePath(base, "Report_2024..PDF"); err != nil || got != filepath.Join(base, "Report_2024..PDF") {
+		t.Errorf("resource filename = (%q, %v), want case- and dot-preserving path", got, err)
 	}
 
-	for _, bad := range []string{"../etc", "a/../../b", "Upper", "a/<script>"} {
+	for _, bad := range []string{"../etc", "a/../../b", ".hidden", "a/<script>", `a\\b`} {
 		if _, err := paths.SafeFilePath(base, bad); err == nil {
 			t.Errorf("paths.SafeFilePath(%q) accepted, want error", bad)
+		}
+	}
+}
+
+func TestSafeResourcePath(t *testing.T) {
+	for input, want := range map[string]string{
+		"/static//css/main.css": "static/css/main.css",
+		"Report_2024.pdf":       "Report_2024.pdf",
+		"report..pdf":           "report..pdf",
+	} {
+		got, err := paths.SafeResourcePath(input)
+		if err != nil || got != want {
+			t.Errorf("SafeResourcePath(%q) = (%q, %v), want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", ".hidden", "../secret", "a/..", `a\\b`} {
+		if _, err := paths.SafeResourcePath(input); err == nil {
+			t.Errorf("SafeResourcePath(%q) accepted, want error", input)
+		}
+	}
+}
+
+func TestSafeDirPath(t *testing.T) {
+	for _, input := range []string{"/var/lib/cairnbin", "relative/path"} {
+		got, err := paths.SafeDirPath(input)
+		if err != nil || filepath.IsAbs(got) != filepath.IsAbs(input) {
+			t.Errorf("SafeDirPath(%q) = (%q, %v), absolute-path preservation failed", input, got, err)
+		}
+	}
+	for _, input := range []string{"", "../outside", "a/../b", "bad\npath"} {
+		if _, err := paths.SafeDirPath(input); err == nil {
+			t.Errorf("SafeDirPath(%q) accepted, want error", input)
 		}
 	}
 }

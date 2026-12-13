@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -46,6 +47,7 @@ import (
 	"github.com/apimgr/cairnbin/src/task"
 	"github.com/apimgr/cairnbin/src/tor"
 	"github.com/apimgr/cairnbin/src/updater"
+	"gopkg.in/yaml.v3"
 )
 
 const appName = "cairnbin"
@@ -142,6 +144,29 @@ func runWithConfig(parent context.Context, cfg config.ServerConfig, stdout, stde
 	return runWithConfigWithError(parent, cfg, stdout, stderr, nil)
 }
 
+func enforcePrivateStartupPaths(configDir, dataDir string, createDirectories bool) error {
+	privatePaths := []struct {
+		path string
+		dir  bool
+	}{
+		{filepath.Join(configDir, "server.yml"), false},
+		{filepath.Join(configDir, "secrets.yml"), false},
+		{filepath.Join(configDir, "server.d"), true},
+		{filepath.Join(configDir, "ssl"), true},
+		{filepath.Join(configDir, "tor"), true},
+		{filepath.Join(configDir, "i2p"), true},
+		{filepath.Join(dataDir, "assets"), true},
+		{filepath.Join(dataDir, "security"), true},
+		{filepath.Join(dataDir, "tor"), true},
+	}
+	for _, privatePath := range privatePaths {
+		if err := paths.EnforcePrivatePath(privatePath.path, createDirectories && privatePath.dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConfig, stdout, stderr io.Writer, runErr *error) int {
 	binaryName := filepath.Base(os.Args[0])
 	startedElevated := svcmgr.IsElevated()
@@ -160,33 +185,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// Apply --color flag before any output.
 	applyColor(colorFlag, options.ColorSet)
-	earlyConfigDir := configFlag
-	if earlyConfigDir == "" {
-		earlyConfigDir = paths.GetConfigDir(appName)
-	}
-	configuredLang, _ := config.ReadLanguage(filepath.Join(earlyConfigDir, "server.yml"))
-	earlyLang := i18n.GetLanguage(langFlag, configuredLang)
-	svcmgr.SetOutputLanguage(earlyLang)
-	maintenance.SetOutputLanguage(earlyLang)
-
-	if showHelp {
-		printHelp(stdout, binaryName, earlyLang)
-		return 0
-	}
-
-	if showVersion {
-		// Same format as the CLI (PART 32): name version (commit) built date.
-		_, _ = fmt.Fprintf(stdout, "%s %s (%s) built %s\n", binaryName, Version, CommitID, formatCLIBuildDate(BuildDate, earlyLang))
-		_, _ = fmt.Fprintf(stdout, "\n%s\n", cliMessage(earlyLang, "build_info"))
-		_, _ = fmt.Fprintf(stdout, "  %s %s\n", cliMessage(earlyLang, "go_label"), runtime.Version())
-		_, _ = fmt.Fprintf(stdout, "  %s %s/%s\n", cliMessage(earlyLang, "os_arch_label"), runtime.GOOS, runtime.GOARCH)
-		return 0
-	}
-
 	// Directory flags beat the CONFIG_DIR/DATA_DIR/LOG_DIR/CACHE_DIR/BACKUP_DIR/
 	// PID_FILE env fallbacks (PART 8: flag > env > default). Exporting them here
-	// means every paths.Get*Dir call below, including the service, maintenance,
-	// update and status code paths, resolves to the flagged location.
+	// makes early private-path checks use the same locations as startup.
 	for envName, flagValue := range map[string]string{
 		"CONFIG_DIR": configFlag,
 		"DATA_DIR":   dataFlag,
@@ -208,6 +209,32 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				_ = os.Unsetenv(name)
 			}
 		}()
+	}
+	earlyConfigDir := configFlag
+	if earlyConfigDir == "" {
+		earlyConfigDir = paths.GetConfigDir(appName)
+	}
+	if err := enforcePrivateStartupPaths(earlyConfigDir, paths.GetDataDir(appName), false); err != nil {
+		log.Printf("ERROR: %v", err)
+		return 73
+	}
+	configuredLang, _ := config.ReadLanguage(filepath.Join(earlyConfigDir, "server.yml"))
+	earlyLang := i18n.GetLanguage(langFlag, configuredLang)
+	svcmgr.SetOutputLanguage(earlyLang)
+	maintenance.SetOutputLanguage(earlyLang)
+
+	if showHelp {
+		printHelp(stdout, binaryName, earlyLang)
+		return 0
+	}
+
+	if showVersion {
+		// Same format as the CLI (PART 32): name version (commit) built date.
+		_, _ = fmt.Fprintf(stdout, "%s %s (%s) built %s\n", binaryName, Version, CommitID, formatCLIBuildDate(BuildDate, earlyLang))
+		_, _ = fmt.Fprintf(stdout, "\n%s\n", cliMessage(earlyLang, "build_info"))
+		_, _ = fmt.Fprintf(stdout, "  %s %s\n", cliMessage(earlyLang, "go_label"), runtime.Version())
+		_, _ = fmt.Fprintf(stdout, "  %s %s/%s\n", cliMessage(earlyLang, "os_arch_label"), runtime.GOOS, runtime.GOARCH)
+		return 0
 	}
 
 	// ── Shell integration ─────────────────────────────────────────────────────
@@ -297,6 +324,37 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	maintenanceWasRoot := false
 	if maintenanceCmd != "" {
+		var emailOpts maintenance.EmailOptions
+		if maintenanceCmd == "email" {
+			if maintenanceArg != "test" {
+				_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "email_usage", "binary", binaryName))
+				return 2
+			}
+			emailOpts = maintenance.EmailOptions{
+				ConfigDir: paths.GetConfigDir(appName),
+				DataDir:   paths.GetDataDir(appName),
+				DBPath:    paths.GetDBPath(appName),
+				LogDir:    paths.GetLogsDir(appName),
+				Stdout:    stdout,
+				Lang:      earlyLang,
+			}
+			for i := 0; i < len(maintenancePGP); i++ {
+				switch maintenancePGP[i] {
+				case "--to":
+					if i+1 >= len(maintenancePGP) || strings.HasPrefix(maintenancePGP[i+1], "--") {
+						_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "email_usage", "binary", binaryName))
+						return 2
+					}
+					i++
+					emailOpts.To = maintenancePGP[i]
+				case "--dry-run":
+					emailOpts.DryRun = true
+				default:
+					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "email_usage", "binary", binaryName))
+					return 2
+				}
+			}
+		}
 		// Paths must be resolved before maintenance commands.
 		mcConfigDir := paths.GetConfigDir(appName)
 		mcDataDir := paths.GetDataDir(appName)
@@ -305,10 +363,13 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		// Backups always live in the canonical backup dir (PART 21), matching
 		// the scheduled backup tasks.
 		mcBackupDir := paths.GetBackupDir(appName)
-		if maintenanceCmd != "help" && maintenanceCmd != "--help" && svcmgr.IsElevated() {
+		maintenanceReadOnly := maintenanceCmd == "config" && maintenanceArg == "show"
+		maintenanceReadOnly = maintenanceReadOnly || (maintenanceCmd == "tor" && (maintenanceArg == "status" || maintenanceArg == "validate"))
+		if maintenanceCmd != "help" && maintenanceCmd != "--help" && !maintenanceReadOnly && svcmgr.IsElevated() {
 			maintenanceWasRoot = true
-			maintenancePaths := []string{
-				mcConfigDir, mcDataDir, mcLogDir, mcCacheDir, filepath.Dir(paths.GetPIDFile(appName)),
+			maintenancePaths := []string{mcConfigDir, mcDataDir, mcLogDir, mcCacheDir}
+			if paths.PIDFilesSupported() {
+				maintenancePaths = append(maintenancePaths, filepath.Dir(paths.GetPIDFile(appName)))
 			}
 			maintenanceDatabaseDirs := startupDatabaseDirs(mcDataDir)
 			maintenancePaths = append(maintenancePaths, maintenanceDatabaseDirs...)
@@ -345,6 +406,16 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				writeMaintenanceFailure(stderr, earlyLang, binaryName, "maintenance help", err)
 				return 1
 			}
+		case "config":
+			if maintenanceArg != "show" || len(maintenancePGP) != 0 {
+				_, _ = fmt.Fprintf(stderr, "Usage: %s --maintenance config show\n", binaryName)
+				return 2
+			}
+			if err := printMergedConfig(stdout, filepath.Join(mcConfigDir, "server.yml")); err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "config show", err)
+				return 1
+			}
+			return 0
 		case "backup":
 			// "backup test" verifies and dry-run restores an archive without
 			// touching the live config or data directories.
@@ -796,34 +867,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			}
 			return 0
 		case "email":
-			if maintenanceArg != "test" {
-				_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "email_usage", "binary", binaryName))
-				return 2
-			}
-			emailOpts := maintenance.EmailOptions{
-				ConfigDir: paths.GetConfigDir(appName),
-				DataDir:   paths.GetDataDir(appName),
-				DBPath:    paths.GetDBPath(appName),
-				LogDir:    paths.GetLogsDir(appName),
-				Stdout:    stdout,
-				Lang:      earlyLang,
-			}
-			for i := 1; i < len(positional); i++ {
-				switch positional[i] {
-				case "--to":
-					if i+1 >= len(positional) || strings.HasPrefix(positional[i+1], "--") {
-						_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "email_usage", "binary", binaryName))
-						return 2
-					}
-					i++
-					emailOpts.To = positional[i]
-				case "--dry-run":
-					emailOpts.DryRun = true
-				default:
-					_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "email_usage", "binary", binaryName))
-					return 2
-				}
-			}
 			if err := maintenance.AuthorizeEmailOp(mcAuthOpts); err != nil {
 				writeMaintenanceFailure(stderr, earlyLang, binaryName, "email", err)
 				return 1
@@ -839,6 +882,17 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			return 0
 		case "scheduler":
 			// Scheduler maintenance is handled after startup configuration loads.
+		case "tor":
+			token, err := maintenance.OperatorToken(mcAuthOpts)
+			if err != nil {
+				writeMaintenanceFailure(stderr, earlyLang, binaryName, "tor", err)
+				return 1
+			}
+			torArgs := append([]string(nil), maintenancePGP...)
+			if maintenanceArg != "" {
+				torArgs = append([]string{maintenanceArg}, torArgs...)
+			}
+			return runTorCommandAuthorized(binaryName, torArgs, token, stdout, stderr, earlyLang)
 		default:
 			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "unknown_subcommand", "binary", binaryName, "command", "--maintenance", "value", maintenanceCmd))
 			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "help_for_command", "binary", binaryName, "command", "--maintenance"))
@@ -849,15 +903,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if maintenanceCmd != "update" && maintenanceCmd != "scheduler" {
 			return 0
 		}
-	}
-
-	// ── Tor hidden service operations (AI.md PART 31.1) ─────────────────────────
-	// Bare positional subcommand: "{project_name} tor {status|validate|restart|
-	// regenerate|vanity start|vanity stop|vanity apply|import-keys <path>}". Tor
-	// is configured via server.yml and CLI only — there is no REST API for it.
-
-	if len(positional) > 0 && positional[0] == "tor" {
-		return runTorCommand(binaryName, positional[1:], stdout, stderr, earlyLang)
 	}
 
 	// ── Update ────────────────────────────────────────────────────────────────
@@ -1009,6 +1054,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			return 2
 		}
 	}
+	if len(positional) > 0 {
+		_, _ = fmt.Fprintf(stderr, "Usage: %s [options]\n", binaryName)
+		return 2
+	}
 
 	// Resolve active language for CLI/startup-banner output (PART 30).
 	// The config file has not been loaded at this point, so only the flag and
@@ -1029,10 +1078,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// ── Application mode ─────────────────────────────────────────────────────
 
 	// Priority order for mode: (1) --mode CLI flag, (2) MODE env var, (3) default "production" (PART 6).
-	// Priority order for debug: (1) --debug CLI flag, (2) DEBUG env var, (3) --mode debug/MODE=debug
-	// alias (default-on), (4) default false. An explicit DEBUG env var always wins over the alias,
-	// regardless of whether "debug" came from the MODE env var or the --mode CLI flag.
-	mode.ApplyModeAndDebug(modeFlag, debugFlag)
+	// Priority order for debug: (1) explicitly supplied --debug value, (2) DEBUG env var,
+	// (3) --mode debug/MODE=debug alias (default-on), (4) default false.
+	mode.ApplyModeAndDebug(modeFlag, debugFlag, options.DebugSet)
 	config.SetDebugLoggingEnabled(mode.IsDebugEnabled())
 
 	if debugFlag {
@@ -1073,7 +1121,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	if backupFlag != "" {
 		backupDir = backupFlag
 	}
-	if pidFlag != "" {
+	if pidFlag != "" && paths.PIDFilesSupported() {
 		pidFile = pidFlag
 	}
 	// --status is read-only. Docker runs it as root, so loading the full config
@@ -1241,26 +1289,14 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 
 	// Ensure parent of PID file exists.
-	if err := paths.EnsureDir(filepath.Dir(pidFile)); err != nil {
-		log.Printf("warning: could not create pid file directory: %v", err)
-	}
-	privatePaths := []struct {
-		path string
-		dir  bool
-	}{
-		{filepath.Join(configDir, "server.yml"), false},
-		{filepath.Join(configDir, "server.d"), true},
-		{filepath.Join(configDir, "ssl"), true},
-		{filepath.Join(configDir, "tor"), true},
-		{filepath.Join(configDir, "i2p"), true},
-		{filepath.Join(dataDir, "security"), true},
-		{filepath.Join(dataDir, "tor"), true},
-	}
-	for _, privatePath := range privatePaths {
-		if err := paths.EnforcePrivatePath(privatePath.path, privatePath.dir); err != nil {
-			log.Printf("ERROR: %v", err)
-			return 73
+	if paths.PIDFilesSupported() {
+		if err := paths.EnsureDir(filepath.Dir(pidFile)); err != nil {
+			log.Printf("warning: could not create pid file directory: %v", err)
 		}
+	}
+	if err := enforcePrivateStartupPaths(configDir, dataDir, true); err != nil {
+		log.Printf("ERROR: %v", err)
+		return 73
 	}
 
 	// ── Load config ───────────────────────────────────────────────────────────
@@ -1315,7 +1351,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	listenAddrs := earlyListenAddresses(listenAddress, earlyPort)
 	var preparedListeners []net.Listener
 	if maintenanceCmd != "scheduler" {
-		chownPaths := []string{configDir, dataDir, logsDir, cacheDir, filepath.Dir(pidFile)}
+		chownPaths := []string{configDir, dataDir, logsDir, cacheDir}
+		if paths.PIDFilesSupported() {
+			chownPaths = append(chownPaths, filepath.Dir(pidFile))
+		}
 		chownPaths = append(chownPaths, databaseDirs...)
 		listeners, prepareErr := server.PreparePrivilegeDropWithDirectoryOwnership("", "", chownPaths, []string{backupDir}, listenAddrs...)
 		if prepareErr != nil {
@@ -1324,7 +1363,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 		preparedListeners = listeners
 	} else {
-		chownPaths := []string{configDir, dataDir, logsDir, cacheDir, filepath.Dir(pidFile)}
+		chownPaths := []string{configDir, dataDir, logsDir, cacheDir}
+		if paths.PIDFilesSupported() {
+			chownPaths = append(chownPaths, filepath.Dir(pidFile))
+		}
 		chownPaths = append(chownPaths, databaseDirs...)
 		if _, prepareErr := server.PreparePrivilegeDropWithDirectoryOwnership("", "", chownPaths, []string{backupDir}); prepareErr != nil {
 			log.Printf("startup privilege preparation: %v", prepareErr)
@@ -1347,7 +1389,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		log.Printf("WARN: public hostname is unresolved; absolute URLs will be unavailable until DOMAIN, a system hostname, HOSTNAME, or a public IP resolves")
 	}
 	if strings.TrimSpace(cfg.AdminEmail()) == "" {
-		log.Printf("WARN: server.contact.admin.email is empty; email notifications are disabled until it is set")
+		log.Printf("WARN: contact.admin.email is empty; email notifications are disabled until it is set")
 	}
 	if err := config.EnsureMetricsTokens(cfgFile, cfg); err != nil {
 		log.Printf("metrics: could not generate or persist service tokens: %v", err)
@@ -1423,11 +1465,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	if cfg.Server.Notifications.Email.SMTP.Host == "" {
 		if host, port, ok := email.AutoDetect(cfg.ResolveFQDN()); ok {
-			cfg.Server.Notifications.Email.SMTP.Host = host
-			cfg.Server.Notifications.Email.SMTP.Port = port
-			cfg.Server.Notifications.Email.Enabled = true
-			if saveErr := config.Save(cfgFile, cfg); saveErr != nil {
-				log.Printf("warning: could not persist SMTP config: %v", saveErr)
+			if applyDetectedSMTP(cfg, host, port) {
+				log.Printf("SMTP auto-detected %s:%d", host, port)
 			}
 		}
 	}
@@ -1548,7 +1587,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 	loc, err := time.LoadLocation(schedTZ)
 	if err != nil {
-		log.Printf("warning: invalid server.scheduler.timezone %q, using default %q", schedTZ, defaultSchedulerTimezone)
+		log.Printf("warning: invalid scheduler.timezone %q, using default %q", schedTZ, defaultSchedulerTimezone)
 		loc, err = time.LoadLocation(defaultSchedulerTimezone)
 	}
 	if err != nil {
@@ -1625,8 +1664,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	for _, key := range []string{
 		"server.token",
 		"server.security.encryption_key",
-		"server.metrics.auth.tokens.prometheus",
-		"server.metrics.auth.tokens.grafana",
+		"server.metrics.prometheus.token",
+		"server.metrics.grafana.token",
+		"server.metrics.loki.token.pull",
 	} {
 		if cfg.SourceFile(key) == "generated" {
 			auditW.Log(audit.Entry{
@@ -1653,34 +1693,36 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		Tag:       appName,
 		DebugGate: mode.IsDebugEnabled,
 		Remote: logging.RemoteOptions{
-			IncludeDebug: logCfg.Remote.IncludeDebug,
+			IncludeDebug: logCfg.IncludeDebug,
 			Secrets:      configuredLogSecrets(cfg),
 			OnDrop:       metric.RecordRemoteLogDropped,
 			Loki: logging.RemoteLokiOptions{
-				Enabled:       logCfg.Remote.Loki.Enabled,
-				PushURL:       logCfg.Remote.Loki.PushURL,
-				TenantID:      logCfg.Remote.Loki.TenantID,
-				AuthType:      logCfg.Remote.Loki.Auth.Type,
-				BearerToken:   logCfg.Remote.Loki.Auth.BearerToken,
-				Username:      logCfg.Remote.Loki.Auth.Username,
-				Password:      logCfg.Remote.Loki.Auth.Password,
-				Service:       logCfg.Remote.Loki.Labels.Service,
-				Environment:   logCfg.Remote.Loki.Labels.Environment,
-				BatchSize:     logCfg.Remote.Loki.BatchSize,
-				FlushInterval: logCfg.Remote.Loki.FlushInterval,
-				QueueCapacity: logCfg.Remote.Loki.QueueCapacity,
+				Enabled:       cfg.Server.Metrics.Loki.Enabled,
+				PushURL:       cfg.Server.Metrics.Loki.URL,
+				TenantID:      cfg.Server.Metrics.Loki.Tenant,
+				AuthType:      lokiAuthType(cfg.Server.Metrics.Loki),
+				BearerToken:   cfg.Server.Metrics.Loki.Token.Push,
+				Username:      cfg.Server.Metrics.Loki.Username,
+				Password:      cfg.Server.Metrics.Loki.Password,
+				Service:       "cairnbin",
+				Environment:   cfg.Server.Metrics.Loki.Environment,
+				BatchSize:     cfg.Server.Metrics.Loki.BatchSize,
+				FlushInterval: cfg.Server.Metrics.Loki.FlushInterval,
+				QueueCapacity: cfg.Server.Metrics.Loki.QueueCapacity,
+				IncludeDebug:  cfg.Server.Metrics.Loki.Debug,
 			},
 			Syslog: logging.RemoteSyslogOptions{
-				Enabled:        logCfg.Remote.Syslog.Enabled,
-				Address:        logCfg.Remote.Syslog.Address,
-				Transport:      logCfg.Remote.Syslog.Transport,
-				AppName:        logCfg.Remote.Syslog.AppName,
-				Facility:       logCfg.Remote.Syslog.Facility,
+				Enabled:        logCfg.Syslog.Enabled,
+				Address:        logCfg.Syslog.Address,
+				Transport:      logCfg.Syslog.Transport,
+				AppName:        logCfg.Syslog.AppName,
+				Facility:       logCfg.Syslog.Facility,
 				ConfigDir:      configDir,
-				VerifyPeer:     logCfg.Remote.Syslog.TLS.VerifyPeer == nil || *logCfg.Remote.Syslog.TLS.VerifyPeer,
-				CAFile:         logCfg.Remote.Syslog.TLS.CAFile,
-				ClientCertFile: logCfg.Remote.Syslog.TLS.ClientCertFile,
-				ClientKeyFile:  logCfg.Remote.Syslog.TLS.ClientKeyFile,
+				VerifyPeer:     logCfg.Syslog.TLS.VerifyPeer == nil || *logCfg.Syslog.TLS.VerifyPeer,
+				CAFile:         logCfg.Syslog.TLS.CAFile,
+				ClientCertFile: logCfg.Syslog.TLS.ClientCertFile,
+				ClientKeyFile:  logCfg.Syslog.TLS.ClientKeyFile,
+				IncludeDebug:   logCfg.Syslog.ForwardDebug,
 			},
 		},
 		Access: logging.FileOptions{
@@ -1905,9 +1947,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		Compliance:    cfg.Server.Compliance.Enabled,
 	}
 	// PART 21: warn at startup while backups are unencrypted; the warning stops
-	// once server.backup.encryption.enabled is set.
+	// once backup.encryption.password is set.
 	if cfg.Server.Backup.EncryptionPassword == "" {
-		log.Printf("WARN: backup encryption not configured; backups are NOT encrypted (set server.backup.encryption_password in secrets.yml)")
+		log.Printf("WARN: backup encryption not configured; backups are NOT encrypted (set backup.encryption.password in secrets.yml)")
 	}
 	logSchedErr(sched.Register("backup_daily", "Backup Daily", "0 2 * * *", true,
 		task.BackupDaily(backupCfg)))
@@ -2179,7 +2221,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// container: the container runtime supervises the process, so a PID file is
 	// never created or checked there (PART 8).
 
-	if !paths.IsContainer() {
+	if paths.PIDFilesSupported() {
 		if err := pid.WritePIDFile(pidFile); err != nil {
 			log.Printf("warning: pid file unavailable; continuing without it: %v", err)
 		} else {
@@ -2270,7 +2312,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			log.Printf("shutting down…")
 			logMgr.Server("info", "server shutting down")
 			srv.SetShutdownReason(reason)
-			if !paths.IsContainer() {
+			if paths.PIDFilesSupported() {
 				pid.RemovePIDFile(pidFile) //nolint:errcheck
 			}
 			close(stopCfgMgr)
@@ -2504,7 +2546,7 @@ func torServerBaseURL(tcConfigDir string) (string, bool) {
 // internal /server/tor/* control endpoints (AI.md PART 31.1) and decodes the
 // response envelope. body is sent as-is (no Content-Type assumed) — callers
 // that need JSON must marshal it themselves.
-func torControlRequest(method, baseURL, urlPath string, body []byte, contentType string) (*torControlEnvelope, error) {
+func torControlRequest(method, baseURL, urlPath string, body []byte, contentType string, tokens ...string) (*torControlEnvelope, error) {
 	var reqBody io.Reader
 	if body != nil {
 		reqBody = bytes.NewReader(body)
@@ -2515,6 +2557,9 @@ func torControlRequest(method, baseURL, urlPath string, body []byte, contentType
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if len(tokens) > 0 && tokens[0] != "" {
+		req.Header.Set("Authorization", "Bearer "+tokens[0])
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
@@ -2639,26 +2684,30 @@ func confirmDestructive(stdout io.Writer, prompt string) bool {
 	}
 }
 
-// runTorCommand implements the "{project_name} tor <subcommand>" surface
+// runTorCommand implements the "{project_name} --maintenance tor <subcommand>" surface
 // (AI.md PART 31.1). Tor is configured via server.yml and CLI only — there is
 // no public REST API for it. The server binary owns the embedded Tor
 // process, so mutating subcommands reach it over the internal, loopback-only
 // /server/tor/* control channel; "status"/"validate" fall back to reading
 // on-disk state when no server is detected.
 func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, languages ...string) int {
+	return runTorCommandAuthorized(binaryName, args, "", stdout, stderr, languages...)
+}
+
+func runTorCommandAuthorized(binaryName string, args []string, operatorToken string, stdout, stderr io.Writer, languages ...string) int {
 	requestedLang := "en"
 	if len(languages) > 0 {
 		requestedLang = i18n.GetLanguage(languages[0], "")
 	}
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, cliMessage(requestedLang, "required_action", "binary", binaryName, "command", "tor"))
+		_, _ = fmt.Fprintln(stderr, cliMessage(requestedLang, "required_action", "binary", binaryName, "command", "--maintenance tor"))
 		_, _ = fmt.Fprintln(stderr, cliMessage(requestedLang, "tor_usage", "binary", binaryName))
 		return 2
 	}
 
 	tcConfigDir := paths.GetConfigDir(appName)
 	tcDataDir := paths.GetDataDir(appName)
-	tcCfg, _ := config.LoadFile(filepath.Join(tcConfigDir, "server.yml"))
+	tcCfg, _ := config.LoadFileReadOnly(filepath.Join(tcConfigDir, "server.yml"))
 	torLang := i18n.GetLanguage(requestedLang, tcCfg.Server.Lang)
 	torCfg := tor.Config{
 		Binary:                    tcCfg.Server.Tor.Binary,
@@ -2685,7 +2734,7 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 	switch sub {
 	case "status":
 		if serverUp {
-			env, err := torControlRequest(http.MethodGet, baseURL, "/server/tor/status", nil, "")
+			env, err := torControlRequest(http.MethodGet, baseURL, "/server/tor/status", nil, "", operatorToken)
 			if err != nil {
 				_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "status", "error", err.Error()))
 				return 1
@@ -2698,28 +2747,16 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 			printTorInfo(stdout, info, torLang)
 			return 0
 		}
-		bin := tor.FindBinary(torCfg.Binary)
-		if bin == "" {
-			_, _ = fmt.Fprintln(stdout, cliMessage(torLang, "tor_disabled"))
-			return 0
+		info := torControlTorInfo{Enabled: tcCfg.Server.Tor.Enabled, Status: "stopped"}
+		if data, err := os.ReadFile(filepath.Join(tcDataDir, "tor", "site", "hostname")); err == nil {
+			info.Hostname = strings.TrimSpace(string(data))
 		}
-		mgr := tor.NewManager(context.Background(), 0, torCfg, http.NotFoundHandler())
-		if err := mgr.Start(); err != nil {
-			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "status", "error", err.Error()))
-			return 1
-		}
-		defer mgr.Close()
-		if !mgr.Running() {
-			_, _ = fmt.Fprintln(stdout, cliMessage(torLang, "tor_not_running"))
-			return 0
-		}
-		_, _ = fmt.Fprintln(stdout, cliMessage(torLang, "tor_connected"))
-		_, _ = fmt.Fprintf(stdout, "  %s\n", cliMessage(torLang, "tor_address", "address", mgr.OnionAddress()))
+		printTorInfo(stdout, info, torLang)
 		return 0
 
 	case "validate":
 		if serverUp {
-			env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/validate", nil, "")
+			env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/validate", nil, "", operatorToken)
 			if err != nil {
 				_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "validate", "error", err.Error()))
 				return 1
@@ -2747,7 +2784,7 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 				_, _ = fmt.Fprintf(stdout, "  [%s]   %s: %s\n", label, c.Name, c.Detail)
 			}
 			if !data.Valid {
-				_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "invalid_configuration", "binary", binaryName, "command", "tor validate"))
+				_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "invalid_configuration", "binary", binaryName, "command", "--maintenance tor validate"))
 				return 1
 			}
 			_, _ = fmt.Fprintln(stdout, cliMessage(torLang, "tor_config_valid"))
@@ -2760,7 +2797,7 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_no_server"))
 			return 1
 		}
-		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/restart", nil, "")
+		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/restart", nil, "", operatorToken)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "restart", "error", err.Error()))
 			return 1
@@ -2785,7 +2822,7 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 			_, _ = fmt.Fprintln(stdout, cliMessage(torLang, "tor_aborted"))
 			return 1
 		}
-		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/regenerate", nil, "")
+		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/regenerate", nil, "", operatorToken)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "regenerate", "error", err.Error()))
 			return 1
@@ -2805,14 +2842,14 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 
 	case "vanity":
 		if len(args) < 2 {
-			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "required_action", "binary", binaryName, "command", "tor vanity"))
+			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "required_action", "binary", binaryName, "command", "--maintenance tor vanity"))
 			return 2
 		}
-		return runTorVanity(binaryName, args[1], args[2:], baseURL, serverUp, stdout, stderr, torLang)
+		return runTorVanityAuthorized(binaryName, args[1], args[2:], baseURL, serverUp, operatorToken, stdout, stderr, torLang)
 
 	case "import-keys":
 		if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
-			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "required_action", "binary", binaryName, "command", "tor import-keys"))
+			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "required_action", "binary", binaryName, "command", "--maintenance tor import-keys"))
 			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_import_usage", "binary", binaryName))
 			return 2
 		}
@@ -2834,7 +2871,7 @@ func runTorCommand(binaryName string, args []string, stdout, stderr io.Writer, l
 			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "import-keys", "error", err.Error()))
 			return 1
 		}
-		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/import-keys", reqBody, "application/json")
+		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/import-keys", reqBody, "application/json", operatorToken)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, cliMessage(torLang, "tor_operation_error", "binary", binaryName, "action", "import-keys", "error", err.Error()))
 			return 1
@@ -2881,7 +2918,8 @@ func validateTorConfig(binaryName string, cfg tor.Config, stdout, stderr io.Writ
 		_, _ = fmt.Fprintf(stdout, "  [%s]   %s\n", cliMessage(lang, "tor_label_ok"), cliMessage(lang, "tor_virtual_port", "port", cfg.VirtualPort))
 	}
 	for _, dir := range []string{filepath.Join(cfg.ConfigDir, "tor"), filepath.Join(cfg.DataDir, "tor")} {
-		if err := paths.EnsureDir(dir); err != nil {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
 			_, _ = fmt.Fprintf(stdout, "  [%s] %s: %v\n", cliMessage(lang, "tor_label_fail"), dir, err)
 			ok = false
 			continue
@@ -2889,7 +2927,7 @@ func validateTorConfig(binaryName string, cfg tor.Config, stdout, stderr io.Writ
 		_, _ = fmt.Fprintf(stdout, "  [%s]   %s\n", cliMessage(lang, "tor_label_ok"), cliMessage(lang, "tor_directory_writable", "path", dir))
 	}
 	if !ok {
-		_, _ = fmt.Fprintln(stderr, cliMessage(lang, "invalid_configuration", "binary", binaryName, "command", "tor validate"))
+		_, _ = fmt.Fprintln(stderr, cliMessage(lang, "invalid_configuration", "binary", binaryName, "command", "--maintenance tor validate"))
 		return 1
 	}
 	_, _ = fmt.Fprintln(stdout, cliMessage(lang, "tor_config_valid"))
@@ -2906,6 +2944,10 @@ func validateTorConfig(binaryName string, cfg tor.Config, stdout, stderr io.Writ
 // candidates already written to disk; "apply" swaps a found candidate into the
 // live hidden-service identity after a destructive-action confirmation.
 func runTorVanity(binaryName, action string, rest []string, baseURL string, serverUp bool, stdout, stderr io.Writer, languages ...string) int {
+	return runTorVanityAuthorized(binaryName, action, rest, baseURL, serverUp, "", stdout, stderr, languages...)
+}
+
+func runTorVanityAuthorized(binaryName, action string, rest []string, baseURL string, serverUp bool, operatorToken string, stdout, stderr io.Writer, languages ...string) int {
 	lang := "en"
 	if len(languages) > 0 {
 		lang = i18n.GetLanguage(languages[0], "")
@@ -2923,7 +2965,7 @@ func runTorVanity(binaryName, action string, rest []string, baseURL string, serv
 			return 2
 		}
 		if prefix == "" {
-			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "maintenance_argument_required", "binary", binaryName, "command", "tor vanity start", "argument", "prefix"))
+			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "maintenance_argument_required", "binary", binaryName, "command", "--maintenance tor vanity start", "argument", "prefix"))
 			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "tor_vanity_usage", "binary", binaryName))
 			return 2
 		}
@@ -2936,7 +2978,7 @@ func runTorVanity(binaryName, action string, rest []string, baseURL string, serv
 			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "tor_operation_error", "binary", binaryName, "action", "vanity start", "error", err.Error()))
 			return 1
 		}
-		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/vanity/start", reqBody, "application/json")
+		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/vanity/start", reqBody, "application/json", operatorToken)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "tor_operation_error", "binary", binaryName, "action", "vanity start", "error", err.Error()))
 			return 1
@@ -2952,7 +2994,7 @@ func runTorVanity(binaryName, action string, rest []string, baseURL string, serv
 		return 0
 
 	case "stop":
-		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/vanity/stop", nil, "")
+		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/vanity/stop", nil, "", operatorToken)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "tor_operation_error", "binary", binaryName, "action", "vanity stop", "error", err.Error()))
 			return 1
@@ -2987,7 +3029,7 @@ func runTorVanity(binaryName, action string, rest []string, baseURL string, serv
 			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "tor_operation_error", "binary", binaryName, "action", "vanity apply", "error", err.Error()))
 			return 1
 		}
-		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/vanity/apply", reqBody, "application/json")
+		env, err := torControlRequest(http.MethodPost, baseURL, "/server/tor/vanity/apply", reqBody, "application/json", operatorToken)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, cliMessage(lang, "tor_operation_error", "binary", binaryName, "action", "vanity apply", "error", err.Error()))
 			return 1
@@ -3164,6 +3206,92 @@ func backupEncryptionPassword(cfg *config.Config, err error) string {
 	return cfg.Server.Backup.EncryptionPassword
 }
 
+func printMergedConfig(w io.Writer, configPath string) error {
+	cfg, err := config.LoadFileReadOnly(configPath)
+	if err != nil {
+		return fmt.Errorf("load merged configuration: %w", err)
+	}
+	encoded, err := config.MarshalCanonical(cfg)
+	if err != nil {
+		return fmt.Errorf("encode merged configuration: %w", err)
+	}
+	var root map[string]interface{}
+	if err := yaml.Unmarshal(encoded, &root); err != nil {
+		return fmt.Errorf("decode merged configuration: %w", err)
+	}
+	var keys []string
+	flattenConfigKeys(root, "", &keys)
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := lookupConfigValue(root, strings.Split(key, "."))
+		source := cfg.SourceFile(key)
+		if source == "" {
+			source = "default"
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s (source: %s)\n", key, formatConfigValue(key, value), source); err != nil {
+			return fmt.Errorf("write merged configuration: %w", err)
+		}
+	}
+	return nil
+}
+
+func flattenConfigKeys(value map[string]interface{}, prefix string, keys *[]string) {
+	var names []string
+	for name := range value {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		key := name
+		if prefix != "" {
+			key = prefix + "." + name
+		}
+		if child, ok := value[name].(map[string]interface{}); ok {
+			flattenConfigKeys(child, key, keys)
+			continue
+		}
+		*keys = append(*keys, key)
+	}
+}
+
+func lookupConfigValue(value map[string]interface{}, path []string) interface{} {
+	for _, segment := range path[:len(path)-1] {
+		child, ok := value[segment].(map[string]interface{})
+		if !ok {
+			return nil
+		}
+		value = child
+	}
+	return value[path[len(path)-1]]
+}
+
+func formatConfigValue(key string, value interface{}) string {
+	name := strings.ToLower(strings.ReplaceAll(key, "_", ""))
+	for _, marker := range []string{"password", "passwd", "pass", "secret", "token", "apikey", "privatekey", "credential", "webhook", "dsn"} {
+		if strings.Contains(name, marker) && value != nil && value != "" {
+			return "\"********\""
+		}
+	}
+	if text, ok := value.(string); ok && strings.Contains(text, "://") {
+		if parsed, err := url.Parse(text); err == nil {
+			if parsed.User != nil {
+				parsed.User = url.UserPassword(parsed.User.Username(), "********")
+			}
+			query := parsed.Query()
+			for key := range query {
+				lower := strings.ToLower(key)
+				if strings.Contains(lower, "token") || strings.Contains(lower, "key") || strings.Contains(lower, "password") || strings.Contains(lower, "secret") {
+					query.Set(key, "********")
+				}
+			}
+			parsed.RawQuery = query.Encode()
+			text = strings.ReplaceAll(strings.ReplaceAll(parsed.String(), "%2A", "*"), "%2a", "*")
+		}
+		return fmt.Sprintf("%q", text)
+	}
+	return fmt.Sprintf("%v", value)
+}
+
 func configuredDatabaseCachePath(cfg *config.Config, dataDir string) string {
 	if cfg == nil || !isRemoteDatabaseDriver(cfg.Server.Database.Type) {
 		return ""
@@ -3280,6 +3408,16 @@ func safeDatabaseURL(raw string) string {
 	return parsed.String()
 }
 
+func lokiAuthType(cfg config.MetricsLokiConfig) string {
+	if cfg.Token.Push != "" {
+		return "bearer"
+	}
+	if cfg.Username != "" && cfg.Password != "" {
+		return "basic"
+	}
+	return "none"
+}
+
 func configuredLogSecrets(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
@@ -3295,11 +3433,12 @@ func configuredLogSecrets(cfg *config.Config) []string {
 		cfg.Server.Pages.Contact.CaptchaSecretKey,
 		cfg.Data.CVE.APIKey,
 		cfg.Server.Backup.EncryptionPassword,
-		cfg.Server.Metrics.Auth.Tokens.Prometheus,
-		cfg.Server.Metrics.Auth.Tokens.Grafana,
-		cfg.Server.Logging.Remote.Loki.Auth.BearerToken,
-		cfg.Server.Logging.Remote.Loki.Auth.Username,
-		cfg.Server.Logging.Remote.Loki.Auth.Password,
+		cfg.Server.Metrics.Prometheus.Token,
+		cfg.Server.Metrics.Grafana.Token,
+		cfg.Server.Metrics.Loki.Token.Pull,
+		cfg.Server.Metrics.Loki.Token.Push,
+		cfg.Server.Metrics.Loki.Username,
+		cfg.Server.Metrics.Loki.Password,
 	}
 	for _, value := range cfg.Server.TLS.LetsEncrypt.DNSCredentials {
 		secrets = append(secrets, value)
@@ -3326,9 +3465,9 @@ func backupConnectionTLSFiles(cfg *config.Config, configDir string) []string {
 		backupTLSPath(configDir, cfg.Server.Cache.TLSCA),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSCert),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSKey),
-		backupTLSPath(configDir, cfg.Server.Logging.Remote.Syslog.TLS.CAFile),
-		backupTLSPath(configDir, cfg.Server.Logging.Remote.Syslog.TLS.ClientCertFile),
-		backupTLSPath(configDir, cfg.Server.Logging.Remote.Syslog.TLS.ClientKeyFile),
+		backupTLSPath(configDir, cfg.Server.Logging.Syslog.TLS.CAFile),
+		backupTLSPath(configDir, cfg.Server.Logging.Syslog.TLS.ClientCertFile),
+		backupTLSPath(configDir, cfg.Server.Logging.Syslog.TLS.ClientKeyFile),
 	}
 }
 

@@ -85,6 +85,7 @@ func writeOperatorPage(t *testing.T, s *Server, name, content string) {
 func TestSecurityAndDPOPageAPIs(t *testing.T) {
 	s := pagesServer(t)
 	s.cfg.Server.Pages.Contact.Enabled = true
+	s.cfg.Web.Security.Policy = "# Custom disclosure policy"
 	for name, handler := range map[string]http.HandlerFunc{
 		"dpo": s.handleDPOAPI, "security": s.handleSecurityAPI,
 		"security policy": s.handleSecurityPolicyAPI,
@@ -99,6 +100,11 @@ func TestSecurityAndDPOPageAPIs(t *testing.T) {
 	s.handleSecurityThanksAPI(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	if w.Code != http.StatusInternalServerError {
 		t.Errorf("security thanks without a database: status=%d, want 500", w.Code)
+	}
+	w = httptest.NewRecorder()
+	s.handleSecurityPolicyAPI(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(w.Body.String(), "# Custom disclosure policy") {
+		t.Errorf("security policy API omitted configured content: %q", w.Body.String())
 	}
 	w = httptest.NewRecorder()
 	s.handleSecurityAPI(w, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -174,7 +180,7 @@ func TestServerPagesAPI(t *testing.T) {
 	a, _ := strconv.Atoi(parts[2])
 	b, _ := strconv.Atoi(strings.TrimSuffix(parts[4], "?"))
 	formToken := s.issueContactFormToken(time.Now().Add(-5*time.Second), contactAntispam(s.cfg))
-	full := fmt.Sprintf(`{"type":"privacy","reported_url":"","reason":"","copyrighted_work":"","good_faith":false,"accuracy":false,"signature":"","request_kind":"access","name":"a","email":"a@example.com","subject":"s","message":"m","form_token":%q,"website":"","captcha_id":%q,"captcha_answer":%q}`, formToken, challenge.Token, strconv.Itoa(a+b))
+	full := fmt.Sprintf(`{"type":"privacy","reported_url":"","reason":"","copyrighted_work":"","good_faith":false,"accuracy":false,"signature":"","request_kind":"access","name":"a","email":"a@example.com","subject":"s","message":"m","form_token":%q,"captcha_id":%q,"captcha_answer":%q}`, formToken, challenge.Token, strconv.Itoa(a+b))
 	if w := post(full); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"review_token"`) {
 		t.Errorf("first contact call should return a review without delivery: %d %q", w.Code, w.Body.String())
 	} else {
@@ -190,7 +196,7 @@ func TestServerPagesAPI(t *testing.T) {
 	}
 	localized := httptest.NewRecorder()
 	localizedToken := s.issueContactFormToken(time.Now().Add(-5*time.Second), contactAntispam(s.cfg))
-	localizedPayload := fmt.Sprintf(`{"type":"privacy","reported_url":"","reason":"","copyrighted_work":"","good_faith":false,"accuracy":false,"signature":"","request_kind":"access","name":"a","email":"invalid","subject":"s","message":"m","form_token":%q,"website":""}`, localizedToken)
+	localizedPayload := fmt.Sprintf(`{"type":"privacy","reported_url":"","reason":"","copyrighted_work":"","good_faith":false,"accuracy":false,"signature":"","request_kind":"access","name":"a","email":"invalid","subject":"s","message":"m","form_token":%q}`, localizedToken)
 	localizedReq := httptest.NewRequest(http.MethodPost, "/?lang=es", strings.NewReader(localizedPayload))
 	s.handleContactAPI(localized, localizedReq)
 	var localizedBody map[string]interface{}
@@ -258,6 +264,9 @@ func TestContactAPIGetFormDefinition(t *testing.T) {
 	for _, field := range response.Data.Fields {
 		fields[field.Name] = field
 	}
+	if _, exists := fields["website"]; exists {
+		t.Errorf("contact API must not advertise the HTML honeypot field: %s", w.Body.String())
+	}
 	if field := fields["name"]; field.MaxLength == nil || *field.MaxLength != 100 {
 		t.Errorf("unexpected name field descriptor: %+v", field)
 	}
@@ -269,6 +278,11 @@ func TestContactAPIGetFormDefinition(t *testing.T) {
 	}
 	if _, exists := response.Data.Captcha["recipient"]; exists || strings.Contains(w.Body.String(), "admin@example.com") {
 		t.Errorf("contact API must not expose recipient details: %s", w.Body.String())
+	}
+	website := httptest.NewRecorder()
+	s.handleContactAPI(website, httptest.NewRequest(http.MethodPost, "/api/v1/server/contact", strings.NewReader(`{"website":""}`)))
+	if website.Code != http.StatusBadRequest {
+		t.Errorf("contact API accepted the browser-only honeypot field: status=%d body=%s", website.Code, website.Body.String())
 	}
 
 	s.cfg.Server.Pages.Contact.Enabled = false
@@ -285,7 +299,7 @@ func TestContactAPIMaxLengthsCountUnicodeRunes(t *testing.T) {
 	s.cfg.Server.Pages.Contact.Captcha = "none"
 	// Trimming precedes length validation; a multi-byte character counts once.
 	formToken := s.issueContactFormToken(time.Now().Add(-5*time.Second), contactAntispam(s.cfg))
-	body := fmt.Sprintf(`{"type":"privacy","reported_url":"","reason":"","copyrighted_work":"","good_faith":false,"accuracy":false,"signature":"","request_kind":"access","name":" %s ","email":"a@example.com","subject":"s","message":"m","form_token":%q,"website":""}`, strings.Repeat("界", 101), formToken)
+	body := fmt.Sprintf(`{"type":"privacy","reported_url":"","reason":"","copyrighted_work":"","good_faith":false,"accuracy":false,"signature":"","request_kind":"access","name":" %s ","email":"a@example.com","subject":"s","message":"m","form_token":%q}`, strings.Repeat("界", 101), formToken)
 	w := httptest.NewRecorder()
 	s.handleContactAPI(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
 	var response map[string]interface{}

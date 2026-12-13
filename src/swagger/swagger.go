@@ -161,17 +161,20 @@ func (h *Handler) ServeSpec(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// ServeUI writes the HTML Swagger viewer shell. Styling loads from the
-// shared components.css stylesheet and interactivity from the site's single
-// JS file (PART 16 — no inline <style>/<script>); the CSP ships
-// script-src 'self' only, so the viewer's rendering script must live in
-// static/js/app.js.
+// ServeUI writes the HTML Swagger viewer shell. The server-rendered fallback
+// remains visible to text browsers; interactive browsers load the pinned
+// vendor bundle and route-specific startup file from same-origin static assets.
 func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request) {
 	base := h.resolveBase(r)
 	specURL := base + "/api/swagger?lang=" + url.QueryEscape(i18n.LangFromRequest(r))
 	if h.pageRenderer != nil {
 		lang := i18n.LangFromRequest(r)
-		content := `<div class="swagger-ui" id="app" data-spec-url="` + html.EscapeString(specURL) + `"><p class="loading-message">` + html.EscapeString(i18n.Translate(lang, "swagger.loading")) + `</p></div>`
+		var content string
+		if httputil.IsTextBrowser(r) {
+			content = `<p>` + html.EscapeString(i18n.Translate(lang, "docs.javascript_fallback")) + `</p>` + h.operationListHTML(lang)
+		} else {
+			content = `<div class="swagger-ui" id="app" data-spec-url="` + html.EscapeString(specURL) + `"><p class="loading-message">` + html.EscapeString(i18n.Translate(lang, "swagger.loading")) + `</p></div><noscript><p>` + html.EscapeString(i18n.Translate(lang, "docs.javascript_fallback")) + `</p>` + h.operationListHTML(lang) + `</noscript>`
+		}
 		h.pageRenderer(w, r, i18n.Translate(lang, "swagger.ui_title"), i18n.Translate(lang, "swagger.info_description"), h.title, content)
 		return
 	}
@@ -182,6 +185,18 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"`+buildinfo.AssetStamp()+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprint(w, h.renderUI(r, specURL))
+}
+
+// operationListHTML renders the text-browser fallback from the same localized
+// route annotations used to build the OpenAPI document.
+func (h *Handler) operationListHTML(lang string) string {
+	var out strings.Builder
+	out.WriteString(`<ul>`)
+	for _, route := range localizeRoutes(Routes(h.apiVersion), lang) {
+		fmt.Fprintf(&out, `<li><strong>%s</strong> <code>%s</code> — %s</li>`, html.EscapeString(route.Method), html.EscapeString(route.Path), html.EscapeString(route.Summary))
+	}
+	out.WriteString(`</ul>`)
+	return out.String()
 }
 
 // resolveBase returns the effective base URL for the current request.

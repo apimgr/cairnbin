@@ -112,7 +112,7 @@ func newCachedDB(remote *SQLiteDB, cfg LocalCacheConfig, startBackgroundSync boo
 		return nil, fmt.Errorf("database cache requires a primary database")
 	}
 	if strings.TrimSpace(cfg.Path) == "" {
-		return nil, fmt.Errorf("server.database.cache.path is required when the local cache is enabled")
+		return nil, fmt.Errorf("db.cache.path is required when the local cache is enabled")
 	}
 	if cfg.SyncInterval <= 0 {
 		cfg.SyncInterval = 30 * time.Second

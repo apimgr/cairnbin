@@ -199,6 +199,35 @@ func AuthorizeEmailOp(opts AuthOptions) error {
 	return a.requireOperatorToken("Testing server email requires operator authorization.")
 }
 
+// OperatorToken returns the configured token to root, or prompts and verifies
+// it for an unprivileged operator before returning it to an internal client.
+func OperatorToken(opts AuthOptions) (string, error) {
+	cfg, err := config.LoadFileReadOnly(filepath.Join(opts.ConfigDir, "server.yml"))
+	if err != nil {
+		return "", fmt.Errorf("load operator credentials: %w", err)
+	}
+	a := &authorizer{
+		opts:          opts,
+		cfg:           cfg,
+		stdin:         os.Stdin,
+		stderr:        os.Stderr,
+		isRootFn:      func() bool { return opts.WasRoot || isRoot() },
+		currentUserFn: currentUsername,
+		dbEmptyFn:     databaseEmpty,
+	}
+	if a.cfg.SecretsUnreadable {
+		return "", errors.New("secrets.yml is unreadable; operator authorization is unavailable")
+	}
+	token := strings.TrimSpace(a.cfg.Server.Token)
+	if token == "" {
+		return "", errors.New("operator token not configured — run as root instead")
+	}
+	if a.isRootFn() {
+		return token, nil
+	}
+	return a.readAndVerifyOperatorToken("Tor maintenance requires operator authorization.", token)
+}
+
 // ConfirmTokenRevocation requires the operator to type the linked-token prefix
 // or primary owner's ID unless --yes was explicitly supplied.
 func ConfirmTokenRevocation(expected string, yes bool, stdin io.Reader, output io.Writer) error {
@@ -267,17 +296,23 @@ func (a *authorizer) requireOperatorToken(prompt string) error {
 	if token == "" {
 		return errors.New("operator token not configured — run as root instead")
 	}
+	_, err := a.readAndVerifyOperatorToken(prompt, token)
+	return err
+}
+
+func (a *authorizer) readAndVerifyOperatorToken(prompt, token string) (string, error) {
 	_, _ = fmt.Fprintf(a.stderr, "%s\nOperator token: ", prompt)
 	entered, err := a.readSecret()
 	if err != nil {
-		return fmt.Errorf("read operator token: %w", err)
+		return "", fmt.Errorf("read operator token: %w", err)
 	}
+	entered = strings.TrimSpace(entered)
 	want := sha256.Sum256([]byte(token))
-	got := sha256.Sum256([]byte(strings.TrimSpace(entered)))
+	got := sha256.Sum256([]byte(entered))
 	if subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
-		return errors.New("operator token mismatch — authorization rejected")
+		return "", errors.New("operator token mismatch — authorization rejected")
 	}
-	return nil
+	return entered, nil
 }
 
 // readSecret reads the operator token: without echo on a real terminal,

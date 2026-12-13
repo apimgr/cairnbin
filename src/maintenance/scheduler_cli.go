@@ -3,6 +3,7 @@ package maintenance
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -21,17 +22,24 @@ func SetSchedulerTaskEnabled(configDir, taskID string, enabled bool) error {
 		return fmt.Errorf("invalid scheduler task id %q", taskID)
 	}
 	path := filepath.Join(configDir, "server.yml")
-	cfg, err := config.LoadFile(path)
+	cfg, err := config.LoadFileReadOnly(path)
 	if err != nil {
 		return fmt.Errorf("loading server configuration: %w", err)
 	}
-	if cfg.Server.Scheduler.Tasks == nil {
-		cfg.Server.Scheduler.Tasks = make(map[string]config.SchedulerTask)
+	source := cfg.SourceFile("scheduler." + taskID + ".enabled")
+	if source == "" || source == "generated" {
+		source = path
 	}
-	task := cfg.Server.Scheduler.Tasks[taskID]
-	task.Enabled = &enabled
-	cfg.Server.Scheduler.Tasks[taskID] = task
-	if err := config.Save(path, cfg); err != nil {
+	if source != path {
+		info, statErr := os.Lstat(source)
+		if statErr != nil {
+			return fmt.Errorf("checking scheduler configuration source: %w", statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("scheduler configuration source %s is a read-only symlink", source)
+		}
+	}
+	if err := config.SetConfigValue(source, "scheduler."+taskID+".enabled", enabled); err != nil {
 		return fmt.Errorf("saving scheduler setting: %w", err)
 	}
 	return nil

@@ -71,7 +71,8 @@ Every-start variables override files and are never stored. Init-only variables a
 | Init-only variable | Seeds |
 |--------------------|-------|
 | `APPLICATION_NAME`, `APPLICATION_TAGLINE` | `branding.title`, `branding.tagline` |
-| `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL` | Saved database or cache connection |
+| `DB_TYPE`, `DB_HOST`, `DB_TOKEN`, `DATABASE_URL` | Saved database connection (`DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`) |
+| `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | Saved cache connection |
 | `I2P_ENABLED` | `i2p.enabled` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS`, `SMTP_PASSWORD`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | SMTP settings; password goes to `secrets.yml` |
 
@@ -258,7 +259,7 @@ Other settings hot-reload after a configuration file change.
 | `geoip.tor_behavior` | `string` | &#96;allow&#96; | No | `allow` or `block` Tor exit nodes |
 | `geoip.unknown_behavior` | `string` | &#96;allow&#96; | No | Keep these unrestricted even when an allowlist is set unless overridden |
 | `healthz.root.enabled` | `bool` | &#96;false&#96; | No | Also mount `/healthz` on the same handler as `/server/healthz` |
-| `i18n.available_languages` | `list` | &#96;[en, es, fr, de, it, ar]&#96; | No | Languages offered in the language picker |
+| `i18n.available_languages` | `list` | &#96;[en, es, fr, de, it, zh, ar, ja]&#96; | No | Enabled locales; defaults to every embedded locale and may be narrowed to the required six-language minimum |
 | `i18n.default_language` | `string` | &#96;en&#96; | No | Language used when the visitor has no preference |
 | `i2p.binary` | `string` | &#96;""&#96; | No | Path of `i2pd`; empty = detect |
 | `i2p.enabled` | `bool` | &#96;false&#96; | No | Truthy or falsy; the default is true in an application container and false elsewhere |
@@ -509,6 +510,10 @@ Other settings hot-reload after a configuration file change.
 | `token.cookie_max_age` | `string` | &#96;1y&#96; | No | Owner cookie lifetime; sliding, refreshed on use |
 | `token.idle_purge_days` | `int` | &#96;0&#96; | No | Delete owners with no resources after this many idle days; 0 = never |
 | `token.max_linked` | `int` | &#96;25&#96; | No | Most active linked tokens per owner |
+| `termbin.enabled` | `bool` | &#96;true&#96; | Yes | Enable the raw-TCP termbin/fiche listener |
+| `termbin.max_size` | `int64` | &#96;32768&#96; | No | Maximum bytes accepted per connection |
+| `termbin.port` | `int` | &#96;9999&#96; | Yes | TCP port for the raw-TCP listener |
+| `termbin.timeout` | `string` | &#96;5s&#96; | No | Read timeout for one upload |
 | `tor.binary` | `string` | &#96;""&#96; | No | Path to Tor binary (auto-detected if empty) Leave empty for auto-detection (recommended) |
 | `tor.contact_email` | `string` | &#96;""&#96; | No | E-mail shown on Tor responses; empty = none |
 | `tor.enabled` | `bool` | &#96;true&#96; | No | Truthy or falsy: start the hidden service when the `tor` binary exists; false never starts Tor |
@@ -834,13 +839,13 @@ Web language order: `?lang=` (sets a one-year `lang` cookie) -> `lang`
 cookie -> `Accept-Language` -> `en`. CLI and server order: `--lang` flag ->
 config file -> `LANG` / `LC_ALL` -> `en`.
 
-Settings live under `server.i18n`:
+Settings live under `i18n`:
 
 | Key | Meaning |
 |-----|---------|
 | `enabled` | Turn language negotiation on or off |
 | `default_language` | Language used when nothing else matches |
-| `available_languages` | Supported languages from the registry; the required six cannot be disabled |
+| `available_languages` | Languages from the registry; defaults to all eight shipped locales and may be narrowed to the required six-language minimum |
 | `fallback_language` | Language used when a key is missing |
 | `cookie_name` | Name of the language cookie (default `lang`) |
 | `cookie_max_age` | Lifetime of the language cookie (default one year) |
@@ -897,9 +902,13 @@ remain empty rather than substituting `localhost`.
 
 | Variable | Description |
 |----------|-------------|
-| `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`) |
+| `DB_TYPE` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`) |
+| `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE`; `DB_TYPE` wins when both are set |
+| `DB_HOST` | First-run database host or SQLite file path when `DATABASE_URL` is unset |
+| `DB_TOKEN` | First-run libSQL token, stored in `secrets.yml` |
 | `DATABASE_URL` | First-run database connection string; its scheme selects the driver |
-| `CACHE_URL` | First-run cache connection string (`valkey://`, `redis://`, or `unix://`); its scheme selects the type |
+| `CACHE_URL` | First-run cache connection string; its scheme selects the type |
+| `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings used when `CACHE_URL` is unset; password is stored in `secrets.yml` |
 
 For a local Valkey or Redis socket, use `unix:///run/valkey/valkey.sock?db=0`. The optional password form is `unix://:{password}@/run/valkey/valkey.sock?db=0`; Unix socket connections do not use TLS.
 

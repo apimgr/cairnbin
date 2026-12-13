@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -17,6 +18,28 @@ func TestNewAPIClient(t *testing.T) {
 	}
 	if client.lang != "en-US" {
 		t.Errorf("lang = %q, want %q", client.lang, "en-US")
+	}
+}
+
+func TestTUIRequestUsesConfiguredRetries(t *testing.T) {
+	SetRequestPolicy(2*time.Second, 1, 0)
+	t.Cleanup(func() { SetRequestPolicy(30*time.Second, 3, time.Second) })
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"data":[],"pagination":{"total":0,"pages":0}}`))
+	}))
+	defer server.Close()
+	if _, err := fetchPastesWithToken(server.URL, "en", "", 1, 50); err != nil {
+		t.Fatalf("fetchPastesWithToken after transient failure: %v", err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("request count = %d, want 2", got)
 	}
 }
 

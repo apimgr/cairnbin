@@ -291,6 +291,18 @@ func TestApplyModeAndDebug(t *testing.T) {
 			}
 		})
 	}
+	t.Run("explicit CLI debug false beats debug mode default", func(t *testing.T) {
+		resetMode(t)
+		t.Setenv("MODE", "")
+		t.Setenv("DEBUG", "")
+		mode.ApplyModeAndDebug("debug", false, true)
+		if got := mode.Get(); got != mode.Debug {
+			t.Errorf("Get() = %q, want %q", got, mode.Debug)
+		}
+		if mode.IsDebugEnabled() {
+			t.Error("explicit --debug=false must override the debug mode default")
+		}
+	})
 }
 
 func TestExplicitDebugValueWinsInEitherOrder(t *testing.T) {

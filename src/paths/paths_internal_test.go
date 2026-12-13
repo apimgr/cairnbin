@@ -96,9 +96,8 @@ func TestGetPIDFile_Container(t *testing.T) {
 	applyEnv(t, pathEnv{isContainer: true})
 	t.Setenv("PID_FILE", "")
 	t.Setenv("DATA_DIR", "")
-	got := GetPIDFile("cairnbin")
-	if filepath.Base(got) != "cairnbin.pid" {
-		t.Errorf("GetPIDFile container: base=%q, want cairnbin.pid", filepath.Base(got))
+	if got := GetPIDFile("cairnbin"); got != "" {
+		t.Errorf("GetPIDFile container = %q, want empty", got)
 	}
 }
 
@@ -452,13 +451,11 @@ func TestGetBackupDir_WindowsRoot(t *testing.T) {
 	}
 }
 
-func TestGetPIDFile_WindowsRoot(t *testing.T) {
+func TestGetPIDFile_WindowsUnsupported(t *testing.T) {
 	applyEnv(t, pathEnv{isContainer: false, isRoot: true, goos: "windows"})
-	_ = os.Unsetenv("PID_FILE")
-	t.Setenv("ProgramData", "C:\\ProgramData")
-	want := filepath.Join("C:\\ProgramData", "apimgr", "cairnbin", "cairnbin.pid")
-	if got := GetPIDFile("cairnbin"); got != want {
-		t.Errorf("GetPIDFile windows root: got %q, want %q", got, want)
+	t.Setenv("PID_FILE", `C:\\override\\cairnbin.pid`)
+	if got := GetPIDFile("cairnbin"); got != "" {
+		t.Errorf("GetPIDFile on Windows = %q, want empty", got)
 	}
 }
 
@@ -503,7 +500,7 @@ func TestWindowsRootPaths(t *testing.T) {
 	t.Setenv("ProgramData", "C:\\ProgramData")
 	base := filepath.Join("C:\\ProgramData", "apimgr", "cairnbin")
 	cases := map[string][2]string{
-		"config": {GetConfigDir("cairnbin"), base},
+		"config": {GetConfigDir("cairnbin"), filepath.Join(base, "config")},
 		"data":   {GetDataDir("cairnbin"), filepath.Join(base, "data")},
 		"cache":  {GetCacheDir("cairnbin"), filepath.Join(base, "cache")},
 		"logs":   {GetLogsDir("cairnbin"), filepath.Join(base, "logs")},

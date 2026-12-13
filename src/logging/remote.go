@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -32,6 +33,16 @@ type RemoteOptions struct {
 	Syslog       RemoteSyslogOptions
 }
 
+// LokiDeliveryStatus contains local queue and delivery state without exposing
+// the configured destination or any log content.
+type LokiDeliveryStatus struct {
+	Enabled         bool    `json:"enabled"`
+	State           string  `json:"state"`
+	QueueDepth      int     `json:"queue_depth"`
+	LastSuccessAt   *string `json:"last_success_at"`
+	LastFailureCode *string `json:"last_failure_code"`
+}
+
 type RemoteLokiOptions struct {
 	Enabled       bool
 	PushURL       string
@@ -45,6 +56,7 @@ type RemoteLokiOptions struct {
 	BatchSize     int
 	FlushInterval string
 	QueueCapacity int
+	IncludeDebug  bool
 }
 
 type RemoteSyslogOptions struct {
@@ -58,6 +70,7 @@ type RemoteSyslogOptions struct {
 	CAFile         string
 	ClientCertFile string
 	ClientKeyFile  string
+	IncludeDebug   bool
 }
 
 type remoteEvent struct {
@@ -79,11 +92,16 @@ type remoteDispatcher struct {
 	syslogTarget string
 	wg           sync.WaitGroup
 	lastWarn     atomic.Int64
+	lokiStatusMu sync.RWMutex
+	lokiState    string
+	lokiSuccess  *time.Time
+	lokiFailure  *string
 }
 
 func newRemoteDispatcher(options RemoteOptions) *remoteDispatcher {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &remoteDispatcher{options: options, ctx: ctx, cancel: cancel}
+	d.lokiState = "disabled"
 	if options.Loki.Enabled {
 		if !validLokiPushURL(options.Loki.PushURL) {
 			log.Printf("logging: remote Loki sink disabled: push_url must be an absolute HTTP(S) URL ending in /loki/api/v1/push")
@@ -93,6 +111,7 @@ func newRemoteDispatcher(options RemoteOptions) *remoteDispatcher {
 				capacity = 10000
 			}
 			d.lokiQueue = make(chan remoteEvent, capacity)
+			d.lokiState = "idle"
 			d.wg.Add(1)
 			go d.runLoki()
 		}
@@ -119,25 +138,92 @@ func newRemoteDispatcher(options RemoteOptions) *remoteDispatcher {
 	return d
 }
 
+func (d *remoteDispatcher) lokiDeliveryStatus() LokiDeliveryStatus {
+	if d == nil {
+		return LokiDeliveryStatus{State: "disabled"}
+	}
+	status := LokiDeliveryStatus{
+		Enabled:    d.lokiQueue != nil,
+		QueueDepth: len(d.lokiQueue),
+	}
+	d.lokiStatusMu.RLock()
+	status.State = d.lokiState
+	if status.State == "" {
+		if status.Enabled {
+			status.State = "idle"
+		} else {
+			status.State = "disabled"
+		}
+	}
+	if d.lokiSuccess != nil {
+		value := d.lokiSuccess.UTC().Format(time.RFC3339)
+		status.LastSuccessAt = &value
+	}
+	if d.lokiFailure != nil {
+		value := *d.lokiFailure
+		status.LastFailureCode = &value
+	}
+	d.lokiStatusMu.RUnlock()
+	return status
+}
+
+func (d *remoteDispatcher) setLokiSending() {
+	d.lokiStatusMu.Lock()
+	d.lokiState = "sending"
+	d.lokiStatusMu.Unlock()
+}
+
+func (d *remoteDispatcher) setLokiSuccess(at time.Time) {
+	d.lokiStatusMu.Lock()
+	d.lokiState = "idle"
+	d.lokiSuccess = &at
+	d.lokiFailure = nil
+	d.lokiStatusMu.Unlock()
+}
+
+func (d *remoteDispatcher) setLokiFailure(err error) {
+	code := lokiFailureCode(err)
+	d.lokiStatusMu.Lock()
+	d.lokiState = "error"
+	d.lokiFailure = &code
+	d.lokiStatusMu.Unlock()
+}
+
+func lokiFailureCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) {
+		return "network_error"
+	}
+	message := err.Error()
+	if strings.HasPrefix(message, "push returned HTTP ") {
+		return "http_error"
+	}
+	return "delivery_error"
+}
+
 func (d *remoteDispatcher) emit(category, level, line string) {
-	if d == nil || line == "" || (strings.EqualFold(level, "debug") && !d.options.IncludeDebug) {
+	if d == nil || line == "" {
 		return
 	}
 	line = redactRemoteLine(line, d.options.Secrets)
 	event := remoteEvent{time: time.Now().UTC(), category: category, level: strings.ToLower(level), line: line}
+	debug := strings.EqualFold(level, "debug")
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return
 	}
-	if d.lokiQueue != nil {
+	if d.lokiQueue != nil && (!debug || (d.options.IncludeDebug && d.options.Loki.IncludeDebug)) {
 		select {
 		case d.lokiQueue <- event:
 		default:
 			d.drop()
 		}
 	}
-	if d.syslogQueue != nil {
+	if d.syslogQueue != nil && (!debug || (d.options.IncludeDebug && d.options.Syslog.IncludeDebug)) {
 		select {
 		case d.syslogQueue <- event:
 		default:
@@ -189,8 +275,12 @@ func (d *remoteDispatcher) runLoki() {
 		if len(batch) == 0 {
 			return
 		}
+		d.setLokiSending()
 		if err := d.sendLokiBatch(client, batch); err != nil {
+			d.setLokiFailure(err)
 			d.warnFailure("Loki", err)
+		} else {
+			d.setLokiSuccess(time.Now().UTC())
 		}
 		batch = batch[:0]
 	}

@@ -183,9 +183,10 @@ cairnbin-cli list --limit 20
 ## Configuration
 
 The server reads `/etc/apimgr/cairnbin/server.yml` on Linux (created automatically on
-first run). Supported CLI flags and runtime environment variables override
-matching configuration values. `DATABASE_DRIVER`, `DATABASE_URL`, and
-`CACHE_URL` seed saved connections only on first run.
+first run). Supported CLI flags and every-start environment variables override
+matching configuration values. `DB_TYPE`, `DB_HOST`, `DB_TOKEN`,
+`DATABASE_URL`, and the `CACHE_*` connection variables seed saved connections
+only on first run; `DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`.
 
 ### Server (`cairnbin`) Environment Variables
 
@@ -193,18 +194,20 @@ matching configuration values. `DATABASE_DRIVER`, `DATABASE_URL`, and
 |----------|---------|-------------|
 | `CONFIG_DIR` | Platform default | Configuration directory path |
 | `DATA_DIR` | Platform default | Data directory path |
-| `LOG_DIR` | Platform default | Log directory path (`LOGS_DIR` accepted as an alias) |
+| `LOG_DIR` | Platform default | Log directory path |
 | `CACHE_DIR` | Platform default | Cache directory path |
 | `BACKUP_DIR` | Platform default | Backup directory path |
 | `PID_FILE` | Platform default | PID file path |
 | `PORT` | Random 64xxx | Listen port (80 in container) |
 | `LISTEN` | `[::]` | Dual-stack listen address; falls back to IPv4 only when IPv6 is unsupported; `0.0.0.0` selects IPv4 only |
-| `BASE_URL` | `/` | Public URL path prefix (for example, `/cairnbin`) |
 | `DOMAIN` | Hostname detection | Primary hostname for links and certificates; accepts a comma-separated list and uses the first entry |
 | `MODE` | `production` | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG` | `false` | Enable development diagnostics and debug endpoints |
 | `TZ` | `America/New_York` | Process timezone |
-| `DATABASE_DRIVER` | `sqlite` (first run only) | Initial database driver when `DATABASE_URL` is unset |
+| `DB_TYPE` | `sqlite` (first run only) | Initial database driver when `DATABASE_URL` is unset (`sqlite` or `libsql`) |
+| `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE` | Initial database driver; `DB_TYPE` takes precedence when both are set |
+| `DB_HOST` | Unset (first run only) | Initial database host or SQLite file path when `DATABASE_URL` is unset |
+| `DB_TOKEN` | Unset (first run only) | Initial libSQL token; stored in `secrets.yml` |
 | `DATABASE_URL` | Unset (local SQLite path is used) | Initial database connection string; its scheme selects the driver |
 | `DATABASE_DIR` | `{data_dir}/db` | Directory holding the SQLite database |
 | `CACHE_URL` | In-memory cache (first run only) | Initial cache connection string; `valkey://`, `redis://`, or `unix://` selects the backend |

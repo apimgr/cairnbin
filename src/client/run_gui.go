@@ -15,7 +15,8 @@ import (
 // runGUI launches the native GUI window. When no server is configured, the
 // GUI's setup screen collects it — the same contract as runTUI's wizard, so
 // the two modes behave identically on a fresh install.
-func runGUI(server, lang string, cfg cliConfig, token string) {
+func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Duration, retries int, retryDelay time.Duration) {
+	gui.SetRequestPolicy(timeout, retries, retryDelay)
 	guiCfg := gui.Config{
 		Server: server,
 		Token:  token,

@@ -34,7 +34,7 @@ func validateWithLayerFallback(cfg *Config) {
 			if path == "server.database.type" && isDatabaseDriverAlias(prior) {
 				continue
 			}
-			source := cfg.fieldSources[path]
+			source := cfg.SourceFile(path)
 			if source == "" {
 				continue
 			}
@@ -47,10 +47,14 @@ func validateWithLayerFallback(cfg *Config) {
 			if !setConfigYAMLField(reflect.ValueOf(cfg).Elem(), strings.Split(path, "."), lowerValue, lowerPresent) {
 				continue
 			}
-			if previousSource := cfg.layerSources[source][path]; previousSource != "" {
-				cfg.fieldSources[path] = previousSource
+			previousSource := cfg.layerSources[source][canonicalConfigKey(path)]
+			if previousSource == "" {
+				previousSource = lower.fieldSources[canonicalConfigKey(path)]
+			}
+			if previousSource != "" {
+				cfg.fieldSources[canonicalConfigKey(path)] = previousSource
 			} else {
-				delete(cfg.fieldSources, path)
+				delete(cfg.fieldSources, canonicalConfigKey(path))
 			}
 			changed = true
 		}

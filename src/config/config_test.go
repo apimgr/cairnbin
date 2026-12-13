@@ -5,6 +5,7 @@ package config_test
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"net/url"
 	"os"
@@ -164,7 +165,7 @@ func TestLoadFileMarksUnreadableSecrets(t *testing.T) {
 	if err := config.EnsureMetricsTokens(path, cfg); err != nil {
 		t.Fatalf("EnsureMetricsTokens() error = %v", err)
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Prometheus != "" || cfg.Server.Metrics.Auth.Tokens.Grafana != "" {
+	if cfg.Server.Metrics.Prometheus.Token != "" || cfg.Server.Metrics.Grafana.Token != "" || cfg.Server.Metrics.Loki.Token.Pull != "" {
 		t.Fatal("metrics tokens were generated while secrets.yml was unreadable")
 	}
 	stored, readErr := os.ReadFile(secretsPath)
@@ -268,8 +269,9 @@ func TestEnsureMetricsTokensPersistsGeneratedSecrets(t *testing.T) {
 		t.Fatalf("EnsureMetricsTokens: %v", err)
 	}
 	tokens := []string{
-		cfg.Server.Metrics.Auth.Tokens.Prometheus,
-		cfg.Server.Metrics.Auth.Tokens.Grafana,
+		cfg.Server.Metrics.Prometheus.Token,
+		cfg.Server.Metrics.Grafana.Token,
+		cfg.Server.Metrics.Loki.Token.Pull,
 	}
 	for i, token := range tokens {
 		if !strings.HasPrefix(token, "mtr_") || len(token) != len("mtr_")+32 {
@@ -309,8 +311,65 @@ func TestEnsureMetricsTokensPersistsGeneratedSecrets(t *testing.T) {
 	if err := config.EnsureMetricsTokens(path, cfg); err != nil {
 		t.Fatalf("EnsureMetricsTokens second call: %v", err)
 	}
-	if got := []string{cfg.Server.Metrics.Auth.Tokens.Prometheus, cfg.Server.Metrics.Auth.Tokens.Grafana}; strings.Join(got, ",") != strings.Join(tokens, ",") {
+	if got := []string{cfg.Server.Metrics.Prometheus.Token, cfg.Server.Metrics.Grafana.Token, cfg.Server.Metrics.Loki.Token.Pull}; strings.Join(got, ",") != strings.Join(tokens, ",") {
 		t.Errorf("second call changed metrics tokens: got %q, want original values", got)
+	}
+}
+
+func TestLegacyMetricsKeysMigrateToCanonicalConfigAndSecrets(t *testing.T) {
+	path := tempConfigPath(t)
+	contents := "server:\n  metrics:\n    auth:\n      allow_unauthenticated: true\n      tokens:\n        prometheus: legacy-prometheus\n        grafana: legacy-grafana\n        loki: legacy-loki-pull\n    prometheus:\n      token: canonical-prometheus\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	legacySecrets := "server:\n  metrics:\n    auth:\n      tokens:\n        grafana: secret-grafana\n        loki: secret-loki-pull\n"
+	if err := os.WriteFile(secretsPath, []byte(legacySecrets), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if !cfg.Server.Metrics.AllowUnauthenticated {
+		t.Fatal("legacy allow_unauthenticated setting was not migrated")
+	}
+	if got := cfg.Server.Metrics.Prometheus.Token; got != "canonical-prometheus" {
+		t.Errorf("prometheus token = %q, want canonical server value", got)
+	}
+	if got := cfg.Server.Metrics.Grafana.Token; got != "secret-grafana" {
+		t.Errorf("grafana token = %q, want migrated secrets value", got)
+	}
+	if got := cfg.Server.Metrics.Loki.Token.Pull; got != "secret-loki-pull" {
+		t.Errorf("Loki pull token = %q, want migrated secrets value", got)
+	}
+
+	serverConfig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serverConfig), "auth:") || strings.Contains(string(serverConfig), "canonical-prometheus") {
+		t.Fatalf("legacy auth block or secret token remains in server.yml: %s", serverConfig)
+	}
+	secrets, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"canonical-prometheus", "secret-grafana", "secret-loki-pull"} {
+		if !strings.Contains(string(secrets), token) {
+			t.Errorf("canonical secrets.yml is missing %q", token)
+		}
+	}
+	if strings.Contains(string(secrets), "auth:") {
+		t.Fatalf("legacy or superseded token remains in secrets.yml: %s", secrets)
+	}
+	backup, err := os.ReadFile(secretsPath + ".bak")
+	if err != nil {
+		t.Fatalf("read legacy secrets backup: %v", err)
+	}
+	if string(backup) != legacySecrets {
+		t.Fatalf("legacy secrets backup = %q, want original bytes", backup)
 	}
 }
 
@@ -328,28 +387,28 @@ func TestWebUIToastConfigDefaultsAndValidation(t *testing.T) {
 
 func TestRemoteLoggingDefaultsAndValidation(t *testing.T) {
 	cfg := config.DefaultConfig()
-	if cfg.Server.Logging.Remote.Loki.Enabled || cfg.Server.Logging.Remote.Syslog.Enabled {
+	if cfg.Server.Metrics.Loki.Enabled || cfg.Server.Logging.Syslog.Enabled {
 		t.Fatal("remote sinks must be disabled by default")
 	}
-	if cfg.Server.Logging.Remote.Loki.QueueCapacity != 10000 || cfg.Server.Logging.Remote.Loki.BatchSize != 1000 {
-		t.Errorf("Loki defaults = %+v", cfg.Server.Logging.Remote.Loki)
+	if cfg.Server.Metrics.Loki.QueueCapacity != 10000 || cfg.Server.Metrics.Loki.BatchSize != 1000 {
+		t.Errorf("Loki defaults = %+v", cfg.Server.Metrics.Loki)
 	}
-	cfg.Server.Logging.Remote.Loki.Enabled = true
-	cfg.Server.Logging.Remote.Loki.PushURL = (&url.URL{
+	cfg.Server.Metrics.Loki.Enabled = true
+	cfg.Server.Metrics.Loki.URL = (&url.URL{
 		Scheme: "https",
 		User:   url.UserPassword("user", "pass"+"word"),
 		Host:   "example.test",
 		Path:   "/loki/api/v1/push",
 	}).String()
-	cfg.Server.Logging.Remote.Syslog.Enabled = true
-	cfg.Server.Logging.Remote.Syslog.Address = "collector.example.test:6514"
-	cfg.Server.Logging.Remote.Syslog.Transport = "tls"
-	cfg.Server.Logging.Remote.Syslog.TLS.CAFile = "../../outside.pem"
+	cfg.Server.Logging.Syslog.Enabled = true
+	cfg.Server.Logging.Syslog.Address = "collector.example.test:6514"
+	cfg.Server.Logging.Syslog.Transport = "tls"
+	cfg.Server.Logging.Syslog.TLS.CAFile = "../../outside.pem"
 	config.Validate(cfg)
-	if cfg.Server.Logging.Remote.Loki.Enabled {
+	if cfg.Server.Metrics.Loki.Enabled {
 		t.Error("Loki with URL credentials should be disabled")
 	}
-	if cfg.Server.Logging.Remote.Syslog.Enabled {
+	if cfg.Server.Logging.Syslog.Enabled {
 		t.Error("syslog with an escaping TLS path should be disabled")
 	}
 }
@@ -357,7 +416,7 @@ func TestRemoteLoggingDefaultsAndValidation(t *testing.T) {
 func TestRemoteLokiCredentialsMoveToSecretsFile(t *testing.T) {
 	path := tempConfigPath(t)
 	secret := "loki-bearer-secret-value"
-	contents := "server:\n  logs:\n    remote:\n      loki:\n        auth:\n          bearer_token: " + secret + "\n"
+	contents := "server:\n  metrics:\n    loki:\n      token:\n        push: " + secret + "\n"
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +424,7 @@ func TestRemoteLokiCredentialsMoveToSecretsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
-	if cfg.Server.Logging.Remote.Loki.Auth.BearerToken != secret {
+	if cfg.Server.Metrics.Loki.Token.Push != secret {
 		t.Fatal("loaded remote Loki bearer token was not retained")
 	}
 	serverConfig, err := os.ReadFile(path)
@@ -400,7 +459,6 @@ func TestSaveAndLoadFile(t *testing.T) {
 	orig := config.DefaultConfig()
 	orig.Server.Port = "12345"
 	orig.Web.SiteTitle = "RoundTripTest"
-	orig.Paste.MaxSize = "5mb"
 
 	if err := config.Save(path, orig); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -424,8 +482,8 @@ func TestSaveAndLoadFile(t *testing.T) {
 	if loaded.Web.SiteTitle != "RoundTripTest" {
 		t.Errorf("SiteTitle: got %q, want %q", loaded.Web.SiteTitle, "RoundTripTest")
 	}
-	if loaded.Paste.MaxSizeBytes != 5<<20 {
-		t.Errorf("MaxSizeBytes: got %d, want %d", loaded.Paste.MaxSizeBytes, 5<<20)
+	if loaded.Paste.MaxSizeBytes != config.DefaultConfig().Paste.MaxSizeBytes {
+		t.Errorf("MaxSizeBytes: got %d, want default %d", loaded.Paste.MaxSizeBytes, config.DefaultConfig().Paste.MaxSizeBytes)
 	}
 }
 
@@ -436,9 +494,9 @@ func TestSavePreservesCommentsAndWritesToSupplyingDropIn(t *testing.T) {
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rootBytes := []byte("# operator comment\nserver:\n  branding:\n    title: Base\n")
+	rootBytes := []byte("# operator comment\nbranding:\n  title: Base\n")
 	dropPath := filepath.Join(dropDir, "20-brand.yml")
-	dropBytes := []byte("# drop-in comment\nserver:\n  branding:\n    title: Current\n")
+	dropBytes := []byte("# drop-in comment\nbranding:\n  title: Current\n")
 	if err := os.WriteFile(root, rootBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +558,7 @@ func TestLoad_UnknownKeyWarnsAndContinues(t *testing.T) {
 
 func TestLoad_InvalidTypeWarnsAndUsesDefault(t *testing.T) {
 	path := tempConfigPath(t)
-	contents := []byte("server:\n  port: '12345'\n  notifications:\n    database_error:\n      enabled: private-value-not-to-log\n")
+	contents := []byte("server:\n  port: '12345'\nnotify:\n  database_error:\n    enabled: private-value-not-to-log\n")
 	if err := os.WriteFile(path, contents, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +578,7 @@ func TestLoad_InvalidTypeWarnsAndUsesDefault(t *testing.T) {
 	if loaded.Server.Notifications.DatabaseError.Enabled != defaultEnabled {
 		t.Errorf("database_error.enabled = %v, want default %v", loaded.Server.Notifications.DatabaseError.Enabled, defaultEnabled)
 	}
-	if !strings.Contains(logs.String(), "server.notifications.database_error.enabled") {
+	if !strings.Contains(logs.String(), "notify.database_error.enabled") {
 		t.Errorf("invalid value warning omitted its key: %s", logs.String())
 	}
 	if strings.Contains(logs.String(), "private-value-not-to-log") {
@@ -1690,7 +1748,6 @@ func TestLoadEnv_AllVars(t *testing.T) {
 		value string
 		check func(t *testing.T, cfg *config.Config)
 	}{
-
 		{
 			name:  "LISTEN",
 			key:   "LISTEN",
@@ -2208,7 +2265,7 @@ func TestLoadKeepsExistingLibSQLTokenAndDropsURLCopy(t *testing.T) {
 	if strings.Contains(string(serverBytes), "url-secret") {
 		t.Fatal("URL token remains in the saved database URL")
 	}
-	if !strings.Contains(logOutput.String(), "server.database.token") || strings.Contains(logOutput.String(), "url-secret") || strings.Contains(logOutput.String(), "existing-secret") {
+	if !strings.Contains(logOutput.String(), "db.token") || strings.Contains(logOutput.String(), "url-secret") || strings.Contains(logOutput.String(), "existing-secret") {
 		t.Fatalf("token conflict warning is missing its key or reveals a value: %q", logOutput.String())
 	}
 }
@@ -2394,6 +2451,45 @@ func TestValidateBaseURLRequiresPathPrefix(t *testing.T) {
 	}
 }
 
+func TestLoadValidatesFilesystemDirectoryOverrides(t *testing.T) {
+	cfg, err := config.Load([]string{"--data", "/var/lib/cairnbin/../outside"})
+	if err == nil || cfg != nil {
+		t.Fatalf("Load accepted path traversal directory override: cfg=%v err=%v", cfg, err)
+	}
+	var parseErr interface{ ExitCode() int }
+	if !errors.As(err, &parseErr) || parseErr.ExitCode() != 2 {
+		t.Fatalf("directory override error = %T %v, want usage exit 2", err, err)
+	}
+	cfg, err = config.Load([]string{"--data", "/var/lib/cairnbin"})
+	if err != nil {
+		t.Fatalf("Load rejected absolute directory override: %v", err)
+	}
+	if cfg.Command.Data != "/var/lib/cairnbin" {
+		t.Errorf("--data = %q, want absolute path preserved", cfg.Command.Data)
+	}
+}
+
+func TestLoadTracksExplicitDebugValue(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		arg       string
+		wantValue bool
+	}{
+		{name: "explicit false", arg: "--debug=false", wantValue: false},
+		{name: "explicit true", arg: "--debug=true", wantValue: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.Load([]string{tc.arg})
+			if err != nil {
+				t.Fatalf("Load(%q): %v", tc.arg, err)
+			}
+			if !cfg.Command.DebugSet || cfg.Command.Debug != tc.wantValue {
+				t.Fatalf("debug option = (%t, %t), want (set, %t)", cfg.Command.DebugSet, cfg.Command.Debug, tc.wantValue)
+			}
+		})
+	}
+}
+
 // TestLoad_LegacyTopLevelRateLimitMigrates verifies an older server.yml that
 // kept rate_limit at the top level still loads: the block is read from its
 // AI.md location (server.rate_limit) and the file loads without errors.
@@ -2454,5 +2550,86 @@ func TestLoadSchedulerMaintenanceArguments(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.Command.MaintenanceArgs, []string{"database_check"}) {
 		t.Fatalf("scheduler args = %#v, want [database_check]", cfg.Command.MaintenanceArgs)
+	}
+	if len(cfg.Command.Positional) != 0 {
+		t.Fatalf("scheduler command left unconsumed positional arguments: %#v", cfg.Command.Positional)
+	}
+}
+
+func TestLoadEmailMaintenanceArguments(t *testing.T) {
+	cfg, err := config.Load([]string{"--maintenance", "email", "test", "--to", "person@example.com", "--dry-run"})
+	if err != nil {
+		t.Fatalf("Load email maintenance args: %v", err)
+	}
+	if cfg.Command.Maintenance != "email" || cfg.Command.MaintenanceArg != "test" {
+		t.Fatalf("email command = %q %q, want email test", cfg.Command.Maintenance, cfg.Command.MaintenanceArg)
+	}
+	if !reflect.DeepEqual(cfg.Command.MaintenanceArgs, []string{"--to", "person@example.com", "--dry-run"}) {
+		t.Fatalf("email args = %#v, want recipient and dry-run options", cfg.Command.MaintenanceArgs)
+	}
+	if len(cfg.Command.Positional) != 0 {
+		t.Fatalf("email command left unconsumed positional arguments: %#v", cfg.Command.Positional)
+	}
+}
+
+func TestLoadMaintenanceTorAndConfigArgs(t *testing.T) {
+	torCfg, err := config.Load([]string{"--maintenance", "tor", "vanity", "start", "cairn", "--workers", "2"})
+	if err != nil {
+		t.Fatalf("load tor maintenance args: %v", err)
+	}
+	if torCfg.Command.MaintenanceArg != "vanity" || !reflect.DeepEqual(torCfg.Command.MaintenanceArgs, []string{"start", "cairn", "--workers", "2"}) {
+		t.Fatalf("tor command = %q, args %#v", torCfg.Command.MaintenanceArg, torCfg.Command.MaintenanceArgs)
+	}
+	configCfg, err := config.Load([]string{"--maintenance", "config", "show"})
+	if err != nil {
+		t.Fatalf("load config maintenance args: %v", err)
+	}
+	if configCfg.Command.MaintenanceArg != "show" {
+		t.Fatalf("config command = %q, want show", configCfg.Command.MaintenanceArg)
+	}
+}
+
+func TestLoadFileReadOnlyDoesNotCreateMissingConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "server.yml")
+	if _, err := config.LoadFileReadOnly(path); err != nil {
+		t.Fatalf("LoadFileReadOnly: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("read-only config load created file or returned unexpected stat error: %v", err)
+	}
+}
+
+func TestLoadFileReadOnlyDoesNotMigrateDropInsOrChangeSecretsMode(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: '8080'\n"), 0o600); err != nil {
+		t.Fatalf("write server.yml: %v", err)
+	}
+	legacyDir := filepath.Join(dir, "yaml.d")
+	if err := os.Mkdir(legacyDir, 0o700); err != nil {
+		t.Fatalf("create yaml.d: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "override.yml"), []byte("server:\n  mode: development\n"), 0o600); err != nil {
+		t.Fatalf("write legacy drop-in: %v", err)
+	}
+	secretsPath := filepath.Join(dir, "secrets.yml")
+	if err := os.WriteFile(secretsPath, []byte("server:\n  token: invalid-fixture\n"), 0o644); err != nil {
+		t.Fatalf("write secrets.yml: %v", err)
+	}
+	if _, err := config.LoadFileReadOnly(configPath); err != nil {
+		t.Fatalf("LoadFileReadOnly: %v", err)
+	}
+	if _, err := os.Stat(legacyDir); err != nil {
+		t.Fatalf("read-only load removed legacy drop-in directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("read-only load migrated legacy drop-ins: stat error = %v", err)
+	}
+	info, err := os.Stat(secretsPath)
+	if err != nil {
+		t.Fatalf("stat secrets.yml: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Fatalf("read-only load changed secrets.yml mode to %#o", got)
 	}
 }

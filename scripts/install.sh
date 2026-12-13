@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @@License : MIT
 # install.sh — installs cairnbin binary to /usr/local/bin
 # Usage: curl -q -LSsf https://github.com/apimgr/cairnbin/raw/main/scripts/install.sh | bash
 set -euo pipefail

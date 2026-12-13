@@ -96,7 +96,7 @@ func postSecurityReport(s *Server, form url.Values) *httptest.ResponseRecorder {
 	form.Set("csrf_token", "test-csrf-token")
 	form.Set("type", "security")
 	form.Set("security_id", s.currentSecurityID())
-	if form.Get("captcha_token") == "" {
+	if form.Get("captcha_id") == "" && form.Get("captcha_response") == "" {
 		challenge, err := s.generateSimpleCaptcha()
 		if err != nil {
 			panic(fmt.Sprintf("generate captcha: %v", err))
@@ -105,8 +105,8 @@ func postSecurityReport(s *Server, form url.Values) *httptest.ResponseRecorder {
 		if _, err := fmt.Sscanf(challenge.Question, "What is %d + %d?", &left, &right); err != nil {
 			panic(fmt.Sprintf("parse captcha challenge: %v", err))
 		}
-		form.Set("captcha_token", challenge.Token)
-		form.Set("captcha", fmt.Sprint(left+right))
+		form.Set("captcha_id", challenge.Token)
+		form.Set("captcha_answer", fmt.Sprint(left+right))
 	}
 	target := "/server/contact?security_id=" + url.QueryEscape(s.currentSecurityID())
 	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
@@ -130,8 +130,8 @@ func postSecurityReport(s *Server, form url.Values) *httptest.ResponseRecorder {
 	form.Set("review_token", getValue("review_token"))
 	form.Set("step", "confirm")
 	form.Set("confirmed", "1")
-	form.Del("captcha_token")
-	form.Del("captcha")
+	form.Del("captcha_id")
+	form.Del("captcha_answer")
 	confirmReq := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
 	confirmReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	confirmReq.Header.Set("Accept", "application/json")

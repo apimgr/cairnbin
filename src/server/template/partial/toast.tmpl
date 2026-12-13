@@ -6,10 +6,39 @@
     {{if .PreferencesConsentRequired}}
     <div class="toast toast-warning" role="status">{{t .Lang "preferences.consent_required_notice"}} <a href="{{ path "/server/preferences#preferences-privacy" }}">{{t .Lang "preferences.consent_title"}}</a></div>
     {{end}}
-    <template id="pb-i18n-data">{{i18njs .Lang}}</template>
-    {{if .TrackingAllowed}}
-    <template id="pb-tracking-snippet">{{trackingScript}}</template>
-    {{end}}
-    <template id="pb-consent-data">{{consentConfig .Lang}}</template>
+    <template id="pb-toast-template">
+      <div class="toast" data-toast="true" role="alert" aria-live="polite">
+        <span class="toast-icon" aria-hidden="true"></span>
+        <span class="toast-message"></span>
+        <button type="button" class="toast-close" aria-label="{{t .Lang "dismiss"}}"><span aria-hidden="true">×</span></button>
+        <progress class="toast-progress" aria-hidden="true"></progress>
+      </div>
+    </template>
+    <template id="pb-offline-indicator-template">
+      <div class="toast toast-warning offline-indicator" data-js-offline-indicator data-offline-label="{{t .Lang "js.offline"}}" role="status" aria-live="polite"></div>
+    </template>
+    <template id="pb-field-error-template">
+      <span class="form-group-error" role="alert" hidden></span>
+    </template>
+    <template id="pb-offline-main-template">
+      <main data-offline-title="{{t .Lang "pwa.offline_title"}}" data-offline-heading-text="{{t .Lang "pwa.offline_heading"}}" data-offline-body="{{t .Lang "pwa.offline_body"}}" data-offline-retry="{{t .Lang "pwa.retry"}}" data-offline-unavailable-title="{{t .Lang "pwa.offline_unavailable_title"}}" data-offline-unavailable-heading="{{t .Lang "pwa.offline_unavailable_heading"}}" data-offline-unavailable-body="{{t .Lang "pwa.offline_unavailable_body"}}"><h1 data-offline-heading></h1><p data-offline-message></p><a data-offline-reload></a></main>
+    </template>
   </div>
+  {{$c := consentInfo .Lang}}
+  {{if and $c.ShowPreferences (ne .CurrentPath (path "/server/preferences"))}}
+  <dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-title">
+    <h2 id="cookie-preferences-title">{{$c.PreferencesText}}</h2>
+    <form method="post" action="{{ path "/server/consent" }}">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="choice" value="save">
+      <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$c.Descriptions.Essential}}</span></label>
+      <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>
+      {{if .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>{{end}}
+      <div class="form-actions">
+        <button type="submit" formmethod="dialog" class="btn btn-secondary">{{t .Lang "common.cancel"}}</button>
+        <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
+      </div>
+    </form>
+  </dialog>
+  {{end}}
 {{end}}

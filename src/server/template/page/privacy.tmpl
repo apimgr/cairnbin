@@ -16,9 +16,10 @@
             {{if .Privacy.Data.Sold}}
               <strong>{{t .Lang "privacy.data_may_be_sold"}}</strong>
               {{t .Lang "privacy.see_sections_prefix"}} <a href="#ccpa-opt-out">"{{t .Lang "privacy.ccpa_do_not_sell"}}"</a> {{t .Lang "privacy.see_sections_suffix"}}
+              {{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.stored_own_servers"}}{{else}}{{t .Lang "privacy.data_stored_offsite"}}{{end}}
             {{else}}
               <strong>{{t .Lang "privacy.never_sell"}}</strong>
-              {{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.stored_own_servers"}}{{end}}
+              {{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.stored_own_servers"}}{{else}}{{t .Lang "privacy.data_stored_offsite"}}{{end}}
             {{end}}
           </p>
           </section>
@@ -58,7 +59,7 @@
 
           <section id="data-storage" class="section-card" aria-labelledby="data-storage-heading">
           <h2 id="data-storage-heading">{{t .Lang "privacy.data_storage"}}</h2>
-          <p>{{t .Lang "privacy.all_data_stored"}}</p>
+          <p>{{if .Privacy.Data.StoredOnServer}}{{t .Lang "privacy.all_data_stored"}}{{else}}{{t .Lang "privacy.data_stored_offsite"}}{{end}}</p>
           {{if .Privacy.Data.Sharing}}
           <h3>{{t .Lang "privacy.when_shared"}}</h3>
           <div class="table-wrapper">
@@ -141,9 +142,9 @@
           {{end}}
           </section>
 
+          {{if .Privacy.Data.Sold}}
           <section id="ccpa-opt-out" class="section-card" aria-labelledby="ccpa-heading">
           <h2 id="ccpa-heading">{{t .Lang "privacy.ccpa_do_not_sell"}}</h2>
-          {{if .Privacy.IsCCPAApplicable}}
             {{if .CCPAOptedOut}}
             <p>{{t .Lang "privacy.ccpa_opted_out_full"}}</p>
             <form method="POST" action="{{ path "/server/ccpa" }}">
@@ -159,10 +160,13 @@
               <button type="submit" class="btn btn-primary" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.saving"}}">{{t .Lang "privacy.ccpa_do_not_sell"}}</button>
             </form>
             {{end}}
-          {{else}}
-          <p>{{t .Lang "privacy.ccpa_not_applicable"}}</p>
-          {{end}}
           </section>
+          {{else}}
+          <section id="ccpa-notice" class="section-card" aria-labelledby="ccpa-notice-heading">
+          <h2 id="ccpa-notice-heading">{{t .Lang "privacy.ccpa_title"}}</h2>
+          <p>{{t .Lang "privacy.ccpa_not_applicable"}}</p>
+          </section>
+          {{end}}
 
           {{if .OperatorPrivacyHTML}}<section class="section-card" aria-labelledby="operator-privacy-heading"><h2 id="operator-privacy-heading">{{t .Lang "help.custom_content"}}</h2><div>{{.OperatorPrivacyHTML}}</div></section>{{end}}
           <section id="contact" class="section-card" aria-labelledby="contact-heading">

@@ -567,7 +567,7 @@ func TestCSRFMiddlewareCookieSecureResolution(t *testing.T) {
 			s.cfg.Server.TrustedProxies.Additional = []string{"192.0.2.10"}
 			s.cfg.Server.Tor.OnionAddress = testOnion
 			if tc.host == "abc123.b32.i2p" {
-				s.cfg.Server.I2P.B32Address = tc.host
+				s.i2pHostname = tc.host
 			}
 			r := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/", nil)
 			r.RemoteAddr = tc.remote
@@ -686,14 +686,15 @@ func TestFormatUptime(t *testing.T) {
 		d    time.Duration
 		want string
 	}{
-		{"zero", 0, "0m"},
-		{"one second rounds to zero minutes", time.Second, "0m"},
-		{"30 seconds rounds to one minute", 30 * time.Second, "1m"},
-		{"90 seconds rounds to 2 minutes", 90 * time.Second, "2m"},
+		{"zero seconds", 0, "0s"},
+		{"one second", time.Second, "1s"},
+		{"45 seconds", 45 * time.Second, "45s"},
+		{"30 seconds", 30 * time.Second, "30s"},
+		{"90 seconds truncates to 1 minute", 90 * time.Second, "1m"},
 		{"exact 5 minutes", 5 * time.Minute, "5m"},
 		{"one hour", time.Hour, "1h 0m"},
 		{"one hour one minute", time.Hour + time.Minute, "1h 1m"},
-		{"3690 seconds rounds to 1h2m", 3690 * time.Second, "1h 2m"},
+		{"3690 seconds truncates to 1h1m", 3690 * time.Second, "1h 1m"},
 		{"two days", 2 * 24 * time.Hour, "2d 0h 0m"},
 		{"two days five hours", 2*24*time.Hour + 5*time.Hour, "2d 5h 0m"},
 		{"400 days", 400 * 24 * time.Hour, "400d 0h 0m"},
@@ -1320,6 +1321,33 @@ func TestPathSecurityMiddleware(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestURLNormalizationPreservesTraversalForSecurityMiddleware(t *testing.T) {
+	s := &Server{}
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(r.URL.Path))
+	})
+	handler := s.urlNormalizeMiddleware(s.noTrailingSlash(s.requestIDMiddleware(s.pathSecurityMiddleware(inner))))
+
+	t.Run("rejects traversal after slash normalization", func(t *testing.T) {
+		r := httptest.NewRequest(http.MethodGet, "/safe//../secret", nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("collapses repeated slashes", func(t *testing.T) {
+		r := httptest.NewRequest(http.MethodGet, "/safe//resource", nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Body.String() != "/safe/resource" {
+			t.Fatalf("response = %d %q, want 200 %q", w.Code, w.Body.String(), "/safe/resource")
+		}
+	})
 }
 
 // ─── isAllowlisted context helper ─────────────────────────────────────────────
@@ -2261,7 +2289,6 @@ func TestSetSchedulerHelpers(t *testing.T) {
 			t.Error("scheduler stop callback was not called")
 		}
 	})
-
 }
 
 // ─── Server.GeoIPEnabled / TorRunning / TorOnionAddress ──────────────────────
@@ -3015,6 +3042,7 @@ func (d *stubDB) ListAPITokens() ([]*database.APITokenRecord, error) { return ni
 func (d *stubDB) GetAPITokenByPrefix(prefix string) (*database.APITokenRecord, error) {
 	return nil, nil
 }
+
 func (d *stubDB) HasAPITokenPrefix(prefix string) (bool, error) {
 	return d.apiTokenPrefixes[prefix], nil
 }
@@ -3027,9 +3055,11 @@ func (d *stubDB) CreateSecurityReport(r *database.SecurityReport) error { return
 func (d *stubDB) GetSecurityReport(trackingID string) (*database.SecurityReport, error) {
 	return nil, nil
 }
+
 func (d *stubDB) ListSecurityReports(status string) ([]*database.SecurityReport, error) {
 	return nil, nil
 }
+
 func (d *stubDB) UpdateSecurityReportMetadata(id string, update database.SecurityReportUpdate) (string, error) {
 	return "", nil
 }
@@ -3274,6 +3304,9 @@ func TestHandleHealthzJSON(t *testing.T) {
 	var hr HealthResponse
 	if err := json.NewDecoder(w.Body).Decode(&hr); err != nil {
 		t.Fatalf("healthz JSON body not valid: %v", err)
+	}
+	if hr.Timestamp.Nanosecond() != 0 || hr.Timestamp.Location() != time.UTC {
+		t.Fatalf("health timestamp = %s, want whole-second UTC RFC3339 time", hr.Timestamp)
 	}
 }
 
@@ -4620,7 +4653,7 @@ func TestNew(t *testing.T) {
 func TestMetricsRootServiceAliasesWhenCanonicalEndpointIsRoot(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Metrics.Root.Enabled = true
-	cfg.Server.Metrics.Auth.Tokens.Grafana = "grafana-test-token"
+	cfg.Server.Metrics.Grafana.Token = "grafana-test-token"
 	s := New(&stubDB{}, cfg, nil, "1.2.3", "abc1234", "2025-01-01", t.TempDir(), t.TempDir())
 	req := httptest.NewRequest(http.MethodGet, "/metrics/grafana", nil)
 	req.Header.Set("Authorization", "Bearer grafana-test-token")
@@ -4643,7 +4676,7 @@ func TestMetricsRootAliasesRequireServiceTokensAndRejectUnknownServices(t *testi
 		path string
 		code int
 	}{
-		{path: "/metrics/loki", code: http.StatusNotFound},
+		{path: "/metrics/loki", code: http.StatusForbidden},
 		{path: "/metrics/unknown", code: http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
@@ -4658,10 +4691,43 @@ func TestMetricsRootAliasesRequireServiceTokensAndRejectUnknownServices(t *testi
 	}
 }
 
+func TestLokiMetricsStatusAliasesUsePullToken(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Metrics.Root.Enabled = true
+	cfg.Server.Metrics.Loki.Token.Pull = "loki-pull-test-token"
+	s := New(&stubDB{}, cfg, nil, "1.2.3", "abc1234", "2025-01-01", t.TempDir(), t.TempDir())
+	for _, path := range []string{
+		"/server/metrics/loki",
+		"/api/v1/server/metrics/loki",
+		"/api/metrics/loki",
+		"/metrics/loki",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer loki-pull-test-token")
+		rec := httptest.NewRecorder()
+		s.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s status = %d, want 200: %s", path, rec.Code, rec.Body.String())
+			continue
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Errorf("GET %s body is not JSON: %v", path, err)
+			continue
+		}
+		if body["enabled"] != false || body["state"] != "disabled" || body["queue_depth"] != float64(0) {
+			t.Errorf("GET %s returned unexpected no-sink status: %#v", path, body)
+		}
+		if len(body) != 5 {
+			t.Errorf("GET %s returned %d fields, want exactly 5", path, len(body))
+		}
+	}
+}
+
 func TestMetricsRootAliasCanBeDisabled(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Metrics.Root.Enabled = false
-	cfg.Server.Metrics.Auth.Tokens.Prometheus = "prometheus-test-token"
+	cfg.Server.Metrics.Prometheus.Token = "prometheus-test-token"
 	s := New(&stubDB{}, cfg, nil, "1.2.3", "abc1234", "2025-01-01", t.TempDir(), t.TempDir())
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()

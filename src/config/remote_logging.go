@@ -13,14 +13,7 @@ import (
 func boolPointer(value bool) *bool { return &value }
 
 func validateRemoteLogging(cfg *Config) {
-	remote := &cfg.Server.Logging.Remote
-	loki := &remote.Loki
-	if loki.Auth.Type == "" {
-		loki.Auth.Type = "none"
-	}
-	if loki.Labels.Service == "" {
-		loki.Labels.Service = "cairnbin"
-	}
+	loki := &cfg.Server.Metrics.Loki
 	if loki.BatchSize <= 0 || loki.BatchSize > 10000 {
 		loki.BatchSize = 1000
 	}
@@ -32,12 +25,12 @@ func validateRemoteLogging(cfg *Config) {
 	}
 	if loki.Enabled {
 		if err := validateLokiConfig(*loki); err != nil {
-			log.Printf("[config] WARNING: invalid server.logs.remote.loki configuration (%v), disabling Loki delivery", err)
+			log.Printf("[config] WARNING: invalid metrics.loki configuration (%v), disabling Loki delivery", err)
 			loki.Enabled = false
 		}
 	}
 
-	syslog := &remote.Syslog
+	syslog := &cfg.Server.Logging.Syslog
 	if syslog.Transport == "" {
 		syslog.Transport = "udp"
 	}
@@ -53,19 +46,19 @@ func validateRemoteLogging(cfg *Config) {
 	}
 	if syslog.Enabled {
 		if err := validateSyslogConfig(*syslog); err != nil {
-			log.Printf("[config] WARNING: invalid server.logs.remote.syslog configuration (%v), disabling remote syslog", err)
+			log.Printf("[config] WARNING: invalid log.syslog configuration (%v), disabling remote syslog", err)
 			syslog.Enabled = false
 		}
 	}
 }
 
-func validateLokiConfig(cfg RemoteLokiConfig) error {
-	u, err := url.Parse(strings.TrimSpace(cfg.PushURL))
+func validateLokiConfig(cfg MetricsLokiConfig) error {
+	u, err := url.Parse(strings.TrimSpace(cfg.URL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || !strings.HasSuffix(u.Path, "/loki/api/v1/push") {
-		return fmt.Errorf("push_url must be an absolute HTTP(S) URL ending in /loki/api/v1/push")
+		return fmt.Errorf("url must be an absolute HTTP(S) URL ending in /loki/api/v1/push")
 	}
 	if u.Fragment != "" {
-		return fmt.Errorf("push_url cannot contain a fragment")
+		return fmt.Errorf("url cannot contain a fragment")
 	}
 	for key := range u.Query() {
 		switch strings.ToLower(key) {
@@ -73,21 +66,14 @@ func validateLokiConfig(cfg RemoteLokiConfig) error {
 			return fmt.Errorf("push_url cannot carry credentials")
 		}
 	}
-	switch cfg.Auth.Type {
-	case "none":
-	case "bearer":
-		if strings.TrimSpace(cfg.Auth.BearerToken) == "" {
-			return fmt.Errorf("bearer authentication requires bearer_token")
-		}
-	case "basic":
-		if cfg.Auth.Username == "" || cfg.Auth.Password == "" {
-			return fmt.Errorf("basic authentication requires username and password")
-		}
-	default:
-		return fmt.Errorf("auth.type must be none, bearer, or basic")
+	if cfg.Token.Push != "" && (cfg.Username != "" || cfg.Password != "") {
+		return fmt.Errorf("configure either token.push or username/password, not both")
 	}
-	if strings.ContainsAny(cfg.TenantID, "\r\n") || strings.ContainsAny(cfg.Labels.Service, "\r\n") || strings.ContainsAny(cfg.Labels.Environment, "\r\n") {
-		return fmt.Errorf("tenant and label values cannot contain line breaks")
+	if (cfg.Username == "") != (cfg.Password == "") {
+		return fmt.Errorf("basic authentication requires username and password")
+	}
+	if strings.ContainsAny(cfg.Tenant, "\r\n") || strings.ContainsAny(cfg.Environment, "\r\n") {
+		return fmt.Errorf("tenant and environment cannot contain line breaks")
 	}
 	return nil
 }

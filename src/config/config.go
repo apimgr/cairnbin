@@ -97,10 +97,8 @@ type ServerConfig struct {
 	Domain  string   `yaml:"-"`
 	Domains []string `yaml:"-"`
 	Mode    string   `yaml:"mode"`
-	// Lang is the config-file equivalent of --lang: the output language used
-	// when no --lang flag is given (AI.md PART 30 detection priority 2).
-	// "auto" or empty falls through to LC_ALL/LANG, then "en".
-	Lang string `yaml:"lang"`
+	// Lang is the runtime language resolved from i18n.default_language.
+	Lang string `yaml:"-"`
 	// APIVersion is the API route prefix segment (default v1): /api/{api_version}/.
 	APIVersion string `yaml:"api_version"`
 	// BaseURL is the URL path prefix used for routes, links, and assets.
@@ -637,6 +635,8 @@ type CacheConfig struct {
 
 // TorConfig configures the Tor hidden service and optional outbound network.
 type TorConfig struct {
+	// Enabled controls whether the hidden service is started when Tor is available.
+	Enabled bool `yaml:"enabled"`
 	// Binary path; empty = auto-detect in PATH and common locations.
 	Binary string `yaml:"binary"`
 	// Expose controls whether the live onion address appears in autodiscovery.
@@ -707,12 +707,6 @@ type I2PConfig struct {
 	// BootstrapTimeout waits for the destination + tunnels to become ready.
 	// Duration string (e.g. "5m"), parsed at startup.
 	BootstrapTimeout string `yaml:"bootstrap_timeout"`
-
-	// B32Address is the .b32.i2p address derived from the persisted
-	// destination key. Set automatically on first successful I2P bootstrap
-	// (PART 31.2) — enables priority-0 FQDN/request detection for .b32.i2p
-	// Host headers. Unlike the Tor hostname, this destination is persisted.
-	B32Address string `yaml:"b32_address"`
 }
 
 // GeoIPConfig configures always-on GeoIP classification and operator policies.
@@ -734,25 +728,29 @@ type GeoIPConfig struct {
 	ContentRestrictions map[string][]string `yaml:"content_restrictions"`
 }
 
-// MetricsAuthConfig is the `server.metrics.auth` block (AI.md PART 20).
-//
-// "Every metrics route requires a bearer token. There is no unauthenticated
-// default." Each service has its own token so rotating one never breaks the
-// others, and an empty token disables that service with a 403.
-type MetricsAuthConfig struct {
-	// AllowUnauthenticated skips token checks for ALL metrics services. It is
-	// a firewalled-internal-networks escape hatch; enabling it on a publicly
-	// reachable server is a deployment bug.
-	AllowUnauthenticated bool `yaml:"allow_unauthenticated"`
-	// Tokens holds the per-service bearer tokens.
-	Tokens MetricsTokensConfig `yaml:"tokens"`
+// MetricsServiceConfig holds the service-specific bearer token.
+type MetricsServiceConfig struct {
+	Token string `yaml:"token"`
 }
 
-// MetricsTokensConfig holds the per-service bearer tokens for metrics routes.
-// Empty values are generated and persisted to secrets.yml at startup.
-type MetricsTokensConfig struct {
-	Prometheus string `yaml:"prometheus"`
-	Grafana    string `yaml:"grafana"`
+// MetricsLokiConfig defines the outbound Loki sink and its pull-status token.
+type MetricsLokiConfig struct {
+	Enabled       bool              `yaml:"enabled"`
+	Debug         bool              `yaml:"debug"`
+	URL           string            `yaml:"url"`
+	Tenant        string            `yaml:"tenant"`
+	Token         MetricsLokiTokens `yaml:"token"`
+	Username      string            `yaml:"username"`
+	Password      string            `yaml:"password"`
+	Environment   string            `yaml:"environment"`
+	BatchSize     int               `yaml:"-"`
+	FlushInterval string            `yaml:"-"`
+	QueueCapacity int               `yaml:"-"`
+}
+
+type MetricsLokiTokens struct {
+	Push string `yaml:"push"`
+	Pull string `yaml:"pull"`
 }
 
 // MetricsRootConfig is the `server.metrics.root` block (AI.md PART 20). It
@@ -769,12 +767,11 @@ type MetricsConfig struct {
 	// IncludeSystem exposes system_* gauges (CPU, memory, disk) when true.
 	IncludeSystem bool `yaml:"include_system"`
 	// IncludeRuntime exposes cairnbin_go_* runtime gauges when true.
-	IncludeRuntime bool   `yaml:"include_runtime"`
-	Token          string `yaml:"token"`
-	// Auth carries the per-service tokens and the unauthenticated escape
-	// hatch. Token is retained as the prometheus-service token for
-	// compatibility with existing configs.
-	Auth MetricsAuthConfig `yaml:"auth"`
+	IncludeRuntime       bool                 `yaml:"include_runtime"`
+	AllowUnauthenticated bool                 `yaml:"allow_unauthenticated"`
+	Prometheus           MetricsServiceConfig `yaml:"prometheus"`
+	Grafana              MetricsServiceConfig `yaml:"grafana"`
+	Loki                 MetricsLokiConfig    `yaml:"loki"`
 	// Root gates the bare `/metrics` alias.
 	Root MetricsRootConfig `yaml:"root"`
 	// DurationBuckets overrides the http_request_duration_seconds histogram buckets.
@@ -789,55 +786,28 @@ type MetricsConfig struct {
 // server/error/debug: text/json, app: logfmt/json, auth: syslog/json,
 // security: fail2ban/syslog/cef/json/text, audit: json only).
 type LoggingConfig struct {
-	Level    string              `yaml:"level"`
-	Defaults LogDefaultsConfig   `yaml:"defaults"`
-	Remote   RemoteLoggingConfig `yaml:"remote"`
-	Access   AccessLogConfig     `yaml:"access"`
-	Server   LogFileConfig       `yaml:"server"`
-	Error    LogFileConfig       `yaml:"error"`
-	App      LogFileConfig       `yaml:"app"`
-	Auth     LogFileConfig       `yaml:"auth"`
-	Audit    AuditConfig         `yaml:"audit"`
-	Security LogFileConfig       `yaml:"security"`
-	Debug    DebugLogConfig      `yaml:"debug"`
-}
-
-type RemoteLoggingConfig struct {
+	Level        string             `yaml:"level"`
 	IncludeDebug bool               `yaml:"include_debug"`
-	Loki         RemoteLokiConfig   `yaml:"loki"`
+	Defaults     LogDefaultsConfig  `yaml:"defaults"`
 	Syslog       RemoteSyslogConfig `yaml:"syslog"`
-}
-
-type RemoteLokiConfig struct {
-	Enabled       bool                 `yaml:"enabled"`
-	PushURL       string               `yaml:"push_url"`
-	TenantID      string               `yaml:"tenant_id"`
-	Auth          RemoteLokiAuthConfig `yaml:"auth"`
-	Labels        RemoteLogLabels      `yaml:"labels"`
-	BatchSize     int                  `yaml:"batch_size"`
-	FlushInterval string               `yaml:"flush_interval"`
-	QueueCapacity int                  `yaml:"queue_capacity"`
-}
-
-type RemoteLokiAuthConfig struct {
-	Type        string `yaml:"type"`
-	BearerToken string `yaml:"bearer_token"`
-	Username    string `yaml:"username"`
-	Password    string `yaml:"password"`
-}
-
-type RemoteLogLabels struct {
-	Service     string `yaml:"service"`
-	Environment string `yaml:"environment"`
+	Access       AccessLogConfig    `yaml:"access"`
+	Server       LogFileConfig      `yaml:"server"`
+	Error        LogFileConfig      `yaml:"error"`
+	App          LogFileConfig      `yaml:"app"`
+	Auth         LogFileConfig      `yaml:"auth"`
+	Audit        AuditConfig        `yaml:"audit"`
+	Security     LogFileConfig      `yaml:"security"`
+	Debug        DebugLogConfig     `yaml:"debug"`
 }
 
 type RemoteSyslogConfig struct {
-	Enabled   bool                  `yaml:"enabled"`
-	Address   string                `yaml:"address"`
-	Transport string                `yaml:"transport"`
-	AppName   string                `yaml:"app_name"`
-	Facility  string                `yaml:"facility"`
-	TLS       RemoteSyslogTLSConfig `yaml:"tls"`
+	Enabled      bool                  `yaml:"enabled"`
+	ForwardDebug bool                  `yaml:"forward_debug"`
+	Address      string                `yaml:"address"`
+	Transport    string                `yaml:"transport"`
+	AppName      string                `yaml:"app_name"`
+	Facility     string                `yaml:"facility"`
+	TLS          RemoteSyslogTLSConfig `yaml:"tls"`
 }
 
 type RemoteSyslogTLSConfig struct {
@@ -1427,6 +1397,9 @@ func (r RobotsConfig) DeniedAIBots() []string {
 // The security contact recipient is NOT stored here — it is the canonical
 // server.contact.security.email (PART 12 → "Canonical Contact Keys Only").
 type SecurityConfig struct {
+	// Policy is the operator-provided coordinated-disclosure policy body in Markdown.
+	// Empty uses the built-in safe-harbor text and page sections.
+	Policy string `yaml:"policy"`
 	// ReportURL is the primary security.txt Contact line — the repository's
 	// GitHub private vulnerability reporting URL, listed FIRST per RFC 9116
 	// preference order (PART 11). Empty → derived from the repo owner/name as
@@ -1830,7 +1803,7 @@ type FeedConfig struct {
 
 func validateFeedConfig(c *FeedConfig) {
 	if c.MaxItems < 1 || c.MaxItems > 200 {
-		log.Printf("[config] WARNING: invalid server.seo.feed.max_items %d, using default 50", c.MaxItems)
+		log.Printf("[config] WARNING: invalid seo.feed.max_items %d, using default 50", c.MaxItems)
 		c.MaxItems = 50
 	}
 }
@@ -1839,7 +1812,7 @@ func validateFeedConfig(c *FeedConfig) {
 // max_urls; startup never fails on it.
 func validateSitemapConfig(c *SitemapConfig) {
 	if c.MaxURLs <= 0 || c.MaxURLs > 50000 {
-		log.Printf("[config] WARNING: invalid server.seo.sitemap.max_urls %d, using default 50000", c.MaxURLs)
+		log.Printf("[config] WARNING: invalid seo.sitemap.max_urls %d, using default 50000", c.MaxURLs)
 		c.MaxURLs = 50000
 	}
 }
@@ -1848,19 +1821,19 @@ var seoMetaNamePattern = regexp.MustCompile(`^[a-z0-9:_.-]+$`)
 
 func validateSEOConfig(c *SEOConfig, defaults SEOConfig) {
 	if len([]rune(c.TitleSeparator)) > 8 {
-		log.Printf("[config] WARNING: invalid server.seo.title_separator; using default")
+		log.Printf("[config] WARNING: invalid seo.title_separator; using default")
 		c.TitleSeparator = defaults.TitleSeparator
 	}
 	if c.TitleSeparator == "" {
 		c.TitleSeparator = defaults.TitleSeparator
 	}
 	if len(c.MetaTags) > 20 {
-		log.Printf("[config] WARNING: invalid server.seo.meta_tags with more than 20 entries; using default")
+		log.Printf("[config] WARNING: invalid seo.meta_tags with more than 20 entries; using default")
 		c.MetaTags = defaults.MetaTags
 	}
 	for name := range c.MetaTags {
 		if !seoMetaNamePattern.MatchString(name) || slices.Contains([]string{"description", "keywords", "author", "robots", "viewport"}, name) {
-			log.Printf("[config] WARNING: invalid server.seo.meta_tags.%s; ignoring entry", name)
+			log.Printf("[config] WARNING: invalid seo.meta_tags.%s; ignoring entry", name)
 			delete(c.MetaTags, name)
 		}
 	}
@@ -1868,13 +1841,13 @@ func validateSEOConfig(c *SEOConfig, defaults SEOConfig) {
 		c.OpenGraph.Type = defaults.OpenGraph.Type
 	}
 	if c.Twitter.Card != "summary" && c.Twitter.Card != "summary_large_image" {
-		log.Printf("[config] WARNING: invalid server.seo.twitter.card %q; using default", c.Twitter.Card)
+		log.Printf("[config] WARNING: invalid seo.twitter.card %q; using default", c.Twitter.Card)
 		c.Twitter.Card = defaults.Twitter.Card
 	}
 	if c.Canonical != "" {
 		u, err := url.Parse(c.Canonical)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			log.Printf("[config] WARNING: invalid server.seo.canonical; using request origin")
+			log.Printf("[config] WARNING: invalid seo.canonical; using request origin")
 			c.Canonical = ""
 		}
 	}
@@ -2067,8 +2040,10 @@ func DefaultConfig() *Config {
 			Address:    "[::]",
 			FQDN:       "",
 			Mode:       "production",
+			Lang:       "en",
 			APIVersion: "v1",
 			Tokens:     OwnerTokensConfig{MaxLinked: 25, CookieMaxAge: "1y"},
+			CLI:        CLIDistConfig{BinaryDownload: CLIBinaryDownloadConfig{Dir: "{data_dir}/cli"}},
 			Branding: BrandingConfig{
 				Title:       "Cairnbin",
 				Tagline:     defaultBrandingTagline,
@@ -2109,17 +2084,9 @@ func DefaultConfig() *Config {
 				Enabled:        true,
 				IncludeSystem:  true,
 				IncludeRuntime: true,
-				// Token is the prometheus-service token, kept for compatibility
-				// with configs that predate auth.tokens.
-				Token: "",
-				// PART 20: no unauthenticated default, so the escape hatch is
-				// off. Empty service tokens are generated into secrets.yml at startup.
-				Auth: MetricsAuthConfig{
-					AllowUnauthenticated: false,
-					Tokens: MetricsTokensConfig{
-						Prometheus: "",
-						Grafana:    "",
-					},
+				// Empty service tokens are generated into secrets.yml at startup.
+				Loki: MetricsLokiConfig{
+					Enabled: false, BatchSize: 1000, FlushInterval: "1s", QueueCapacity: 10000,
 				},
 				// Prometheus scrapers default to /metrics, so the root alias is
 				// on by default.
@@ -2164,6 +2131,7 @@ func DefaultConfig() *Config {
 				Presets: map[string][]string{},
 			},
 			Tor: TorConfig{
+				Enabled:                   true,
 				Binary:                    "",
 				UseNetwork:                false,
 				MaxCircuits:               32,
@@ -2191,23 +2159,14 @@ func DefaultConfig() *Config {
 				BootstrapTimeout: "5m",
 			},
 			Logging: LoggingConfig{
-				Level:    "warn",
-				Defaults: LogDefaultsConfig{Rotate: "weekly,50MB", Keep: "none"},
-				Remote: RemoteLoggingConfig{
-					Loki: RemoteLokiConfig{
-						PushURL:       "",
-						Auth:          RemoteLokiAuthConfig{Type: "none"},
-						Labels:        RemoteLogLabels{Service: "cairnbin"},
-						BatchSize:     1000,
-						FlushInterval: "1s",
-						QueueCapacity: 10000,
-					},
-					Syslog: RemoteSyslogConfig{
-						Transport: "udp",
-						AppName:   "cairnbin",
-						Facility:  "user",
-						TLS:       RemoteSyslogTLSConfig{VerifyPeer: boolPointer(true)},
-					},
+				Level:        "warn",
+				IncludeDebug: false,
+				Defaults:     LogDefaultsConfig{Rotate: "weekly,50MB", Keep: "none"},
+				Syslog: RemoteSyslogConfig{
+					Transport: "udp",
+					AppName:   "cairnbin",
+					Facility:  "user",
+					TLS:       RemoteSyslogTLSConfig{VerifyPeer: boolPointer(true)},
 				},
 				Access: AccessLogConfig{
 					Filename:        "access.log",
@@ -2404,10 +2363,10 @@ func DefaultConfig() *Config {
 				Help: PageContentConfig{
 					Content: "",
 					MCP: "## cairnbin tools\n\n" +
-						"- `getApiV1Pastes`: list public pastes; `page` defaults to 1 and `limit` defaults to 20 (maximum 100).\n" +
-						"- `postApiV1Pastes`: create a paste; provide `content`, and optionally `title`, `language`, `is_public`, `expires_in`, and `burn_after`. " +
+						"- `getApiV1Pastes`: list public pastes; `page` defaults to 1 and `limit` defaults to 20 (maximum 250).\n" +
+						"- `postApiV1Pastes`: create a paste; provide `content`, and optionally `title`, `language`, `visibility` (`public` or `unlisted`), `expires_in`, and `burn_after`. " +
 						"An anonymous creation returns an `owner_token`; save it to manage that paste later.\n" +
-						"- `getApiV1PastesId`: retrieve a paste by ID; link pastes redirect to their target, so use the raw tool to read the target as text.\n" +
+						"- `getApiV1PastesId`: retrieve a paste by ID as JSON; link pastes include their target URL, so use the raw tool to read the target as text.\n" +
 						"- `getApiV1PastesIdRaw`: retrieve the raw paste content or link target as text.\n" +
 						"- `deleteApiV1PastesId`: delete a paste with its owner token in the Bearer header; use a linked token from `/server/preferences/tokens` " +
 						"for an assistant that needs access to existing pastes.\n" +
@@ -2583,7 +2542,8 @@ func (e *CLIParseError) ExitCode() int { return 2 }
 type CLIOptions struct {
 	Port, Address, Mode, Config, Data, Log, Cache, Backup, PID, BaseURL string
 	Color, Lang, Shell, Service, Maintenance, Update                    string
-	ShowVersion, ShowStatus, ShowHelp, Daemon, Debug, I2P, I2PSet, Yes  bool
+	ShowVersion, ShowStatus, ShowHelp                                   bool
+	Daemon, Debug, DebugSet, I2P, I2PSet, Yes                           bool
 	ColorSet                                                            bool
 	IncludeSSL, IncludeData                                             bool
 	ShellArg, MaintenanceArg                                            string
@@ -2649,7 +2609,20 @@ func Load(args []string) (*ServerConfig, error) {
 	if err := fs.Parse(args); err != nil {
 		return nil, &CLIParseError{Err: err}
 	}
+	for _, override := range []*string{&o.Config, &o.Data, &o.Cache, &o.Log, &o.Backup} {
+		if *override == "" {
+			continue
+		}
+		safe, err := paths.SafeDirPath(*override)
+		if err != nil {
+			return nil, &CLIParseError{Err: fmt.Errorf("invalid directory override %q: %w", *override, err)}
+		}
+		*override = safe
+	}
 	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "debug" {
+			o.DebugSet = true
+		}
 		if f.Name == "i2p" {
 			o.I2PSet = true
 		}
@@ -2664,9 +2637,10 @@ func Load(args []string) (*ServerConfig, error) {
 	if o.Maintenance != "" && len(o.Positional) > 0 {
 		o.MaintenanceArg = o.Positional[0]
 		switch o.Maintenance {
-		case "pgp", "token", "data", "secret", "backup", "scheduler", "security":
+		case "pgp", "token", "data", "secret", "backup", "scheduler", "security", "tor", "config", "email":
 			o.MaintenanceArgs = o.Positional[1:]
 		}
+		o.Positional = nil
 	}
 	if strings.HasPrefix(o.Update, "branch") && len(o.Positional) > 0 {
 		o.Update += " " + o.Positional[0]
@@ -2692,6 +2666,16 @@ func Load(args []string) (*ServerConfig, error) {
 // On first run (or when encryption_key is empty) an AES-256-GCM key is
 // auto-generated and persisted to server.yml immediately.
 func LoadFile(path string) (*Config, error) {
+	return loadFile(path, false)
+}
+
+// LoadFileReadOnly loads the effective configuration without creating files,
+// migrating layouts or persisting generated values.
+func LoadFileReadOnly(path string) (*Config, error) {
+	return loadFile(path, true)
+}
+
+func loadFile(path string, readOnly bool) (*Config, error) {
 	cfg := DefaultConfig()
 	cfg.configPath = path
 	cfg.loadEnv()
@@ -2700,7 +2684,7 @@ func LoadFile(path string) (*Config, error) {
 		return cfg, statErr
 	}
 	missing := os.IsNotExist(statErr)
-	if missing {
+	if missing && !readOnly {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return cfg, err
 		}
@@ -2708,31 +2692,35 @@ func LoadFile(path string) (*Config, error) {
 			return cfg, err
 		}
 	}
-	if err := enforceConfigPrivatePaths(path); err != nil {
-		return cfg, err
-	}
-	if err := migrateLegacyTLSFiles(path); err != nil {
-		return cfg, err
-	}
-	if err := migrateLegacyConfigKeys(path); err != nil {
-		log.Printf("[config] warning: legacy key migration could not complete: %v", err)
+	if !readOnly {
+		if err := enforceConfigPrivatePaths(path); err != nil {
+			return cfg, err
+		}
+		if err := migrateLegacyTLSFiles(path); err != nil {
+			return cfg, err
+		}
+		if err := migrateLegacyConfigKeys(path); err != nil {
+			log.Printf("[config] warning: legacy key migration could not complete: %v", err)
+		}
 	}
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
 	secretsUnreadable, secretsErr := inspectSecretsFile(secretsPath)
 	if secretsUnreadable {
 		cfg.SecretsUnreadable = true
 		warnConfigOnce("secrets-unreadable:"+secretsPath, fmt.Sprintf("[config] ERROR: secrets file %s is unavailable: %v", secretsPath, secretsErr))
-	} else if err := migrateRuntimeSecrets(path); err != nil {
-		if strings.Contains(err.Error(), secretsPath) {
-			cfg.SecretsUnreadable = true
-			secretsUnreadable = true
-			warnConfigOnce("secrets-unreadable:"+secretsPath, fmt.Sprintf("[config] ERROR: secrets file %s is unavailable: %v", secretsPath, err))
-		} else {
-			return cfg, err
+	} else if !readOnly {
+		if err := migrateRuntimeSecrets(path); err != nil {
+			if strings.Contains(err.Error(), secretsPath) {
+				cfg.SecretsUnreadable = true
+				secretsUnreadable = true
+				warnConfigOnce("secrets-unreadable:"+secretsPath, fmt.Sprintf("[config] ERROR: secrets file %s is unavailable: %v", secretsPath, err))
+			} else {
+				return cfg, err
+			}
 		}
 	}
 	layers := configLoadLayers{}
-	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers, !secretsUnreadable)
+	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers, !secretsUnreadable, readOnly)
 	if decodeErr != nil {
 		var typeErr *yaml.TypeError
 		if !errors.As(decodeErr, &typeErr) {
@@ -2742,9 +2730,11 @@ func LoadFile(path string) (*Config, error) {
 			return cfg, decodeErr
 		}
 	}
-	if migrationErr := migrateEncryptedLegacyDNS(path, cfg); migrationErr != nil {
-		cfg.ConfigDegraded = true
-		log.Printf("[config] ERROR: encrypted legacy DNS credentials were preserved; configuration health is degraded")
+	if !readOnly {
+		if migrationErr := migrateEncryptedLegacyDNS(path, cfg); migrationErr != nil {
+			cfg.ConfigDegraded = true
+			log.Printf("[config] ERROR: encrypted legacy DNS credentials were preserved; configuration health is degraded")
+		}
 	}
 	cfg.fieldSources = fieldSources
 	cfg.layerFallbacks = layers.configs
@@ -2759,12 +2749,12 @@ func LoadFile(path string) (*Config, error) {
 		cfg.ServerTokenInvalid = true
 		warnConfigOnce("invalid-server-token:"+path, "[config] ERROR: invalid server.token; operator authentication is disabled until the key is repaired")
 	}
-	seedDatabaseEnvironment(cfg, missing)
-	if missing {
+	seedDatabaseEnvironment(cfg, missing && !readOnly)
+	if missing && !readOnly {
 		applyInitOnlyEnvironment(cfg, path)
 	}
 	if (strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso")) && strings.TrimSpace(cfg.Server.Database.TLSCA) != "" {
-		log.Printf("config: server.database.ssl_ca is ignored for libSQL; install the CA in the host system trust store")
+		log.Printf("config: db.ssl_ca is ignored for libSQL; install the CA in the host system trust store")
 	}
 	validateWithLayerFallback(cfg)
 	if err := validateLibSQLHTTPURL(cfg.Server.Database.Type, cfg.Server.Database.Path); err != nil {
@@ -2779,6 +2769,9 @@ func LoadFile(path string) (*Config, error) {
 		cfg.Server.SEO.Feed.Title = cfg.Server.Branding.EffectiveTitle()
 	}
 	if missing {
+		if readOnly {
+			return cfg, nil
+		}
 		if cfg.SecretsUnreadable {
 			cfg.FirstRun = true
 			return cfg, nil
@@ -2817,11 +2810,13 @@ func LoadFile(path string) (*Config, error) {
 	// Env always wins over file.
 	// Show the operator exactly what a configured footer.custom_html will
 	// render as, once it has survived Validate() (PART 16 Sanitization Preview).
-	LogFooterSanitizationPreview(cfg.Web.Footer.CustomHTML)
+	if !readOnly {
+		LogFooterSanitizationPreview(cfg.Web.Footer.CustomHTML)
+	}
 
 	// Generate and persist encryption key if missing (upgrade path for older configs).
 	needSave := false
-	if cfg.Server.Security.EncryptionKey == "" && !cfg.SecretsUnreadable {
+	if !readOnly && cfg.Server.Security.EncryptionKey == "" && !cfg.SecretsUnreadable {
 		if genErr := cfg.ensureEncryptionKey(); genErr != nil {
 			log.Printf("config: warning: could not generate encryption key: %v", genErr)
 		} else {
@@ -2831,7 +2826,7 @@ func LoadFile(path string) (*Config, error) {
 
 	// Generate and persist server.token if missing (upgrade path for older configs).
 	generatedServerToken := false
-	if cfg.Server.Token == "" && !cfg.SecretsUnreadable {
+	if !readOnly && cfg.Server.Token == "" && !cfg.SecretsUnreadable {
 		if genErr := cfg.ensureServerToken(); genErr != nil {
 			return cfg, fmt.Errorf("config: could not generate server.token: %w", genErr)
 		} else {
@@ -2843,7 +2838,7 @@ func LoadFile(path string) (*Config, error) {
 
 	// Generate and persist a per-webhook signing secret for every configured
 	// webhook URL that lacks one (PART 17).
-	if !cfg.SecretsUnreadable {
+	if !readOnly && !cfg.SecretsUnreadable {
 		if gen, genErr := cfg.ensureWebhookSecrets(); genErr != nil {
 			log.Printf("config: warning: could not generate webhook secret: %v", genErr)
 		} else if gen {
@@ -2859,6 +2854,11 @@ func LoadFile(path string) (*Config, error) {
 			if source == "" {
 				source = path
 			}
+			if source != path {
+				if info, statErr := os.Lstat(source); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+					return nil, fmt.Errorf("config: DNS credential source %s is a read-only symlink", source)
+				}
+			}
 			sealed, sealErr := cfg.encryptDNSCredential(value)
 			if sealErr != nil {
 				return nil, fmt.Errorf("config: could not encrypt DNS credential %s", name)
@@ -2872,7 +2872,7 @@ func LoadFile(path string) (*Config, error) {
 
 	// Never rewrite a file that held invalid entries: Save would silently drop
 	// them, so the operator could not see what to fix.
-	if needSave && (decodeErr == nil || generatedServerToken) {
+	if !readOnly && needSave && (decodeErr == nil || generatedServerToken) {
 		if saveErr := persistGeneratedSecrets(path, cfg); saveErr != nil {
 			if generatedServerToken {
 				return cfg, fmt.Errorf("config: could not persist generated server.token to secrets.yml: %w", saveErr)
@@ -2938,13 +2938,13 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	}
 	if !firstRun {
 		if databaseURL != "" && cfg.Server.Database.Path != "" && databaseURL != cfg.Server.Database.Path {
-			log.Printf("config: DATABASE_URL is ignored because saved server.database.url is authoritative")
+			log.Printf("config: DATABASE_URL is ignored because saved db.url is authoritative")
 		}
 		if !setDatabaseURL && len(databaseEnvNames) > 0 {
 			log.Printf("config: %s is ignored because database environment is init-only", strings.Join(databaseEnvNames, ", "))
 		}
 		if cacheURL != "" && cacheURL != cfg.Server.Cache.URL {
-			log.Printf("config: CACHE_URL is ignored because saved server.cache.url is authoritative")
+			log.Printf("config: CACHE_URL is ignored because saved cache.url is authoritative")
 		}
 		ignoredCacheVars := make([]string, 0, 7)
 		for name, value := range map[string]string{
@@ -3145,7 +3145,7 @@ func ReadLanguage(path string) (string, error) {
 			return "", err
 		}
 	}
-	return cfg.Server.Lang, nil
+	return cfg.Server.I18n.DefaultLanguage, nil
 }
 
 // ensureEncryptionKey generates a 32-byte AES-256-GCM key and stores it
@@ -4046,7 +4046,7 @@ func Validate(cfg *Config) {
 		}
 		duration, err := time.ParseDuration(task.Timeout)
 		if err != nil || duration <= 0 {
-			log.Printf("[config] WARNING: invalid server.scheduler.tasks.%s.timeout %q, using default 1h", id, task.Timeout)
+			log.Printf("[config] WARNING: invalid scheduler.tasks.%s.timeout %q, using default 1h", id, task.Timeout)
 			task.Timeout = "1h"
 			cfg.Server.Scheduler.Tasks[id] = task
 		}
@@ -4064,15 +4064,15 @@ func Validate(cfg *Config) {
 	validateToastConfig(&cfg.Server.Notifications.WebUI, d.Server.Notifications.WebUI)
 	validateDatabaseErrorConfig(&cfg.Server.Notifications.DatabaseError, d.Server.Notifications.DatabaseError)
 	if cfg.Server.Tokens.MaxLinked <= 0 {
-		log.Printf("[config] WARNING: invalid server.tokens.max_linked %d, using default %d", cfg.Server.Tokens.MaxLinked, d.Server.Tokens.MaxLinked)
+		log.Printf("[config] WARNING: invalid token.max_linked %d, using default %d", cfg.Server.Tokens.MaxLinked, d.Server.Tokens.MaxLinked)
 		cfg.Server.Tokens.MaxLinked = d.Server.Tokens.MaxLinked
 	}
 	if cfg.Server.Tokens.IdlePurgeDays < 0 {
-		log.Printf("[config] WARNING: invalid server.tokens.idle_purge_days %d, using default 0", cfg.Server.Tokens.IdlePurgeDays)
+		log.Printf("[config] WARNING: invalid token.idle_purge_days %d, using default 0", cfg.Server.Tokens.IdlePurgeDays)
 		cfg.Server.Tokens.IdlePurgeDays = 0
 	}
 	if age, ok := ownerCookieMaxAge(cfg.Server.Tokens.CookieMaxAge); !ok || age <= 0 {
-		log.Printf("[config] WARNING: invalid server.tokens.cookie_max_age %q, using default %s", cfg.Server.Tokens.CookieMaxAge, d.Server.Tokens.CookieMaxAge)
+		log.Printf("[config] WARNING: invalid token.cookie_max_age %q, using default %s", cfg.Server.Tokens.CookieMaxAge, d.Server.Tokens.CookieMaxAge)
 		cfg.Server.Tokens.CookieMaxAge = d.Server.Tokens.CookieMaxAge
 	}
 
@@ -4092,7 +4092,7 @@ func Validate(cfg *Config) {
 	validateI18n(&cfg.Server.I18n)
 	validateBackupRetention(&cfg.Server.Backup.Retention)
 	if cfg.Server.Compression.Level < 1 || cfg.Server.Compression.Level > 9 {
-		log.Printf("[config] WARNING: invalid server.compression.level %d, using default 5", cfg.Server.Compression.Level)
+		log.Printf("[config] WARNING: invalid compression.level %d, using default 5", cfg.Server.Compression.Level)
 		cfg.Server.Compression.Level = 5
 	}
 	if len(cfg.Server.Compression.Types) == 0 {
@@ -4100,7 +4100,7 @@ func Validate(cfg *Config) {
 	}
 
 	if cfg.Server.Security.Reports.RetentionDays < 1 {
-		log.Printf("[config] WARNING: invalid server.security.reports.retention_days %d, using default %d", cfg.Server.Security.Reports.RetentionDays, d.Server.Security.Reports.RetentionDays)
+		log.Printf("[config] WARNING: invalid security.reports.retention_days %d, using default %d", cfg.Server.Security.Reports.RetentionDays, d.Server.Security.Reports.RetentionDays)
 		cfg.Server.Security.Reports.RetentionDays = d.Server.Security.Reports.RetentionDays
 	}
 	ad := &cfg.Server.Security.AbuseDetection.RequestFlood
@@ -4121,7 +4121,7 @@ func Validate(cfg *Config) {
 	case "libsql", "turso":
 		cfg.Server.Database.Type = "libsql"
 	default:
-		log.Printf("[config] WARNING: invalid database.driver %q, using default %q",
+		log.Printf("[config] WARNING: invalid db.driver %q, using default %q",
 			cfg.Server.Database.Type, d.Server.Database.Type)
 		cfg.Server.Database.Type = d.Server.Database.Type
 	}
@@ -4130,14 +4130,14 @@ func Validate(cfg *Config) {
 	// default rather than handing sql.DB an unbounded pool (AI.md PART 10).
 	if cfg.Server.Database.Pool.MaxOpen <= 0 {
 		if cfg.Server.Database.Pool.MaxOpen != 0 {
-			log.Printf("[config] WARNING: invalid database.pool.max_open %d, using default %d",
+			log.Printf("[config] WARNING: invalid db.pool.max_open %d, using default %d",
 				cfg.Server.Database.Pool.MaxOpen, d.Server.Database.Pool.MaxOpen)
 		}
 		cfg.Server.Database.Pool.MaxOpen = d.Server.Database.Pool.MaxOpen
 	}
 	if cfg.Server.Database.Pool.MaxIdle <= 0 {
 		if cfg.Server.Database.Pool.MaxIdle != 0 {
-			log.Printf("[config] WARNING: invalid database.pool.max_idle %d, using default %d",
+			log.Printf("[config] WARNING: invalid db.pool.max_idle %d, using default %d",
 				cfg.Server.Database.Pool.MaxIdle, d.Server.Database.Pool.MaxIdle)
 		}
 		cfg.Server.Database.Pool.MaxIdle = d.Server.Database.Pool.MaxIdle
@@ -4147,14 +4147,14 @@ func Validate(cfg *Config) {
 	}
 	if cfg.Server.Database.Pool.MaxLifetime <= 0 {
 		if cfg.Server.Database.Pool.MaxLifetime != 0 {
-			log.Printf("[config] WARNING: invalid database.pool.max_lifetime %s, using default %s",
+			log.Printf("[config] WARNING: invalid db.pool.max_lifetime %s, using default %s",
 				cfg.Server.Database.Pool.MaxLifetime, d.Server.Database.Pool.MaxLifetime)
 		}
 		cfg.Server.Database.Pool.MaxLifetime = d.Server.Database.Pool.MaxLifetime
 	}
 	if cfg.Server.Database.Pool.MaxIdleTime <= 0 {
 		if cfg.Server.Database.Pool.MaxIdleTime != 0 {
-			log.Printf("[config] WARNING: invalid database.pool.max_idle_time %s, using default %s",
+			log.Printf("[config] WARNING: invalid db.pool.max_idle_time %s, using default %s",
 				cfg.Server.Database.Pool.MaxIdleTime, d.Server.Database.Pool.MaxIdleTime)
 		}
 		cfg.Server.Database.Pool.MaxIdleTime = d.Server.Database.Pool.MaxIdleTime
@@ -4182,7 +4182,7 @@ func Validate(cfg *Config) {
 		cfg.Server.Limits.MaxBodySize = d.Server.Limits.MaxBodySize
 	}
 	if limit := cfg.Server.Limits.MaxActiveRequests; limit != nil && (*limit < 1 || *limit > 65536) {
-		log.Printf("[config] WARNING: invalid server.limits.max_active_requests %d, using the CPU-scaled default", *limit)
+		log.Printf("[config] WARNING: invalid limit.max_active_requests %d, using the CPU-scaled default", *limit)
 		cfg.Server.Limits.MaxActiveRequests = nil
 	}
 
@@ -4294,24 +4294,24 @@ func Validate(cfg *Config) {
 		"strict": {&cfg.Server.RateLimit.Strict, d.Server.RateLimit.Strict},
 	} {
 		if pair.actual.Requests <= 0 || pair.actual.Window <= 0 {
-			log.Printf("[config] WARNING: invalid rate_limit.%s settings, using defaults", name)
+			log.Printf("[config] WARNING: invalid limit.%s settings, using defaults", name)
 			*pair.actual = pair.defaultValue
 		}
 	}
 	if cfg.Server.RateLimit.AuthFailures.Requests <= 0 || cfg.Server.RateLimit.AuthFailures.Window <= 0 {
-		log.Printf("[config] WARNING: invalid rate_limit.auth_failures settings, using defaults")
+		log.Printf("[config] WARNING: invalid limit.auth_failures settings, using defaults")
 		cfg.Server.RateLimit.AuthFailures = d.Server.RateLimit.AuthFailures
 	}
 	if cfg.Server.RateLimit.AuthFailures.PrefixRequests <= 0 {
-		log.Printf("[config] WARNING: invalid rate_limit.auth_failures.prefix_requests, using default %d", d.Server.RateLimit.AuthFailures.PrefixRequests)
+		log.Printf("[config] WARNING: invalid limit.auth_failures.prefix_requests, using default %d", d.Server.RateLimit.AuthFailures.PrefixRequests)
 		cfg.Server.RateLimit.AuthFailures.PrefixRequests = d.Server.RateLimit.AuthFailures.PrefixRequests
 	}
 	if cfg.Server.RateLimit.AuthFailures.GlobalRequests <= 0 {
-		log.Printf("[config] WARNING: invalid rate_limit.auth_failures.global_requests, using default %d", d.Server.RateLimit.AuthFailures.GlobalRequests)
+		log.Printf("[config] WARNING: invalid limit.auth_failures.global_requests, using default %d", d.Server.RateLimit.AuthFailures.GlobalRequests)
 		cfg.Server.RateLimit.AuthFailures.GlobalRequests = d.Server.RateLimit.AuthFailures.GlobalRequests
 	}
 	if cfg.Server.RateLimit.GlobalBurst <= 0 {
-		log.Printf("[config] WARNING: invalid rate_limit.global_burst, using default %d", d.Server.RateLimit.GlobalBurst)
+		log.Printf("[config] WARNING: invalid limit.global_burst, using default %d", d.Server.RateLimit.GlobalBurst)
 		cfg.Server.RateLimit.GlobalBurst = d.Server.RateLimit.GlobalBurst
 	}
 
@@ -4483,7 +4483,7 @@ func Validate(cfg *Config) {
 	// Analytics configuration must be valid; on error warn and disable tracking
 	// (warn-and-default: never fail startup, PART 5).
 	if err := ValidateTracking(&cfg.Server.Tracking); err != nil {
-		log.Printf("[config] WARNING: invalid server.tracking (%v), disabling analytics", err)
+		log.Printf("[config] WARNING: invalid tracking (%v), disabling analytics", err)
 		cfg.Server.Tracking = TrackingConfig{}
 	}
 
@@ -4533,14 +4533,14 @@ func validateLibSQLHTTPURL(driver, rawURL string) error {
 	}
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("server.database.url: invalid connection URL")
+		return fmt.Errorf("db.url: invalid connection URL")
 	}
 	if !strings.EqualFold(parsed.Scheme, "http") {
 		return nil
 	}
 	host := parsed.Hostname()
 	if host == "" {
-		return fmt.Errorf("server.database.url: http:// requires a loopback or private-network host")
+		return fmt.Errorf("db.url: http:// requires a loopback or private-network host")
 	}
 	allowed := func(ip net.IP) bool {
 		return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
@@ -4549,17 +4549,17 @@ func validateLibSQLHTTPURL(driver, rawURL string) error {
 		if allowed(ip) {
 			return nil
 		}
-		return fmt.Errorf("server.database.url: http:// is allowed only for loopback or private-network hosts")
+		return fmt.Errorf("db.url: http:// is allowed only for loopback or private-network hosts")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(addresses) == 0 {
-		return fmt.Errorf("server.database.url: http:// host must resolve only to loopback or private-network addresses")
+		return fmt.Errorf("db.url: http:// host must resolve only to loopback or private-network addresses")
 	}
 	for _, address := range addresses {
 		if !allowed(address.IP) {
-			return fmt.Errorf("server.database.url: http:// host must resolve only to loopback or private-network addresses")
+			return fmt.Errorf("db.url: http:// host must resolve only to loopback or private-network addresses")
 		}
 	}
 	return nil
@@ -4573,7 +4573,7 @@ func validateGeoIPContentRestrictions(cfg *GeoIPConfig) {
 	for selector, ids := range cfg.ContentRestrictions {
 		countrySelector := len(selector) == 2 && selector[0] >= 'A' && selector[0] <= 'Z' && selector[1] >= 'A' && selector[1] <= 'Z'
 		if selector != "UNKNOWN" && selector != "TOR" && !countrySelector {
-			log.Printf("[config] WARNING: invalid server.geoip.content_restrictions selector %q; ignoring it", selector)
+			log.Printf("[config] WARNING: invalid geoip.content_restrictions selector %q; ignoring it", selector)
 			delete(cfg.ContentRestrictions, selector)
 			continue
 		}
@@ -4581,7 +4581,7 @@ func validateGeoIPContentRestrictions(cfg *GeoIPConfig) {
 		for _, id := range ids {
 			resourceType, canonicalID, found := strings.Cut(id, ":")
 			if !found || resourceType != "paste" || !validGeoIPCanonicalID(canonicalID) {
-				log.Printf("[config] WARNING: invalid server.geoip.content_restrictions ID %q; ignoring it", id)
+				log.Printf("[config] WARNING: invalid geoip.content_restrictions ID %q; ignoring it", id)
 				continue
 			}
 			valid = append(valid, id)
@@ -4646,30 +4646,30 @@ func validateToastConfig(c *ToastConfig, defaults ToastConfig) {
 	switch c.Position {
 	case "top-right", "top-left", "bottom-right", "bottom-left":
 	default:
-		log.Printf("[config] WARNING: invalid server.notifications.webui.position %q, using default %q", c.Position, defaults.Position)
+		log.Printf("[config] WARNING: invalid notify.webui.position %q, using default %q", c.Position, defaults.Position)
 		c.Position = defaults.Position
 	}
 	if c.Duration < 0 || c.Duration > 3600 {
-		log.Printf("[config] WARNING: invalid server.notifications.webui.duration %d, using default %d", c.Duration, defaults.Duration)
+		log.Printf("[config] WARNING: invalid notify.webui.duration %d, using default %d", c.Duration, defaults.Duration)
 		c.Duration = defaults.Duration
 	}
 	if c.WarningDuration < 0 || c.WarningDuration > 3600 {
-		log.Printf("[config] WARNING: invalid server.notifications.webui.warning_duration %d, using default %d", c.WarningDuration, defaults.WarningDuration)
+		log.Printf("[config] WARNING: invalid notify.webui.warning_duration %d, using default %d", c.WarningDuration, defaults.WarningDuration)
 		c.WarningDuration = defaults.WarningDuration
 	}
 }
 
 func validateDatabaseErrorConfig(c *DatabaseErrorConfig, defaults DatabaseErrorConfig) {
 	if c.Failures < 1 || c.Failures > 100 {
-		log.Printf("[config] WARNING: invalid server.notifications.database_error.failures %d, using default %d", c.Failures, defaults.Failures)
+		log.Printf("[config] WARNING: invalid notify.database_error.failures %d, using default %d", c.Failures, defaults.Failures)
 		c.Failures = defaults.Failures
 	}
 	if interval, err := time.ParseDuration(strings.TrimSpace(c.CheckInterval)); err != nil || interval <= 0 {
-		log.Printf("[config] WARNING: invalid server.notifications.database_error.check_interval %q, using default %q", c.CheckInterval, defaults.CheckInterval)
+		log.Printf("[config] WARNING: invalid notify.database_error.check_interval %q, using default %q", c.CheckInterval, defaults.CheckInterval)
 		c.CheckInterval = defaults.CheckInterval
 	}
 	if repeat, err := time.ParseDuration(strings.TrimSpace(c.Repeat)); err != nil || repeat <= 0 {
-		log.Printf("[config] WARNING: invalid server.notifications.database_error.repeat %q, using default %q", c.Repeat, defaults.Repeat)
+		log.Printf("[config] WARNING: invalid notify.database_error.repeat %q, using default %q", c.Repeat, defaults.Repeat)
 		c.Repeat = defaults.Repeat
 	}
 }
@@ -4777,47 +4777,47 @@ func Save(path string, cfg *Config) error {
 	saveCfg.Server.Token = ""
 	saveCfg.Server.Security.EncryptionKey = ""
 	saveCfg.Server.Security.EncryptionKeyVersion = ""
-	if inheritedSecret(cfg, "server.cache.password") {
+	if inheritedSecret(cfg, "cache.password") {
 		saveCfg.Server.Cache.Password = ""
 	}
-	if inheritedSecret(cfg, "server.database.token") {
+	if inheritedSecret(cfg, "db.token") {
 		saveCfg.Server.Database.Token = ""
 	}
 	if inheritedSecret(cfg, "server.notifications.email.smtp.password") {
 		saveCfg.Server.Notifications.Email.SMTP.Password = ""
 	}
-	if inheritedSecret(cfg, "server.pages.contact.captcha_secret_key") {
+	if inheritedSecret(cfg, "page.contact.captcha_secret_key") {
 		saveCfg.Server.Pages.Contact.CaptchaSecretKey = ""
 	}
-	if inheritedSecret(cfg, "server.metrics.auth.tokens.prometheus") {
-		saveCfg.Server.Metrics.Auth.Tokens.Prometheus = ""
+	if inheritedSecret(cfg, "metrics.prometheus.token") {
+		saveCfg.Server.Metrics.Prometheus.Token = ""
 	}
-	if inheritedSecret(cfg, "server.metrics.auth.tokens.grafana") {
-		saveCfg.Server.Metrics.Auth.Tokens.Grafana = ""
+	if inheritedSecret(cfg, "metrics.grafana.token") {
+		saveCfg.Server.Metrics.Grafana.Token = ""
 	}
-	if inheritedSecret(cfg, "server.logs.remote.loki.auth.bearer_token") {
-		saveCfg.Server.Logging.Remote.Loki.Auth.BearerToken = ""
+	if inheritedSecret(cfg, "metrics.loki.token.pull") {
+		saveCfg.Server.Metrics.Loki.Token.Pull = ""
 	}
-	if inheritedSecret(cfg, "server.logs.remote.loki.auth.username") {
-		saveCfg.Server.Logging.Remote.Loki.Auth.Username = ""
+	if inheritedSecret(cfg, "metrics.loki.token.push") {
+		saveCfg.Server.Metrics.Loki.Token.Push = ""
 	}
-	if inheritedSecret(cfg, "server.logs.remote.loki.auth.password") {
-		saveCfg.Server.Logging.Remote.Loki.Auth.Password = ""
+	if inheritedSecret(cfg, "metrics.loki.username") {
+		saveCfg.Server.Metrics.Loki.Username = ""
 	}
-	if inheritedSecret(cfg, "server.metrics.token") {
-		saveCfg.Server.Metrics.Token = ""
+	if inheritedSecret(cfg, "metrics.loki.password") {
+		saveCfg.Server.Metrics.Loki.Password = ""
 	}
 	if len(cfg.Server.TLS.LetsEncrypt.DNSCredentials) != 0 {
 		saveCfg.Server.TLS.LetsEncrypt.DNSCredentials = make(map[string]string)
 		for name, value := range cfg.Server.TLS.LetsEncrypt.DNSCredentials {
-			field := "server.ssl.letsencrypt.dns_credentials." + name
+			field := "ssl.letsencrypt.dns_credentials." + name
 			if !inheritedSecret(cfg, field) {
 				saveCfg.Server.TLS.LetsEncrypt.DNSCredentials[name] = value
 			}
 		}
 	}
 	stripInheritedWebhookSecrets(cfg, &saveCfg.Server.Contact)
-	data, err := marshalYAML2(&saveCfg)
+	data, err := encodeCanonicalConfig(&saveCfg)
 	if err != nil {
 		return err
 	}
@@ -4827,12 +4827,15 @@ func Save(path string, cfg *Config) error {
 	}
 	for _, path := range configSecretPaths() {
 		key := strings.Join(path, ".")
-		if key == "server.database.url" || key == "server.cache.url" {
+		if key == "db.url" || key == "cache.url" {
 			value := yamlPathValue(savedDocument.Content[0], path)
 			if value == nil || !urlHasCredential(value.Value) {
 				continue
 			}
 		}
+		deleteYAMLPath(savedDocument.Content[0], path)
+	}
+	for _, path := range canonicalWebhookPaths(savedDocument.Content[0]) {
 		deleteYAMLPath(savedDocument.Content[0], path)
 	}
 	data, err = marshalYAML2(&savedDocument)
@@ -4847,7 +4850,7 @@ func saveChangedConfigValues(configPath string, cfg *Config, desiredData []byte)
 	if err := yaml.Unmarshal(desiredData, &desired); err != nil || len(desired.Content) == 0 || desired.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("saved configuration must be a YAML mapping")
 	}
-	defaults, err := marshalYAML2(DefaultConfig())
+	defaults, err := encodeCanonicalConfig(DefaultConfig())
 	if err != nil {
 		return err
 	}
@@ -4890,6 +4893,11 @@ func saveChangedConfigValues(configPath string, cfg *Config, desiredData []byte)
 		return err
 	}
 	for path, document := range targets {
+		if path != root {
+			if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("configuration source %s is a read-only symlink", path)
+			}
+		}
 		encoded, err := marshalYAML2(document)
 		if err != nil {
 			return fmt.Errorf("encode configuration source %s: %w", path, err)
@@ -5041,7 +5049,7 @@ func stripInheritedWebhookSecrets(cfg *Config, contact *ContactConfig) {
 	for role, configRole := range roles {
 		cloned := make(map[string]string, len(configRole.Webhooks))
 		for key, value := range configRole.Webhooks {
-			field := "server.contact." + role + ".webhooks." + key
+			field := "contact." + role + ".webhooks_" + key
 			if !inheritedSecret(cfg, field) {
 				cloned[key] = value
 			}
@@ -5055,53 +5063,61 @@ func stripInheritedWebhookSecrets(cfg *Config, contact *ContactConfig) {
 func persistGeneratedSecrets(configPath string, cfg *Config) error {
 	values := map[string]string{}
 	if urlHasCredential(cfg.Server.Database.Path) {
-		values["server.database.url"] = cfg.Server.Database.Path
+		values["db.url"] = cfg.Server.Database.Path
 	}
 	if urlHasCredential(cfg.Server.Cache.URL) {
-		values["server.cache.url"] = cfg.Server.Cache.URL
+		values["cache.url"] = cfg.Server.Cache.URL
 	}
 	if cfg.Data.CVE.APIKey != "" {
 		values["data.cve.api_key"] = cfg.Data.CVE.APIKey
 	}
 	if cfg.Server.Database.Token != "" {
-		source := cfg.SourceFile("server.database.token")
+		source := cfg.SourceFile("db.token")
 		if source == "" || source == "generated" {
-			values["server.database.token"] = cfg.Server.Database.Token
+			values["db.token"] = cfg.Server.Database.Token
 		}
 	}
-	for _, key := range []string{"server.token", "server.security.encryption_key", "server.security.encryption_key_version"} {
+	for _, key := range []string{"server.token", "security.encryption_key", "security.encryption_key_version"} {
 		source := cfg.SourceFile(key)
 		if source == "" || source == "generated" {
 			value := cfg.Server.Token
 			switch key {
-			case "server.security.encryption_key":
+			case "security.encryption_key":
 				value = cfg.Server.Security.EncryptionKey
-			case "server.security.encryption_key_version":
+			case "security.encryption_key_version":
 				value = cfg.Server.Security.EncryptionKeyVersion
 			}
-			if value != "" && (key != "server.security.encryption_key_version" || cfg.Server.Security.EncryptionKey != "") {
+			if value != "" && (key != "security.encryption_key_version" || cfg.Server.Security.EncryptionKey != "") {
 				values[key] = value
 			}
 		}
 	}
 	for key, value := range map[string]string{
-		"server.notifications.email.smtp.password":  cfg.Server.Notifications.Email.SMTP.Password,
-		"server.cache.password":                     cfg.Server.Cache.Password,
-		"server.metrics.auth.tokens.prometheus":     cfg.Server.Metrics.Auth.Tokens.Prometheus,
-		"server.metrics.auth.tokens.grafana":        cfg.Server.Metrics.Auth.Tokens.Grafana,
-		"server.logs.remote.loki.auth.bearer_token": cfg.Server.Logging.Remote.Loki.Auth.BearerToken,
-		"server.logs.remote.loki.auth.username":     cfg.Server.Logging.Remote.Loki.Auth.Username,
-		"server.logs.remote.loki.auth.password":     cfg.Server.Logging.Remote.Loki.Auth.Password,
+		"notify.email.smtp_password":      cfg.Server.Notifications.Email.SMTP.Password,
+		"cache.password":                  cfg.Server.Cache.Password,
+		"backup.encryption.password":      cfg.Server.Backup.EncryptionPassword,
+		"page.contact.captcha_secret_key": cfg.Server.Pages.Contact.CaptchaSecretKey,
+		"metrics.prometheus.token":        cfg.Server.Metrics.Prometheus.Token,
+		"metrics.grafana.token":           cfg.Server.Metrics.Grafana.Token,
+		"metrics.loki.token.pull":         cfg.Server.Metrics.Loki.Token.Pull,
+		"metrics.loki.token.push":         cfg.Server.Metrics.Loki.Token.Push,
+		"metrics.loki.username":           cfg.Server.Metrics.Loki.Username,
+		"metrics.loki.password":           cfg.Server.Metrics.Loki.Password,
 	} {
 		source := cfg.SourceFile(key)
 		if value != "" && (source == "" || source == "generated" || source == "secrets.yml") {
 			values[key] = value
 		}
 	}
+	for name, value := range cfg.Server.TLS.LetsEncrypt.DNSCredentials {
+		if value != "" {
+			values["ssl.letsencrypt.dns_credentials."+name] = value
+		}
+	}
 	roles := map[string]ContactRole{"admin": cfg.Server.Contact.Admin, "security": cfg.Server.Contact.Security, "abuse": cfg.Server.Contact.Abuse, "general": cfg.Server.Contact.General, "dpo": cfg.Server.Contact.DPO}
 	for role, contact := range roles {
 		for key, value := range contact.Webhooks {
-			field := "server.contact." + role + ".webhooks." + key
+			field := "contact." + role + ".webhooks_" + key
 			if value != "" {
 				values[field] = value
 			}
@@ -5147,8 +5163,9 @@ func EnsureMetricsTokens(configPath string, cfg *Config) error {
 		key   string
 		value *string
 	}{
-		{"server.metrics.auth.tokens.prometheus", &cfg.Server.Metrics.Auth.Tokens.Prometheus},
-		{"server.metrics.auth.tokens.grafana", &cfg.Server.Metrics.Auth.Tokens.Grafana},
+		{"server.metrics.prometheus.token", &cfg.Server.Metrics.Prometheus.Token},
+		{"server.metrics.grafana.token", &cfg.Server.Metrics.Grafana.Token},
+		{"server.metrics.loki.token.pull", &cfg.Server.Metrics.Loki.Token.Pull},
 	}
 	generated := false
 	for _, token := range tokens {
@@ -5186,8 +5203,13 @@ func migrateRuntimeSecrets(configPath string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read secrets file %s: %w", secretsPath, err)
 	}
+	originalSecretData := append([]byte(nil), secretData...)
 	secretsDoc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	legacySecretsMigrated := false
 	if len(secretData) > 0 {
+		canonicalSecrets := migrateLegacyKeys(secretData)
+		legacySecretsMigrated = !bytes.Equal(canonicalSecrets, secretData)
+		secretData = canonicalSecrets
 		if err := yaml.Unmarshal(secretData, &secretsDoc); err != nil {
 			return fmt.Errorf("parse secrets file %s: %w", secretsPath, err)
 		}
@@ -5195,6 +5217,7 @@ func migrateRuntimeSecrets(configPath string) error {
 			return fmt.Errorf("parse secrets file %s: expected a YAML mapping", secretsPath)
 		}
 	}
+	legacySecretsMigrated = migrateLegacyMetricsSecretPaths(secretsDoc.Content[0]) || legacySecretsMigrated
 	originalSecrets := cloneYAMLNode(secretsDoc.Content[0])
 	sources := []yamlConfigSource{{path: configPath, data: serverData}}
 	dropIns, err := readYAMLDropIns(configPath)
@@ -5203,7 +5226,7 @@ func migrateRuntimeSecrets(configPath string) error {
 	}
 	sources = append(sources, dropIns...)
 	secretPaths := configSecretPaths()
-	secretChanged := false
+	secretChanged := legacySecretsMigrated
 	type changedSource struct {
 		path   string
 		before []byte
@@ -5211,19 +5234,21 @@ func migrateRuntimeSecrets(configPath string) error {
 	}
 	changedSources := make([]changedSource, 0)
 	for _, source := range sources {
+		before := source.data
+		source.data = migrateLegacyKeys(source.data)
 		var doc yaml.Node
 		if err := yaml.Unmarshal(source.data, &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 			continue
 		}
 		changed := false
-		if databaseURL := yamlPathValue(doc.Content[0], []string{"server", "database", "url"}); databaseURL != nil && databaseURL.Kind == yaml.ScalarNode {
+		if databaseURL := yamlPathValue(doc.Content[0], []string{"db", "url"}); databaseURL != nil && databaseURL.Kind == yaml.ScalarNode {
 			cleanURL, urlToken := normalizeLibSQLURL(databaseURL.Value)
 			if cleanURL != databaseURL.Value {
 				databaseURL.Value = cleanURL
 				changed = true
 			}
 			if urlToken != "" {
-				tokenPath := []string{"server", "database", "token"}
+				tokenPath := []string{"db", "token"}
 				existing := yamlPathValue(originalSecrets, tokenPath)
 				if existing == nil || strings.TrimSpace(existing.Value) == "" {
 					existing = yamlPathValue(doc.Content[0], tokenPath)
@@ -5235,16 +5260,17 @@ func migrateRuntimeSecrets(configPath string) error {
 					secretChanged = true
 					originalSecrets = cloneYAMLNode(secretsDoc.Content[0])
 				} else if existing.Value != urlToken {
-					log.Printf("config: server.database.token from URL was discarded because secrets.yml already defines server.database.token")
+					log.Printf("config: db.token from URL was discarded because secrets.yml already defines db.token")
 				}
 			}
 		}
-		for _, key := range secretPaths {
+		sourceSecretPaths := append(append([][]string(nil), secretPaths...), canonicalWebhookPaths(doc.Content[0])...)
+		for _, key := range sourceSecretPaths {
 			value := yamlPathValue(doc.Content[0], key)
 			if value == nil || value.Kind == yaml.ScalarNode && value.Value == "" {
 				continue
 			}
-			if (strings.Join(key, ".") == "server.database.url" || strings.Join(key, ".") == "server.cache.url") && !urlHasCredential(value.Value) {
+			if (strings.Join(key, ".") == "db.url" || strings.Join(key, ".") == "cache.url") && !urlHasCredential(value.Value) {
 				continue
 			}
 			if yamlPathValue(originalSecrets, key) == nil {
@@ -5257,11 +5283,11 @@ func migrateRuntimeSecrets(configPath string) error {
 			changed = true
 		}
 		if changed {
-			changedSources = append(changedSources, changedSource{path: source.path, before: source.data, doc: doc})
+			changedSources = append(changedSources, changedSource{path: source.path, before: before, doc: doc})
 		}
 	}
-	if yamlPathValue(secretsDoc.Content[0], []string{"server", "security", "encryption_key"}) != nil && yamlPathValue(secretsDoc.Content[0], []string{"server", "security", "encryption_key_version"}) == nil {
-		if err := setYAMLScalarPath(secretsDoc.Content[0], []string{"server", "security", "encryption_key_version"}, "v1"); err != nil {
+	if yamlPathValue(secretsDoc.Content[0], []string{"security", "encryption_key"}) != nil && yamlPathValue(secretsDoc.Content[0], []string{"security", "encryption_key_version"}) == nil {
+		if err := setYAMLScalarPath(secretsDoc.Content[0], []string{"security", "encryption_key_version"}, "v1"); err != nil {
 			return err
 		}
 		secretChanged = true
@@ -5269,10 +5295,23 @@ func migrateRuntimeSecrets(configPath string) error {
 	if len(changedSources) == 0 && !secretChanged {
 		return nil
 	}
+	for _, source := range changedSources {
+		if source.path == configPath {
+			continue
+		}
+		if info, err := os.Lstat(source.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("configuration source %s is a read-only symlink", source.path)
+		}
+	}
 	if secretChanged {
 		secretBytes, err := marshalYAML2(&secretsDoc)
 		if err != nil {
 			return err
+		}
+		if legacySecretsMigrated {
+			if err := writePrivateYAML(secretsPath+".bak", originalSecretData, ".secrets.yml.bak-*"); err != nil {
+				return fmt.Errorf("backup legacy secrets %s: %w", secretsPath, err)
+			}
 		}
 		if err := writePrivateYAML(secretsPath, secretBytes, ".secrets.yml-*"); err != nil {
 			return err
@@ -5298,28 +5337,70 @@ func migrateRuntimeSecrets(configPath string) error {
 	return nil
 }
 
+func migrateLegacyMetricsSecretPaths(root *yaml.Node) bool {
+	moves := []struct{ old, canonical []string }{
+		{[]string{"metrics", "auth", "tokens", "prometheus"}, []string{"metrics", "prometheus", "token"}},
+		{[]string{"metrics", "auth", "tokens", "grafana"}, []string{"metrics", "grafana", "token"}},
+		{[]string{"metrics", "auth", "tokens", "loki"}, []string{"metrics", "loki", "token", "pull"}},
+		{[]string{"metrics", "token"}, []string{"metrics", "prometheus", "token"}},
+	}
+	changed := false
+	for _, move := range moves {
+		legacy := yamlPathValue(root, move.old)
+		if legacy == nil {
+			continue
+		}
+		if yamlPathValue(root, move.canonical) == nil {
+			if err := setYAMLNodePath(root, move.canonical, cloneYAMLNode(legacy)); err != nil {
+				continue
+			}
+		}
+		deleteYAMLPath(root, move.old)
+		changed = true
+	}
+	return changed
+}
+
 func configSecretPaths() [][]string {
 	paths := [][]string{
 		{"server", "token"},
-		{"server", "security", "encryption_key"},
-		{"server", "security", "encryption_key_version"},
-		{"server", "notifications", "email", "smtp", "password"},
-		{"server", "cache", "password"},
-		{"server", "database", "url"},
-		{"server", "cache", "url"},
-		{"database", "token"},
-		{"server", "database", "token"},
-		{"server", "pages", "contact", "captcha_secret_key"},
-		{"server", "ssl", "letsencrypt", "dns_credentials"},
+		{"security", "encryption_key"},
+		{"security", "encryption_key_version"},
+		{"notify", "email", "smtp_password"},
+		{"cache", "password"},
+		{"db", "url"},
+		{"cache", "url"},
+		{"db", "token"},
+		{"page", "contact", "captcha_secret_key"},
+		{"ssl", "letsencrypt", "dns_credentials"},
 		{"data", "cve", "api_key"},
-		{"server", "backup", "encryption_password"},
-		{"server", "metrics", "auth", "tokens"},
-		{"server", "logs", "remote", "loki", "auth", "bearer_token"},
-		{"server", "logs", "remote", "loki", "auth", "username"},
-		{"server", "logs", "remote", "loki", "auth", "password"},
+		{"backup", "encryption", "password"},
+		{"metrics", "prometheus", "token"},
+		{"metrics", "grafana", "token"},
+		{"metrics", "loki", "token"},
+		{"metrics", "loki", "username"},
+		{"metrics", "loki", "password"},
+	}
+	return paths
+}
+
+func canonicalWebhookPaths(root *yaml.Node) [][]string {
+	var paths [][]string
+	contact := yamlPathValue(root, []string{"contact"})
+	if contact == nil || contact.Kind != yaml.MappingNode {
+		return paths
 	}
 	for _, role := range []string{"admin", "security", "abuse", "general", "dpo"} {
-		paths = append(paths, []string{"server", "contact", role, "webhooks"})
+		roleNode := yamlPathValue(contact, []string{role})
+		if roleNode == nil || roleNode.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 0; i+1 < len(roleNode.Content); i += 2 {
+			key := roleNode.Content[i].Value
+			if strings.HasPrefix(key, "webhooks_") {
+				paths = append(paths, []string{"contact", role, key})
+			}
+		}
 	}
 	return paths
 }
@@ -5401,6 +5482,47 @@ func setYAMLNodePath(node *yaml.Node, path []string, value *yaml.Node) error {
 	return setYAMLNodePath(node.Content[index], path[1:], value)
 }
 
+// SetConfigValue updates one YAML setting in the file that supplied it.
+func SetConfigValue(path, key string, value any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return err
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("configuration file %s must be a mapping", path)
+	}
+	encodedValue, err := yaml.Marshal(value)
+	if err != nil {
+		return err
+	}
+	var valueDocument yaml.Node
+	if err := yaml.Unmarshal(encodedValue, &valueDocument); err != nil {
+		return err
+	}
+	if len(valueDocument.Content) == 0 {
+		return fmt.Errorf("encode configuration value for %s", key)
+	}
+	valueNode := cloneYAMLNode(valueDocument.Content[0])
+	keys := strings.Split(key, ".")
+	if existing := yamlPathValue(document.Content[0], keys); existing != nil {
+		valueNode.HeadComment = existing.HeadComment
+		valueNode.LineComment = existing.LineComment
+		valueNode.FootComment = existing.FootComment
+	}
+	if err := setYAMLNodePath(document.Content[0], keys, valueNode); err != nil {
+		return err
+	}
+	output, err := marshalYAML2(&document)
+	if err != nil {
+		return err
+	}
+	return writePrivateYAML(path, output, ".config-value-*.tmp")
+}
+
 func mappingValueIndex(node *yaml.Node, key string) int {
 	if node == nil || node.Kind != yaml.MappingNode {
 		return -1
@@ -5446,6 +5568,11 @@ func deleteYAMLPath(node *yaml.Node, path []string) {
 }
 
 func writePrivateYAML(path string, data []byte, pattern string) error {
+	target, err := paths.ResolveAppPath(path)
+	if err != nil {
+		return err
+	}
+	path = target
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -5498,35 +5625,14 @@ func persistDNSCredential(path, name, encrypted string) error {
 	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("config document is not a mapping")
 	}
-	if err := setYAMLScalarPath(root.Content[0], []string{"server", "ssl", "letsencrypt", "dns_credentials", name}, encrypted); err != nil {
+	if err := setYAMLScalarPath(root.Content[0], []string{"ssl", "letsencrypt", "dns_credentials", name}, encrypted); err != nil {
 		return err
 	}
 	encoded, err := yaml.Marshal(&root)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".dns-credentials.*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(encoded); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
+	return writePrivateYAML(path, encoded, ".dns-credentials.*.tmp")
 }
 
 func migrateEncryptedLegacyDNS(configPath string, cfg *Config) error {
@@ -5556,8 +5662,8 @@ func migrateEncryptedLegacyDNS(configPath string, cfg *Config) error {
 		}
 		var values []string
 		for _, path := range [][]string{
-			{"server", "ssl", "dns01", "credentials_encrypted"},
-			{"server", "ssl", "letsencrypt", "credentials_encrypted"},
+			{"ssl", "dns01", "credentials_encrypted"},
+			{"ssl", "letsencrypt", "credentials_encrypted"},
 		} {
 			if value := yamlPathValue(doc.Content[0], path); value != nil {
 				if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
@@ -5577,6 +5683,13 @@ func migrateEncryptedLegacyDNS(configPath string, cfg *Config) error {
 	}
 	if !legacyFound {
 		return nil
+	}
+	for _, source := range docs[1:] {
+		if source.hasLegacy {
+			if info, err := os.Lstat(source.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("legacy DNS source %s is a read-only symlink", source.path)
+			}
+		}
 	}
 	rootData, err := os.ReadFile(configPath)
 	if err != nil {
@@ -5649,7 +5762,7 @@ func migrateEncryptedLegacyDNS(configPath string, cfg *Config) error {
 				return fmt.Errorf("encrypt canonical DNS credential")
 			}
 		}
-		if err := setYAMLScalarPath(secretDoc.Content[0], []string{"server", "ssl", "letsencrypt", "dns_credentials", name}, sealed); err != nil {
+		if err := setYAMLScalarPath(secretDoc.Content[0], []string{"ssl", "letsencrypt", "dns_credentials", name}, sealed); err != nil {
 			return fmt.Errorf("prepare canonical DNS credential")
 		}
 		cfg.Server.TLS.LetsEncrypt.DNSCredentials[name] = sealed
@@ -5667,8 +5780,8 @@ func migrateEncryptedLegacyDNS(configPath string, cfg *Config) error {
 			continue
 		}
 		root := docs[i].doc.Content[0]
-		deleteYAMLPath(root, []string{"server", "ssl", "dns01", "credentials_encrypted"})
-		deleteYAMLPath(root, []string{"server", "ssl", "letsencrypt", "credentials_encrypted"})
+		deleteYAMLPath(root, []string{"ssl", "dns01", "credentials_encrypted"})
+		deleteYAMLPath(root, []string{"ssl", "letsencrypt", "credentials_encrypted"})
 		encoded, err := marshalYAML2(&docs[i].doc)
 		if err != nil {
 			return fmt.Errorf("encode cleaned DNS source")
@@ -5942,24 +6055,6 @@ func SetUpdateBranch(path, branch string) error {
 	return Save(path, cfg)
 }
 
-// SetB32Address loads the config at path, sets server.i2p.b32_address to
-// the given value, and saves the file back. Creates the file and parent dirs if
-// absent.
-func SetB32Address(path, addr string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("creating config dir: %w", err)
-	}
-	cfg, err := LoadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("loading config: %w", err)
-	}
-	if cfg == nil {
-		cfg = DefaultConfig()
-	}
-	cfg.Server.I2P.B32Address = addr
-	return Save(path, cfg)
-}
-
 // ResolvePort finalises cfg.Server.Port according to the PART 5 / PART 8 rules.
 // Precedence (highest first):
 //
@@ -6143,10 +6238,19 @@ func writeConfigAtomic(path string, data []byte) error {
 }
 
 func decodeConfig(data []byte, cfg *Config) error {
+	var err error
+	data, err = canonicalToRuntimeYAML(data)
+	if err != nil {
+		return err
+	}
 	data = normalizeBoolDocument(data, cfg)
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
-	return decoder.Decode(cfg)
+	if err := decoder.Decode(cfg); err != nil {
+		return err
+	}
+	cfg.Server.Lang = cfg.Server.I18n.DefaultLanguage
+	return nil
 }
 
 // SplitPorts parses a port specification into an optional plain-HTTP port and an
@@ -6480,8 +6584,6 @@ func (c *Config) StartupBaseURL() string {
 
 // legacyKeyMoves lists top-level config keys that older releases wrote outside
 // `server:`; each is read from server.<key> now (AI.md location).
-var legacyKeyMoves = []string{"database", "rate_limit"}
-
 // migrateLegacyKeys rewrites an older server.yml so keys that moved are read
 // from their new location, never overwriting a value already set there. A
 // document that does not parse as a YAML mapping is returned unchanged so the
@@ -6492,34 +6594,16 @@ func migrateLegacyKeys(data []byte) []byte {
 		return data
 	}
 	changed := migrateWebSecurityKeys(doc)
+	changed = migrateLegacyMetricsKeys(doc) || changed
 	changed = migrateLegacyDNSProvider(doc) || changed
 	changed = migrateLegacySchedules(doc) || changed
 	changed = migrateSchedulerTaskKeys(doc) || changed
 	changed = removeLegacyDatabaseCacheSwitches(doc) || changed
 	changed = removeLegacyRateLimitEnabled(doc) || changed
 	changed = removeLegacyGeoIPSettings(doc) || changed
-	for _, key := range legacyKeyMoves {
-		val, ok := doc[key]
-		if !ok {
-			continue
-		}
-		server, _ := doc["server"].(map[string]any)
-		if server == nil {
-			server = map[string]any{}
-		}
-		if existing, exists := server[key]; exists {
-			legacy, legacyOK := val.(map[string]any)
-			canonical, canonicalOK := existing.(map[string]any)
-			if legacyOK && canonicalOK {
-				server[key] = mergeLegacyMapping(legacy, canonical)
-			}
-		} else {
-			server[key] = val
-		}
-		doc["server"] = server
-		delete(doc, key)
-		changed = true
-	}
+	changed = migrateServerSections(doc) || changed
+	changed = migrateSectionAliases(doc) || changed
+	changed = canonicalizeLegacyFields(doc) || changed
 	if !changed {
 		return data
 	}
@@ -6530,13 +6614,198 @@ func migrateLegacyKeys(data []byte) []byte {
 	return out
 }
 
-func removeLegacyDatabaseCacheSwitches(doc map[string]any) bool {
+func migrateSectionAliases(doc map[string]any) bool {
+	changed := false
+	aliases := [][2]string{
+		{"database", "db"},
+		{"logs", "log"},
+		{"notifications", "notify"},
+		{"rate_limit", "limit"},
+		{"limits", "limit"},
+		{"pages", "page"},
+		{"tokens", "token"},
+		{"trusted_proxies", "proxy"},
+	}
+	for _, alias := range aliases {
+		old, canonical := alias[0], alias[1]
+		legacy, exists := doc[old]
+		if !exists {
+			continue
+		}
+		doc[canonical] = mergeRuntimeValue(legacy, doc[canonical])
+		delete(doc, old)
+		changed = true
+	}
+	return changed
+}
+
+func migrateServerSections(doc map[string]any) bool {
 	server, ok := doc["server"].(map[string]any)
 	if !ok {
 		return false
 	}
-	databaseConfig, ok := server["database"].(map[string]any)
-	if !ok {
+	changed := false
+	for key, canonical := range runtimeServerSections {
+		legacy, exists := server[key]
+		if !exists {
+			continue
+		}
+		doc[canonical] = mergeRuntimeValue(legacy, doc[canonical])
+		delete(server, key)
+		changed = true
+	}
+	for _, key := range []string{"web", "paste", "data"} {
+		value, exists := server[key]
+		if !exists {
+			continue
+		}
+		doc[key] = mergeRuntimeValue(value, doc[key])
+		delete(server, key)
+		changed = true
+	}
+	if value, exists := server["rate_limit"]; exists {
+		doc["limit"] = mergeRuntimeValue(value, doc["limit"])
+		delete(server, "rate_limit")
+		changed = true
+	}
+	if value, exists := server["limits"]; exists {
+		doc["limit"] = mergeRuntimeValue(value, doc["limit"])
+		delete(server, "limits")
+		changed = true
+	}
+	if value, exists := server["tokens"]; exists {
+		doc["token"] = mergeRuntimeValue(value, doc["token"])
+		delete(server, "tokens")
+		changed = true
+	}
+	if value, exists := server["pidfile"]; exists {
+		if _, hasCanonical := server["pid"]; !hasCanonical {
+			server["pid"] = value
+		}
+		delete(server, "pidfile")
+		changed = true
+	}
+	if value, exists := server["data_dir"]; exists {
+		data, _ := doc["data"].(map[string]any)
+		if data == nil {
+			data = map[string]any{}
+		}
+		if _, hasCanonical := data["dir"]; !hasCanonical {
+			data["dir"] = value
+		}
+		doc["data"] = data
+		delete(server, "data_dir")
+		changed = true
+	}
+	for _, key := range []string{"cors", "csrf"} {
+		value, exists := server[key]
+		if !exists {
+			continue
+		}
+		web, _ := doc["web"].(map[string]any)
+		if web == nil {
+			web = map[string]any{}
+		}
+		if _, hasCanonical := web[key]; !hasCanonical {
+			web[key] = value
+		}
+		doc["web"] = web
+		delete(server, key)
+		changed = true
+	}
+	if len(server) == 0 {
+		delete(doc, "server")
+	}
+	return changed
+}
+
+func migrateLegacyMetricsKeys(doc map[string]any) bool {
+	server, _ := doc["server"].(map[string]any)
+	changed := migrateLegacyMetricsMap(doc["metrics"])
+	if server != nil {
+		changed = migrateLegacyMetricsMap(server["metrics"]) || changed
+	}
+	return changed
+}
+
+func migrateLegacyMetricsMap(raw any) bool {
+	metrics, _ := raw.(map[string]any)
+	if metrics == nil {
+		return false
+	}
+	changed := false
+	move := func(source map[string]any, oldKey string, target map[string]any, newKey string) {
+		value, exists := source[oldKey]
+		if !exists {
+			return
+		}
+		if _, alreadyCanonical := target[newKey]; !alreadyCanonical {
+			target[newKey] = value
+		}
+		delete(source, oldKey)
+		changed = true
+	}
+	auth, _ := metrics["auth"].(map[string]any)
+	if auth != nil {
+		move(auth, "allow_unauthenticated", metrics, "allow_unauthenticated")
+		tokens, _ := auth["tokens"].(map[string]any)
+		if tokens != nil {
+			for oldService, newService := range map[string]string{
+				"prometheus": "prometheus", "grafana": "grafana", "loki": "loki",
+			} {
+				value, exists := tokens[oldService]
+				if !exists {
+					continue
+				}
+				service, _ := metrics[newService].(map[string]any)
+				if service == nil {
+					service = map[string]any{}
+					metrics[newService] = service
+				}
+				key := "token"
+				if newService == "loki" {
+					key = "pull"
+					lokiToken, _ := service["token"].(map[string]any)
+					if lokiToken == nil {
+						lokiToken = map[string]any{}
+						service["token"] = lokiToken
+					}
+					service = lokiToken
+				}
+				if _, alreadyCanonical := service[key]; !alreadyCanonical {
+					service[key] = value
+				}
+				delete(tokens, oldService)
+				changed = true
+			}
+			if len(tokens) == 0 {
+				delete(auth, "tokens")
+			}
+		}
+		if len(auth) == 0 {
+			delete(metrics, "auth")
+		}
+	}
+	move(metrics, "token", ensureMap(metrics, "prometheus"), "token")
+	return changed
+}
+
+func ensureMap(parent map[string]any, key string) map[string]any {
+	child, _ := parent[key].(map[string]any)
+	if child == nil {
+		child = map[string]any{}
+		parent[key] = child
+	}
+	return child
+}
+
+func removeLegacyDatabaseCacheSwitches(doc map[string]any) bool {
+	server, _ := doc["server"].(map[string]any)
+	databaseConfig, _ := doc["db"].(map[string]any)
+	if databaseConfig == nil && server != nil {
+		databaseConfig, _ = server["database"].(map[string]any)
+	}
+	if databaseConfig == nil {
 		return false
 	}
 	cache, ok := databaseConfig["cache"].(map[string]any)
@@ -6557,12 +6826,12 @@ func removeLegacyDatabaseCacheSwitches(doc map[string]any) bool {
 }
 
 func migrateLegacyDNSProvider(doc map[string]any) bool {
-	server, ok := doc["server"].(map[string]any)
-	if !ok {
-		return false
+	server, _ := doc["server"].(map[string]any)
+	sslConfig, _ := doc["ssl"].(map[string]any)
+	if sslConfig == nil && server != nil {
+		sslConfig, _ = server["ssl"].(map[string]any)
 	}
-	sslConfig, ok := server["ssl"].(map[string]any)
-	if !ok {
+	if sslConfig == nil {
 		return false
 	}
 	letsencrypt, _ := sslConfig["letsencrypt"].(map[string]any)
@@ -6596,12 +6865,14 @@ func migrateLegacyDNSProvider(doc map[string]any) bool {
 }
 
 func migrateSchedulerTaskKeys(doc map[string]any) bool {
-	server, ok := doc["server"].(map[string]any)
-	if !ok {
-		return false
+	server, _ := doc["server"].(map[string]any)
+	schedulerConfig, _ := doc["scheduler"].(map[string]any)
+	serverScheduler := false
+	if schedulerConfig == nil && server != nil {
+		schedulerConfig, _ = server["scheduler"].(map[string]any)
+		serverScheduler = schedulerConfig != nil
 	}
-	schedulerConfig, ok := server["scheduler"].(map[string]any)
-	if !ok {
+	if schedulerConfig == nil {
 		return false
 	}
 	tasks, ok := schedulerConfig["tasks"].(map[string]any)
@@ -6612,19 +6883,37 @@ func migrateSchedulerTaskKeys(doc map[string]any) bool {
 		"enabled": true, "schedule": true, "retry_on_fail": true,
 		"retry_delay": true, "timeout": true,
 	}
-	changed := false
+	changed := true
+	delete(schedulerConfig, "tasks")
 	for taskID, raw := range tasks {
 		task, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
+		if !builtInScheduleIDs[taskID] {
+			log.Printf("[config] WARNING: unknown scheduler task %q was preserved in the configuration backup", taskID)
+			continue
+		}
+		canonicalTask, _ := schedulerConfig[taskID].(map[string]any)
+		if canonicalTask == nil {
+			canonicalTask = map[string]any{}
+		}
 		for key := range task {
 			if !allowed[key] {
 				delete(task, key)
-				changed = true
 				log.Printf("[config] WARNING: removed unsupported server.scheduler.tasks.%s.%s key", taskID, key)
 			}
 		}
+		for key, value := range task {
+			if _, exists := canonicalTask[key]; !exists {
+				canonicalTask[key] = value
+			}
+		}
+		schedulerConfig[taskID] = canonicalTask
+		changed = true
+	}
+	if serverScheduler {
+		server["scheduler"] = schedulerConfig
 	}
 	return changed
 }
@@ -6666,37 +6955,33 @@ func migrateLegacySchedules(doc map[string]any) bool {
 	if bad {
 		log.Printf("[config] WARNING: unknown or malformed server.schedule entries were preserved in server.yml.bak")
 	}
-	schedulerConfig, _ := server["scheduler"].(map[string]any)
-	if schedulerConfig == nil {
-		schedulerConfig = map[string]any{}
-	}
-	tasks, _ := schedulerConfig["tasks"].(map[string]any)
-	if tasks == nil {
-		tasks = map[string]any{}
+	canonicalScheduler, _ := doc["scheduler"].(map[string]any)
+	if canonicalScheduler == nil {
+		canonicalScheduler = map[string]any{}
 	}
 	for id, value := range valid {
-		task, _ := tasks[id].(map[string]any)
+		task, _ := canonicalScheduler[id].(map[string]any)
 		if task == nil {
 			task = map[string]any{}
 		}
 		if _, exists := task["schedule"]; !exists {
 			task["schedule"] = value
 		}
-		tasks[id] = task
+		canonicalScheduler[id] = task
 	}
-	schedulerConfig["tasks"] = tasks
-	server["scheduler"] = schedulerConfig
+	doc["scheduler"] = canonicalScheduler
 	delete(server, "schedule")
 	return true
 }
 
 func removeLegacyGeoIPSettings(doc map[string]any) bool {
-	server, ok := doc["server"].(map[string]any)
-	if !ok {
-		return false
+	server, _ := doc["server"].(map[string]any)
+	geoip, _ := doc["geoip"].(map[string]any)
+	legacy := geoip == nil && server != nil
+	if legacy {
+		geoip, _ = server["geoip"].(map[string]any)
 	}
-	geoip, ok := server["geoip"].(map[string]any)
-	if !ok {
+	if geoip == nil {
 		return false
 	}
 	changed := false
@@ -6707,7 +6992,11 @@ func removeLegacyGeoIPSettings(doc map[string]any) bool {
 		}
 	}
 	if len(geoip) == 0 {
-		delete(server, "geoip")
+		if legacy {
+			delete(server, "geoip")
+		} else {
+			delete(doc, "geoip")
+		}
 	}
 	return changed
 }
@@ -6745,6 +7034,7 @@ func removeLegacyRateLimitEnabled(doc map[string]any) bool {
 		remove(server["rate_limit"])
 	}
 	remove(doc["rate_limit"])
+	remove(doc["limit"])
 	return changed
 }
 
@@ -6814,16 +7104,16 @@ func validateReportsConfig(r *ReportsConfig) {
 // server.debug value; startup never fails on a bad debug setting.
 func validateDebugConfig(d *DebugConfig) {
 	if d.BlockProfileRate < 0 {
-		log.Printf("[config] WARNING: invalid server.debug.block_profile_rate %d, using default 1", d.BlockProfileRate)
+		log.Printf("[config] WARNING: invalid debug.block_profile_rate %d, using default 1", d.BlockProfileRate)
 		d.BlockProfileRate = 1
 	}
 	if d.MutexProfileFraction < 0 {
-		log.Printf("[config] WARNING: invalid server.debug.mutex_profile_fraction %d, using default 1", d.MutexProfileFraction)
+		log.Printf("[config] WARNING: invalid debug.mutex_profile_fraction %d, using default 1", d.MutexProfileFraction)
 		d.MutexProfileFraction = 1
 	}
 	if n, err := ParseSize(d.MaxBodyLogSize, -1); err != nil || n <= 0 {
 		if d.MaxBodyLogSize != "" {
-			log.Printf("[config] WARNING: invalid server.debug.max_body_log_size %q, using default 10KB", d.MaxBodyLogSize)
+			log.Printf("[config] WARNING: invalid debug.max_body_log_size %q, using default 10KB", d.MaxBodyLogSize)
 		}
 		d.MaxBodyLogSize = "10KB"
 	}
@@ -6836,7 +7126,7 @@ func validateRestoreLimits(r *RestoreConfig) {
 	def := RestoreConfig{MaxArchiveSize: "1G", MaxExpandedSize: "4G", MaxFiles: 10000, MaxFileSize: "512M", MaxRatio: 100}
 	fix := func(name string, v *string, d string) {
 		if n, err := ParseSize(*v, -1); err != nil || n <= 0 {
-			log.Printf("[config] WARNING: invalid server.restore.%s %q, using default %s", name, *v, d)
+			log.Printf("[config] WARNING: invalid restore.%s %q, using default %s", name, *v, d)
 			*v = d
 		}
 	}
@@ -6844,11 +7134,11 @@ func validateRestoreLimits(r *RestoreConfig) {
 	fix("max_expanded_size", &r.MaxExpandedSize, def.MaxExpandedSize)
 	fix("max_file_size", &r.MaxFileSize, def.MaxFileSize)
 	if r.MaxFiles < 1 {
-		log.Printf("[config] WARNING: invalid server.restore.max_files %d, using default %d", r.MaxFiles, def.MaxFiles)
+		log.Printf("[config] WARNING: invalid restore.max_files %d, using default %d", r.MaxFiles, def.MaxFiles)
 		r.MaxFiles = def.MaxFiles
 	}
 	if r.MaxRatio < 1 {
-		log.Printf("[config] WARNING: invalid server.restore.max_ratio %d, using default %d", r.MaxRatio, def.MaxRatio)
+		log.Printf("[config] WARNING: invalid restore.max_ratio %d, using default %d", r.MaxRatio, def.MaxRatio)
 		r.MaxRatio = def.MaxRatio
 	}
 }
@@ -6884,7 +7174,7 @@ func validateBackupRetention(r *BackupRetentionConfig) {
 	}
 }
 
-// CLIDistConfig is the server.cli block (PART 32 CLI Auto-Update).
+// CLIDistConfig is the cli block (PART 32 CLI Auto-Update).
 type CLIDistConfig struct {
 	BinaryDownload CLIBinaryDownloadConfig `yaml:"binary_download"`
 }
@@ -6892,7 +7182,8 @@ type CLIDistConfig struct {
 // CLIBinaryDownloadConfig gates GET /api/{api_version}/cli/binaries/{filename}. The default is a
 // public download so new users can install the CLI before they hold a token.
 type CLIBinaryDownloadConfig struct {
-	RequireAuth bool `yaml:"require_auth"`
+	Dir         string `yaml:"dir"`
+	RequireAuth bool   `yaml:"require_auth"`
 }
 
 // I18nConfig is the server.i18n block (PART 30 Configuration).
@@ -6918,7 +7209,7 @@ func validateI18n(c *I18nConfig) {
 	for _, l := range c.AvailableLanguages {
 		l = strings.ToLower(strings.TrimSpace(l))
 		if !known[l] {
-			log.Printf("[config] WARNING: unsupported server.i18n.available_languages entry %q ignored", l)
+			log.Printf("[config] WARNING: unsupported i18n.available_languages entry %q ignored", l)
 			continue
 		}
 		if !seen[l] {
@@ -6936,7 +7227,7 @@ func validateI18n(c *I18nConfig) {
 	c.AvailableLanguages = avail
 	c.DefaultLanguage = strings.ToLower(strings.TrimSpace(c.DefaultLanguage))
 	if !seen[c.DefaultLanguage] {
-		log.Printf("[config] WARNING: server.i18n.default_language %q not available, using en", c.DefaultLanguage)
+		log.Printf("[config] WARNING: i18n.default_language %q not available, using en", c.DefaultLanguage)
 		c.DefaultLanguage = "en"
 		if !seen["en"] {
 			c.DefaultLanguage = avail[0]
@@ -6951,7 +7242,7 @@ func validateI18n(c *I18nConfig) {
 		c.CookieName = "lang"
 	}
 	if age, ok := ownerCookieMaxAge(strings.TrimSpace(c.CookieMaxAge)); !ok || age <= 0 {
-		log.Printf("[config] WARNING: invalid server.i18n.cookie_max_age %q, using default 365d", c.CookieMaxAge)
+		log.Printf("[config] WARNING: invalid i18n.cookie_max_age %q, using default 365d", c.CookieMaxAge)
 		c.CookieMaxAge = "365d"
 	}
 }
@@ -6970,11 +7261,11 @@ func validateUpdate(u *UpdateConfig) {
 	if canon, ok := updater.NormalizeBranch(u.Branch); ok {
 		u.Branch = canon
 	} else {
-		log.Printf("[config] WARNING: invalid server.update.branch %q, using default stable", u.Branch)
+		log.Printf("[config] WARNING: invalid update.branch %q, using default stable", u.Branch)
 		u.Branch = "stable"
 	}
 	if u.DeferDays < 0 || u.DeferDays > 365 {
-		log.Printf("[config] WARNING: invalid server.update.defer_days %d (0-365), using default 0", u.DeferDays)
+		log.Printf("[config] WARNING: invalid update.defer_days %d (0-365), using default 0", u.DeferDays)
 		u.DeferDays = 0
 	}
 }

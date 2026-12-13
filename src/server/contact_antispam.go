@@ -386,14 +386,58 @@ func contactFieldValues(values url.Values) (map[string]string, bool) {
 }
 
 func standardContactFields() ([]string, []string) {
-	required := []string{"name", "email", "subject", "message", "type", "reported_url", "reason", "copyrighted_work", "good_faith", "accuracy", "signature", "request_kind", "csrf_token", "form_token", "website"}
+	required := []string{"name", "email", "subject", "message", "type", "csrf_token", "form_token", "website"}
 	allowed := []string{"name", "email", "subject", "message", "type", "reported_url", "reason", "copyrighted_work", "good_faith", "accuracy", "signature", "request_kind", "csrf_token", "form_token", "website", "captcha", "captcha_token", "captcha_id", "captcha_answer", "g-recaptcha-response", "h-captcha-response", "step", "review_token", "confirmed"}
 	return required, allowed
 }
 
+func standardContactShapeError(fields map[string]string) string {
+	required, allowed := standardContactFields()
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, key := range allowed {
+		allowedSet[key] = struct{}{}
+	}
+	for key := range fields {
+		if _, ok := allowedSet[key]; !ok {
+			return "shape"
+		}
+	}
+	for _, key := range required {
+		if _, ok := fields[key]; !ok {
+			return "shape"
+		}
+	}
+	conditional := map[string][]string{
+		"abuse":   {"reported_url", "reason"},
+		"dmca":    {"reported_url", "copyrighted_work", "good_faith", "accuracy", "signature"},
+		"privacy": {"request_kind"},
+	}
+	typeFields, ok := conditional[fields["type"]]
+	if !ok {
+		return "shape"
+	}
+	allowedForType := map[string]struct{}{
+		"name": {}, "email": {}, "subject": {}, "message": {}, "type": {}, "csrf_token": {}, "form_token": {}, "website": {},
+		"captcha": {}, "captcha_token": {}, "captcha_response": {}, "captcha_id": {}, "captcha_answer": {},
+		"g-recaptcha-response": {}, "h-captcha-response": {}, "step": {}, "review_token": {}, "confirmed": {},
+	}
+	for _, key := range typeFields {
+		allowedForType[key] = struct{}{}
+		if _, ok := fields[key]; !ok {
+			return "shape"
+		}
+	}
+	for key := range fields {
+		if _, ok := allowedForType[key]; !ok {
+			return "shape"
+		}
+	}
+	return ""
+}
+
 func securityContactShapeError(fields map[string]string) string {
 	required := []string{"name", "email", "type", "form_token", "website", "csrf_token", "security_id", "researcher_gpg", "component", "component_other", "endpoint", "severity", "summary", "steps", "impact", "suggested_fix", "disclosure_days", "credit_preference", "credit_name", "agreement"}
-	allowed := append(append([]string{}, required...), "good_faith", "accuracy", "cve_requested", "captcha", "captcha_token", "captcha_id", "captcha_answer", "g-recaptcha-response", "h-captcha-response", "step", "review_token", "confirmed")
+	allowed := append(append([]string{}, required...), "good_faith", "accuracy", "cve_requested", "captcha_response", "captcha_id", "captcha_answer", "step", "review_token", "confirmed")
 	allowedSet := make(map[string]struct{}, len(allowed))
 	for _, key := range allowed {
 		allowedSet[key] = struct{}{}
@@ -459,9 +503,8 @@ func standardContactAPIFields(req contactRequest) map[string]string {
 		"good_faith": strconv.FormatBool(req.GoodFaith), "accuracy": strconv.FormatBool(req.Accuracy),
 		"signature": req.Signature, "request_kind": req.RequestKind,
 		"name": req.Name, "email": req.Email, "subject": req.Subject, "message": req.Message,
-		"form_token": req.FormToken, "website": req.Website, "captcha": req.Captcha,
-		"captcha_token": req.CaptchaToken, "captcha_id": req.CaptchaID, "captcha_answer": req.CaptchaAnswer, "g-recaptcha-response": req.RecaptchaResponse,
-		"h-captcha-response": req.HCaptchaResponse,
+		"form_token": req.FormToken, "website": "", "captcha_response": req.CaptchaResponse,
+		"captcha_id": req.CaptchaID, "captcha_answer": req.CaptchaAnswer,
 	}
 }
 
@@ -470,13 +513,12 @@ func securityContactAPIFields(req contactRequest) map[string]string {
 		"step": req.Step, "review_token": req.ReviewToken,
 		"confirmed": strconv.FormatBool(req.Confirmed),
 		"type":      req.Type,
-		"name":      req.Name, "email": req.Email, "form_token": req.FormToken, "website": req.Website,
+		"name":      req.Name, "email": req.Email, "form_token": req.FormToken, "website": "",
 		"security_id": req.SecurityID, "researcher_gpg": req.ResearcherGPG, "component": req.Component,
 		"component_other": req.ComponentOther, "endpoint": req.Endpoint, "severity": req.Severity,
 		"summary": req.Summary, "steps": req.Steps, "impact": req.Impact,
 		"suggested_fix": req.SuggestedFix, "credit_preference": req.CreditPreference,
-		"credit_name": req.CreditName, "captcha": req.Captcha, "captcha_token": req.CaptchaToken, "captcha_id": req.CaptchaID, "captcha_answer": req.CaptchaAnswer,
-		"g-recaptcha-response": req.RecaptchaResponse, "h-captcha-response": req.HCaptchaResponse,
+		"credit_name": req.CreditName, "captcha_response": req.CaptchaResponse, "captcha_id": req.CaptchaID, "captcha_answer": req.CaptchaAnswer,
 		"cve_requested": strconv.FormatBool(req.CVERequested), "agreement": strconv.FormatBool(req.Agreement),
 		"disclosure_days": strconv.Itoa(req.DisclosureDays),
 	}

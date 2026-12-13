@@ -28,10 +28,11 @@ const ns = "cairnbin"
 const (
 	ServicePrometheus = "prometheus"
 	ServiceGrafana    = "grafana"
+	ServiceLoki       = "loki"
 )
 
 // metricServices is the canonical service order, used for startup logging.
-var metricServices = []string{ServicePrometheus, ServiceGrafana}
+var metricServices = []string{ServicePrometheus, ServiceGrafana, ServiceLoki}
 
 // Default histogram buckets, used when the config supplies no override.
 var (
@@ -365,7 +366,7 @@ func RecordRemoteLogDropped() { RemoteLogDroppedTotal.Inc() }
 // Collector bundles scrape-time collection dependencies.
 type Collector struct {
 	startTime time.Time
-	// serviceTokens maps a metrics service name ("prometheus" or "grafana")
+	// serviceTokens maps a metrics service name ("prometheus", "grafana" or "loki")
 	// to its bearer token. An empty token disables that service: its
 	// endpoints answer 403 with an empty body. PART 20 forbids an
 	// unauthenticated default, so every service requires a token unless
@@ -374,6 +375,7 @@ type Collector struct {
 	// allowUnauthenticated is the firewalled-internal-networks escape hatch
 	// that skips token checks for every metrics service.
 	allowUnauthenticated bool
+	lokiStatusProvider   func() any
 	// tracks accumulated GC pause nanoseconds between scrapes
 	lastPauseTotalNs uint64
 
@@ -700,6 +702,9 @@ func (c *Collector) ServiceHandler(service string) http.Handler {
 		case ServiceGrafana:
 			c.serveGrafana(w, r)
 			return
+		case ServiceLoki:
+			c.serveLokiStatus(w, r)
+			return
 		}
 
 		// Collect runtime metrics just before scrape.
@@ -707,6 +712,27 @@ func (c *Collector) ServiceHandler(service string) http.Handler {
 
 		inner.ServeHTTP(w, r)
 	})
+}
+
+// SetLokiStatusProvider connects the read-only endpoint to the logging
+// manager's in-memory queue status. It must never perform a network probe.
+func (c *Collector) SetLokiStatusProvider(provider func() any) {
+	c.lokiStatusProvider = provider
+}
+
+func (c *Collector) serveLokiStatus(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	status := any(map[string]any{
+		"enabled": false, "state": "disabled", "queue_depth": 0,
+		"last_success_at": nil, "last_failure_code": nil,
+	})
+	if c.lokiStatusProvider != nil {
+		status = c.lokiStatusProvider()
+	}
+	if err := json.NewEncoder(w).Encode(status); err != nil {
+		log.Printf("metric: encode loki delivery status: %v", err)
+	}
 }
 
 // serveGrafana writes the importable dashboard definition as JSON. The

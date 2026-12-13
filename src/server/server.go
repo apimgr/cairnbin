@@ -24,7 +24,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-
 	"net/http/pprof"
 	"net/url"
 	"os"
@@ -44,6 +43,7 @@ import (
 	"github.com/apimgr/cairnbin/src/cache"
 	"github.com/apimgr/cairnbin/src/common/browsercookie"
 	"github.com/apimgr/cairnbin/src/common/buildinfo"
+	"github.com/apimgr/cairnbin/src/common/domainutil"
 	"github.com/apimgr/cairnbin/src/common/email"
 	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/i18n"
@@ -861,7 +861,9 @@ func makeI2PConfig(cfg config.I2PConfig, configDir, dataDir, logDir string) i2p.
 }
 
 func makeTorConfig(cfg config.TorConfig, configDir, dataDir, logDir string) tor.Config {
+	enabled := cfg.Enabled
 	return tor.Config{
+		Enabled:                   &enabled,
 		Binary:                    cfg.Binary,
 		UseNetwork:                cfg.UseNetwork,
 		MaxCircuits:               cfg.MaxCircuits,
@@ -964,6 +966,10 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	s.swaggerHandler.SetPageRenderer(func(w http.ResponseWriter, r *http.Request, title, lead, section, content string) {
 		data := s.pageData()
 		data["ViewerTitle"], data["ViewerLead"], data["ViewerSection"], data["ViewerContent"] = title, lead, section, template.HTML(content)
+		data["ViewerTool"] = "swagger"
+		if httputil.IsTextBrowser(r) {
+			data["ViewerTool"] = "text"
+		}
 		s.renderTemplate(w, r, "docs_viewer.html", data)
 	})
 	s.mcpHandler = mcp.New(mcp.Config{
@@ -976,6 +982,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		Scope:         func(r *http.Request) string { return ownerTokenScopeFromContext(r.Context()) },
 	})
 	s.graphqlHandler = graphql.New(db, cfg.Web.SiteTitle)
+	s.graphqlHandler.SetAPIVersion(s.apiVersion())
 	s.graphqlHandler.SetRuntimeCSSURLResolver(s.runtimeCSSAssetURL)
 	s.graphqlHandler.SetContentRestriction(func(r *http.Request, id string) bool {
 		return s.geoipDB != nil && s.geoipDB.ContentRestricted(r, "paste", id)
@@ -986,18 +993,22 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	s.graphqlHandler.SetPageRenderer(func(w http.ResponseWriter, r *http.Request, title, lead, section, content string) {
 		data := s.pageData()
 		data["ViewerTitle"], data["ViewerLead"], data["ViewerSection"], data["ViewerContent"] = title, lead, section, template.HTML(content)
+		data["ViewerTool"] = "graphql"
+		if httputil.IsTextBrowser(r) {
+			data["ViewerTool"] = "text"
+		}
 		s.renderTemplate(w, r, "docs_viewer.html", data)
 	})
 	s.metricsCollector = metric.NewWithOptions(metric.Options{
 		Version:   version,
 		Commit:    commitID,
 		BuildDate: buildDate,
-		Token:     cfg.Server.Metrics.Token,
 		ServiceTokens: map[string]string{
-			metric.ServicePrometheus: cfg.Server.Metrics.Auth.Tokens.Prometheus,
-			metric.ServiceGrafana:    cfg.Server.Metrics.Auth.Tokens.Grafana,
+			metric.ServicePrometheus: cfg.Server.Metrics.Prometheus.Token,
+			metric.ServiceGrafana:    cfg.Server.Metrics.Grafana.Token,
+			metric.ServiceLoki:       cfg.Server.Metrics.Loki.Token.Pull,
 		},
-		AllowUnauthenticated: cfg.Server.Metrics.Auth.AllowUnauthenticated,
+		AllowUnauthenticated: cfg.Server.Metrics.AllowUnauthenticated,
 		StartTime:            s.startTime,
 		IncludeSystem:        cfg.Server.Metrics.IncludeSystem,
 		IncludeRuntime:       cfg.Server.Metrics.IncludeRuntime,
@@ -1287,9 +1298,6 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 			}
 			return template.HTML(i18n.TranslateFormat(lang, key, escaped))
 		},
-		"i18njs": func(lang string) template.JS {
-			return template.JS(i18n.JSBundle(lang))
-		},
 		"markdown": func(s string) template.HTML {
 			return renderMarkdown(s)
 		},
@@ -1303,15 +1311,14 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		"trackingEnabled": func() bool {
 			return s.liveCfg().Server.Tracking.Enabled()
 		},
-		"trackingScript": func() template.HTML {
-			return renderTrackingScript(s.liveCfg().Server.Tracking)
+		"trackingScript": func(tracking config.TrackingConfig, prefix string) template.HTML {
+			return renderTrackingScript(tracking, prefix)
 		},
-		"consentConfig": func(lang string) template.JS {
-			return renderConsentConfig(s.liveCfg(), lang)
+		"trackingNoscript": func(tracking config.TrackingConfig) template.HTML {
+			return renderTrackingNoscript(tracking)
 		},
 		// consentInfo exposes the same consent configuration as plain Go values
 		// (rather than a JSON literal) for the no-JS <noscript> consent form
-		// (AI.md 25598), which cannot execute app.js to read pb-consent-data.
 		"consentInfo": func(lang string) consentClientConfig {
 			return buildConsentClientConfig(s.liveCfg(), lang)
 		},
@@ -1521,7 +1528,6 @@ func (s *Server) OnConfigChange(next *config.Config) {
 					log.Printf("i2p: config reload failed: %v", err)
 				} else if s.i2pManager.Running() {
 					s.startI2PMonitor()
-					s.persistB32Address()
 				}
 			}
 		}
@@ -1789,6 +1795,7 @@ func (s *Server) UpdateGeoIP() error {
 	}
 	err := s.geoipDB.Update()
 	s.datasetChecks.Refresh(time.Now())
+	s.refreshMetadataCache()
 	return err
 }
 
@@ -2005,7 +2012,7 @@ func (s *Server) setupRoutes() {
 	// RealIP (custom) — extract real client IP from trusted X-Forwarded-For /
 	//   CF-Connecting-IP / True-Client-IP / X-Client-IP headers (PART 12)
 	// Recoverer (chi) — panic recovery
-	//  1. URLNormalize — trailing slash redirect (file-extension paths exempt)
+	//  1. URLNormalize — collapse repeated slashes, then redirect trailing slashes
 	//  2. RequestID — attach/propagate the trace ID before anything can log
 	//  3. PathSecurity — block path traversal, normalize double slashes
 	//  4. SecurityHeaders (+ SecFetch, CSRF, CORS) — add response headers
@@ -2019,11 +2026,11 @@ func (s *Server) setupRoutes() {
 	r.Use(s.domainObserveMiddleware)
 	r.Use(s.recoverer)
 	r.Use(s.seoIndexMiddleware)
-	r.Use(middleware.CleanPath)
+	r.Use(s.urlNormalizeMiddleware)
 	r.Use(s.noTrailingSlash)
 	r.Use(s.requestIDMiddleware)
-	r.Use(s.authFailureFloorMiddleware)
 	r.Use(s.pathSecurityMiddleware)
+	r.Use(s.authFailureFloorMiddleware)
 	r.Use(s.securityHeadersMiddleware)
 	r.Use(s.secFetchMiddleware)
 	r.Use(s.maxRequestBodyMiddleware)
@@ -2185,6 +2192,7 @@ func (s *Server) setupRoutes() {
 	r.Get("/server/help", s.handleHelp)
 	r.Get("/server/help/mcp", s.handleHelpMCP)
 	r.Get("/server/privacy", s.handlePrivacy)
+	r.Get("/server/tracking.js", s.handleTrackingJS)
 	// CCPA "Do Not Sell" opt-out toggle — sets/clears the ccpa_opt_out cookie
 	// (PART 31). Only meaningful when server.privacy.data.sold is true.
 	r.Post("/server/ccpa", s.handleCCPAOptOut)
@@ -2327,7 +2335,7 @@ func (s *Server) setupRoutes() {
 	r.Route("/api/"+s.apiVersion(), func(r chi.Router) {
 		r.Get("/", s.handleAPIInfo)
 		r.Get("/homepage", s.handleHomepageAPI)
-		// CLI binary distribution (PART 32): public unless server.cli.binary_download.require_auth.
+		// CLI binary distribution (PART 32): public unless cli.binary_download.require_auth.
 		r.Get("/cli/binaries/{filename}", s.handleCLIBinary)
 
 		// Native REST API (PART 14): plural resource routes only; no singular forms.
@@ -2476,6 +2484,20 @@ func (s *Server) setupRoutes() {
 
 	// ── Paste view — catch-all (must be last) ────────────────────────────────
 	r.Get("/{id}", s.maybeReadRateLimit(s.handleViewPaste))
+}
+
+// urlNormalizeMiddleware collapses repeated slashes without cleaning dot
+// segments, leaving traversal detection to pathSecurityMiddleware.
+func (s *Server) urlNormalizeMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for strings.Contains(r.URL.Path, "//") {
+			r.URL.Path = strings.ReplaceAll(r.URL.Path, "//", "/")
+		}
+		if routeCtx := chi.RouteContext(r.Context()); routeCtx != nil {
+			routeCtx.RoutePath = r.URL.Path
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) seoIndexMiddleware(next http.Handler) http.Handler {
@@ -2679,11 +2701,8 @@ func (s *Server) txtExtensionMiddleware(next http.Handler) http.Handler {
 			stripped.RawPath = ""
 			r2 := httputil.WithTxtExtension(r)
 			r2.URL = &stripped
-			// middleware.CleanPath (registered earlier in the chain) already
-			// cached the pre-strip path onto the route context's RoutePath;
-			// chi's router reads that cached value instead of r.URL.Path, so
-			// it must be updated here too or routing still 404s on the
-			// original .txt-suffixed path.
+			// URL normalization runs before routing; update chi's cached route
+			// path too so it does not retain the original .txt suffix.
 			if rctx := chi.RouteContext(r2.Context()); rctx != nil {
 				rctx.RoutePath = stripped.Path
 			}
@@ -2723,7 +2742,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 
 // resolveCORSAllowList resolves the effective CORS allow-list per PART 16's
 // resolution order:
-//  1. Explicit config (server.cors.allowed_origins). A single "" entry
+//  1. Explicit config (web.cors). A single "" entry
 //     disables CORS headers entirely and stops resolution.
 //  2. DOMAIN env entries (comma-separated; first is primary for FQDN
 //     purposes, but every hostname becomes an allowed https:// origin here).
@@ -2918,6 +2937,18 @@ func (s *Server) buildCSP(r *http.Request) (header string, reportOnly bool) {
 		}
 		if csp.FrameSrcOverride == "" {
 			frameSrc += frameExtra
+		}
+	}
+	if s.checkTrackingAllowed(r) && !s.isOverlayRequest(r) {
+		scriptHost, connectHost, imageHost := trackingCSPHosts(cfg.Server.Tracking)
+		if csp.ScriptSrcOverride == "" && scriptHost != "" {
+			scriptSrc += " " + scriptHost
+		}
+		if csp.ConnectSrcOverride == "" && connectHost != "" {
+			connectSrc += " " + connectHost
+		}
+		if csp.ImgSrcOverride == "" && imageHost != "" {
+			imgSrc += " " + imageHost
 		}
 	}
 	// /emb/{id} is the frame-ancestors allow-listed endpoint (PART 11) — it is
@@ -3170,6 +3201,7 @@ func (s *Server) mountMetricsServices(r chi.Router, base string, withBare bool) 
 
 	r.Method(http.MethodGet, base+"/prometheus", handlerFor(metric.ServicePrometheus))
 	r.Method(http.MethodGet, base+"/grafana", handlerFor(metric.ServiceGrafana))
+	r.Method(http.MethodGet, base+"/loki", handlerFor(metric.ServiceLoki))
 
 	// Catch-all for the service segment so an unknown name 404s with the
 	// canonical PART 14 envelope instead of chi's bare-text default.
@@ -3831,7 +3863,6 @@ func (s *Server) startI2PManager() {
 	}
 	if running {
 		s.startI2PMonitor()
-		s.persistB32Address()
 	}
 }
 
@@ -4426,7 +4457,7 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		},
 		Uptime:      formatUptime(time.Since(s.startTime)),
 		Mode:        appMode,
-		Timestamp:   time.Now().UTC(),
+		Timestamp:   time.Now().UTC().Truncate(time.Second),
 		Maintenance: maint,
 		Features: FeaturesInfo{
 			Tor:      torInfo,
@@ -4522,7 +4553,10 @@ func exposedOverlayHostname(hostname string, running, expose bool) string {
 
 // formatUptime converts a duration to a human-readable string like "2d 5h 30m".
 func formatUptime(d time.Duration) string {
-	d = d.Round(time.Minute)
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	d = d.Truncate(time.Minute)
 	days := int(d.Hours()) / 24
 	hours := int(d.Hours()) % 24
 	mins := int(d.Minutes()) % 60
@@ -5696,6 +5730,13 @@ func (s *Server) contactData(r *http.Request) map[string]interface{} {
 		"CaptchaScript":    map[string]string{"recaptcha": "https://www.google.com/recaptcha/api.js", "hcaptcha": "https://js.hcaptcha.com/1/api.js"}[s.contactCaptchaProvider(r)],
 		"ContactFormToken": s.issueContactFormToken(time.Now(), contactAntispam(cfg)),
 	}
+	securityMode, _ := data["SecurityMode"].(bool)
+	if !securityMode {
+		requestedType := strings.TrimSpace(r.URL.Query().Get("type"))
+		if requestedType == "abuse" || requestedType == "dmca" || requestedType == "privacy" {
+			data["FormType"] = requestedType
+		}
+	}
 	if pc.Enabled {
 		if cap, err := s.generateSimpleCaptcha(); err == nil {
 			data["CaptchaQuestion"] = cap.Question
@@ -5771,11 +5812,6 @@ func (s *Server) handleContactPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields, singleValues := contactFieldValues(r.PostForm)
-	for _, key := range []string{"good_faith", "accuracy"} {
-		if _, ok := fields[key]; !ok {
-			fields[key] = "0"
-		}
-	}
 	step := strings.TrimSpace(r.PostFormValue("step"))
 	if step == "" {
 		step = "submit"
@@ -5916,8 +5952,7 @@ func (s *Server) handleContactPost(w http.ResponseWriter, r *http.Request) {
 			Result:   audit.ResultFailure,
 		})
 	}
-	requiredFields, allowedFields := standardContactFields()
-	if !singleValues || contactShapeError(fields, requiredFields, allowedFields) != "" {
+	if !singleValues || standardContactShapeError(fields) != "" {
 		s.recordContactBlock(contactAntispam(cfg), r, "shape", false, time.Now())
 		data["ContactError"] = "Invalid form submission."
 		w.WriteHeader(http.StatusBadRequest)
@@ -6309,6 +6344,9 @@ func offlineVariant(theme, lang string, r *http.Request) string {
 // checkTrackingAllowed reports whether analytics may be injected for this
 // request: the cookie_consent cookie grants analytics AND tracking is configured.
 func (s *Server) checkTrackingAllowed(r *http.Request) bool {
+	if s.isOverlayRequest(r) {
+		return false
+	}
 	// Sec-GPC: 1 is an opt-out of behavioral analytics regardless of any
 	// stored consent (PART 11 "Privacy Signal Headers").
 	if privacyOptOut(r) {
@@ -6316,6 +6354,24 @@ func (s *Server) checkTrackingAllowed(r *http.Request) bool {
 	}
 	st, ok := priorConsentState(r)
 	return ok && st.Analytics && s.liveCfg().Server.Tracking.Enabled()
+}
+
+func (s *Server) handleTrackingJS(w http.ResponseWriter, r *http.Request) {
+	cfg := s.liveCfg().Server.Tracking
+	if !s.checkTrackingAllowed(r) {
+		http.NotFound(w, r)
+		return
+	}
+	body := trackingScriptBody(cfg)
+	if body == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Vary", "Cookie, Sec-GPC")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
 }
 
 // priorConsentState parses the visitor's existing cookie_consent cookie, if
@@ -7337,6 +7393,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	if data == nil {
 		data = make(map[string]interface{})
 	}
+	data["IsTextBrowser"] = httputil.IsTextBrowser(r)
 	// Inject the request path so nav.tmpl can mark the active nav-link
 	data["CurrentPath"] = r.URL.Path
 	s.addPublicNavData(data)
@@ -7378,6 +7435,16 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	// the base layout's no-JS consent form only renders while a decision is still
 	// outstanding, matching the JS banner's own show/hide behavior (AI.md 25598).
 	data["HasConsented"] = hasConsentCookie(r)
+	consent := buildConsentClientConfig(s.liveCfg(), lang)
+	data["ConsentPreferences"] = consent.DefaultPreferences
+	data["ConsentAnalytics"] = consent.DefaultAnalytics
+	data["ConsentAnalyticsConfigured"] = s.liveCfg().Server.Tracking.Enabled()
+	if prior, ok := priorConsentState(r); ok {
+		data["ConsentPreferences"] = prior.Preferences
+		data["ConsentAnalytics"] = prior.Analytics
+	}
+	tracking := s.liveCfg().Server.Tracking
+	data["Tracking"] = &tracking
 	// Tracking markup is only emitted when the visitor consented to analytics
 	// and server.tracking is configured (AI.md CheckTrackingAllowed).
 	data["TrackingAllowed"] = s.checkTrackingAllowed(r)
@@ -7480,6 +7547,7 @@ func (s *Server) renderTemplateToString(r *http.Request, name string, data map[s
 	if data == nil {
 		data = make(map[string]interface{})
 	}
+	data["IsTextBrowser"] = httputil.IsTextBrowser(r)
 	data["CurrentPath"] = r.URL.Path
 	s.addPublicNavData(data)
 	data["PreferencesConsentRequired"] = r.URL.Query().Get("consent_required") == "1"
@@ -7868,26 +7936,6 @@ func (s *Server) captureOnionAddress() {
 	}
 }
 
-// persistB32Address writes the .b32.i2p address to server.i2p.b32_address on
-// the first successful I2P bootstrap (PART 31.2). The stored address enables I2P
-// request detection (baseURL priority 0, contact-email privacy rules).
-// Runs in Run() before HTTP serving starts, so writing s.cfg here is
-// race-free. Already-set addresses are never overwritten.
-func (s *Server) persistB32Address() {
-	b32 := strings.TrimSpace(s.I2PAddress())
-	if b32 == "" || strings.TrimSpace(s.cfg.Server.I2P.B32Address) != "" {
-		return
-	}
-	s.cfg.Server.I2P.B32Address = b32
-	if live := s.liveCfg(); live != s.cfg {
-		live.Server.I2P.B32Address = b32
-	}
-	cfgPath := filepath.Join(s.configDir, "server.yml")
-	if err := config.SetB32Address(cfgPath, b32); err != nil {
-		log.Printf("i2p: persisting b32 address to %s failed: %v", cfgPath, err)
-	}
-}
-
 // torRequestOnion returns the runtime onion hostname when the request
 // arrived via the Tor hidden service — the request Host (after port
 // stripping) matches the hostname read from the Tor HiddenServiceDir (PART 12).
@@ -7917,16 +7965,18 @@ func (s *Server) isOverlayRequest(r *http.Request) bool {
 	return s.torRequestOnion(r) != "" || s.i2pRequestB32(r) != ""
 }
 
-// i2pRequestB32 returns the configured .b32.i2p address when the request
+// i2pRequestB32 returns the runtime .b32.i2p address when the request
 // arrived via the I2P eepsite — the request Host (after port stripping)
-// matches i2p.b32_address (PART 31.2 priority-0 I2P detection, same trust
-// chain as torRequestOnion). Returns "" for clearnet requests or when no
-// I2P address is configured (I2P disabled or not yet bootstrapped).
+// matches the provider's current address (PART 31.2 priority-0 I2P detection, same trust
+// chain as torRequestOnion). Returns "" for clearnet requests or before the
+// I2P provider publishes its runtime address.
 func (s *Server) i2pRequestB32(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	b32 := strings.TrimSpace(s.cfg.Server.I2P.B32Address)
+	s.overlayMu.RLock()
+	b32 := strings.TrimSpace(s.i2pHostname)
+	s.overlayMu.RUnlock()
 	if b32 == "" {
 		return ""
 	}
@@ -8271,6 +8321,113 @@ func (s *Server) reloadBlocklistsWithConfig(cfg *config.Config) {
 	s.blocklistFingerprint = fingerprint
 	s.blocklistCacheMu.Unlock()
 	s.datasetChecks.Refresh(time.Now())
+	s.refreshMetadataCache()
+}
+
+func (s *Server) refreshMetadataCache() {
+	if s.cacheStore == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	blocklists, err := s.blocklistSummary()
+	if err != nil {
+		log.Printf("cache: refresh security:blocklist metadata: %v", err)
+	} else if data, marshalErr := json.Marshal(blocklists); marshalErr != nil {
+		log.Printf("cache: encode security:blocklist metadata: %v", marshalErr)
+	} else if setErr := s.cacheStore.Set(ctx, "security:blocklist", string(data), time.Hour); setErr != nil {
+		log.Printf("cache: write security:blocklist metadata: %v", setErr)
+	}
+
+	databases := make([]geoip.DatabaseInfo, 0)
+	if s.geoipDB != nil {
+		databases = s.geoipDB.GetDatabaseInfo()
+	}
+	data, err := json.Marshal(map[string]any{"databases": databases})
+	if err != nil {
+		log.Printf("cache: encode geoip:info metadata: %v", err)
+		return
+	}
+	if err := s.cacheStore.Set(ctx, "geoip:info", string(data), 7*24*time.Hour); err != nil {
+		log.Printf("cache: write geoip:info metadata: %v", err)
+	}
+}
+
+func (s *Server) blocklistSummary() (map[string]any, error) {
+	cfg := s.liveCfg()
+	dir := s.blocklistDir(cfg)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	sources := make([]map[string]any, 0)
+	totalRules := 0
+	sourceTypes := make(map[string]string, len(cfg.Server.Security.Blocklists.ExtraSources))
+	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
+		if source.ValidID() && source.IsEnabled() && (source.Type == "ip" || source.Type == "domain") {
+			sourceTypes[source.ID] = source.Type
+		}
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		contents, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		sourceID := strings.TrimSuffix(entry.Name(), ".txt")
+		ruleCount := countBlocklistRules(string(contents), sourceTypes[sourceID])
+		updatedAt := time.Time{}
+		stamp := strings.TrimSuffix(entry.Name(), ".txt") + ".last_updated"
+		stampData, stampErr := os.ReadFile(filepath.Join(dir, stamp))
+		if stampErr == nil {
+			updatedAt, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(stampData)))
+		}
+		if updatedAt.IsZero() {
+			fileInfo, statErr := entry.Info()
+			if statErr != nil {
+				return nil, statErr
+			}
+			updatedAt = fileInfo.ModTime().UTC()
+		}
+		sources = append(sources, map[string]any{
+			"id":         sourceID,
+			"rule_count": ruleCount,
+			"updated_at": updatedAt.UTC().Format(time.RFC3339),
+		})
+		totalRules += ruleCount
+	}
+	return map[string]any{"sources": sources, "total_rules": totalRules}, nil
+}
+
+func countBlocklistRules(contents, sourceType string) int {
+	count := 0
+	for _, line := range strings.Split(contents, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if comment := strings.IndexAny(line, "; \t"); comment >= 0 {
+			line = line[:comment]
+		}
+		if sourceType == "domain" {
+			if _, ok := domainutil.NormalizeEntry(line); ok {
+				count++
+			}
+			continue
+		}
+		if strings.Contains(line, "/") {
+			if _, _, err := net.ParseCIDR(line); err == nil {
+				count++
+			}
+		} else if net.ParseIP(line) != nil {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Server) RefreshDatasetChecks() {

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	httpretry "github.com/apimgr/cairnbin/src/common/retry"
 )
 
 // PasteListItem represents a single paste entry in the list view.
@@ -37,14 +39,30 @@ const apiVersion = "v1"
 
 // apiClient is a lightweight HTTP client used by the GUI API helpers.
 type apiClient struct {
-	server string
-	lang   string
-	token  string
+	server     string
+	lang       string
+	token      string
+	retries    int
+	retryDelay time.Duration
+	timeout    time.Duration
+}
+
+var (
+	apiRetryAttempts = 3
+	apiRetryDelay    = time.Second
+	apiTimeout       = 30 * time.Second
+)
+
+// SetRequestPolicy applies the resolved cli.yml timeout and retry settings.
+func SetRequestPolicy(timeout time.Duration, attempts int, delay time.Duration) {
+	apiTimeout = timeout
+	apiRetryAttempts = attempts
+	apiRetryDelay = delay
 }
 
 // newAPIClient creates an apiClient with the given server base URL and language.
 func newAPIClient(server, lang string, token ...string) *apiClient {
-	a := &apiClient{server: server, lang: lang}
+	a := &apiClient{server: server, lang: lang, retries: apiRetryAttempts, retryDelay: apiRetryDelay, timeout: apiTimeout}
 	if len(token) > 0 {
 		a.token = token[0]
 	}
@@ -53,7 +71,7 @@ func newAPIClient(server, lang string, token ...string) *apiClient {
 
 // get performs a GET request, setting the standard GUI headers.
 func (a *apiClient) get(path string) (*http.Response, error) {
-	hc := &http.Client{Timeout: 15 * time.Second}
+	hc := &http.Client{Timeout: a.timeout}
 	req, err := http.NewRequest(http.MethodGet, a.server+path, nil)
 	if err != nil {
 		return nil, err
@@ -66,7 +84,12 @@ func (a *apiClient) get(path string) (*http.Response, error) {
 	if a.token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.token)
 	}
-	return hc.Do(req)
+	return httpretry.DoHTTP(hc, req, a.retries, a.retryDelay)
+}
+
+func (a *apiClient) do(req *http.Request) (*http.Response, error) {
+	hc := &http.Client{Timeout: a.timeout}
+	return httpretry.DoHTTP(hc, req, a.retries, a.retryDelay)
 }
 
 // fetchPastes retrieves a page of public pastes from the server.
@@ -125,7 +148,7 @@ func fetchPasteRawWithToken(server, lang, token, id string) (string, error) {
 
 // deletePaste sends a DELETE request to remove a paste using its delete token.
 func deletePaste(server, lang, id, token string) error {
-	hc := &http.Client{Timeout: 15 * time.Second}
+	a := newAPIClient(server, lang, token)
 	path := server + "/api/" + apiVersion + "/pastes/" + url.PathEscape(id)
 	req, err := http.NewRequest(http.MethodDelete, path, nil)
 	if err != nil {
@@ -137,7 +160,7 @@ func deletePaste(server, lang, id, token string) error {
 		req.Header.Set("Accept-Language", lang)
 	}
 
-	resp, err := hc.Do(req)
+	resp, err := a.do(req)
 	if err != nil {
 		return fmt.Errorf("%s: %w", t("err_delete"), err)
 	}

@@ -59,46 +59,16 @@ func graphqlThemeCSS() string {
 
 func writeGraphQLTheme(css *strings.Builder, root string, palette theme.ThemePalette) {
 	fmt.Fprintf(css, `%s .graphiql-container {
-  --graphiql-bg: %s;
-  --graphiql-surface: %s;
-  --graphiql-border: %s;
-  --graphiql-text: %s;
-  --graphiql-muted: %s;
-  --graphiql-accent: %s;
-  --graphiql-success: %s;
-  background: var(--graphiql-bg);
-  color: var(--graphiql-text);
+  --bg-canvas: %s;
+  --bg-elevated: %s;
+  --bg-overlay: %s;
+  --border-default: %s;
+  --fg-default: %s;
+  --fg-muted: %s;
+  --fg-subtle: %s;
+  --accent-orange: %s;
+  --accent-red: %s;
 }
-%s .graphiql-container .pane,
-%s .graphiql-container .schema-panel {
-  background: var(--graphiql-bg);
-  border-color: var(--graphiql-border);
-}
-%s .graphiql-container .pane-header,
-%s .graphiql-container .vars-pane {
-  background: var(--graphiql-surface);
-  color: var(--graphiql-text);
-  border-color: var(--graphiql-border);
-}
-%s .graphiql-container textarea,
-%s .graphiql-container .result-window,
-%s .graphiql-container .schema-panel pre {
-  background: var(--graphiql-surface);
-  color: var(--graphiql-text);
-  border-color: var(--graphiql-border);
-}
-%s .graphiql-container .pane-header span,
-%s .graphiql-container .schema-panel h3 { color: var(--graphiql-muted); }
-%s .graphiql-container .execute-button {
-  background: var(--graphiql-success);
-  color: var(--graphiql-bg);
-}
-%s .graphiql-container .toolbar-button {
-  background: var(--graphiql-surface);
-  color: var(--graphiql-text);
-  border-color: var(--graphiql-border);
-}
-%s .graphiql-container :focus-visible { outline-color: var(--graphiql-accent); }
-`, root, palette.Background, palette.Surface, palette.Border, palette.Foreground, palette.Muted, palette.Primary, palette.Success,
-		root, root, root, root, root, root, root, root, root, root, root, root)
+`, root, palette.Background, palette.Surface, palette.SurfaceAlt, palette.Border,
+		palette.Foreground, palette.Muted, palette.Muted, palette.Warning, palette.Error)
 }

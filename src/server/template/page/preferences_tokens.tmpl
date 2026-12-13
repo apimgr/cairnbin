@@ -33,15 +33,10 @@
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <button type="submit" class="btn btn-secondary">{{t .Lang "preferences.owner_reveal"}}</button>
           </form>
-          <button type="button" class="btn btn-secondary" popovertarget="rotate-primary">{{t .Lang "preferences.owner_rotate"}}</button>
-          <div id="rotate-primary" popover>
-            <p>{{t .Lang "preferences.owner_confirm_rotate_primary"}}</p>
-            <form method="post" action="{{ path "/server/preferences/token/rotate" }}">
-              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-              <button type="submit" class="btn btn-danger">{{t .Lang "preferences.owner_rotate"}}</button>
-            </form>
-            <button type="button" class="btn btn-secondary" popovertarget="rotate-primary" popovertargetaction="hide">{{t .Lang "common.cancel"}}</button>
-          </div>
+          <form method="post" action="{{ path "/server/preferences/token/rotate" }}" data-confirm="{{t .Lang "preferences.owner_confirm_rotate_primary"}}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <button type="submit" class="btn btn-danger">{{t .Lang "preferences.owner_rotate"}}</button>
+          </form>
         </div>
         {{end}}
       </section>
@@ -72,15 +67,10 @@
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                 <button type="submit" class="btn btn-secondary">{{t $.Lang "preferences.owner_reveal"}}</button>
               </form>
-              <button type="button" class="btn btn-secondary" popovertarget="rotate-token-{{.id}}">{{t $.Lang "preferences.owner_rotate"}}</button>
-              <div id="rotate-token-{{.id}}" popover>
-                <p>{{t $.Lang "preferences.owner_confirm_rotate"}}</p>
-                <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/rotate" .id) }}">
-                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_rotate"}}</button>
-                </form>
-                <button type="button" class="btn btn-secondary" popovertarget="rotate-token-{{.id}}" popovertargetaction="hide">{{t $.Lang "common.cancel"}}</button>
-              </div>
+              <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/rotate" .id) }}" data-confirm="{{t $.Lang "preferences.owner_confirm_rotate"}}">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_rotate"}}</button>
+              </form>
               <details class="stack">
                 <summary class="btn btn-secondary">{{t $.Lang "preferences.owner_rename"}}</summary>
                 <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/update" .id) }}">
@@ -105,15 +95,10 @@
                   <button type="submit" class="btn btn-secondary">{{t $.Lang "preferences.owner_save"}}</button>
                 </form>
               </details>
-              <button type="button" class="btn btn-danger" popovertarget="revoke-token-{{.id}}">{{t $.Lang "preferences.owner_revoke"}}</button>
-              <div id="revoke-token-{{.id}}" popover>
-                <p>{{t $.Lang "preferences.owner_confirm_revoke"}}</p>
-                <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/revoke" .id) }}">
-                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_revoke"}}</button>
-                </form>
-                <button type="button" class="btn btn-secondary" popovertarget="revoke-token-{{.id}}" popovertargetaction="hide">{{t $.Lang "common.cancel"}}</button>
-              </div>
+              <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/revoke" .id) }}" data-confirm="{{t $.Lang "preferences.owner_confirm_revoke"}}">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_revoke"}}</button>
+              </form>
             </div>
           </li>
           {{end}}
@@ -163,15 +148,10 @@
         <h2 id="owner-browser-heading">{{t .Lang "preferences.owner_browser_title"}}</h2>
         <p>{{t .Lang "preferences.owner_browser_saved"}}</p>
         <p>{{tf .Lang "preferences.owner_browser_keeps_resources" "resources" .ResourceLabelPlural}}</p>
-        <button type="button" class="btn btn-danger" popovertarget="forget-owner-token">{{t .Lang "paste.forget_token"}}</button>
-        <div id="forget-owner-token" popover>
-          <p>{{t .Lang "preferences.owner_confirm_forget"}}</p>
-          <form method="post" action="{{ path "/server/preferences/token/forget" }}">
-            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <button type="submit" class="btn btn-danger">{{t .Lang "paste.forget_token"}}</button>
-          </form>
-          <button type="button" class="btn btn-secondary" popovertarget="forget-owner-token" popovertargetaction="hide">{{t .Lang "common.cancel"}}</button>
-        </div>
+        <form method="post" action="{{ path "/server/preferences/token/forget" }}" data-confirm="{{t .Lang "preferences.owner_confirm_forget"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-danger">{{t .Lang "paste.forget_token"}}</button>
+        </form>
         <details class="stack">
           <summary>{{t .Lang "preferences.token_use_existing"}}</summary>
           <p>{{t .Lang "preferences.owner_restore_link_help"}}</p>
@@ -180,7 +160,7 @@
             <input type="hidden" name="return_to" value="{{.OwnerRestoreReturnTo}}">
             <div class="form-group">
               <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
-              <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off">
+              <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off" data-password-whitespace="{{t $.Lang "js.password_whitespace"}}">
             </div>
             <button type="submit" class="btn btn-primary">{{t .Lang "preferences.token_restore_action"}}</button>
           </form>
@@ -193,17 +173,13 @@
         <p>{{tf .Lang "preferences.owner_revoke_primary_summary" "linked" .OwnerLinkedTokenCount "resource_count" .OwnerResourceCount "resources" .ResourceLabelPlural}}</p>
         {{range .OwnerTokens}}
         {{if eq .kind "primary"}}
-        <button type="button" class="btn btn-danger" popovertarget="revoke-primary">{{t $.Lang "preferences.owner_revoke_primary_action"}}</button>
-        <div id="revoke-primary" popover>
-          <p>{{t $.Lang "preferences.owner_revoke_primary_warning"}}</p>
-          <form method="post" action="{{ path "/server/preferences/token/revoke" }}">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <div class="form-group"><label class="form-group-label" for="confirm-primary-revoke">{{tf $.Lang "preferences.owner_revoke_primary_confirm" "last4" .token_last4}}</label>
-            <input id="confirm-primary-revoke" name="confirm" type="text" minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" required autocomplete="off" class="input"></div>
-            <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_revoke_primary_action"}}</button>
-          </form>
-          <button type="button" class="btn btn-secondary" popovertarget="revoke-primary" popovertargetaction="hide">{{t $.Lang "common.cancel"}}</button>
-        </div>
+        <p>{{t $.Lang "preferences.owner_revoke_primary_warning"}}</p>
+        <form method="post" action="{{ path "/server/preferences/token/revoke" }}" class="stack" data-confirm="{{t $.Lang "preferences.owner_revoke_primary_warning"}}">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <div class="form-group"><label class="form-group-label" for="confirm-primary-revoke">{{tf $.Lang "preferences.owner_revoke_primary_confirm" "last4" .token_last4}}</label>
+          <input id="confirm-primary-revoke" name="confirm" type="text" minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" required autocomplete="off" class="input"></div>
+          <button type="submit" class="btn btn-danger">{{t $.Lang "preferences.owner_revoke_primary_action"}}</button>
+        </form>
         {{end}}
         {{end}}
       </section>
@@ -226,7 +202,7 @@
             <input type="hidden" name="return_to" value="{{.OwnerRestoreReturnTo}}">
             <div class="form-group">
               <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
-              <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off">
+              <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off" data-password-whitespace="{{t $.Lang "js.password_whitespace"}}">
             </div>
             <button type="submit" class="btn btn-primary">{{t .Lang "preferences.token_restore_action"}}</button>
           </form>

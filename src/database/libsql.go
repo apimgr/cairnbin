@@ -27,10 +27,10 @@ func validateLibSQL(rawURL string) error {
 	switch strings.ToLower(parsed.Scheme) {
 	case "libsql", "https", "http":
 	default:
-		return fmt.Errorf("server.database.url: libsql URL scheme must be libsql://, https://, or restricted http://")
+		return fmt.Errorf("db.url: libsql URL scheme must be libsql://, https://, or restricted http://")
 	}
 	if parsed.Hostname() == "" {
-		return fmt.Errorf("server.database.url: libsql URL requires a host")
+		return fmt.Errorf("db.url: libsql URL requires a host")
 	}
 	for key := range parsed.Query() {
 		switch strings.ToLower(key) {
@@ -47,31 +47,31 @@ func validateLibSQL(rawURL string) error {
 func validateLibSQLHTTPURL(rawURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("server.database.url: invalid connection URL")
+		return fmt.Errorf("db.url: invalid connection URL")
 	}
 	if !strings.EqualFold(parsed.Scheme, "http") {
 		return nil
 	}
 	host := parsed.Hostname()
 	if host == "" {
-		return fmt.Errorf("server.database.url: http:// requires a loopback or private-network host")
+		return fmt.Errorf("db.url: http:// requires a loopback or private-network host")
 	}
 	allowed := func(ip net.IP) bool { return ip != nil && (ip.IsLoopback() || ip.IsPrivate()) }
 	if ip := net.ParseIP(host); ip != nil {
 		if allowed(ip) {
 			return nil
 		}
-		return fmt.Errorf("server.database.url: http:// is allowed only for loopback or private-network hosts")
+		return fmt.Errorf("db.url: http:// is allowed only for loopback or private-network hosts")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(addresses) == 0 {
-		return fmt.Errorf("server.database.url: http:// host must resolve only to loopback or private-network addresses")
+		return fmt.Errorf("db.url: http:// host must resolve only to loopback or private-network addresses")
 	}
 	for _, address := range addresses {
 		if !allowed(address.IP) {
-			return fmt.Errorf("server.database.url: http:// host must resolve only to loopback or private-network addresses")
+			return fmt.Errorf("db.url: http:// host must resolve only to loopback or private-network addresses")
 		}
 	}
 	return nil
@@ -102,7 +102,7 @@ func newLibSQLDB(url, token string, pool PoolConfig) (*SQLiteDB, error) {
 		return nil, fmt.Errorf("open libsql: %w", err)
 	}
 
-	// Connection pool settings (PART 10), from server.database.pool. Remote
+	// Connection pool settings (PART 10), from db.pool. Remote
 	// deployments are the case the larger sizing rows exist for.
 	if pool.MaxOpen <= 0 {
 		pool = DefaultPool()

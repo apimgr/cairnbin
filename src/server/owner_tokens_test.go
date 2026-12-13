@@ -222,8 +222,8 @@ func TestSystemOwnerCanCreateLinkedTokenForModeration(t *testing.T) {
 
 func TestOwnerCookieSecureOnI2P(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.Server.I2P.B32Address = "abc123.b32.i2p"
 	s := newMinimalServer(cfg)
+	s.i2pHostname = "abc123.b32.i2p"
 	for _, tc := range []struct {
 		host string
 		want bool

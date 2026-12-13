@@ -8,7 +8,7 @@ import (
 
 func TestReadLanguageReadsOnlyConfiguredLanguage(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "server.yml")
-	if err := os.WriteFile(configPath, []byte("server:\n  lang: es\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("i18n:\n  default_language: es\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ReadLanguage(configPath)

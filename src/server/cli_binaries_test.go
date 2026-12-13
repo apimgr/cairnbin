@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +17,7 @@ import (
 func cliTestServer(t *testing.T, requireAuth bool) (*Server, http.Handler, string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "cli", "binaries"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "cli"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()
@@ -25,7 +26,19 @@ func cliTestServer(t *testing.T, requireAuth bool) (*Server, http.Handler, strin
 	s.operatorTokenHash = sha256.Sum256([]byte("tok_operator"))
 	r := chi.NewRouter()
 	r.Get("/api/v1/cli/binaries/{filename}", s.handleCLIBinary)
-	return s, r, filepath.Join(dir, "cli", "binaries")
+	return s, r, filepath.Join(dir, "cli")
+}
+
+func writeCLITestManifests(t *testing.T, dir, binaryName string, body []byte, version string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "version.txt"), []byte(version+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	manifest := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), binaryName)
+	if err := os.WriteFile(filepath.Join(dir, "sha256.txt"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCLIBinary_IndexAndDownload(t *testing.T) {
@@ -37,6 +50,7 @@ func TestCLIBinary_IndexAndDownload(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "notes.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeCLITestManifests(t, binDir, "cairnbin-cli-linux-arm64", body, "1.2.3")
 
 	want := sha256.Sum256(body)
 	got := s.cliVersionsPayload()["linux-arm64"].(map[string]interface{})
@@ -71,7 +85,9 @@ func TestCLIBinary_RejectsUnknownAndTraversal(t *testing.T) {
 
 func TestCLIBinary_RequireAuth(t *testing.T) {
 	_, router, binDir := cliTestServer(t, true)
-	_ = os.WriteFile(filepath.Join(binDir, "cairnbin-cli-linux-amd64"), []byte("x"), 0o755)
+	body := []byte("x")
+	_ = os.WriteFile(filepath.Join(binDir, "cairnbin-cli-linux-amd64"), body, 0o755)
+	writeCLITestManifests(t, binDir, "cairnbin-cli-linux-amd64", body, "1.2.3")
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/cairnbin-cli-linux-amd64", nil))
@@ -84,5 +100,22 @@ func TestCLIBinary_RequireAuth(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Errorf("with token = %d, want 200", rec.Code)
+	}
+}
+
+func TestCLIBinary_RejectsChecksumMismatch(t *testing.T) {
+	s, _, dir := cliTestServer(t, false)
+	name := "cairnbin-cli-linux-amd64"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("changed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "version.txt"), []byte("1.2.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sha256.txt"), []byte(fmt.Sprintf("%064d  %s\n", 0, name)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.cliVersionsPayload()["linux-amd64"]; ok {
+		t.Fatal("checksum-mismatched CLI binary was published")
 	}
 }

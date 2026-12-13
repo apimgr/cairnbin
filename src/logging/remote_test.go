@@ -3,6 +3,7 @@ package logging
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,6 +53,44 @@ func TestRemoteLokiBatchUsesBoundedLabelsAndAuth(t *testing.T) {
 	}
 	if payload.Streams[0].Values[0][0] != "1000000002" {
 		t.Errorf("timestamp = %q", payload.Streams[0].Values[0][0])
+	}
+}
+
+func TestLokiDeliveryStatusTracksLocalQueueAndOutcome(t *testing.T) {
+	d := &remoteDispatcher{
+		options:   RemoteOptions{Loki: RemoteLokiOptions{Enabled: true}},
+		lokiQueue: make(chan remoteEvent, 3),
+	}
+	d.lokiQueue <- remoteEvent{line: "private log content"}
+	status := d.lokiDeliveryStatus()
+	if !status.Enabled || status.State != "idle" || status.QueueDepth != 1 || status.LastSuccessAt != nil || status.LastFailureCode != nil {
+		t.Fatalf("initial status = %+v", status)
+	}
+
+	d.setLokiSending()
+	if got := d.lokiDeliveryStatus().State; got != "sending" {
+		t.Fatalf("sending state = %q", got)
+	}
+	d.setLokiFailure(errors.New("push returned HTTP 503 with secret URL"))
+	status = d.lokiDeliveryStatus()
+	if status.State != "error" || status.LastFailureCode == nil || *status.LastFailureCode != "http_error" {
+		t.Fatalf("failure status = %+v", status)
+	}
+
+	completed := time.Date(2026, 12, 12, 10, 11, 12, 0, time.FixedZone("local", -5*60*60))
+	d.setLokiSuccess(completed)
+	status = d.lokiDeliveryStatus()
+	if status.State != "idle" || status.LastSuccessAt == nil || *status.LastSuccessAt != "2026-12-12T15:11:12Z" || status.LastFailureCode != nil {
+		t.Fatalf("success status = %+v", status)
+	}
+	encoded, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"private log content", "secret URL", "push_url", "tenant_id", "credentials"} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Fatalf("status exposed %q: %s", forbidden, encoded)
+		}
 	}
 }
 
@@ -106,12 +145,19 @@ func TestRemoteSyslogRFC5424AndOctetCounting(t *testing.T) {
 }
 
 func TestRemoteDebugIsOptIn(t *testing.T) {
-	for _, include := range []bool{false, true} {
+	for _, tc := range []struct {
+		global bool
+		loki   bool
+		want   int
+	}{{false, false, 0}, {true, false, 0}, {false, true, 0}, {true, true, 1}} {
 		queue := make(chan remoteEvent, 1)
-		d := &remoteDispatcher{options: RemoteOptions{IncludeDebug: include}, lokiQueue: queue}
+		d := &remoteDispatcher{
+			options:   RemoteOptions{IncludeDebug: tc.global, Loki: RemoteLokiOptions{IncludeDebug: tc.loki}},
+			lokiQueue: queue,
+		}
 		d.emit("debug", "debug", "diagnostic")
-		if got := len(queue); (got == 1) != include {
-			t.Errorf("include_debug=%t queued %d events", include, got)
+		if got := len(queue); got != tc.want {
+			t.Errorf("global=%t loki=%t queued %d events, want %d", tc.global, tc.loki, got, tc.want)
 		}
 	}
 }

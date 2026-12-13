@@ -61,6 +61,18 @@ func TestSwaggerUIUsesRequestedLocaleAndDirection(t *testing.T) {
 	}
 }
 
+func TestSwaggerViewerHasLocalizedServerRenderedOperationFallback(t *testing.T) {
+	h := New("Cairnbin", "1.0.0", "", "v2")
+	var content string
+	h.SetPageRenderer(func(_ http.ResponseWriter, _ *http.Request, _, _, _, body string) {
+		content = body
+	})
+	h.ServeUI(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/server/docs/swagger?lang=es", nil))
+	if !strings.Contains(content, `<noscript>`) || !strings.Contains(content, `<li><strong>GET</strong> <code>/api/v2/pastes</code>`) || !strings.Contains(content, i18n.Translate("es", annotationKey("List public pastes"))) {
+		t.Fatalf("Swagger viewer omitted the localized server-rendered operation fallback: %s", content)
+	}
+}
+
 func TestServeSpecResolvesRequestLanguage(t *testing.T) {
 	h := New("Cairnbin", "1.0.0", "https://example.test", "v1")
 	h.SetLanguageResolver(i18n.LangFromRequest)

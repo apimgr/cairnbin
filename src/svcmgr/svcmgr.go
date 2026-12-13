@@ -536,9 +536,11 @@ func purgeData() {
 	}
 
 	// PART 23: remove the PID file left behind by a previous run.
-	pidFile := paths.GetPIDFile(appName)
-	if rmErr := os.Remove(pidFile); rmErr != nil && !os.IsNotExist(rmErr) {
-		fmt.Printf("%s\n", outputText("service_warning", "error", rmErr.Error()))
+	if paths.PIDFilesSupported() {
+		pidFile := paths.GetPIDFile(appName)
+		if rmErr := os.Remove(pidFile); rmErr != nil && !os.IsNotExist(rmErr) {
+			fmt.Printf("%s\n", outputText("service_warning", "error", rmErr.Error()))
+		}
 	}
 	if rmErr := os.Remove(serviceAccountMarkerPath()); rmErr != nil && !os.IsNotExist(rmErr) {
 		fmt.Printf("%s\n", outputText("service_warning", "error", rmErr.Error()))
@@ -1350,9 +1352,11 @@ func GetStatus() Status {
 
 	// The PID file is authoritative for "running" and supplies the PID,
 	// regardless of what the service manager reports.
-	if running, foundPID, err := pid.CheckPIDFile(paths.GetPIDFile(appName)); err == nil && running {
-		st.Running = true
-		st.PID = foundPID
+	if paths.PIDFilesSupported() {
+		if running, foundPID, err := pid.CheckPIDFile(paths.GetPIDFile(appName)); err == nil && running {
+			st.Running = true
+			st.PID = foundPID
+		}
 	}
 
 	return st

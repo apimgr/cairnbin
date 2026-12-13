@@ -9,13 +9,15 @@ import (
 	"net/http"
 
 	"github.com/apimgr/cairnbin/src/common/buildinfo"
+	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 )
 
 // Handler handles both the GraphQL POST API and the GraphiQL browser UI.
 type Handler struct {
-	resolver *Resolver
-	title    string
+	resolver   *Resolver
+	title      string
+	apiVersion string
 	// assetPrefixFn resolves the {baseurl} path prefix (PART 12) for
 	// static asset links (CSS/JS); returns "" when unset.
 	assetPrefixFn func(*http.Request) string
@@ -35,8 +37,16 @@ type Handler struct {
 // New creates a Handler using the given database and site title.
 func New(db DB, title string) *Handler {
 	return &Handler{
-		resolver: NewResolver(db),
-		title:    title,
+		resolver:   NewResolver(db),
+		title:      title,
+		apiVersion: "v1",
+	}
+}
+
+// SetAPIVersion sets the versioned endpoint used by the no-JavaScript query form.
+func (h *Handler) SetAPIVersion(version string) {
+	if version != "" {
+		h.apiVersion = version
 	}
 }
 
@@ -182,16 +192,12 @@ func (h *Handler) renderViewerContent(r *http.Request) string {
 	prefix := h.assetPrefix(r)
 	lang := i18n.LangFromRequest(r)
 	t := func(key string) string { return escapeHTML(i18n.Translate(lang, key)) }
-	return `<div class="graphiql-container" id="graphiql" data-api-url="` + escapeHTML(prefix) + `/api/graphql">
-      <div class="pane">
-        <div class="pane-header"><span>` + t("graphql.query") + `</span><button class="execute-button" type="button" data-action="run-graphql-query">&#9654; ` + t("graphql.run") + `</button></div>
-        <label class="visually-hidden" for="query">` + t("graphql.query") + `</label>
-        <textarea id="query" spellcheck="false" autocomplete="off" placeholder="` + t("graphql.query_placeholder") + `">{ pastes(page: 1, limit: 5) { total page limit pastes { id title language created_at } } }</textarea>
-        <div class="vars-pane"><div class="pane-header"><span>` + t("graphql.variables_json") + `</span></div><label class="visually-hidden" for="vars">` + t("graphql.variables_json") + `</label><textarea id="vars" spellcheck="false" placeholder='{"id": "abc123"}'></textarea></div>
-      </div>
-      <div class="pane"><div class="pane-header"><span>` + t("graphql.response") + `</span></div><div class="result-window" id="result" role="region" aria-label="` + t("graphql.response") + `" aria-live="polite">` + t("graphql.result_placeholder") + `</div></div>
-      <div class="schema-panel"><h3>` + t("graphql.schema") + `</h3><pre>` + escapeHTML(localizedSchemaSDL(lang)) + `</pre></div>
-    </div>`
+	endpoint := escapeHTML(prefix + "/api/" + h.apiVersion + "/server/graphql")
+	fallback := `<p>` + t("docs.javascript_fallback") + `</p><form method="get" action="` + endpoint + `"><label class="form-group-label" for="graphql-query-fallback-input">` + t("graphql.query") + `</label><textarea class="input" id="graphql-query-fallback-input" name="query" required>{ pastes(page: 1, limit: 5) { total page limit pastes { id title language created_at } } }</textarea><button class="btn btn-primary" type="submit">` + t("graphql.run") + `</button></form>`
+	if httputil.IsTextBrowser(r) {
+		return fallback
+	}
+	return `<div class="graphiql-mount" id="graphiql" data-api-url="` + endpoint + `"></div><noscript>` + fallback + `</noscript>`
 }
 
 // writeJSON encodes v as indented JSON and writes it to w.
@@ -212,13 +218,10 @@ func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// renderUI returns the GraphiQL viewer shell. Component styling lives in
-// the shared static/css/components.css stylesheet and behaviour in the
-// site's single JS file (static/js/app.js) — PART 16 forbids inline
-// <style>/<script> and inline event-handler attributes, and the CSP ships
-// script-src 'self' only. The theme class and toggle form mirror the
-// project-wide mechanism (server-rendered `theme` cookie + POST to
-// /server/preferences) so this viewer never keeps independent theme state.
+// renderUI returns the standalone GraphiQL fallback shell. The public server
+// renderer supplies the shared page chrome and route-specific viewer assets;
+// this fallback keeps theme state in sync through the server-rendered theme
+// class and POST form.
 func (h *Handler) renderUI(r *http.Request) string {
 	prefix := h.assetPrefix(r)
 	theme := h.theme(r)

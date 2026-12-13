@@ -31,6 +31,26 @@ func TestFindBinary_ConfiguredPathMissing(t *testing.T) {
 	}
 }
 
+func TestStartDisabledDoesNotCreateTorFiles(t *testing.T) {
+	base := t.TempDir()
+	configDir := filepath.Join(base, "config")
+	dataDir := filepath.Join(base, "data")
+	disabled := false
+	manager := NewManager(context.Background(), 8080, Config{
+		Enabled:   &disabled,
+		ConfigDir: configDir,
+		DataDir:   dataDir,
+	}, http.NewServeMux())
+	if err := manager.Start(); err != nil {
+		t.Fatalf("Start() with Tor disabled: %v", err)
+	}
+	for _, path := range []string{configDir, dataDir} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("disabled Tor created %q (stat error: %v)", path, err)
+		}
+	}
+}
+
 func TestFindBinary_EmptyPath_ReturnsSomethingOrEmpty(t *testing.T) {
 	// When configured path is empty, FindBinary searches PATH and common locs.
 	// We cannot guarantee tor is installed; just verify it doesn't panic and

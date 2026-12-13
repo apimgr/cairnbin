@@ -22,6 +22,11 @@ import (
 // before Run. A nil manager silently disables file logging.
 func (s *Server) SetLogManager(m *logging.Manager) {
 	s.logManager = m
+	if s.metricsCollector != nil {
+		s.metricsCollector.SetLokiStatusProvider(func() any {
+			return m.LokiDeliveryStatus()
+		})
+	}
 }
 
 // tlsVersionName maps a TLS version constant to its display name.

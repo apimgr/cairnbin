@@ -22,7 +22,7 @@ type EmailOptions struct {
 	DataDir   string
 	DBPath    string
 	LogDir    string
-	// To overrides the recipient; empty uses server.notifications.email.reply_to.
+	// To overrides the recipient; empty uses notify.email.reply_to.
 	To     string
 	DryRun bool
 	Stdout io.Writer
@@ -50,6 +50,7 @@ func RunEmail(action string, opts EmailOptions) error {
 	if err != nil {
 		return fmt.Errorf("email test: load config: %w", err)
 	}
+	cfg.Server.Notifications.Email.TemplateDir = filepath.Join(opts.ConfigDir, "template", "email")
 	mailer := email.New(&cfg.Server.Notifications.Email, cfg.Web.SiteTitle, cfg.StartupBaseURL(), cfg.ResolveFQDN(), cfg.Server.Lang)
 	if opts.DryRun {
 		issues := mailer.ValidateTemplates()

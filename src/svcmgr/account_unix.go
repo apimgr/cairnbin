@@ -173,7 +173,9 @@ func PrepareSystemServiceAccount(username string) error {
 		paths.GetLogsDir(appName),
 		paths.GetCacheDir(appName),
 		paths.GetBackupDir(appName),
-		filepath.Dir(paths.GetPIDFile(appName)),
+	}
+	if paths.PIDFilesSupported() {
+		directories = append(directories, filepath.Dir(paths.GetPIDFile(appName)))
 	}
 	for _, directory := range directories {
 		_, statErr := os.Stat(directory)

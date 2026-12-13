@@ -22,6 +22,14 @@
   <link rel="stylesheet" href="{{runtimeAsset .AssetPrefix "/static/css/runtime.css"}}">
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/components.css"}}">
   <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/public.css"}}">
+  {{if eq .ViewerTool "swagger"}}
+  <link rel="stylesheet" href="{{asset .AssetPrefix "/static/vendor/swagger-ui/swagger-ui.css"}}">
+  <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/swagger-theme.css"}}">
+  {{else if eq .ViewerTool "graphql"}}
+  <link rel="stylesheet" href="{{asset .AssetPrefix "/static/vendor/graphiql/graphiql.css"}}">
+  <link rel="stylesheet" href="{{asset .AssetPrefix "/static/css/graphql-theme.css"}}">
+  {{end}}
+  {{if and (not .IsTextBrowser) .TrackingAllowed}}{{trackingScript .Tracking .AssetPrefix}}{{end}}
   {{if .CSPNonce}}<meta name="csp-nonce" content="{{.CSPNonce}}">{{end}}
 </head>
 {{end}}

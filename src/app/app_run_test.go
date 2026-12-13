@@ -44,6 +44,27 @@ func TestStartupCreatesServiceAccountBeforeDirectories(t *testing.T) {
 	}
 }
 
+func TestPrivatePathsAreEnforcedBeforeReadingConfig(t *testing.T) {
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate startup test source")
+	}
+	source, err := os.ReadFile(filepath.Join(filepath.Dir(testFile), "app.go"))
+	if err != nil {
+		t.Fatalf("read startup implementation: %v", err)
+	}
+	text := string(source)
+	runStart := strings.Index(text, "func runWithConfigWithError(")
+	privateCheck := strings.Index(text, "if err := enforcePrivateStartupPaths(earlyConfigDir")
+	firstConfigRead := strings.Index(text, "config.ReadLanguage(filepath.Join(earlyConfigDir")
+	if runStart < 0 || privateCheck < runStart || firstConfigRead <= privateCheck {
+		t.Fatal("private paths must be enforced before the first server.yml read")
+	}
+	if !strings.Contains(text, `filepath.Join(configDir, "secrets.yml")`) {
+		t.Fatal("secrets.yml must be included in startup private-path enforcement")
+	}
+}
+
 func retainProjectTempAccess() {
 	tempRoot := projectScopedTempRoot()
 	runBase := filepath.Join(tempRoot, "runs")
@@ -216,6 +237,13 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	if err := os.Chown(serverConfig, serviceUID, serviceGID); err != nil {
 		t.Fatalf("assign server config to service user: %v", err)
 	}
+	secretsFile := filepath.Join(configDir, "secrets.yml")
+	if err := os.WriteFile(secretsFile, nil, 0o644); err != nil {
+		t.Fatalf("write test secrets file: %v", err)
+	}
+	if err := os.Chown(secretsFile, serviceUID, serviceGID); err != nil {
+		t.Fatalf("assign secrets file to service user: %v", err)
+	}
 
 	args := []string{
 		"--address", "127.0.0.1", "--port", strconv.Itoa(port),
@@ -277,6 +305,13 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		}
 	}
 	_ = response.Body.Close()
+	secretsInfo, err := os.Stat(secretsFile)
+	if err != nil {
+		t.Fatalf("stat secrets file after startup: %v", err)
+	}
+	if got := secretsInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("secrets.yml permissions = %04o, want 0600", got)
+	}
 
 	_, _ = stdin.Write([]byte{1})
 	_ = stdin.Close()

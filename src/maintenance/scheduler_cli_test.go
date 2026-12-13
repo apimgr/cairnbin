@@ -20,7 +20,7 @@ func TestSetSchedulerTaskEnabledUpdatesItsCurrentDropInSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("server:\n  scheduler:\n    timezone: UTC\n    tasks:\n      backup_hourly:\n        enabled: false\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("scheduler:\n  timezone: UTC\n  backup_hourly:\n    enabled: false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := maintenance.SetSchedulerTaskEnabled(configDir, "backup_hourly", true); err != nil {
@@ -34,10 +34,8 @@ func TestSetSchedulerTaskEnabledUpdatesItsCurrentDropInSource(t *testing.T) {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		t.Fatalf("unmarshal updated drop-in: %v", err)
 	}
-	server := document["server"].(map[string]any)
-	scheduler := server["scheduler"].(map[string]any)
-	tasks := scheduler["tasks"].(map[string]any)
-	backup := tasks["backup_hourly"].(map[string]any)
+	scheduler := document["scheduler"].(map[string]any)
+	backup := scheduler["backup_hourly"].(map[string]any)
 	if backup["enabled"] != true || scheduler["timezone"] != "UTC" {
 		t.Fatalf("updated drop-in lost or misstated values: %#v", document)
 	}
@@ -63,15 +61,23 @@ func TestSetSchedulerTaskEnabledPreservesInvalidConfig(t *testing.T) {
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := maintenance.SetSchedulerTaskEnabled(configDir, "backup_hourly", true); err == nil {
-		t.Fatal("scalar server config was silently replaced with a mapping")
+	if err := maintenance.SetSchedulerTaskEnabled(configDir, "backup_hourly", true); err != nil {
+		t.Fatalf("SetSchedulerTaskEnabled preserves an unrelated invalid server value: %v", err)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(original) {
-		t.Fatalf("invalid config changed on failure: got %q, want %q", got, original)
+	var document map[string]any
+	if err := yaml.Unmarshal(got, &document); err != nil {
+		t.Fatalf("unmarshal updated configuration: %v", err)
+	}
+	if document["server"] != "disabled" {
+		t.Fatalf("unrelated invalid server value changed: %#v", document["server"])
+	}
+	scheduler, ok := document["scheduler"].(map[string]any)
+	if !ok || scheduler["backup_hourly"] == nil {
+		t.Fatalf("scheduler setting was not added to the base config: %#v", document["scheduler"])
 	}
 }
 

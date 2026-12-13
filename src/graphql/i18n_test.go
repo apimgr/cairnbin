@@ -95,6 +95,28 @@ func TestGraphQLUIEscapesBrandAndSetsRTLDirection(t *testing.T) {
 	}
 }
 
+func TestGraphQLViewerHasVersionedNoScriptQueryForm(t *testing.T) {
+	h := New(nil, "Cairnbin")
+	h.SetAPIVersion("v3")
+	h.SetAssetPrefixResolver(func(*http.Request) string { return "/mount" })
+	got := h.renderViewerContent(httptest.NewRequest(http.MethodGet, "/server/docs/graphql", nil))
+	if !strings.Contains(got, `<noscript>`) || !strings.Contains(got, `method="get" action="/mount/api/v3/server/graphql"`) || !strings.Contains(got, `name="query"`) {
+		t.Fatalf("GraphQL viewer omitted its versioned no-script query form: %s", got)
+	}
+}
+
+func TestGraphQLTextBrowserGetsVisibleQueryForm(t *testing.T) {
+	h := New(nil, "Cairnbin")
+	h.SetAPIVersion("v3")
+	h.SetAssetPrefixResolver(func(*http.Request) string { return "/mount" })
+	r := httptest.NewRequest(http.MethodGet, "/server/docs/graphql", nil)
+	r.Header.Set("User-Agent", "Lynx/2.9.0")
+	got := h.renderViewerContent(r)
+	if strings.Contains(got, "<noscript>") || strings.Contains(got, "graphiql-mount") || !strings.Contains(got, `method="get" action="/mount/api/v3/server/graphql"`) || !strings.Contains(got, `name="query"`) {
+		t.Fatalf("text browser did not receive a visible versioned query form: %s", got)
+	}
+}
+
 func TestIntrospectionDescriptionsUseRequestedLanguage(t *testing.T) {
 	data, errs := NewResolver(nil).ResolveLocalized("{ __schema { types { name description } } }", nil, "es")
 	if len(errs) != 0 {

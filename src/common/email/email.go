@@ -448,7 +448,7 @@ func (m *Mailer) renderTemplate(name string, vars map[string]string) (string, er
 		global["i2p_url"] = ""
 	}
 
-	// notification_reply_to comes from server.notifications.email.reply_to.
+	// notification_reply_to comes from notify.email.reply_to.
 	cfg := m.config()
 	if cfg != nil {
 		global["notification_reply_to"] = cfg.ReplyTo

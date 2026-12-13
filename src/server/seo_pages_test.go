@@ -203,6 +203,9 @@ func TestHandleLLMs_IncludeSchemas(t *testing.T) {
 		if got := strings.Contains(w.Body.String(), "## Schemas"); got != on {
 			t.Errorf("include_schemas=%v: Schemas section present=%v", on, got)
 		}
+		if on && !strings.Contains(w.Body.String(), `"visibility": string (public|unlisted)`) {
+			t.Errorf("llms schema does not describe the accepted create visibility values: %s", w.Body.String())
+		}
 	}
 }
 

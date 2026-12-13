@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -671,14 +672,14 @@ func checkCLIUpdate(serverURL, lang string) error {
 	}
 
 	// Enforce minimum version requirement.
-	if disc.CLIMinVersion != "" && versionLessThan(Version, disc.CLIMinVersion) {
+	if disc.CLIMinVersion != "" && cliVersionOutdated(Version, disc.CLIMinVersion) {
 		return errors.New(tf("update_too_old", "version", disc.CLIMinVersion, "binary", binName()))
 	}
 
 	// Notify when a newer version is available.
 	osArch := runtime.GOOS + "-" + runtime.GOARCH
 	if info, ok := disc.CLIVersions[osArch]; ok {
-		if versionLessThan(Version, info.Version) {
+		if cliVersionOutdated(Version, info.Version) {
 			if term.IsTerminal(int(os.Stdin.Fd())) {
 				fmt.Fprintf(os.Stderr, "%s? [y/N]: ", tf("update_available", "current", Version, "latest", info.Version))
 				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -1075,11 +1076,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), t("gui_unavailable"))
 			os.Exit(exitGeneral)
 		}
-		runGUI(*server, locale, fileCfg, token)
+		runGUI(*server, locale, fileCfg, token, timeout, retry, retryDelay)
 		return
 	}
 	if mode == "tui" {
-		runTUI(*server, locale, fileCfg, token)
+		runTUI(*server, locale, fileCfg, token, timeout, retry, retryDelay)
 		return
 	}
 
@@ -1270,7 +1271,8 @@ func saveCLIConfigURL(serverURL string) error {
 
 // runTUI launches the interactive bubbletea TUI mode.
 // When no server is configured, the TUI setup wizard collects it.
-func runTUI(server, lang string, cfg cliConfig, token string) {
+func runTUI(server, lang string, cfg cliConfig, token string, timeout time.Duration, retries int, retryDelay time.Duration) {
+	tui.SetRequestPolicy(timeout, retries, retryDelay)
 	tuiCfg := tui.ClientConfig{
 		BinaryName: binName(),
 		Version:    Version,
@@ -1324,7 +1326,7 @@ type client struct {
 	timeout time.Duration
 	// retry is the resolved cli.yml server.retry (PART 32): retryable-error attempts after the first.
 	retry int
-	// retryDelay is the resolved cli.yml server.retry_delay (PART 32): fixed delay between retries.
+	// retryDelay is the resolved cli.yml server.retry_delay (PART 32): base for exponential backoff.
 	retryDelay time.Duration
 	quiet      bool
 	verbose    bool
@@ -1374,17 +1376,42 @@ func resolveServerTiming(cfg cliConfig) (timeout time.Duration, retry int, retry
 	return timeout, retry, retryDelay
 }
 
-// doWithRetry executes req via httpClient, retrying up to c.retry additional
-// times (fixed delay c.retryDelay between attempts) on network errors or a
-// 503 response — never on 4xx (PART 9/11 retry policy: retryable errors only).
+// doWithRetry executes req via httpClient, retrying only idempotent methods.
+// Non-idempotent requests are never retried because this client cannot prove
+// that a failed network exchange did not reach the server.
 func (c *client) doWithRetry(httpClient *http.Client, req *http.Request) (*http.Response, error) {
+	if !retrySafeMethod(req.Method) {
+		return httpClient.Do(req)
+	}
+
 	var lastErr error
 	for attempt := 0; attempt <= c.retry; attempt++ {
 		if attempt > 0 {
 			if c.verbose {
 				log.Printf("retrying request after attempt %d", attempt)
 			}
-			time.Sleep(c.retryDelay)
+			delay := c.retryDelay
+			for i := 1; i < attempt && delay < 30*time.Second; i++ {
+				delay *= 2
+			}
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+			if retryAfter, ok := parseRetryAfter(lastErr); ok {
+				delay = retryAfter
+			} else if delay > 0 {
+				delay += time.Duration(rand.Int63n(int64(delay/2) + 1))
+				if delay > 30*time.Second {
+					delay = 30 * time.Second
+				}
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-req.Context().Done():
+				timer.Stop()
+				return nil, req.Context().Err()
+			case <-timer.C:
+			}
 			// Requests with a body (POST) must have it rewound before each
 			// retry — http.NewRequest populates GetBody for bytes.Reader
 			// bodies, but Do() only consumes it on redirects, not on a
@@ -1398,17 +1425,60 @@ func (c *client) doWithRetry(httpClient *http.Client, req *http.Request) (*http.
 			}
 		}
 		resp, err := httpClient.Do(req)
-		if err == nil && resp.StatusCode != http.StatusServiceUnavailable {
+		if err == nil && !retryableHTTPStatus(resp.StatusCode) {
 			return resp, nil
 		}
 		if err == nil {
 			_ = resp.Body.Close()
-			lastErr = errors.New(tf("err_server_status", "status", resp.StatusCode))
+			lastErr = &retryResponseError{
+				error:      errors.New(tf("err_server_status", "status", resp.StatusCode)),
+				retryAfter: resp.Header.Get("Retry-After"),
+			}
 		} else {
 			lastErr = err
 		}
 	}
 	return nil, lastErr
+}
+
+func retrySafeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func retryableHTTPStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
+		status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
+func parseRetryAfter(err error) (time.Duration, bool) {
+	var responseError *retryResponseError
+	if !errors.As(err, &responseError) || responseError.retryAfter == "" {
+		return 0, false
+	}
+	if seconds, parseErr := strconv.Atoi(strings.TrimSpace(responseError.retryAfter)); parseErr == nil && seconds >= 0 {
+		maxSeconds := int64((1<<63 - 1) / int64(time.Second))
+		if int64(seconds) > maxSeconds {
+			return time.Duration(1<<63 - 1), true
+		}
+		return time.Duration(seconds) * time.Second, true
+	}
+	if when, parseErr := http.ParseTime(responseError.retryAfter); parseErr == nil {
+		if delay := time.Until(when); delay > 0 {
+			return delay, true
+		}
+		return 0, true
+	}
+	return 0, false
+}
+
+type retryResponseError struct {
+	error
+	retryAfter string
 }
 
 // setAuth adds the Authorization bearer header when an API token is configured (PART 32).
@@ -2171,7 +2241,7 @@ func (c *client) cmdUpdate(action string) {
 		return
 	}
 
-	if !versionLessThan(Version, info.Version) {
+	if !cliVersionOutdated(Version, info.Version) {
 		if !c.quiet {
 			fmt.Println(tf("update_up_to_date", "binary", binName(), "version", Version))
 		}

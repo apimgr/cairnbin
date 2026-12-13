@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/net/html"
 
+	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/graphql"
@@ -56,6 +57,15 @@ func TestRegisteredPagesConform(t *testing.T) {
 	pageRenderer := func(w http.ResponseWriter, r *http.Request, title, lead, section, content string) {
 		data := s.pageData()
 		data["ViewerTitle"], data["ViewerLead"], data["ViewerSection"], data["ViewerContent"] = title, lead, section, template.HTML(content)
+		switch r.URL.Path {
+		case "/server/docs/swagger":
+			data["ViewerTool"] = "swagger"
+		case "/server/docs/graphql":
+			data["ViewerTool"] = "graphql"
+		}
+		if httputil.IsTextBrowser(r) {
+			data["ViewerTool"] = "text"
+		}
 		s.renderTemplate(w, r, "docs_viewer.html", data)
 	}
 	s.swaggerHandler.SetPageRenderer(pageRenderer)
@@ -98,6 +108,48 @@ func TestRegisteredPagesConform(t *testing.T) {
 		}
 		pageHTML[path] = response.Body.String()
 		assertPageConformance(t, path, response.Body.String())
+	}
+	for _, viewer := range []struct {
+		path     string
+		tool     string
+		fallback string
+	}{
+		{path: "/server/docs/swagger", tool: "swagger", fallback: "<ul>"},
+		{path: "/server/docs/graphql", tool: "graphql", fallback: `name="query"`},
+	} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "http://example.test"+viewer.path, nil)
+		request.Header.Set("Accept", "text/html")
+		request.Header.Set("User-Agent", "Lynx/2.9.0")
+		s.csrfMiddleware(pages[viewer.path]).ServeHTTP(response, request)
+		body := response.Body.String()
+		if response.Code != http.StatusOK {
+			t.Errorf("GET %s for text browser status = %d, want 200", viewer.path, response.Code)
+		}
+		if strings.Contains(body, "/static/vendor/"+viewer.tool) || strings.Contains(body, "/static/js/docs-"+viewer.tool+".js") {
+			t.Errorf("text browser %s response includes viewer assets", viewer.path)
+		}
+		if !strings.Contains(body, viewer.fallback) {
+			t.Errorf("text browser %s response omits its visible fallback", viewer.path)
+		}
+	}
+	for path, handler := range pages {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "http://example.test"+path, nil)
+		request.Header.Set("Accept", "text/html")
+		request.Header.Set("User-Agent", "Lynx/2.9.0")
+		s.csrfMiddleware(handler).ServeHTTP(response, request)
+		if response.Code == http.StatusOK {
+			body := response.Body.String()
+			if hasExecutableScriptMarkup(body) {
+				t.Errorf("text-browser %s response includes script markup", path)
+			}
+			for _, marker := range []string{"googletagmanager.com", "google-analytics.com", "matomo.js", "umami.js"} {
+				if strings.Contains(body, marker) {
+					t.Errorf("text-browser %s response includes external tracking markup %q", path, marker)
+				}
+			}
+		}
 	}
 	configurePageConformanceRouter(s, cfg)
 	for path, body := range pageHTML {
@@ -407,6 +459,9 @@ func assertPageConformance(t *testing.T, name, source string) {
 		n := 0
 		var walk func(*html.Node)
 		walk = func(node *html.Node) {
+			if node.Type == html.ElementNode && node.Data == "template" {
+				return
+			}
 			if node.Type == html.ElementNode && node.Data == tag {
 				n++
 			}
@@ -557,14 +612,45 @@ func assertBodyConformance(t *testing.T, name string, root *html.Node) {
 		match("navigation overlay", func(n *html.Node) bool { return n.Data == "label" && hasClass(n, "nav-overlay") })
 	}
 	match("toast region", func(n *html.Node) bool { return n.Data == "div" && attr(n, "id") == "toast-container" })
-	match("confirmation dialog", func(n *html.Node) bool { return n.Data == "dialog" })
-	match("last app script", func(n *html.Node) bool { return n.Data == "script" && attr(n, "src") != "" })
-	if index != len(children) {
-		t.Errorf("%s has unexpected body child %s after the app script", name, children[index].Data)
+	confirmDialogFound := false
+	for index < len(children) && children[index].Data == "dialog" {
+		confirmDialogFound = confirmDialogFound || attr(children[index], "id") == "confirm-dialog"
+		index++
 	}
-	if scripts := nodesByTag(bodies[0], "script"); len(scripts) != 1 {
-		t.Errorf("%s body must have exactly one script, got %d", name, len(scripts))
+	if !confirmDialogFound {
+		t.Errorf("%s body omits the confirmation dialog", name)
 	}
+	if index < len(children) && children[index].Data == "noscript" {
+		index++
+	}
+	scripts := nodesByTag(bodies[0], "script")
+	lastScript := ""
+	if len(scripts) > 0 {
+		lastScript = strings.Split(attr(scripts[len(scripts)-1], "src"), "?")[0]
+	}
+	if len(scripts) == 0 || !strings.HasSuffix(lastScript, "/static/js/app.js") {
+		t.Errorf("%s body must end its scripts with the app script", name)
+	}
+	for index < len(children) {
+		if children[index].Data != "script" {
+			t.Errorf("%s has unexpected body child %s after the page dialogs", name, children[index].Data)
+			break
+		}
+		index++
+	}
+}
+
+func hasExecutableScriptMarkup(source string) bool {
+	doc, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		return true
+	}
+	for _, script := range nodesByTag(doc, "script") {
+		if attr(script, "src") != "" || attr(script, "type") != "application/ld+json" {
+			return true
+		}
+	}
+	return false
 }
 
 func assertPageShell(t *testing.T, name string, root *html.Node) {

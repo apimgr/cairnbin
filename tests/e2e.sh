@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # tests/e2e.sh — Browser E2E test runner for cairnbin (PART 28).
 # Builds the local image, brings it up via docker/docker-compose.test.yml
 # (copied to a temp dir, never run from the project tree), then runs the

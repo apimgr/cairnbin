@@ -13,18 +13,16 @@ func TestMigrateLegacyKeysWebSecurityMoves(t *testing.T) {
 		Web struct {
 			Security map[string]any `yaml:"security"`
 		} `yaml:"web"`
-		Server struct {
-			Security map[string]any `yaml:"security"`
-		} `yaml:"server"`
+		Security map[string]any `yaml:"security"`
 	}
 	if err := yaml.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Server.Security["encryption_key"] != "bb" {
-		t.Errorf("existing server.security value overwritten: %v", doc.Server.Security)
+	if doc.Security["encryption_key"] != "bb" {
+		t.Errorf("legacy server.security value was not preserved: %v", doc.Security)
 	}
-	if doc.Server.Security["allowlist"] == nil {
-		t.Errorf("allowlist not moved: %v", doc.Server.Security)
+	if doc.Security["allowlist"] == nil {
+		t.Errorf("allowlist not moved: %v", doc.Security)
 	}
 	if _, ok := doc.Web.Security["encryption_key"]; ok {
 		t.Error("legacy key left under web.security")
@@ -34,13 +32,12 @@ func TestMigrateLegacyKeysWebSecurityMoves(t *testing.T) {
 	}
 }
 
-func TestMigrateLegacyKeysDatabaseMovesUnderServer(t *testing.T) {
-	in := []byte("database:\n  driver: libsql\n  url: libsql://old.example\nserver:\n  database:\n    driver: sqlite\n")
+func TestMigrateLegacyKeysDatabaseUsesCanonicalDBSection(t *testing.T) {
+	in := []byte("database:\n  driver: libsql\n  url: libsql://old.example\nserver:\n  database:\n    driver: sqlite\ndb:\n  driver: postgres\n")
 	var doc struct {
 		Database map[string]any `yaml:"database"`
-		Server   struct {
-			Database map[string]any `yaml:"database"`
-		} `yaml:"server"`
+		DB       map[string]any `yaml:"db"`
+		Server   map[string]any `yaml:"server"`
 	}
 	if err := yaml.Unmarshal(migrateLegacyKeys(in), &doc); err != nil {
 		t.Fatal(err)
@@ -48,11 +45,14 @@ func TestMigrateLegacyKeysDatabaseMovesUnderServer(t *testing.T) {
 	if len(doc.Database) != 0 {
 		t.Fatalf("top-level database remains: %v", doc.Database)
 	}
-	if doc.Server.Database["driver"] != "sqlite" {
-		t.Fatalf("existing server.database was overwritten: %v", doc.Server.Database)
+	if doc.DB["driver"] != "postgres" {
+		t.Fatalf("canonical db.driver was overwritten: %v", doc.DB)
 	}
-	if doc.Server.Database["url"] != "libsql://old.example" {
-		t.Fatalf("legacy database URL was not moved: %v", doc.Server.Database)
+	if doc.DB["url"] != "libsql://old.example" {
+		t.Fatalf("legacy database URL was not migrated: %v", doc.DB)
+	}
+	if _, ok := doc.Server["database"]; ok {
+		t.Fatalf("legacy server.database remains: %v", doc.Server)
 	}
 }
 
@@ -62,8 +62,7 @@ func TestMigrateLegacyDatabaseCacheSwitchesRemovesRemovedKeys(t *testing.T) {
 	if err := yaml.Unmarshal(migrateLegacyKeys(input), &doc); err != nil {
 		t.Fatalf("parse migrated config: %v", err)
 	}
-	server := doc["server"].(map[string]any)
-	databaseConfig := server["database"].(map[string]any)
+	databaseConfig := doc["db"].(map[string]any)
 	cache := databaseConfig["cache"].(map[string]any)
 	if _, ok := cache["enabled"]; ok {
 		t.Error("legacy cache.enabled was retained")

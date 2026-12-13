@@ -2,6 +2,7 @@ package paths
 
 import (
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const orgName = "apimgr"
@@ -24,6 +26,9 @@ var (
 // validPathSegment matches a single safe path segment: lowercase
 // alphanumeric, hyphens, underscores.
 var validPathSegment = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// validResourceSegment preserves case and dots while excluding hidden files.
+var validResourceSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // normalizePath cleans a path for safe use: strips leading/trailing
 // slashes, collapses repeated slashes, and removes "." / ".." segments.
@@ -96,11 +101,52 @@ func SafePath(input string) (string, error) {
 	return normalizePath(input), nil
 }
 
-// SafeFilePath joins userPath onto baseDir after SafePath validation and
-// verifies the resolved absolute path stays within baseDir. Per AI.md PART 5
-// (File Path Security).
+// SafeResourcePath validates a relative file or resource path while retaining
+// legitimate filename dots and case. Per AI.md PART 5.
+func SafeResourcePath(input string) (string, error) {
+	if len(input) > 2048 || strings.Contains(input, `\`) {
+		return "", ErrPathTraversal
+	}
+	segments := strings.Split(strings.Trim(input, "/"), "/")
+	kept := make([]string, 0, len(segments))
+	for _, segment := range segments {
+		if segment == "" {
+			continue
+		}
+		if len(segment) > 255 || !validResourceSegment.MatchString(segment) {
+			return "", ErrInvalidPath
+		}
+		kept = append(kept, segment)
+	}
+	if len(kept) == 0 {
+		return "", ErrInvalidPath
+	}
+	return strings.Join(kept, "/"), nil
+}
+
+// SafeDirPath validates a filesystem directory override without converting an
+// absolute path into a relative URL-style path. Per AI.md PART 5.
+func SafeDirPath(input string) (string, error) {
+	if input == "" {
+		return "", errors.New("empty path")
+	}
+	for _, char := range input {
+		if unicode.IsControl(char) {
+			return "", ErrInvalidPath
+		}
+	}
+	for _, segment := range strings.Split(filepath.ToSlash(input), "/") {
+		if segment == ".." {
+			return "", ErrPathTraversal
+		}
+	}
+	return filepath.Clean(input), nil
+}
+
+// SafeFilePath joins userPath onto baseDir after SafeResourcePath validation
+// and verifies the resolved absolute path stays within baseDir. Per AI.md PART 5.
 func SafeFilePath(baseDir, userPath string) (string, error) {
-	safe, err := SafePath(userPath)
+	safe, err := SafeResourcePath(userPath)
 	if err != nil {
 		return "", err
 	}
@@ -153,7 +199,7 @@ func GetConfigDir(appName string) string {
 		case "darwin":
 			return filepath.Join("/Library", "Application Support", orgName, appName)
 		case "windows":
-			return filepath.Join(os.Getenv("ProgramData"), orgName, appName)
+			return filepath.Join(os.Getenv("ProgramData"), orgName, appName, "config")
 		case "freebsd", "openbsd", "netbsd":
 			return filepath.Join("/usr/local/etc", orgName, appName)
 		default:
@@ -301,8 +347,11 @@ func isWritable(dir string) bool {
 
 // GetPIDFile returns the platform-correct PID file path for appName.
 // PART 4 / PART 8 — privileged installs use a system run dir; user installs
-// keep the PID inside the data dir.
+// keep the PID inside the data dir. Containers and Windows use no PID file.
 func GetPIDFile(appName string) string {
+	if !PIDFilesSupported() {
+		return ""
+	}
 	if p := os.Getenv("PID_FILE"); p != "" {
 		return p
 	}
@@ -323,13 +372,15 @@ func GetPIDFile(appName string) string {
 	return filepath.Join(GetDataDir(appName), appName+".pid")
 }
 
+// PIDFilesSupported reports whether this host uses a server PID file.
+// Containers are supervised by their runtime, and Windows uses the SCM.
+func PIDFilesSupported() bool {
+	return detectedOS != "windows" && !containerCheck()
+}
+
 // GetLogsDir returns the platform-correct logs directory for appName.
 func GetLogsDir(appName string) string {
-	// LOG_DIR is the AI.md-canonical name (AI.md 7574); LOGS_DIR is an accepted alias.
 	if dir := os.Getenv("LOG_DIR"); dir != "" {
-		return dir
-	}
-	if dir := os.Getenv("LOGS_DIR"); dir != "" {
 		return dir
 	}
 
@@ -432,7 +483,14 @@ func EnsureDir(path string) error {
 	if rootCheck() {
 		perm = 0o755
 	}
-	return os.MkdirAll(path, perm)
+	target, err := ResolveAppPath(path)
+	if err != nil {
+		return err
+	}
+	if original, absErr := filepath.Abs(path); absErr == nil && target != original {
+		log.Printf("[paths] resolved app path %s -> %s", path, target)
+	}
+	return os.MkdirAll(target, perm)
 }
 
 // IsContainer reports whether the process is running inside an application

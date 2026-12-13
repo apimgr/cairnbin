@@ -1,5 +1,5 @@
 #!/bin/sh
-# @@License : WTFPL
+# @@License : MIT
 # Verify the shipped Docker image contract and Tor bootstrap health.
 # Usage: sh tests/image_check.sh IMAGE
 set -eu

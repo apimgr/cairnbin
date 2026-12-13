@@ -358,7 +358,7 @@
     "security": "problemi di sicurezza",
     "security_desc": "Per segnalare una vulnerabilità della sicurezza, consultare la nostra politica di sicurezza all'indirizzo",
     "abuse": "segnalazioni di abusi",
-    "abuse_desc": "Per segnalare contenuti offensivi o violazioni delle norme, utilizzare questo modulo di contatto",
+    "abuse_desc": "Per segnalare contenuti abusivi o una violazione dei termini, seleziona Abuso sopra. Per inviare una notifica DMCA, seleziona DMCA sopra.",
     "abuse_or_email": "o e-mail",
     "security_mode": "modalità rapporto sulla sicurezza: il tuo invio viene crittografato quando è inattivo e instradato ai manutentori attraverso la pipeline di divulgazione coordinata.",
     "sec_gpg": "la tua chiave pubblica PGP (URL o blocco incollato, opzionale)",
@@ -418,7 +418,11 @@
     "request_deletion": "Deletion",
     "request_correction": "Correction",
     "request_opt_out": "Opt out",
-    "reason_other": "Other"
+    "reason_other": "Other",
+    "choose_abuse": "Segnala un abuso",
+    "choose_dmca": "Invia una notifica DMCA",
+    "choose_privacy": "Invia una richiesta sulla privacy",
+    "reported_url_help": "Una pagina di questo sito, ad esempio"
   },
   "help": {
     "title": "Aiuto",
@@ -676,7 +680,8 @@
     "default_data_collection": "**Informazioni trattate per fornire il servizio:**\n\n- Incolla il contenuto e le impostazioni facoltative di titolo, lingua, scadenza, visibilità e masterizzazione dopo la lettura che invii\n- Indirizzo IP e dettagli della richiesta utilizzati per la limitazione della velocità, la prevenzione degli abusi e i registri di sicurezza\n- Token del proprietario, archiviati come hash SHA-256 con una copia recuperabile crittografata; i protocolli di compatibilità possono utilizzare i propri token di eliminazione\n- Preferenze relative a tema, lingua e consenso memorizzate nei cookie del browser\n- Se un operatore abilita l'analisi e un visitatore acconsente, il fornitore configurato riceve i dati di analisi descritti nella sezione Cookie\n\nLe informazioni sul paese GeoIP vengono derivate dall'indirizzo IP utilizzando un database scaricato; l'IP del visitatore non viene inviato a un servizio di ricerca GeoIP.\n\n- La visibilità predefinita del proprietario (pubblica o non in elenco) viene salvata con l’identità anonima e usata per i futuri paste nativi.",
     "default_data_usage": "**Le informazioni vengono utilizzate per:**\n\n- Crea, visualizza, recupera ed elimina le paste in base alle relative impostazioni e al proprietario applicabile o al token di eliminazione della compatibilità\n- Applica la scadenza e l'eliminazione della masterizzazione dopo la lettura\n- Gestire il servizio, applicare limiti di velocità, prevenire abusi e indagare su eventi di sicurezza\n- Memorizzare le preferenze dei visitatori e registrare le scelte di consenso\n- Fornire analisi solo quando un operatore ha configurato un fornitore e il visitatore ha acconsentito\n- Consegna dei messaggi del modulo di contatto al destinatario configurato quando è abilitata la consegna della posta elettronica\n\nCairnbin non ha account utente, livelli a pagamento o pubblicità mirata.",
     "default_data_usage_sold": "**Le informazioni vengono utilizzate per:**\n\n- Crea, visualizza, recupera ed elimina le paste in base alle relative impostazioni e al proprietario applicabile o al token di eliminazione della compatibilità\n- Applica la scadenza e l'eliminazione della masterizzazione dopo la lettura\n- Gestire il servizio, applicare limiti di velocità, prevenire abusi e indagare su eventi di sicurezza\n- Memorizzare le preferenze dei visitatori e registrare le scelte di consenso\n- Fornire analisi solo quando un operatore ha configurato un fornitore e il visitatore ha acconsentito\n- Consegna dei messaggi del modulo di contatto al destinatario configurato quando è abilitata la consegna della posta elettronica\n\nL'operatore ha configurato questa istanza per vendere o condividere dati. Le categorie e le condizioni sono elencate nella sezione di condivisione dei dati di seguito; utilizzare il controllo di rinuncia in questa pagina per registrare una rinuncia a livello di dispositivo.",
-    "default_data_security": "**Come vengono protette le informazioni:**\n\n- I token di eliminazione del proprietario e della compatibilità vengono archiviati come hash; i token del proprietario hanno anche una copia recuperabile crittografata\n- I dati incolla e token vengono archiviati nel database configurato dall'operatore (SQLite locale per impostazione predefinita o libSQL/Turso remoto quando configurato)\n- Le connessioni al sito pubblico utilizzano HTTPS/TLS; Gli indirizzi Tor e I2P utilizzano il trasporto di rete overlay\n- Le azioni dell'operatore sono soggette a controlli di accesso e registrazione di audit\n- I backup possono essere crittografati dall'operatore"
+    "default_data_security": "**Come vengono protette le informazioni:**\n\n- I token di eliminazione del proprietario e della compatibilità vengono archiviati come hash; i token del proprietario hanno anche una copia recuperabile crittografata\n- I dati incolla e token vengono archiviati nel database configurato dall'operatore (SQLite locale per impostazione predefinita o libSQL/Turso remoto quando configurato)\n- Le connessioni al sito pubblico utilizzano HTTPS/TLS; Gli indirizzi Tor e I2P utilizzano il trasporto di rete overlay\n- Le azioni dell'operatore sono soggette a controlli di accesso e registrazione di audit\n- I backup possono essere crittografati dall'operatore",
+    "data_stored_offsite": "L’operatore ha configurato questa istanza per archiviare i dati al di fuori del proprio server; consulta i dettagli di condivisione qui sotto."
   },
   "terms": {
     "title": "Termini di servizio",
@@ -689,16 +694,16 @@
     "changes": "modifiche",
     "governing_law": "Legge applicabile",
     "meta_description": "Termini di servizio per {site}: utilizzo accettabile, garanzia e politiche sui contenuti",
-    "acceptance_text": "Accedendo o utilizzando questo servizio accetti di essere vincolato dai presenti Termini di servizio. Se non sei d'accordo con qualsiasi parte di questi termini, non utilizzare il servizio.",
+    "acceptance_text": "Usare {app} significa accettare questi termini. Smetti di usare il servizio se non sei d’accordo.",
     "use_intro": "Utilizzando questo servizio accetti di non caricare contenuti che siano:",
     "use_illegal": "illegale ai sensi della legge applicabile",
     "use_malware": "malware, ransomware o codice exploit destinato a danneggiare",
     "use_credentials": "Credenziali private, chiavi o dati personali appartenenti ad altri",
     "use_spam": "spam o posta indesiderata automatizzata su larga scala",
-    "use_note": "puoi eliminare il tuo incolla in qualsiasi momento utilizzando il token di eliminazione. Ci riserviamo il diritto di rimuovere qualsiasi pasta che violi questi termini. Gli incollamenti pubblici sono visibili a chiunque e gli incollamenti non elencati sono accessibili tramite il relativo collegamento: tratta tutti gli incollamenti come pubblici e non incollare segreti, password o chiavi private.",
+    "use_note": "Non usare il servizio illegalmente, non abusare di altre persone, non aggirare i limiti di frequenza o i controlli di accesso e non eseguire test di sicurezza al di fuori della policy su /server/security/policy. Puoi eliminare i tuoi paste con il relativo token di eliminazione. Ci riserviamo il diritto di rimuovere i contenuti che violano questi termini. I paste pubblici sono visibili a tutti e quelli non elencati sono accessibili tramite link: considera tutti i paste pubblici e non inserirvi segreti, password o chiavi private.",
     "liability_text": "Questo servizio viene fornito \"così com'è\" e \"come disponibile\", senza garanzie di alcun tipo, esplicite o implicite. Non forniamo alcuna garanzia in merito al tempo di attività, alla durabilità dei dati o all'idoneità per scopi particolari e non consigliamo di utilizzare questo servizio come soluzione di backup. Nella misura massima consentita dalla legge, non siamo responsabili per eventuali danni diretti, indiretti, incidentali o consequenziali derivanti dall'utilizzo del servizio.",
     "changes_text": "Potremmo aggiornare questi termini in qualsiasi momento. L'uso continuato del servizio dopo l'entrata in vigore delle modifiche costituisce l'accettazione dei termini modificati. Le modifiche materiali si rifletteranno in questa pagina.",
-    "governing_law_text": "Questi termini sono regolati dalle leggi della giurisdizione in cui è stabilito l'operatore del servizio, indipendentemente dai principi di conflitto di leggi. Eventuali controversie derivanti da questi termini o dall'utilizzo del servizio sono soggette alla giurisdizione esclusiva dei tribunali di tale giurisdizione."
+    "governing_law_text": "Questi termini sono regolati dalle leggi degli Stati Uniti, indipendentemente dai principi di conflitto di leggi. Eventuali controversie derivanti da questi termini o dall’utilizzo del servizio sono soggette alla giurisdizione esclusiva dei tribunali degli Stati Uniti."
   },
   "cookie_consent": {
     "message": "In conformità con la legge GDPR dell'UE, viene mostrato questo messaggio.",
@@ -1587,7 +1592,7 @@
     "help_for_command": "eseguire '{binary} {command} --help' per l'utilizzo.",
     "required_action": "{binary}: {command} richiede un'azione",
     "invalid_configuration": "{binary}: {command}: la configurazione non è valida",
-    "tor_usage": "Utilizzo: {binary} tor {status|validate|restart|regenerate|vanity {start|stop|apply}|import-keys <percorso>}",
+    "tor_usage": "Utilizzo: {binary} --maintenance tor {status|validate|restart|regenerate|vanity {start|stop|apply}|import-keys <percorso>}",
     "tor_import_usage": "Utilizzo: {binary} per chiavi di importazione <percorso>",
     "tor_vanity_usage": "Utilizzo: {binary} per vanity start <prefisso> [--workers N]",
     "maintenance_argument_required": "{binary}: --maintenance {command} richiede un argomento {argument}",
@@ -1611,8 +1616,8 @@
     "tor_virtual_port": "porta_virtuale: {port}",
     "tor_directory_writable": "{path} è scrivibile",
     "email_unknown_action": "email: azione sconosciuta {action} (supportato: test)",
-    "email_smtp_required": "il test della posta elettronica richiede la configurazione SMTP (server.notifications.email.smtp.host).",
-    "email_recipient_required": "il test e-mail non ha destinatario (impostare server.contact.admin.email).",
+    "email_smtp_required": "il test della posta elettronica richiede la configurazione SMTP (notify.email.smtp_host).",
+    "email_recipient_required": "il test e-mail non ha destinatario (impostare contact.admin.email).",
     "email_smtp_failed": "test e-mail: connessione SMTP non riuscita",
     "email_send_failed": "test e-mail: recapito del messaggio non riuscito",
     "email_test_sent": "e-mail di prova inviata a {recipient}.",

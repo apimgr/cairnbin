@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @@License : MIT
 set -eo pipefail
 PROJECT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 cd -- "${PROJECT_DIR}"
@@ -32,6 +33,7 @@ INTERNAL_NAME="${INTERNAL_NAME:-$(awk -F': *' '$1 == "internal_name" { print $2;
 INTERNAL_ORG="${INTERNAL_ORG:-$(awk -F': *' '$1 == "internal_org" { print $2; exit }' IDEA.md)}"
 CONTAINER_PREFIX="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 CONTAINERS=()
+RUN_DIR=""
 
 # Incus images, one per init system: systemd uses the latest Debian stable, OpenRC uses the
 # latest stable Alpine release (update both when new stable releases ship)
@@ -54,17 +56,20 @@ INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
 cleanup() {
   local c
   for c in "${CONTAINERS[@]}"; do timeout "$INCUS_OP_TIMEOUT" incus delete "$c" --force 2>/dev/null || true; done
+  [[ -n "${RUN_DIR}" && -d "${RUN_DIR}" ]] && rm -rf -- "${RUN_DIR}"
 }
 trap cleanup EXIT INT TERM
 
-# Keep Incus test binaries in the shared project output directory.
+# Keep Incus test binaries in a unique project-scoped run directory.
 TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}"
 PROJECT_TMP_DIR="${TMP_ROOT}/${PROJECT_ORG}/${INTERNAL_NAME}"
-BIN_DIR="${PROJECT_TMP_DIR}/go/bin"
 
 # Build the host-platform debug binaries directly with the toolchain container; never `make build` (it builds every platform)
 GO_CACHE="${PROJECT_TMP_DIR}/go/mod"
 GO_BUILD="${PROJECT_TMP_DIR}/go/build"
+mkdir -p "${PROJECT_TMP_DIR}/runs" "${GO_CACHE}" "${GO_BUILD}"
+RUN_DIR="$(mktemp -d "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX")"
+BIN_DIR="${RUN_DIR}/bin"
 VERSION="${VERSION:-$(sed -n 's/[[:space:]]//gp' release.txt 2>/dev/null | head -n1)}"
 COMMIT_ID="$(git rev-parse --short=7 HEAD)"
 BUILD_EPOCH="$(date -u +%s)"
@@ -72,7 +77,7 @@ OFFICIAL_SITE="${OFFICIAL_SITE:-}"
 if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; fi
 if [ -z "${VERSION}" ]; then VERSION="${COMMIT_ID}"; fi
 BUILD_LDFLAGS="-X main.Version=${VERSION} -X main.CommitID=${COMMIT_ID} -X main.BuildEpoch=${BUILD_EPOCH} -X main.OfficialSite=${OFFICIAL_SITE}"
-mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
+mkdir -p "$BIN_DIR"
 timeout "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \

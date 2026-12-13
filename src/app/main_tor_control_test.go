@@ -136,17 +136,33 @@ func TestTorControlRequest_Success(t *testing.T) {
 		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
 			t.Errorf("Content-Type = %q, want application/json", ct)
 		}
+		if auth := r.Header.Get("Authorization"); auth != "Bearer operator-test-token" {
+			t.Errorf("Authorization = %q, want bearer operator token", auth)
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true,"data":{"hostname":"abc.onion"}}`))
 	}))
 	defer srv.Close()
 
-	env, err := torControlRequest(http.MethodPost, srv.URL, "/server/tor/regenerate", []byte(`{}`), "application/json")
+	env, err := torControlRequest(http.MethodPost, srv.URL, "/server/tor/regenerate", []byte(`{}`), "application/json", "operator-test-token")
 	if err != nil {
 		t.Fatalf("torControlRequest: unexpected error: %v", err)
 	}
 	if !strings.Contains(string(env.Data), "abc.onion") {
 		t.Errorf("env.Data = %s, want to contain abc.onion", env.Data)
+	}
+}
+
+func TestFormatConfigValueRedactsCredentials(t *testing.T) {
+	for _, tc := range []struct {
+		key, value, want string
+	}{
+		{"server.token", "adm_sensitive", `"********"`},
+		{"server.database.url", "postgres://operator:secret@db.example/app?authToken=secret", `"postgres://operator:********@db.example/app?authToken=********"`},
+	} {
+		if got := formatConfigValue(tc.key, tc.value); got != tc.want {
+			t.Errorf("formatConfigValue(%q) = %q, want %q", tc.key, got, tc.want)
+		}
 	}
 }
 

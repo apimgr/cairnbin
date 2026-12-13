@@ -1,19 +1,11 @@
 package server
 
 import (
-	"encoding/json"
-	"html/template"
-
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
 )
 
-// consentClientConfig is the client-side consent configuration serialized into
-// an inert <script type="application/json" id="pb-consent-data"> block (never
-// an executable inline <script>, per project rules). It is sourced entirely
-// from server.privacy and drives the app.js banner enhancement and granular
-// preferences UI (PART 16). The banner itself is server-rendered; consent state
-// lives in the server-readable cookie_consent cookie, never localStorage.
+// consentClientConfig contains server-rendered consent labels and defaults.
 type consentClientConfig struct {
 	// ShowUntilAcknowledged keeps the banner visible until the visitor responds.
 	ShowUntilAcknowledged bool `json:"showUntilAcknowledged"`
@@ -50,8 +42,8 @@ type consentDescriptions struct {
 	Analytics   string `json:"analytics"`
 }
 
-// buildConsentClientConfig assembles the client consent config from the privacy
-// and tracking settings (PART 31).
+// buildConsentClientConfig assembles server-rendered consent values from the
+// privacy and tracking settings.
 func buildConsentClientConfig(cfg *config.Config, languages ...string) consentClientConfig {
 	p := &cfg.Server.Privacy
 	c := p.Consent
@@ -110,17 +102,6 @@ func consentPosition(pos string) string {
 		return "top"
 	}
 	return "bottom"
-}
-
-// renderConsentConfig serializes the consent client config as a JSON literal for
-// injection into a <script> assignment (PART 31). Marshaling failure yields an
-// empty object rather than breaking the page.
-func renderConsentConfig(cfg *config.Config, languages ...string) template.JS {
-	b, err := json.Marshal(buildConsentClientConfig(cfg, languages...))
-	if err != nil {
-		return template.JS("{}")
-	}
-	return template.JS(b)
 }
 
 func localizedDefault(lang, value, defaultValue, key string) string {

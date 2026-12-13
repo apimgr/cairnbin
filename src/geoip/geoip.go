@@ -131,6 +131,47 @@ type DatasetStatus struct {
 	UpdatedAt    time.Time
 }
 
+// DatabaseInfo describes the public, non-sensitive metadata for one loaded
+// GeoIP database. It never includes the database path or records.
+type DatabaseInfo struct {
+	File         string `json:"file"`
+	DatabaseType string `json:"database_type"`
+	BuildEpoch   uint   `json:"build_epoch"`
+	Size         int64  `json:"size"`
+}
+
+// GetDatabaseInfo returns metadata for loaded GeoIP databases without
+// returning database contents or filesystem paths.
+func (d *DB) GetDatabaseInfo() []DatabaseInfo {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	infos := make([]DatabaseInfo, 0, 4)
+	for _, entry := range []struct {
+		file   string
+		reader *maxminddb.Reader
+	}{
+		{file: "origin-asn.mmdb", reader: d.asnDB},
+		{file: "user-country.mmdb", reader: d.countDB},
+		{file: "dbip-city-ipv4.mmdb", reader: d.cityDB},
+		{file: "dbip-city-ipv6.mmdb", reader: d.cityDBv6},
+	} {
+		if entry.reader == nil {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(d.cfg.Dir, entry.file))
+		if err != nil {
+			continue
+		}
+		infos = append(infos, DatabaseInfo{
+			File:         entry.file,
+			DatabaseType: entry.reader.Metadata.DatabaseType,
+			BuildEpoch:   entry.reader.Metadata.BuildEpoch,
+			Size:         info.Size(),
+		})
+	}
+	return infos
+}
+
 // DatasetStatuses returns the configured databases' cached open state and
 // their file timestamps for periodic health refreshes.
 func (d *DB) DatasetStatuses() []DatasetStatus {

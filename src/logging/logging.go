@@ -300,6 +300,15 @@ func (m *Manager) RemoteEvent(category, level, line string) {
 	}
 }
 
+// LokiDeliveryStatus reports the local outbound queue and latest delivery
+// result without contacting Loki or exposing destination details.
+func (m *Manager) LokiDeliveryStatus() LokiDeliveryStatus {
+	if m == nil || m.remote == nil {
+		return LokiDeliveryStatus{State: "disabled"}
+	}
+	return m.remote.lokiDeliveryStatus()
+}
+
 // StandardLogWriter adapts Go's standard logger to the application log file.
 // It lets background packages keep using log.Printf without writing runtime
 // task activity to the server console.
@@ -332,7 +341,8 @@ func (w standardLogWriter) Write(p []byte) (int, error) {
 // Debug records a diagnostic line in debug.log. Lines are written only when
 // the debug file is enabled and the runtime debug gate is on.
 func (m *Manager) Debug(msg string, fields ...string) {
-	if m == nil || (!m.debugEnabled && (m.remote == nil || !m.remote.options.IncludeDebug)) {
+	remoteDebug := m != nil && m.remote != nil && m.remote.options.IncludeDebug && (m.remote.options.Loki.IncludeDebug || m.remote.options.Syslog.IncludeDebug)
+	if m == nil || (!m.debugEnabled && !remoteDebug) {
 		return
 	}
 	if m.debugGate != nil && !m.debugGate() {

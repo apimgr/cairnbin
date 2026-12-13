@@ -587,6 +587,20 @@ func TestServeUI_CacheControlHeader(t *testing.T) {
 	}
 }
 
+func TestServeUITextBrowserGetsVisibleOperationList(t *testing.T) {
+	h := swagger.New("API", "1.0.0", "", "v1")
+	var content string
+	h.SetPageRenderer(func(_ http.ResponseWriter, _ *http.Request, _, _, _, rendered string) {
+		content = rendered
+	})
+	r := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
+	r.Header.Set("User-Agent", "Lynx/2.9.0")
+	h.ServeUI(httptest.NewRecorder(), r)
+	if strings.Contains(content, "<noscript>") || strings.Contains(content, `id="app"`) || !strings.Contains(content, "<ul>") || !strings.Contains(content, "GET") {
+		t.Fatalf("text browser did not receive a visible operation list: %s", content)
+	}
+}
+
 func TestServeUIUsesRuntimeAndGeneratedThemeStylesheets(t *testing.T) {
 	h := swagger.New("API", "1.0.0", "https://example.com", "")
 	h.SetRuntimeCSSURLResolver(func(prefix, path string) string {

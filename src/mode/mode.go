@@ -151,7 +151,7 @@ func FromEnv() {
 // ApplyModeAndDebug resolves the CLI and environment modes and debug flag.
 // A non-empty DEBUG value (true or false) wins over debug mode's default, and
 // --debug=true wins over both.
-func ApplyModeAndDebug(cliMode string, cliDebug bool) {
+func ApplyModeAndDebug(cliMode string, cliDebug bool, cliDebugSet ...bool) {
 	mu.Lock()
 	currentMode = Production
 	debugEnabled = false
@@ -171,7 +171,9 @@ func ApplyModeAndDebug(cliMode string, cliDebug bool) {
 	if debugEnv := os.Getenv("DEBUG"); debugEnv != "" {
 		SetDebugEnabled(config.IsTruthy(debugEnv))
 	}
-	if cliDebug {
+	if len(cliDebugSet) > 0 && cliDebugSet[0] {
+		SetDebugEnabled(cliDebug)
+	} else if cliDebug {
 		SetDebugEnabled(true)
 	}
 }

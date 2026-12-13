@@ -51,7 +51,7 @@
               <input type="hidden" name="return_to" value="{{.PageReturnPath}}">
               <div class="form-group">
                 <label for="restore-owner-token" class="form-group-label">{{t .Lang "preferences.token_restore_label"}}</label>
-                <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off">
+                <input id="restore-owner-token" name="owner_token" type="password" class="input" required autocomplete="off" data-password-whitespace="{{t .Lang "js.password_whitespace"}}">
               </div>
               <button type="submit" class="btn btn-secondary">{{t .Lang "preferences.token_restore_action"}}</button>
             </form>

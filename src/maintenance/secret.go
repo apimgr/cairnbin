@@ -267,11 +267,11 @@ func rotateEncryptionKey(db secretStore, cfg *config.Config, cfgPath string) (in
 	if len(root.Content) == 0 {
 		return 0, 0, fmt.Errorf("secret rotate: secrets file is empty")
 	}
-	if err := setYAMLSecretPath(root.Content[0], []string{"server", "security", "encryption_key"}, hex.EncodeToString(newKey)); err != nil {
+	if err := setYAMLSecretPath(root.Content[0], []string{"security", "encryption_key"}, hex.EncodeToString(newKey)); err != nil {
 		return 0, 0, fmt.Errorf("secret rotate: update encryption key: %w", err)
 	}
 	for name, value := range newDNS {
-		if err := setYAMLSecretPath(root.Content[0], []string{"server", "ssl", "letsencrypt", "dns_credentials", name}, value); err != nil {
+		if err := setYAMLSecretPath(root.Content[0], []string{"ssl", "letsencrypt", "dns_credentials", name}, value); err != nil {
 			return 0, 0, fmt.Errorf("secret rotate: update DNS credential %s: %w", name, err)
 		}
 	}

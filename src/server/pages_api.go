@@ -171,6 +171,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request) {
 
 // handleSecurityPolicyAPI serves the disclosure policy in Markdown form.
 func (s *Server) handleSecurityPolicyAPI(w http.ResponseWriter, r *http.Request) {
+	if cfg := s.liveCfg(); strings.TrimSpace(cfg.Web.Security.Policy) != "" {
+		apiPageOK(w, map[string]interface{}{"policy": cfg.Web.Security.Policy})
+		return
+	}
 	lang := i18n.LangFromRequest(r)
 	var policy strings.Builder
 	fmt.Fprintf(&policy, "# %s\n\n", i18n.Translate(lang, "security.policy_title"))
@@ -307,7 +311,6 @@ func (s *Server) handleContactAPIGet(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := []map[string]interface{}{
 		{"name": "form_token", "type": "hidden", "required": true, "max_length": 128},
-		{"name": "website", "type": "text", "required": false, "max_length": 200},
 		{"name": "name", "type": "text", "required": true, "max_length": 100},
 		{"name": "email", "type": "email", "required": true, "max_length": 254},
 		{"name": "type", "type": "select", "required": true, "max_length": nil},
@@ -363,45 +366,40 @@ func (s *Server) handleContactAPIGet(w http.ResponseWriter, r *http.Request) {
 
 // contactRequest is the JSON body of POST /api/{api_version}/server/contact.
 type contactRequest struct {
-	Step              string `json:"step"`
-	ReviewToken       string `json:"review_token"`
-	Confirmed         bool   `json:"confirmed"`
-	Type              string `json:"type"`
-	ReportedURL       string `json:"reported_url"`
-	Reason            string `json:"reason"`
-	CopyrightedWork   string `json:"copyrighted_work"`
-	GoodFaith         bool   `json:"good_faith"`
-	Accuracy          bool   `json:"accuracy"`
-	Signature         string `json:"signature"`
-	RequestKind       string `json:"request_kind"`
-	Name              string `json:"name"`
-	Email             string `json:"email"`
-	Subject           string `json:"subject"`
-	Message           string `json:"message"`
-	CaptchaToken      string `json:"captcha_token"`
-	CaptchaID         string `json:"captcha_id"`
-	CaptchaAnswer     string `json:"captcha_answer"`
-	ChallengeID       string `json:"challenge_id"`
-	Captcha           string `json:"captcha"`
-	RecaptchaResponse string `json:"g-recaptcha-response"`
-	HCaptchaResponse  string `json:"h-captcha-response"`
-	SecurityID        string `json:"security_id"`
-	ResearcherGPG     string `json:"researcher_gpg"`
-	Component         string `json:"component"`
-	ComponentOther    string `json:"component_other"`
-	Endpoint          string `json:"endpoint"`
-	Severity          string `json:"severity"`
-	Summary           string `json:"summary"`
-	Steps             string `json:"steps"`
-	Impact            string `json:"impact"`
-	SuggestedFix      string `json:"suggested_fix"`
-	CVERequested      bool   `json:"cve_requested"`
-	DisclosureDays    int    `json:"disclosure_days"`
-	CreditPreference  string `json:"credit_preference"`
-	CreditName        string `json:"credit_name"`
-	Agreement         bool   `json:"agreement"`
-	FormToken         string `json:"form_token"`
-	Website           string `json:"website"`
+	Step             string `json:"step"`
+	ReviewToken      string `json:"review_token"`
+	Confirmed        bool   `json:"confirmed"`
+	Type             string `json:"type"`
+	ReportedURL      string `json:"reported_url"`
+	Reason           string `json:"reason"`
+	CopyrightedWork  string `json:"copyrighted_work"`
+	GoodFaith        bool   `json:"good_faith"`
+	Accuracy         bool   `json:"accuracy"`
+	Signature        string `json:"signature"`
+	RequestKind      string `json:"request_kind"`
+	Name             string `json:"name"`
+	Email            string `json:"email"`
+	Subject          string `json:"subject"`
+	Message          string `json:"message"`
+	CaptchaResponse  string `json:"captcha_response"`
+	CaptchaID        string `json:"captcha_id"`
+	CaptchaAnswer    string `json:"captcha_answer"`
+	SecurityID       string `json:"security_id"`
+	ResearcherGPG    string `json:"researcher_gpg"`
+	Component        string `json:"component"`
+	ComponentOther   string `json:"component_other"`
+	Endpoint         string `json:"endpoint"`
+	Severity         string `json:"severity"`
+	Summary          string `json:"summary"`
+	Steps            string `json:"steps"`
+	Impact           string `json:"impact"`
+	SuggestedFix     string `json:"suggested_fix"`
+	CVERequested     bool   `json:"cve_requested"`
+	DisclosureDays   int    `json:"disclosure_days"`
+	CreditPreference string `json:"credit_preference"`
+	CreditName       string `json:"credit_name"`
+	Agreement        bool   `json:"agreement"`
+	FormToken        string `json:"form_token"`
 }
 
 // handleContactAPI serves POST /api/{api_version}/server/contact. It applies
@@ -462,21 +460,9 @@ func (s *Server) handleContactAPI(w http.ResponseWriter, r *http.Request) {
 		a := contactAntispam(cfg)
 		now := time.Now()
 		if step == "submit" {
-			providerResponse := req.RecaptchaResponse
-			if providerResponse == "" {
-				providerResponse = req.HCaptchaResponse
-			}
+			providerResponse := req.CaptchaResponse
 			captchaToken := req.CaptchaID
-			if captchaToken == "" {
-				captchaToken = req.CaptchaToken
-			}
-			if captchaToken == "" {
-				captchaToken = req.ChallengeID
-			}
 			captchaAnswer := req.CaptchaAnswer
-			if captchaAnswer == "" {
-				captchaAnswer = req.Captcha
-			}
 			if !s.verifyContactCaptcha(r, captchaToken, captchaAnswer, providerResponse) {
 				s.recordContactBlock(a, r, "captcha", true, now)
 				s.writeContactAPIErrorWithRefresh(w, r, cfg, http.StatusBadRequest, "VALIDATION_FAILED", "errors.invalid_format", map[string]interface{}{"field": "captcha"})
@@ -557,10 +543,9 @@ func (s *Server) handleContactAPI(w http.ResponseWriter, r *http.Request) {
 			"researcher_gpg": {req.ResearcherGPG}, "component": {req.Component}, "component_other": {req.ComponentOther},
 			"endpoint": {req.Endpoint}, "severity": {req.Severity}, "summary": {req.Summary},
 			"steps": {req.Steps}, "impact": {req.Impact}, "suggested_fix": {req.SuggestedFix},
-			"captcha_token": {firstContactValue(req.CaptchaID, req.CaptchaToken, req.ChallengeID)}, "captcha_id": {firstContactValue(req.CaptchaID, req.CaptchaToken, req.ChallengeID)}, "captcha_answer": {firstContactValue(req.CaptchaAnswer, req.Captcha)}, "captcha": {req.Captcha},
-			"g-recaptcha-response": {req.RecaptchaResponse}, "h-captcha-response": {req.HCaptchaResponse},
+			"captcha_response": {req.CaptchaResponse}, "captcha_id": {req.CaptchaID}, "captcha_answer": {req.CaptchaAnswer},
 			"credit_preference": {req.CreditPreference}, "credit_name": {req.CreditName},
-			"form_token": {req.FormToken}, "website": {req.Website},
+			"form_token": {req.FormToken}, "website": {""},
 		}
 		if req.CVERequested {
 			values.Set("cve_requested", "1")
@@ -586,7 +571,7 @@ func (s *Server) handleContactAPI(w http.ResponseWriter, r *http.Request) {
 	subject := strings.TrimSpace(req.Subject)
 	message := strings.TrimSpace(req.Message)
 	fields := standardContactAPIFields(req)
-	if contactShapeError(fields, []string{"name", "email", "subject", "message", "type", "reported_url", "reason", "copyrighted_work", "good_faith", "accuracy", "signature", "request_kind"}, []string{"name", "email", "subject", "message", "type", "reported_url", "reason", "copyrighted_work", "good_faith", "accuracy", "signature", "request_kind", "form_token", "website", "captcha", "captcha_token", "captcha_id", "captcha_answer", "g-recaptcha-response", "h-captcha-response", "step", "review_token", "confirmed"}) != "" {
+	if contactShapeError(fields, []string{"name", "email", "subject", "message", "type", "reported_url", "reason", "copyrighted_work", "good_faith", "accuracy", "signature", "request_kind"}, []string{"name", "email", "subject", "message", "type", "reported_url", "reason", "copyrighted_work", "good_faith", "accuracy", "signature", "request_kind", "form_token", "website", "captcha_response", "captcha_id", "captcha_answer", "step", "review_token", "confirmed"}) != "" {
 		s.recordContactBlock(contactAntispam(cfg), r, "shape", false, time.Now())
 		s.writeContactAPIErrorWithRefresh(w, r, cfg, http.StatusBadRequest, "BAD_REQUEST", "errors.bad_request", nil)
 		return
@@ -644,24 +629,9 @@ func (s *Server) handleContactAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	a := contactAntispam(cfg)
 	now := time.Now()
-	captchaToken := req.CaptchaToken
-	if captchaToken == "" {
-		captchaToken = req.CaptchaID
-	}
-	if captchaToken == "" {
-		captchaToken = req.ChallengeID
-	}
-	if captchaToken == "" {
-		captchaToken = req.CaptchaToken
-	}
-	providerResponse := req.RecaptchaResponse
-	if providerResponse == "" {
-		providerResponse = req.HCaptchaResponse
-	}
+	captchaToken := req.CaptchaID
 	captchaAnswer := req.CaptchaAnswer
-	if captchaAnswer == "" {
-		captchaAnswer = req.Captcha
-	}
+	providerResponse := req.CaptchaResponse
 	if step == "submit" && !s.verifyContactCaptcha(r, captchaToken, captchaAnswer, providerResponse) {
 		banned := s.recordContactBlock(contactAntispam(cfg), r, "captcha", true, time.Now())
 		if banned {

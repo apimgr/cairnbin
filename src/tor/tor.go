@@ -176,6 +176,7 @@ func findInPath(name string) (string, error) {
 
 // Config holds Tor-related configuration; mirrors config.TorConfig.
 type Config struct {
+	Enabled                   *bool
 	Binary                    string
 	UseNetwork                bool
 	MaxCircuits               int
@@ -279,6 +280,7 @@ func (t bineTor) Close() error {
 	}
 	return nil
 }
+
 func (t bineTor) EnableNetwork(ctx context.Context, wait bool) error {
 	return t.tor.EnableNetwork(ctx, wait)
 }
@@ -340,6 +342,9 @@ func (m *Manager) Start() error {
 }
 
 func (m *Manager) startLocked() error {
+	if m.cfg.Enabled != nil && !*m.cfg.Enabled {
+		return nil
+	}
 	bin := FindBinary(m.cfg.Binary)
 	if bin == "" {
 		log.Printf("Tor binary not found, hidden service disabled")
@@ -579,7 +584,7 @@ func (m *Manager) Running() bool {
 
 // Enabled reports whether a Tor binary is available for the managed service.
 func (m *Manager) Enabled() bool {
-	return m != nil && FindBinary(m.cfg.Binary) != ""
+	return m != nil && (m.cfg.Enabled == nil || *m.cfg.Enabled) && FindBinary(m.cfg.Binary) != ""
 }
 
 // OnionAddress returns the full .onion address, or empty string if not running.

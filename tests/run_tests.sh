@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # Basic integration test runner. The basic tier is Docker-only; full-app,
 # clean-OS, and browser tiers are explicit scripts.
 # Usage: ./tests/run_tests.sh

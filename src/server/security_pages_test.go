@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,6 +285,22 @@ func TestHandleSecurityPolicy_Returns200(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Errorf("/server/security/policy status = %d, want 200", w.Code)
+	}
+}
+
+func TestHandleSecurityPolicy_UsesConfiguredMarkdown(t *testing.T) {
+	db := &stubDB{}
+	cfg := config.DefaultConfig()
+	cfg.Web.Security.Policy = "# Operator policy\n\nContact **security** before testing."
+	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+
+	r := httptest.NewRequest(http.MethodGet, "/server/security/policy", nil)
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Operator policy") || !strings.Contains(w.Body.String(), "<strong>security</strong>") {
+		t.Errorf("configured security policy: status=%d body=%q", w.Code, w.Body.String())
 	}
 }
 

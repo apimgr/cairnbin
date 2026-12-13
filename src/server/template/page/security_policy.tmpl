@@ -11,6 +11,11 @@
         <p>{{tf .Lang "security.policy_subtitle" "site" .SiteTitle}}</p>
       </header>
 
+        {{if .HasCustomPolicy}}
+        <section class="section-card security-policy-content" aria-label="{{t .Lang "security.policy_title"}}">
+          {{.CustomPolicy}}
+        </section>
+        {{else}}
         <section class="section-card" aria-labelledby="security-reporting-heading">
           <h2 id="security-reporting-heading">{{t .Lang "security.reporting_vuln"}}</h2>
           <p>{{t .Lang "security.reporting_text"}}</p>
@@ -57,5 +62,6 @@
             <a href="{{ path "/server/security/thanks" }}">{{t .Lang "security.link_thanks"}}</a>
           </p>
         </section>
+        {{end}}
     </div>
 {{end}}

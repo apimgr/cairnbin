@@ -1,4 +1,5 @@
 #!/bin/bash
+# @@License : MIT
 # Verify shipped dependencies use compatible licenses.
 # Requires go-licenses, pre-installed in casjaysdev/go:latest; never install inline.
 # Run inside Docker: docker run --rm -v "$PWD":/app -w /app casjaysdev/go:latest bash scripts/verify-licenses.sh
@@ -29,8 +30,11 @@ echo "All licenses are compatible"
 
 PROJECT_ORG=$(sed -n 's/^project_org:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')
 INTERNAL_NAME=$(sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-LICDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}"
+PROJECT_TMP_DIR="${TMP_ROOT}/${PROJECT_ORG}/${INTERNAL_NAME}"
+RUNS_DIR="${PROJECT_TMP_DIR}/runs"
+mkdir -p -- "$RUNS_DIR"
+LICDIR=$(mktemp -d "${RUNS_DIR}/${INTERNAL_NAME}-XXXXXX")
 trap 'rm -rf "$LICDIR"' EXIT
 go-licenses csv ./src/... "${IGNORE_ARGS[@]}" > "$LICDIR/licenses.csv"
 if [ -n "$OVERRIDE_REPORT" ]; then

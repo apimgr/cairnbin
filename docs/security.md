@@ -55,7 +55,7 @@ target token only when the target has no existing token.
 - `Permissions-Policy` is fixed by the project's declared features and cannot be changed in deployment configuration
 - `web.csp` supports `*_src_extra` (append), `*_src_override` (replace), `reports_enabled`, and `reports_sample_rate` (0.0-1.0 fraction of CSP reports logged, default 1.0); `{request_nonce}` inside any `*_src_override` is replaced per response with a fresh nonce that is also rendered on server-side `<script>` tags
 - `Sec-GPC: 1` is honored as a privacy opt-out, suppresses non-essential cookies and tracking, and is recorded as `compliance.gpc_honored` in the audit log. `DNT: 1` is ignored unless `web.headers.honor_dnt` is enabled; honored DNT suppresses non-essential behavior without being reported as GPC.
-- Browser reports use `/api/v1/server/reports/csp` for legacy `application/csp-report`, `/api/v1/server/reports/nel` for NEL, and `/api/v1/server/reports/default` for modern default-group reports, both using `application/reports+json`. The server applies the configured minute and 10-second limits together across all report types. Valid and malformed supported payloads receive an empty `204`; rate-limited requests receive an empty `429` with `Retry-After`. Logs contain only the report route, media type, count, and client IP; report bodies and URLs are never logged.
+- Browser reports use `/api/v1/server/reports/{name}`. Supported names are `csp`, `nel`, `default`, `deprecation`, `intervention`, `crash`, and `error`; `csp` accepts legacy `application/csp-report`, `error` accepts `application/json`, and the others accept `application/reports+json`. The server applies the configured minute and 10-second limits together across all report types. Valid and malformed supported payloads receive an empty `204`; rate-limited requests receive an empty `429` with `Retry-After`. Logs contain only the report route, media type, count, and client IP; report bodies and URLs are never logged.
 - Requests arriving over Tor or I2P never receive HSTS, `upgrade-insecure-requests`, or clearnet reporting URLs; clearnet HTML responses advertise the onion service with `Onion-Location`
 - `web.robots.ai_bots` (`default` and per-bot `allow`/`deny`) controls AI-crawler stanzas in `robots.txt`; `web.llms` (`enabled`, `include_endpoints`, `include_schemas`, `custom_sections`) controls `llms.txt`
 
@@ -72,13 +72,13 @@ target token only when the target has no existing token.
 | Endpoint | Purpose |
 |----------|---------|
 | `/.well-known/security.txt` | RFC 9116 contact and policy file (canonical path only; bare `/security.txt` returns 404) |
-| `/.well-known/pgp-key.asc` | Coordinated-disclosure PGP public key; `404` until a keypair exists and publishing is enabled |
+| `/.well-known/pgp-key.asc` | Coordinated-disclosure PGP public key; `404` until a keypair exists |
 | `/.well-known/llms.txt` (alias `/llms.txt`) | Generated description of the service for AI agents |
 | `/server/security` | Human-readable overview of `security.txt` and how to report |
 | `/server/security/policy` | Disclosure policy |
 | `/server/security/thanks` | Acknowledgment after a report is received |
 | `/server/security/report/{tracking_id}` | Researcher status page; the acknowledgment email's token can be used once per day and expires 30 days after the report closes |
-| `/api/v1/server/reports/{name}` | Browser report intake: `csp`, `nel`, or `default`; route-specific media types and shared per-IP rate limits |
+| `/api/v1/server/reports/{name}` | Browser report intake: `csp`, `nel`, `default`, `deprecation`, `intervention`, `crash`, or `error`; route-specific media types and shared per-IP rate limits |
 | `/server/dpo` | Public data-protection contact page; shows the configured DPO address or general contact address, and never exposes the admin address |
 | `/server/healthz` | Health page (HTML, text or JSON by content negotiation) |
 | `/api/v1/server/healthz`, `/api/healthz` | Health as JSON by default; text via `.txt`, `Accept: text/plain` or curl-style clients (same handler, no redirect) |
@@ -133,7 +133,7 @@ invalid. A match is rejected with `403` before the request handler runs.
 - The operator manages reports with `cairnbin --maintenance security list [--status STATUS]`, `show TRACKING_ID`, `export TRACKING_ID [--output FILE]`, and `update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL] [--cve CVE-ID]`. These commands require root or the operator token. List and show expose metadata only; export writes encrypted content to a new mode-0600 file and does not overwrite existing files. Updates advance status monotonically and send a content-free status or CVE notice when SMTP and the encrypted researcher contact are available. Notices are PGP-encrypted to the researcher's supplied key; invalid keys prevent delivery rather than downgrading the message to plaintext.
 - Closed reports (`disclosed` or `wont_fix`) are removed after `security.reports.retention_days` (365 days by default); open reports are never purged. The daily `security_cleanup` task runs at 03:30 and also removes a rotated PGP private key after its 30-day in-flight grace period.
 - PGP key rotation re-encrypts retained PGP-protected report bodies and stores the new fingerprint commit marker in one database transaction. Key files are staged before that transaction; startup recovery completes a committed file swap or discards uncommitted staging before reports are accepted. If any report cannot be decrypted and re-encrypted, rotation aborts and the old key remains active. A second rotation replaces the prior `.old` key and restarts its 30-day grace period.
-- When `security.publish_pgp_key` is enabled, the public key is submitted to each configured `security.keyservers` endpoint. Transient network, rate-limit, and server errors are saved in `security/keyservers.state` and retried by the `keyserver_retry` task, up to eight attempts with exponential backoff capped at six hours; permanent 4xx responses are recorded as final. The state file is written with owner-only permissions so retries survive restarts.
+- The public key is submitted to each configured `web.security.keyservers` endpoint on generation and rotation, and can also be published with `--maintenance pgp publish`. Transient network, rate-limit, and server errors are saved in `security/keyservers.state` and retried by the `keyserver_retry` task, up to eight attempts with exponential backoff capped at six hours; permanent 4xx responses are recorded as final. The state file is written with owner-only permissions so retries survive restarts.
 
 ## Audit Records
 
