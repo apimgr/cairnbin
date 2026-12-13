@@ -94,10 +94,10 @@ method-by-method supported and unsupported route inventory is in
 
 | Route | Behavior |
 |-------|----------|
-| `POST https://pste.us/documents` | Create from raw request body; responds `{"key": "{id}"}` |
+| `POST https://pste.us/documents` | Create from a raw request body or multipart `data` field; accepts empty content and responds `{"key": "{id}"}` |
 | `GET https://pste.us/documents/{id}` | Responds `{"key": "{id}", "data": "..."}` |
 
-Raw bodies are capped at 10 MiB.
+The target default key length is 10; create bodies are capped at 400,000 characters.
 
 ## dpaste Routes
 

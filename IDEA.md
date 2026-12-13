@@ -132,7 +132,7 @@ The server must be 100% wire-compatible with the following services — existing
 | **lenpaste** (protocol reference: `forksmgr/lcomrade-lenpaste`) | `POST /api/new` and `POST /api/v1/new` (form-urlencoded `title`/`body`/`syntax`/`expiration` seconds/`oneUse`) return `{"id","url","deleteToken"}`; `GET /api/get?id=` and `GET /api/v1/get?id=` return the paste JSON; `DELETE` (or `GET`) `/api/remove?id=&deleteToken=` deletes with the compat delete token; `GET /api/list`; `GET /api/v1/getServerInfo` returns the server-info JSON |
 | **microbin** | `POST /api/v1/pasta` (form-urlencoded, multipart, or JSON with `content`/`title`/`visibility`/`expiry`/`burn_after`) creates a paste — e.g. `curl -d "content=Hello" {base}/api/v1/pasta`; `GET /api/v1/pasta` lists, `GET /api/v1/pasta/{id}` retrieves, `DELETE /api/v1/pasta/{id}` deletes; text for plain clients, JSON when `Accept: application/json` |
 | **stikked** | `POST /api/create` (form-urlencoded `text`/`title`/`name`/`lang`/`expire`/`private`; `apikey` accepted and ignored) returns the plain-text view URL `{base}/view/{id}` or `Error: <msg>`; `GET /view/raw/{id}` raw content; `GET /view/{id}` renders the native paste-detail view directly (no redirect — even for link pastes, which the root `/{id}` route would otherwise redirect to their target); `GET /api/paste/{id}` returns the stikked JSON shape (`pid`, `title`, `name`, `created`, `lang`, `raw`, `hits`) |
-| **hastebin / haste-server** | `POST /documents` (raw request body) returns `{"key":"<id>"}`; `GET /documents/{key}` returns `{"data":"...","key":"..."}` (404 `{"message":"..."}`); `GET /raw/{key}` served by the native raw route |
+| **hastebin / haste-server** | `POST /documents` accepts a raw request body or multipart `data` field and returns `{"key":"<id>"}`; empty documents are accepted; the default key length is 10 and the default maximum is 400,000 characters. `GET /documents/{key}` returns `{"data":"...","key":"..."}` (404 `{"message":"Document not found."}`); `GET /raw/{key}` is a canonical-route collision and retains Cairnbin behavior |
 | **dpaste** | `POST /api/` and `POST /api/v2/` (form-urlencoded `content`/`lexer`/`syntax`/`filename`/`expires`/`format`) return the view URL — quoted by default, bare with `format=url`, or `{"url","content","lexer"}` with `format=json`; keyless |
 | **curl-upload family** (0x0.st, sprunge.us, ix.io) | `POST /` dispatches by field: multipart `file` (0x0.st, returns an `X-Token` header), form `sprunge` (sprunge.us), or form `f:1` (ix.io); each returns a bare raw-content URL `{base}/raw/{id}` followed by a newline. Absent any of these fields, the request falls through to the native paste-create handler |
 | **termbin / fiche** (raw-TCP) | Plain-TCP listener (enabled by default; disable via `server.termbin.enabled: false`, default port `9999`): client connects, streams content, half-closes the write side; server stores the paste and responds with `{base}/{id}\n`, then closes. Max payload `server.termbin.max_size` (default 32768 bytes); idle/read timeout `server.termbin.timeout` (default `5s`). Wire-compatible with the `termbin.com` netcat workflow (`echo text \| nc host 9999`) and the fiche server protocol |
@@ -210,7 +210,7 @@ Target documentation: [Pastebin API documentation](https://pastebin.com/doc_api)
 
 #### Lenpaste
 
-Target source: [forkmgr/lcomrade-lenpaste](https://github.com/forkmgr/lcomrade-lenpaste).
+Target source: [forkmgr/lcomrade-lenpaste at `e68a86b06b8b4a6e63a392335939cce5cf6236ec`](https://github.com/forkmgr/lcomrade-lenpaste/tree/e68a86b06b8b4a6e63a392335939cce5cf6236ec).
 
 | Method | Path | Status | Reason or mapped behavior |
 |--------|------|--------|--------------------------|
@@ -232,7 +232,7 @@ Target source: [forkmgr/lcomrade-lenpaste](https://github.com/forkmgr/lcomrade-l
 
 #### Stikked
 
-Target source: [Stikked](https://github.com/claudehohl/Stikked).
+Target source: [Stikked at `6d2313d3a26269e4d49084bbd038855bd74a2309`](https://github.com/claudehohl/Stikked/tree/6d2313d3a26269e4d49084bbd038855bd74a2309).
 
 | Method | Path | Status | Reason or mapped behavior |
 |--------|------|--------|--------------------------|
@@ -243,11 +243,11 @@ Target source: [Stikked](https://github.com/claudehohl/Stikked).
 
 #### Hastebin / haste-server
 
-Target source: [haste-server](https://github.com/seejohnrun/haste-server).
+Target source: [haste-server npm package `0.2.1`](https://registry.npmjs.org/haste-server/0.2.1), whose repository metadata points to [jirutka/haste-server at `24856669317db088a150d2a227fc717262753d9e`](https://github.com/jirutka/haste-server/tree/24856669317db088a150d2a227fc717262753d9e), a fork of the original `seejohnrun/haste-server` repository. The route and response fixtures are taken from its pinned `server.js` and `lib/document_handler.js`.
 
 | Method | Path | Status | Reason or mapped behavior |
 |--------|------|--------|--------------------------|
-| POST | `/documents` | Implemented | Creates a paste from the request body and returns its key. |
+| POST | `/documents` | Implemented | Creates a paste from a raw body or multipart `data` field and returns its 10-character key. |
 | GET | `/documents/{key}` | Implemented | Returns the documented key and content fields. |
 | GET | `/raw/{key}` | Not supported | Collides with Cairnbin's canonical raw-content route; preserve canonical behavior. |
 
@@ -274,7 +274,7 @@ Each service has its own host and request format; the shared path is dispatched 
 
 #### Termbin / fiche
 
-Targets: [Termbin](https://termbin.com/) and [fiche](https://github.com/solusipse/fiche). This is a raw TCP protocol rather than an HTTP route, so it is documented separately from the method/path inventory above. The listener accepts a stream, stores it after the client half-closes, and returns the paste URL followed by a newline.
+Targets: [Termbin](https://termbin.com/) and [fiche at `4bba916e0f4a54d98a3947df7e2d0714d92a8bab`](https://github.com/solusipse/fiche/tree/4bba916e0f4a54d98a3947df7e2d0714d92a8bab). This is a raw TCP protocol rather than an HTTP route, so it is documented separately from the method/path inventory above. The listener accepts a stream, stores it after the client half-closes, and returns the paste URL followed by a newline.
 
 ### Help Page Structure
 
@@ -378,7 +378,7 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | POST | `/api/create` | None; supplied `apikey` is ignored | Create a stikked-compatible paste from form fields; returns a view URL or `Error: <message>`. |
 | GET | `/api/paste/{id}` | None | Retrieve a paste using the stikked JSON response shape. |
 | GET | `/view/raw/{id}` | None | Retrieve literal content using the stikked-compatible raw route. |
-| POST | `/documents` | None | Create a hastebin-compatible paste from the raw request body; returns a JSON key. |
+| POST | `/documents` | None | Create a hastebin-compatible paste from a raw body or multipart `data` field; accepts empty content and returns a 10-character JSON key. |
 | GET | `/documents/{id}` | None | Retrieve a hastebin-compatible paste by key; returns JSON content and key. |
 | GET | `/raw/{id}` | None | Retrieve literal content using the hastebin-compatible raw route. |
 | POST | `/api` | None | Create a dpaste-compatible paste from form fields; returns the configured URL, plain-text, or JSON response. |
