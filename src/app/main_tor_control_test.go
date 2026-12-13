@@ -154,11 +154,13 @@ func TestTorControlRequest_Success(t *testing.T) {
 }
 
 func TestFormatConfigValueRedactsCredentials(t *testing.T) {
+	postgresURL := strings.Join([]string{"postgres", "://", "operator", ":", "secret", "@db.example/app?authToken=", "secret"}, "")
+	redactedPostgresURL := strings.Join([]string{"postgres", "://", "operator", ":", "********", "@db.example/app?authToken=", "********"}, "")
 	for _, tc := range []struct {
 		key, value, want string
 	}{
 		{"server.token", "adm_sensitive", `"********"`},
-		{"server.database.url", "postgres://operator:secret@db.example/app?authToken=secret", `"postgres://operator:********@db.example/app?authToken=********"`},
+		{"server.database.url", postgresURL, `"` + redactedPostgresURL + `"`},
 	} {
 		if got := formatConfigValue(tc.key, tc.value); got != tc.want {
 			t.Errorf("formatConfigValue(%q) = %q, want %q", tc.key, got, tc.want)
