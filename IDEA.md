@@ -415,6 +415,8 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/qr/{id}` | Page | None | Render the paste QR code page. |
 | GET | `/qr/{id}/image` | Page | None | Return the paste QR code as a PNG image. |
 | GET | `/pastes/{id}` | Page | None | Render a paste by its short ID; link pastes redirect to their target. |
+| GET | `/remove/{id}` | Page | None | Render the native owner-token deletion confirmation form; GET does not change paste state. |
+| POST | `/remove/{id}` | Delete action | Owner token cookie or operator token | Delete the paste before expiry; fields: `csrf_token`; paired API route: `DELETE /api/{api_version}/pastes/{id}`. |
 | GET | `/pastes/{id}/raw` | Page | None | Return literal content through the native raw route. |
 | GET | `/pastes/{id}/delete` | Page | None | Render the native paste deletion form. |
 | POST | `/pastes/{id}/delete` | Delete action | Owner token cookie or operator token | Delete the paste before expiry; fields: `csrf_token` (owner credential is supplied by the token cookie); paired API route: `DELETE /api/{api_version}/pastes/{id}`. |
