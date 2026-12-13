@@ -196,6 +196,8 @@ GET https://pste.us/api/healthz
 
 `/server/healthz` and the optional `/healthz` root alias use the same content negotiation: `Accept: application/json` returns the health JSON (and takes precedence when the header also lists HTML or plain text), `Accept: text/html` returns HTML, and `Accept: text/plain` or a CLI user agent returns plain text. The API routes return JSON by default; `Accept: application/json` takes precedence over `Accept: text/plain`, while `.txt`, `Accept: text/plain`, or a curl-style client requests plain text. `/api/healthz` is a direct alias of `/api/v1/server/healthz` with no redirect.
 
+Frontend text at `/server/healthz` and `/healthz` uses translated labels, human-readable timestamps and durations, and locale-formatted counts. API text keeps the machine-readable dotted keys, RFC 3339 timestamps, compact uptime, and raw status values; JSON fields are machine-readable as well. A maintenance response includes `self_healing.exhausted` and always includes `last_attempt` and `next_attempt`, using `null` before the first attempt or after attempts are exhausted. The browser health page and frontend text show maintenance and pending-restart guidance only while those states apply.
+
 ## Homepage Data
 
 `GET /api/v1/homepage` returns the localized content model used to render `/`:

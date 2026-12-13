@@ -143,6 +143,8 @@ Compatibility is wire-level only: URL paths, request/response field names, HTTP 
 
 Compatibility target Host labels are selected only from the trusted effective Host and never from `Accept` or `User-Agent`. Use `pb`/`cairnbin` for Pastebin, `lp`/`lenpaste` for Lenpaste, `sk`/`stikked` for Stikked, `hb`/`hastebin` for Haste, `dp`/`dpaste` for dpaste, and `mb`/`microbin` for MicroBin. The shared curl-upload root POST aliases are `tb`/`termbin`, `ix`, `sprunge`, and `0x0`/`st`.
 
+The root `POST /` selectors are exact: Lenpaste is selected by its `lp`/`lenpaste` Host label; curl-upload form requests use the documented multipart `file`, `sprunge`, or `f:1` field; a fieldless raw body uses only the documented curl-upload Host labels. No target is selected from `Accept` or `User-Agent`. MicroBin `POST /upload` is selected by that exact method and path and accepts the target multipart upload form.
+
 | Target route | Owner | Resolution | New path |
 |--------------|-------|------------|----------|
 | None | — | The compatibility inventory has no exact method-and-path collision with a Cairnbin API route or an AI.md-fixed route. Paths handled by the frontend use normal smart content negotiation and are not compatibility collisions. | — |
@@ -195,7 +197,7 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | POST | `/upload/{id}` | Not supported | Password-protected paste retrieval is not implemented. |
 | POST | `/secure_file/{id}` | Not supported | Password-protected file access is not implemented. |
 | GET | `/remove/{id}` | Frontend | Renders Cairnbin's owner-token deletion confirmation page; GET does not mutate state. |
-| POST | `/upload` | Implemented | Program compatibility route; accepts the target multipart form, creates through the shared service and returns HTTP 302 to `/upload/{id}`. Browser requests use normal frontend behavior. |
+| POST | `/upload` | Implemented | Exact method/path selector for the target multipart upload form; creates through the shared service and returns HTTP 302 to `/upload/{id}`. Browser requests use normal frontend behavior. |
 
 ### Other compatibility route inventories
 
@@ -367,7 +369,7 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | POST | `/api/api_post.php` | Pastebin protocol fields; no account required | Create a paste using the pastebin.com public API form fields; returns the pastebin-compatible URL or error response. |
 | GET | `/api/api_raw.php` | None | Retrieve a paste using pastebin.com API query fields; returns raw paste text or the protocol error response. |
 | POST | `/api/api_login.php` | None | Pastebin-compatible login stub; returns the anonymous protocol response. |
-| POST | `/upload` | None; compatibility delete token is returned | Create a MicroBin-compatible paste using the target multipart request and return HTTP 302 to `/upload/{id}`. Program requests use this declared compatibility route; browser requests use normal frontend handling. |
+| POST | `/upload` | None; compatibility delete token is returned | Exact method/path selector for a MicroBin-compatible multipart upload; returns HTTP 302 to `/upload/{id}`. Program requests use this declared compatibility route; browser requests use normal frontend handling. |
 | POST | `/api/v1/new` | None | Create a Lenpaste-compatible paste from the target fields and return `id`, `createTime`, and `deleteTime`. |
 | GET | `/api/v1/get` | None | Retrieve the Lenpaste paste record by query ID; supports the target `openOneUse` behavior. |
 | GET | `/api/v1/getServerInfo` | None | Return the Lenpaste-compatible server information JSON. |

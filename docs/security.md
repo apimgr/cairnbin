@@ -39,7 +39,7 @@ token.
 ## Transport
 
 - CORS defaults to `*`; configured origins are checked against the allowlist, and credentialed CORS is only enabled for explicit origins
-- Native API credentials use the `Authorization` header; query tokens are not accepted for API authentication. Security-report status links use a separate one-shot token that can be used once per UTC day and expires 30 days after the report closes.
+- Native API credentials use the `Authorization` header; query tokens are not accepted for API authentication. Security-report status links use a separate one-shot token that can be used once per UTC day and expires 30 days after the report closes. `HEAD` validates the same token and response status without consuming that daily use.
 - HTTPS strongly recommended in production (use a reverse proxy or `--tls`)
 
 ## Framing & Embeds
@@ -85,7 +85,7 @@ token.
 | `/server/healthz` | Health page (HTML, text or JSON by content negotiation) |
 | `/api/v1/server/healthz`, `/api/healthz` | Health as JSON by default; text via `.txt`, `Accept: text/plain` or curl-style clients (same handler, no redirect) |
 
-Health responses never include connection strings, paths or configuration. Tor and I2P checks report `ok` while starting or healthy and `degraded` after startup failure or timeout; an unavailable overlay makes overall health `degraded` but does not stop clearnet service. Disabled overlays are omitted from checks. `/healthz` is an optional root alias for `/server/healthz`, mounted only when `healthz.root.enabled: true`. `/server/metrics` and `/metrics` are internal only; restrict them at the firewall or reverse proxy and protect them with the per-service bearer tokens under `metrics`.
+Health responses never include connection strings, paths or configuration. Tor and I2P checks report `ok` while starting or healthy and `degraded` after startup failure or timeout; an unavailable overlay makes overall health `degraded` but does not stop clearnet service. Disabled overlays are omitted from checks. Frontend health text and HTML localize labels, format durations and timestamps for people, and show maintenance or pending-restart guidance only while those states apply; API JSON and API text retain machine-readable values. `/healthz` is an optional root alias for `/server/healthz`, mounted only when `healthz.root.enabled: true`. `/server/metrics` and `/metrics` are internal only; restrict them at the firewall or reverse proxy and protect them with the per-service bearer tokens under `metrics`.
 
 Database connection and schema migration failures keep the HTTP listener and health endpoint available. A connection failure enters maintenance and self-healing retries the connection; a migration failure remains in maintenance and is retried at the next start. Failed browser form submissions during maintenance receive a themed 503 page; API writes receive the canonical 503 JSON envelope with the maintenance reason in `details` and response headers. When configured TLS cannot start, the server continues over HTTP, reports `checks.certificates_tls` as `error` (overall `degraded`), and retries certificate work through its scheduler.
 
