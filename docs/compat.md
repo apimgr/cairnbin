@@ -24,7 +24,7 @@ to delete compat-created pastes.
 |-------|----------|
 | `POST https://pste.us/api/api_login.php` | Returns `"ANONYMOUS"` (HTTP 200) |
 | `POST https://pste.us/api/api_post.php` | Create, list, delete pastes |
-| `POST https://pste.us/api/api_raw.php` | Raw paste text |
+| `GET https://pste.us/api/api_raw.php?i={id}` | Raw paste text |
 
 All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 
@@ -51,7 +51,9 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/raw/{id}` | Raw text |
 | `GET https://pste.us/url/{id}` | Redirect if content is URL |
 | `GET https://pste.us/file/{id}` | Download paste |
-| `GET https://pste.us/qr/{id}` | QR code PNG |
+| `GET https://pste.us/qr/{id}` | QR code page |
+| `GET https://pste.us/qr/{id}/image` | QR code PNG image |
+| `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
 | `GET https://pste.us/remove/{id}` | Show delete form |
 | `POST https://pste.us/remove/{id}` | Delete paste |
@@ -68,7 +70,7 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/emb/{id}` | Embedded view |
 | `POST https://pste.us/api/new`, `POST https://pste.us/api/v1/new` | Create paste (form: `title`, `body`, `syntax`, `expiration` seconds, `oneUse`); returns `{"id","url","deleteToken"}` — `curl -q -LSsf -d "body=Hello&expiration=86400" https://pste.us/api/new` |
 | `GET https://pste.us/api/get?id=`, `GET https://pste.us/api/v1/get?id=` | Get paste JSON |
-| `DELETE https://pste.us/api/remove?id=&deleteToken=` | Delete with the compat delete token |
+| `GET` or `DELETE https://pste.us/api/remove?id=&deleteToken=` | Delete with the compat delete token |
 | `GET https://pste.us/api/list` | List pastes |
 | `GET https://pste.us/api/v1/getServerInfo` | Server info JSON |
 | `GET https://pste.us/about` | Redirect to `/server/about` |
@@ -122,8 +124,9 @@ Uploads are capped at `termbin.max_size` bytes (default 32768), with an idle/rea
 
 ## Auth Stub Routes
 
-These routes exist for compatibility with scripts that probe them.
-No authentication is ever performed — they redirect silently.
+These routes exist for clients that probe unsupported account or legacy
+authentication paths. No authentication is performed; each route redirects
+to `/`.
 
 | Route | Response |
 |-------|----------|
@@ -131,10 +134,18 @@ No authentication is ever performed — they redirect silently.
 | `GET https://pste.us/register` | 302 → `/` |
 | `POST https://pste.us/login` | 302 → `/` |
 | `POST https://pste.us/register` | 302 → `/` |
+| `GET https://pste.us/logout` | 302 → `/` |
 | `POST https://pste.us/logout` | 302 → `/` |
 | `GET https://pste.us/settings` | 302 → `/` |
-| `GET https://pste.us/auth/{id}` | 302 → `/{id}` |
-| `GET https://pste.us/auth_raw/{id}` | 302 → `/raw/{id}` |
+| `POST https://pste.us/settings` | 302 → `/` |
+| `GET https://pste.us/server/auth/login` | 302 → `/` |
+| `POST https://pste.us/server/auth/login` | 302 → `/` |
+| `GET` or `POST https://pste.us/server/auth/register` | 302 → `/` |
+| `GET` or `POST https://pste.us/server/auth/logout` | 302 → `/` |
+| `GET` or `POST https://pste.us/server/auth/settings` | 302 → `/` |
+| `GET https://pste.us/auth/{id}` | 302 → `/` |
+| `GET https://pste.us/auth_raw/{id}` | 302 → `/` |
+| `GET https://pste.us/auth_remove_private/{id}` | 302 → `/` |
 
 ## Authentication and CSRF
 

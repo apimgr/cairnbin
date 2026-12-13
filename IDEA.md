@@ -256,7 +256,6 @@ The legacy owner-token browser name remains usable during the configured cookie 
 
 | Method | Path | Page or action | Authentication | Purpose, form fields and paired API route |
 |--------|------|----------------|----------------|--------------------------------------------|
-| GET | `/locales/{lang}.json` | Locale asset | None | Return the embedded translation bundle for one of the eight supported locales. |
 | GET | `/server/tracking.js` | Tracking asset | None | Return the consent-gated first-party tracking script for the configured provider. |
 | GET | `/` | Page | None | Render the paste creation homepage. |
 | GET | `/pastes` | Page | None | List recent public pastes and render the paste list page. |

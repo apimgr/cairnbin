@@ -71,6 +71,21 @@ Frontend resource routes use the same client detection as the API. Browsers rece
 
 Use `Accept: text/plain` for the CLI-friendly text representation, or `Accept: text/html` to force the browser page.
 
+## Browser routes and assets
+
+| Route | Behavior |
+|-------|----------|
+| `GET /recent` | Alias for the recent-paste list at `/pastes`; accepts the same query filters and pagination. |
+| `GET /r/{id}` | Returns the literal paste content, like `/raw/{id}`. |
+| `GET /dl/{id}`, `GET /download/{id}`, `GET /file/{id}` | Download the original paste content as an attachment. |
+| `GET /qr/{id}` | Renders the QR code page. |
+| `GET /qr/{id}/image` | Returns the QR code as a PNG image. Add `?download=1` to request it as an attachment. |
+| `GET /server/tracking.js` | Returns the configured first-party tracking script only when the visitor has analytics consent and the selected provider needs one; otherwise returns `404`. |
+
+The `/raw/{id}` route and the `/{id}/raw` Pastebin-compatible alias also return
+literal paste content. Link pastes return their target URL as text on these
+routes and never redirect.
+
 ## Get Paste
 
 ```
