@@ -199,7 +199,7 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | POST | `/secure_file/{id}` | Not supported | Password-protected file access is not implemented. |
 | GET | `/remove/{id}` | Implemented | Deletes through the shared store and redirects to `/list`, matching MicroBin's unprotected removal route. |
 | POST | `/remove/{id}` | Not supported | The native deletion action moved to `/pastes/{id}/delete`; MicroBin's password workflow returns the target not-found shape. |
-| POST | `/upload` | Implemented | Uses the shared MicroBin create handler and compatibility delete token. |
+| POST | `/upload` | Implemented | Accepts the MicroBin browser multipart form, creates through the shared service and redirects to `/upload/{id}`. |
 
 ### Other compatibility route inventories
 

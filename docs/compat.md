@@ -44,7 +44,7 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/api/v1/pasta` | List pastes |
 | `GET https://pste.us/api/v1/pasta/{id}` | Retrieve a paste |
 | `DELETE https://pste.us/api/v1/pasta/{id}` | Delete a paste |
-| `POST https://pste.us/upload` | Create paste (multipart) |
+| `POST https://pste.us/upload` | Create paste from the MicroBin multipart form; redirects to `/upload/{id}` |
 | `GET https://pste.us/upload/{id}` | View paste |
 | `GET https://pste.us/p/{id}` | View paste |
 | `GET https://pste.us/raw/{id}` | Raw text |
