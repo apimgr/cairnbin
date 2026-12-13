@@ -1,0 +1,60 @@
+name: PR Gate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-26.04
+    outputs:
+      code_changed: ${{ steps.changes.outputs.code_changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Classify changed files
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          FILES_FILE="$(mktemp "${RUNNER_TEMP}/cairnbin-changed-files.XXXXXX")"
+          trap 'rm -- "$FILES_FILE"' EXIT
+          git diff --name-only -z "$BASE_SHA...HEAD" > "$FILES_FILE"
+          CODE_CHANGED=false
+          while IFS= read -r -d '' FILE; do
+            case "$FILE" in
+              *.md | docs/* | .claude/*) ;;
+              *) CODE_CHANGED=true; break ;;
+            esac
+          done < "$FILES_FILE"
+          echo "code_changed=$CODE_CHANGED" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  required:
+    needs: [changes, ci]
+    if: always()
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require CI for code changes
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code_changed }}
+          CI_RESULT: ${{ needs.ci.result }}
+        run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "::error::Could not classify pull request changes"
+            exit 1
+          fi
+          if [ "$CODE_CHANGED" = true ] && [ "$CI_RESULT" != success ]; then
+            echo "::error::CI did not pass for code changes (result: $CI_RESULT)"
+            exit 1
+          fi

@@ -2,6 +2,7 @@ package maintenance_test
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,8 +47,14 @@ func TestSecurityReportListShowAndUpdateExposeMetadataOnly(t *testing.T) {
 	if err != nil || parsedID != id {
 		t.Fatalf("parse update = (%q, %v), want id %q", parsedID, err, id)
 	}
-	if err := maintenance.UpdateSecurityReport(db, nil, parsedID, update, &details, maintenance.AuthOptions{}); err != nil {
+	configDir := t.TempDir()
+	if err := maintenance.UpdateSecurityReport(db, nil, parsedID, update, &details, maintenance.AuthOptions{ConfigDir: configDir}); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"server.yml", "secrets.yml"} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			t.Errorf("maintenance update created %s in the package directory: %v", name, err)
+		}
 	}
 	report, err := db.GetSecurityReport(id)
 	if err != nil {

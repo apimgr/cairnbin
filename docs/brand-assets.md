@@ -13,7 +13,7 @@ not represented as an approved or canonical CasjaysDev emblem trace.
 **Reference:** Casjays Developments Brand Identity & Artwork Generation
 Standard v3 (2026-11-29); [Cairnbin source repository](https://github.com/apimgr/cairnbin),
 release 1.0.0 at checkout `75d4a98`; application routes and templates in this
-repository (`src/server/server.go`, `src/server/pwa_icons.go`, and
+repository (`src/app/app.go`, `src/server/pwa_icons.go`, and
 `src/server/template/partial/head.tmpl`)  
 **Palette:** navy `#030817` / `#080f27`, cyan `#43f4ff`, blue `#168cff` and
 `#2143ca`; violet `#8155ff` appears in ring marks and nodes; pale blue/white

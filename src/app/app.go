@@ -1218,7 +1218,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			})
 		})
 		if err != nil {
-			log.Printf("update: pending transaction recovery failed; manual recovery is required")
+			log.Printf("update: pending transaction recovery failed: %v; manual recovery is required", err)
 			if pending, pendingErr := updater.ReadPendingUpdate(executable); pendingErr == nil {
 				if rollbackCfg, cfgErr := config.LoadFile(filepath.Join(configDir, "server.yml")); cfgErr == nil {
 					rollbackMailer := email.New(&rollbackCfg.Server.Notifications.Email, rollbackCfg.Web.SiteTitle, startupBaseURL(rollbackCfg), rollbackCfg.ResolveFQDN(), rollbackCfg.Server.Lang)

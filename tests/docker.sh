@@ -14,6 +14,7 @@ DOCKER_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${
 DOCKER_RANDOM_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_CONTAINER_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
 DOCKER_NETWORK_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
+DOCKER_BUILD_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_PORT="$((62000 + RANDOM % 3000))"
 DOCKER_BRIDGE_IP="172.17.0.1"
 DOCKER_BASE_URL="http://${DOCKER_BRIDGE_IP}:${DOCKER_PORT}"
@@ -138,8 +139,10 @@ mkdir -p "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/tormig-data/${DOCKER_INTERNAL_NAME}"
 __info "Building server and CLI into ${DOCKER_BIN_DIR} with casjaysdev/go:latest"
-docker run --rm --no-healthcheck --name "${DOCKER_PROJECT_NAME}-build-${DOCKER_RANDOM_SUFFIX}" \
-  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
+# The single-quoted payload expands BUILD_GCFLAGS inside the toolchain container.
+# shellcheck disable=SC2016
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --name "${DOCKER_PROJECT_NAME}-${DOCKER_BUILD_SUFFIX}" \
+  --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
   -v "${DOCKER_PROJECT_DIR}:/app:ro" -v "${DOCKER_GO_CACHE}:/go/mod" \
   -v "${DOCKER_GO_BUILD}:/go/build" -v "${DOCKER_BIN_DIR}:/go/bin" -w /app \
   -e GOMODCACHE=/go/mod -e GOCACHE=/go/build \
@@ -148,34 +151,30 @@ docker run --rm --no-healthcheck --name "${DOCKER_PROJECT_NAME}-build-${DOCKER_R
   -e BUILD_GCFLAGS='all=-N -l' casjaysdev/go:latest sh -c 'set -e; go mod download; \
   go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin ./src; \
   if [ -d src/client ]; then go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin-cli ./src/client; fi'
+chmod 755 "${DOCKER_BIN_DIR}"
 cat >"${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
-server:
-  geoip:
-    enabled: false
-  tor:
-    expose: true
-  i2p:
-    expose: true
-    bootstrap_timeout: 10m
-  notifications:
-    email:
-      enabled: false
-      smtp:
-        host: localhost
-  rate_limit:
-    write:
-      requests: 1000
-      window: 60
-    global_burst: 2000
+tor:
+  expose: true
+i2p:
+  expose: true
+notify:
+  email:
+    smtp_host: localhost
+limit:
+  write:
+    requests: 1000
+    window: 60
+  global_burst: 2000
 EOF
 chmod 600 "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml"
 
 # ── Start a disposable Alpine container and install test tools ────────────────
 __info "Starting compiled binary in Alpine on port ${DOCKER_PORT}"
 docker network create "${DOCKER_NETWORK_NAME}" >/dev/null
-# Keep fresh volume roots root-owned and place SQLite outside the app data tree.
-docker run --rm --detach --name "${DOCKER_CONTAINER_NAME}" \
+# Give the service account private config and data files after the image drops privileges.
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detach --name "${DOCKER_CONTAINER_NAME}" \
   --network "${DOCKER_NETWORK_NAME}" \
+  --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
   --publish "${DOCKER_BRIDGE_IP}:${DOCKER_PORT}:80" \
   --env DATABASE_DIR=/data/db/sqlite \
   --volume "${DOCKER_BIN_DIR}:/build:ro" \
@@ -183,6 +182,7 @@ docker run --rm --detach --name "${DOCKER_CONTAINER_NAME}" \
   --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
@@ -686,7 +686,8 @@ __tormig_wait_hostname() {
   return 0
 }
 
-docker run --rm --detach --name "${DOCKER_TORMIG_NAME}" \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
+  --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
   --network "${DOCKER_NETWORK_NAME}" \
   --volume "${DOCKER_BIN_DIR}:/build:ro" \
   --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
@@ -727,7 +728,8 @@ if __tormig_wait_hostname 200; then
   chmod 600 "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key"
   rm -- "${DOCKER_TORMIG_SITE_DIR}/hostname" "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_public_key"
 
-  docker run --rm --detach --name "${DOCKER_TORMIG_NAME}" \
+  timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
+    --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
     --network "${DOCKER_NETWORK_NAME}" \
     --volume "${DOCKER_BIN_DIR}:/build:ro" \
     --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \

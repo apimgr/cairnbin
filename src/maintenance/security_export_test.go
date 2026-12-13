@@ -23,7 +23,7 @@ func TestExportSecurityReportWritesCiphertextWithPrivateMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(dir, "report.asc")
-	if err := maintenance.ExportSecurityReport(db, id, output, nil, maintenance.AuthOptions{}); err != nil {
+	if err := maintenance.ExportSecurityReport(db, id, output, nil, maintenance.AuthOptions{ConfigDir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(output)
@@ -55,7 +55,7 @@ func TestExportSecurityReportStdoutAndRejectsOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := maintenance.ExportSecurityReport(db, id, "-", &out, maintenance.AuthOptions{}); err != nil {
+	if err := maintenance.ExportSecurityReport(db, id, "-", &out, maintenance.AuthOptions{ConfigDir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(out.Bytes(), want) {
@@ -65,7 +65,7 @@ func TestExportSecurityReportStdoutAndRejectsOverwrite(t *testing.T) {
 	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := maintenance.ExportSecurityReport(db, id, path, nil, maintenance.AuthOptions{}); err == nil {
+	if err := maintenance.ExportSecurityReport(db, id, path, nil, maintenance.AuthOptions{ConfigDir: dir}); err == nil {
 		t.Fatal("export overwrote existing output")
 	}
 	got, err := os.ReadFile(path)
