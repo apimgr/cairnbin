@@ -12,7 +12,7 @@ The `cairnbin-cli` binary is a fully spec-compliant command-line client.
 | `--config NAME` | Config profile name or path (default: `cli.yml`; `.yml` checked before `.yaml`) |
 | `--json` | Output in JSON format |
 | `--output FORMAT` | Select `json`, `yaml`, `table`, `plain`, or `csv`; may follow a command and its positional arguments |
-| `--color MODE` | Color output: `auto`, `yes`, or `no` |
+| `--color MODE` | Color output: `auto`, `on`, or `off` (truthy/falsey aliases are accepted) |
 | `--lang CODE` | Output language code (default: auto-detect from `LANG`) |
 | `--debug` | Enable debug output |
 | `--verbose` | Show extra request diagnostics (also configurable with `output.verbose`) |
@@ -32,10 +32,10 @@ The CLI reads these environment variables; explicit flags override their matchin
 | `CAIRNBIN_SERVER_TIMEOUT` | Request timeout override |
 | `CAIRNBIN_SERVER_RETRY` | Number of retries to attempt |
 | `CAIRNBIN_SERVER_RETRY_DELAY` | Delay between retries |
-| `CAIRNBIN_UPDATE_CHANNEL`, `CAIRNBIN_UPDATE_CHECK_INTERVAL`, `CAIRNBIN_UPDATE_AUTO` | Update channel, check interval, and automatic-check setting |
+| `CAIRNBIN_UPDATE_AUTO` | Enable automatic CLI updates for non-interactive runs |
 | `CAIRNBIN_DISPLAY_MODE` | Display mode override: `auto`, `tui`, or `gui` |
 | `CAIRNBIN_FORMAT`, `CAIRNBIN_OUTPUT_FORMAT` | Output format (`CAIRNBIN_FORMAT` takes precedence) |
-| `CAIRNBIN_OUTPUT_COLOR` | Color mode: `auto`, `yes`, or `no` |
+| `CAIRNBIN_OUTPUT_COLOR` | Color mode: `auto`, or a truthy/falsey value |
 | `CAIRNBIN_OUTPUT_PAGER` | Pager mode or command |
 | `CAIRNBIN_OUTPUT_VERBOSE`, `CAIRNBIN_OUTPUT_QUIET` | Verbose diagnostics and quiet output defaults |
 | `CAIRNBIN_DEBUG` | Enable debug output |

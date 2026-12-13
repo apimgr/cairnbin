@@ -102,7 +102,7 @@ The sections below document Cairnbin's settings, defaults, behavior, and reload 
 --baseurl PATH            URL path prefix (default: /)
 --debug                   Enable debug mode
 --daemon                  Run as daemon
---color {auto|yes|no}     Color output (default: auto)
+--color {auto|on|off}     Color output (default: auto)
 --lang CODE               Language for output (default: auto)
 --shell CMD [SHELL]       Shell integration (completions, init)
 --service CMD             Service management

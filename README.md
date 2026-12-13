@@ -212,7 +212,7 @@ only on first run; `DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`.
 | `DATABASE_DIR` | `{data_dir}/db` | Directory holding the SQLite database |
 | `CACHE_URL` | In-memory cache (first run only) | Initial cache connection string; `valkey://`, `redis://`, or `unix://` selects the backend |
 | `NO_COLOR` | unset | Set to any value to disable ANSI color output |
-| `CAIRNBIN_OUTPUT_COLOR` | Automatic | Command-scoped color override (`yes` or `no`; `TERM=dumb` remains disabled) |
+| `CAIRNBIN_OUTPUT_COLOR` | Automatic | Command-scoped color override (truthy or falsey; `TERM=dumb` remains disabled except for explicit `--color=on`) |
 | `CAIRNBIN_OUTPUT_EMOJI` | Automatic | Command-scoped emoji override (`true` or `false`; `TERM=dumb` remains disabled) |
 | `_DAEMON_CHILD` | unset | Internal: set by `--daemon` to mark the child process |
 
@@ -247,12 +247,12 @@ Platform default paths:
 | `CAIRNBIN_SERVER_RETRY_DELAY` | `cli.yml` value | Retry delay override |
 | `CAIRNBIN_SERVER_API_VERSION` | `cli.yml` value | API version override |
 | `CAIRNBIN_OUTPUT_FORMAT` | `cli.yml` value | Output format override (`json`, `table`, `plain`) |
-| `CAIRNBIN_OUTPUT_COLOR` | `auto` | Color output override (`auto`, `yes`, `no`) |
+| `CAIRNBIN_OUTPUT_COLOR` | `auto` | Color output override (`auto`, or a truthy/falsey value) |
 | `CAIRNBIN_DEBUG` | `cli.yml` value | Debug output override (truthy/falsy) |
 | `CAIRNBIN_FORMAT` | `cli.yml` value | Preferred output-format override; takes precedence over `CAIRNBIN_OUTPUT_FORMAT` |
 | `CAIRNBIN_OUTPUT_PAGER`, `CAIRNBIN_OUTPUT_VERBOSE`, `CAIRNBIN_OUTPUT_QUIET` | `cli.yml` values | Pager selection and output verbosity defaults |
 | `CAIRNBIN_DISPLAY_MODE` | `auto` | Display mode (`auto`, `tui`, `gui`) |
-| `CAIRNBIN_UPDATE_CHANNEL`, `CAIRNBIN_UPDATE_CHECK_INTERVAL`, `CAIRNBIN_UPDATE_AUTO` | `cli.yml` values | Update channel, check interval, and automatic checks |
+| `CAIRNBIN_UPDATE_AUTO` | `cli.yml` value | Enable automatic CLI updates for non-interactive runs |
 | `CAIRNBIN_DEFAULTS_LANG`, `CAIRNBIN_DEFAULTS_OUTPUT` | `cli.yml` values | Default language and command output format |
 | `CAIRNBIN_PUBLIC`, `CAIRNBIN_EXPIRE`, `CAIRNBIN_SYNTAX`, `CAIRNBIN_LIMIT` | `cli.yml` values | Default paste visibility, expiry, syntax, and list limit |
 | `CAIRNBIN_TUI_ENABLED`, `CAIRNBIN_TUI_THEME`, `CAIRNBIN_TUI_MOUSE`, `CAIRNBIN_TUI_UNICODE` | `cli.yml` values | TUI availability, theme, mouse, and Unicode settings |
