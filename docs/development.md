@@ -19,7 +19,7 @@ make release
 # Run tests
 make test
 
-# Build and publish the multi-architecture Docker image
+# Build and load the host-platform Docker image locally (does not publish)
 make docker
 ```
 
@@ -64,21 +64,23 @@ tests/             — integration test scripts
 # Build and start in development mode inside a container
 export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
 make build
-docker run --rm -p 8080:8080 \
+docker run --rm --name "cairnbin-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -p 8080:8080 \
   -v "$PROJECT_TMP_DIR/go/bin:/app:ro" \
   alpine:latest /app/cairnbin --mode development --port 8080
 
 # Docker Compose must run from a project-scoped temporary directory so its
 # relative volume mounts do not write runtime data into the source checkout.
-mkdir -p "${TMPDIR:-/tmp}/apimgr"
-DEV_DIR=$(mktemp -d "${TMPDIR:-/tmp}/apimgr/cairnbin-XXXXXX")
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="$TMP_ROOT/apimgr/cairnbin"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+DEV_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/cairnbin-XXXXXX")
 cp docker/docker-compose.dev.yml "$DEV_DIR/docker-compose.yml"
 (cd "$DEV_DIR" && docker compose up -d)
 
 # Stop the stack and remove its temporary runtime data when finished.
-if [[ -n "${DEV_DIR:-}" && "$DEV_DIR" == "${TMPDIR:-/tmp}/apimgr/cairnbin-"* ]]; then
+if [[ -n "${DEV_DIR:-}" && "$DEV_DIR" == "$PROJECT_TMP_DIR/runs/cairnbin-"* ]]; then
   (cd "$DEV_DIR" && docker compose down)
-  rm -rf -- "$DEV_DIR"
+  rm -r -- "$DEV_DIR"
 fi
 ```
 
@@ -88,11 +90,8 @@ fi
 # Unit tests
 make test
 
-# Docker-only basic binary validation
-bash tests/run_tests.sh
-
 # Full application and systemd integration tests in an Incus container
-bash tests/incus.sh
+./tests/incus.sh
 ```
 
 Go build and test commands run inside the project Docker toolchain image;

@@ -39,7 +39,7 @@ token.
 ## Transport
 
 - CORS defaults to `*`; configured origins are checked against the allowlist, and credentialed CORS is only enabled for explicit origins
-- Native API credentials use the `Authorization` header; query tokens are not accepted for API authentication. Security-report status links have a separate one-time token.
+- Native API credentials use the `Authorization` header; query tokens are not accepted for API authentication. Security-report status links use a separate one-shot token that can be used once per UTC day and expires 30 days after the report closes.
 - HTTPS strongly recommended in production (use a reverse proxy or `--tls`)
 
 ## Framing & Embeds
