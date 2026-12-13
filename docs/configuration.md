@@ -575,7 +575,7 @@ Other settings hot-reload after a configuration file change.
 | `web.security.report_url` | `string` | &#96;"https://github.com/{project_org}/{...&#96; | No | Primary contact — GitHub private vulnerability reporting |
 | `web.ui.accent` | `string` | &#96;""&#96; | No | Brand color `#RRGGBB`; empty = built-in |
 | `web.ui.theme` | `string` | &#96;dark&#96; | No | Default theme for visitors without a theme cookie |
-### Health checks
+### Health checks {#health-checks}
 
 `healthz.root.enabled` is the public health-route toggle. It defaults to
 `false`; when enabled, `/healthz` directly serves the same response as
@@ -601,7 +601,7 @@ references.
 
 `web.cors` defaults to `*`; configured origins are checked against the list. An explicit origin may receive `Access-Control-Allow-Credentials: true`; wildcard origins never do. Preflight responses list the exact supported content, authorization, CSRF, and fetch headers.
 
-Operator page content lives under `branding.content` in `server.yml` or a `server.d/` drop-in; see [Branding and SEO](#branding-and-seo-serverbranding-serverseo) for formats and language selection.
+Operator page content lives under `branding.content` in `server.yml` or a `server.d/` drop-in; see [Branding and SEO](#branding-and-seo) for formats and language selection.
 
 `page.contact` configures the contact form. Its antispam settings control signed form tokens, rate limits, blocked content, strikes, and duplicate detection. About, privacy, terms, header, and footer content use `branding.content`; help Markdown remains under `page.help.content` and may be one string for every language or a language map. A map selects the resolved request language, then `default`, then the built-in help content; it never falls back to an arbitrary map entry.
 
@@ -618,7 +618,7 @@ The server never splits settings between files. Backups include `server.d/`,
 
 Unknown keys and invalid field types are ignored with one sanitized warning per entry naming its file, line, and key. Invalid values use the configured default, and the source file is left unchanged; these entries do not block startup or maintenance commands.
 
-### Branding and SEO (`branding`, `seo`)
+### Branding and SEO (`branding`, `seo`) {#branding-and-seo}
 
 ```yaml
 server:
