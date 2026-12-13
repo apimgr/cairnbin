@@ -145,16 +145,11 @@ Compatibility target Host labels are selected only from the trusted effective Ho
 
 | Target route | Owner | Resolution | New path |
 |--------------|-------|------------|----------|
-| MicroBin `GET /` | AI.md-fixed homepage | The fixed Cairnbin homepage shadows this target route; compatibility is limited here. | None |
-| Lenpaste `GET /api/v1/` | AI.md-fixed API discovery | Trailing-slash normalization redirects to canonical `GET /api/v1`, shadowing Lenpaste's JSON 404 response. | None |
-| Lenpaste `POST /`, curl-upload `POST /` | Shared compatibility dispatcher | Trusted Lenpaste Host selects its form parser and 302 `/{id}` response; curl-upload hosts or documented fields select their upload adapters. | None |
-| Pastebin `GET /{key}`, Lenpaste `GET /{id}`, MicroBin `GET /{status}` | Project vanity paste page | Target root routes take precedence; the native paste detail page moves to `/pastes/{id}`. The MicroBin Host renders its create page with the path value as status for every value; Pastebin and Lenpaste Hosts render known paste IDs. | `/pastes/{id}` |
-| MicroBin `GET /remove/{id}`, `POST /remove/{id}` | Project deletion page/action | MicroBin owns these methods and paths; the native owner-token form and action move to `/pastes/{id}/delete`. | `/pastes/{id}/delete` |
-| Pastebin `GET /raw/{key}`, MicroBin `GET /raw/{id}`, Haste `GET /raw/{key}`, curl-upload `GET /raw/{id}` | Project raw-content route | Target raw routes take precedence; the native raw route is available at `/pastes/{id}/raw`. The target Host label selects Haste's JSON and MicroBin's HTML not-found bodies; other targets share the raw-content handler. | `/pastes/{id}/raw` |
+| None | — | The compatibility inventory has no exact method-and-path collision with a Cairnbin API route or an AI.md-fixed route. Paths handled by the frontend use normal smart content negotiation and are not compatibility collisions. | — |
 
 ### MicroBin route compatibility inventory
 
-This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/main.rs), endpoint declarations under [`src/endpoints/`](https://github.com/szabodanika/microbin/tree/5268924116f87139dc83459893457d8f02ad1149/src/endpoints), the upload handler in [`src/endpoints/create.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/endpoints/create.rs), the removal handler in [`src/endpoints/remove.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/endpoints/remove.rs), and the create-page contract in [`templates/index.html`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/templates/index.html) at commit `5268924116f87139dc83459893457d8f02ad1149`. Cairnbin renders the supported upload form in its shared, localized server template; password/encryption-only controls remain unsupported. The unsupported-route fixture is [`templates/error.html`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/templates/error.html), rendered by `src/endpoints/errors.rs`: HTTP 200, `text/html; charset=utf-8`, with visible `404`, `Not Found`, and `Go Home` content. The local fixture is `src/handler/compat/testdata/microbin_not_found.html`.
+This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/main.rs), endpoint declarations under [`src/endpoints/`](https://github.com/szabodanika/microbin/tree/5268924116f87139dc83459893457d8f02ad1149/src/endpoints), the upload handler in [`src/endpoints/create.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/endpoints/create.rs), the removal handler in [`src/endpoints/remove.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/endpoints/remove.rs), and the create-page contract in [`templates/index.html`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/templates/index.html) at commit `5268924116f87139dc83459893457d8f02ad1149`. `Frontend` means the path uses Cairnbin's normal smart frontend behavior and is not a protocol adapter. Declared program routes use the target wire contract; unsupported program routes return the target's documented not-found shape.
 
 | Method | Path | Status | Reason or mapped behavior |
 |--------|------|--------|--------------------------|
@@ -162,36 +157,36 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | GET | `/api/v1/pasta` | Implemented | Fixed MicroBin compatibility path; returns the target's list representation. |
 | GET | `/api/v1/pasta/{id}` | Implemented | Fixed MicroBin compatibility path; retrieves through the shared paste service. |
 | DELETE | `/api/v1/pasta/{id}` | Implemented | Fixed MicroBin compatibility path; verifies the compatibility delete token. |
-| GET | `/` | Not supported | Cairnbin's canonical homepage is not replaced with MicroBin's create page. |
-| GET | `/{status}` | Implemented | Renders the MicroBin create form contract (`POST /upload`, expiration, burn-after, syntax, privacy, content and file fields) and displays the path value as status regardless of whether it matches a paste ID. Uses shared Cairnbin template, styling and localized labels; target password/encryption controls are unsupported. |
-| GET | `/admin` | Not supported | Admin web panel is a project non-goal. |
-| POST | `/admin` | Not supported | Admin web panel is a project non-goal. |
-| GET | `/archive/{id}` | Not supported | MicroBin archive behavior is not implemented. |
-| GET | `/auth_admin` | Not supported | Admin authentication is not implemented. |
-| GET | `/auth_admin/{status}` | Not supported | Admin authentication is not implemented. |
-| GET | `/auth/{id}` | Not supported | Per-paste encryption/password authentication is not implemented. |
-| GET | `/auth/{id}/{status}` | Not supported | Per-paste encryption/password authentication is not implemented. |
-| GET | `/auth_edit_private/{id}` | Not supported | Private-paste editing and password authentication are not implemented. |
-| GET | `/auth_edit_private/{id}/{status}` | Not supported | Private-paste editing and password authentication are not implemented. |
-| GET | `/auth_file/{id}` | Not supported | Password-protected file access is not implemented. |
-| GET | `/auth_file/{id}/{status}` | Not supported | Password-protected file access is not implemented. |
-| GET | `/auth_raw/{id}` | Not supported | Password-protected raw access is not implemented. |
-| GET | `/auth_raw/{id}/{status}` | Not supported | Password-protected raw access is not implemented. |
-| GET | `/auth_remove_private/{id}` | Not supported | Password-protected private deletion is not implemented. |
-| GET | `/auth_remove_private/{id}/{status}` | Not supported | Password-protected private deletion is not implemented. |
-| GET | `/edit/{id}` | Not supported | Pastes are immutable. |
-| GET | `/edit/{id}/{status}` | Not supported | Pastes are immutable. |
-| POST | `/edit/{id}` | Not supported | Pastes are immutable. |
-| POST | `/edit_private/{id}` | Not supported | Pastes are immutable and per-paste encryption is not implemented. |
-| POST | `/submit_edit_private/{id}` | Not supported | Pastes are immutable and per-paste encryption is not implemented. |
-| GET | `/guide` | Not supported | Cairnbin does not reproduce MicroBin's guide page. |
-| GET | `/recent` | Implemented | Uses Cairnbin's shared recent-paste page handler. |
-| GET | `/list` | Implemented | Uses the shared recent-paste service. |
+| GET | `/` | Frontend | Renders Cairnbin's homepage with normal smart content negotiation. |
+| GET | `/{status}` | Frontend | Uses Cairnbin's normal root paste-page behavior; an unknown paste ID receives the regular not-found page. MicroBin's HTML create page is not a protocol adapter. |
+| GET | `/admin` | Frontend | No Cairnbin admin page exists; normal frontend not-found behavior applies. |
+| POST | `/admin` | Frontend | No Cairnbin admin action exists; normal frontend not-found behavior applies. |
+| GET | `/archive/{id}` | Frontend | No Cairnbin archive-detail page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_admin` | Frontend | No Cairnbin admin-auth page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_admin/{status}` | Frontend | No Cairnbin admin-auth page exists; normal frontend not-found behavior applies. |
+| GET | `/auth/{id}` | Frontend | No Cairnbin paste-password page exists; normal frontend not-found behavior applies. |
+| GET | `/auth/{id}/{status}` | Frontend | No Cairnbin paste-password page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_edit_private/{id}` | Frontend | No Cairnbin private-edit page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_edit_private/{id}/{status}` | Frontend | No Cairnbin private-edit page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_file/{id}` | Frontend | No Cairnbin password-protected file page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_file/{id}/{status}` | Frontend | No Cairnbin password-protected file page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_raw/{id}` | Frontend | No Cairnbin password-protected raw page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_raw/{id}/{status}` | Frontend | No Cairnbin password-protected raw page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_remove_private/{id}` | Frontend | No Cairnbin password-protected deletion page exists; normal frontend not-found behavior applies. |
+| GET | `/auth_remove_private/{id}/{status}` | Frontend | No Cairnbin password-protected deletion page exists; normal frontend not-found behavior applies. |
+| GET | `/edit/{id}` | Frontend | No Cairnbin edit page exists; normal frontend not-found behavior applies. |
+| GET | `/edit/{id}/{status}` | Frontend | No Cairnbin edit page exists; normal frontend not-found behavior applies. |
+| POST | `/edit/{id}` | Frontend | No Cairnbin edit action exists; normal frontend not-found behavior applies. |
+| POST | `/edit_private/{id}` | Frontend | No Cairnbin private-edit action exists; normal frontend not-found behavior applies. |
+| POST | `/submit_edit_private/{id}` | Frontend | No Cairnbin private-edit action exists; normal frontend not-found behavior applies. |
+| GET | `/guide` | Frontend | No Cairnbin guide page exists; normal frontend not-found behavior applies. |
+| GET | `/recent` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
+| GET | `/list` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
 | GET | `/file/{id}` | Implemented | Uses the shared paste download handler. |
-| GET | `/p/{id}` | Implemented | Uses the shared paste view handler. |
-| POST | `/p/{id}` | Not supported | Password-protected paste retrieval is not implemented. |
-| GET | `/qr/{id}` | Implemented | Uses the shared QR page handler. |
-| GET | `/qr/{id}/image` | Implemented | Uses Cairnbin's shared QR image handler. |
+| GET | `/p/{id}` | Frontend | Uses Cairnbin's normal paste view and smart content negotiation. |
+| POST | `/p/{id}` | Frontend | No Cairnbin password-auth action exists; normal frontend not-found behavior applies. |
+| GET | `/qr/{id}` | Frontend | Uses Cairnbin's shared QR page and smart content negotiation. |
+| GET | `/qr/{id}/image` | Implemented | Returns the shared QR image response. |
 | GET | `/raw/{id}` | Implemented | Returns raw text with MicroBin's `text/plain; charset=utf-8` success header and its pinned 404 HTML body and status for missing content. |
 | POST | `/raw/{id}` | Not supported | Password-protected raw access is not implemented. |
 | GET | `/u/{id}` | Implemented | Uses the shared URL-paste redirect handler. |
@@ -199,8 +194,8 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | GET | `/upload/{id}` | Implemented | Uses the shared paste view handler. |
 | POST | `/upload/{id}` | Not supported | Password-protected paste retrieval is not implemented. |
 | POST | `/secure_file/{id}` | Not supported | Password-protected file access is not implemented. |
-| GET | `/remove/{id}` | Implemented | Deletes through the shared store and returns an empty HTTP 302 with `Location: /list`, matching MicroBin's unprotected removal route. |
-| POST | `/remove/{id}` | Not supported | The native deletion action moved to `/pastes/{id}/delete`; MicroBin's password workflow returns the target not-found shape. |
+| GET | `/remove/{id}` | Frontend | Renders Cairnbin's owner-token deletion confirmation page; GET does not mutate state. |
+| POST | `/remove/{id}` | Frontend | Submits Cairnbin's CSRF-protected owner-token deletion action. |
 | POST | `/upload` | Implemented | Accepts the MicroBin browser multipart form, creates through the shared service and redirects to `/upload/{id}`. |
 
 ### Other compatibility route inventories
@@ -213,10 +208,10 @@ Target documentation: [Pastebin API documentation](https://pastebin.com/doc_api)
 
 | Method | Path | Status | Reason or mapped behavior |
 |--------|------|--------|--------------------------|
-| GET | `/{key}` | Implemented | Uses the target root route for recognized paste IDs. |
-| GET | `/raw/{key}` | Implemented | Returns raw content; the native raw route moved to `/pastes/{id}/raw`. |
-| GET | `/archive` | Implemented | Uses the shared recent-paste route. |
-| GET | `/trends` | Implemented | Uses the shared recent-paste route. |
+| GET | `/{key}` | Frontend | Uses Cairnbin's normal root paste-page behavior and smart content negotiation. |
+| GET | `/raw/{key}` | Implemented | Returns raw content through the declared program compatibility route. |
+| GET | `/archive` | Frontend | Uses the shared recent-paste page and smart content negotiation. |
+| GET | `/trends` | Frontend | Uses the shared recent-paste page and smart content negotiation. |
 | POST | `/api/api_post.php` | Implemented | Supports the documented create, list, delete, and user-details options. |
 | GET | `/api/api_raw.php` | Implemented | Returns raw content or the Pastebin protocol error. |
 | POST | `/api/api_login.php` | Implemented | Returns the documented anonymous login stub. |
@@ -228,16 +223,16 @@ Target source: [forkmgr/lcomrade-lenpaste at `e68a86b06b8b4a6e63a392335939cce5cf
 | Method | Path | Status | Reason or mapped behavior |
 |--------|------|--------|--------------------------|
 | POST | `/` | Implemented | On the Lenpaste target Host, accepts `title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, and `authorURL`; creates through the shared paste service and redirects 302 to `/{id}`. |
-| GET | `/{id}` | Implemented | Uses the target root route for recognized paste IDs. |
+| GET | `/{id}` | Frontend | Uses Cairnbin's normal root paste-page behavior and smart content negotiation. |
 | GET | `/raw/{id}` | Implemented | Returns raw content; see collision table for shared target-route limitations. |
 | GET | `/dl/{id}` | Implemented | Uses the shared download route. |
-| GET | `/emb/{id}` | Implemented | Uses the shared embed route. |
+| GET | `/emb/{id}` | Frontend | Uses Cairnbin's shared embed page and normal frontend behavior. |
 | POST | `/api/v1/new` | Implemented | Accepts `title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, and `authorURL`; persists shared-paste data and returns the target's `id`, `createTime`, and `deleteTime` fields. |
 | GET | `/api/v1/get` | Implemented | Retrieves the paste in the Lenpaste storage-record JSON shape. |
 | GET | `/api/v1/getServerInfo` | Implemented | Returns the lenpaste server-info shape. |
-| GET | `/api/v1/` | Not supported | The target returns JSON 404, but AI.md fixes and normalizes the canonical API root at `/api/{api_version}`; this target route is shadowed by that fixed route. |
-| GET | `/about` | Implemented | Redirects to the native about page. |
-| GET | `/emb_help/` | Implemented | Redirects to the native help page. |
+| GET | `/api/v1/` | Not supported | The pinned dispatcher returns the target JSON 404 `{"code":404,"error":"Not Found"}` at this exact path. |
+| GET | `/about` | Frontend | Uses Cairnbin's normal about-page redirect and smart content negotiation. |
+| GET | `/emb_help/` | Frontend | Uses Cairnbin's normal help-page redirect and smart content negotiation. |
 
 #### Stikked
 
@@ -248,7 +243,7 @@ Target source: [Stikked at `6d2313d3a26269e4d49084bbd038855bd74a2309`](https://g
 | POST | `/api/create` | Implemented | Creates a paste and returns its view URL. |
 | GET | `/api/paste/{id}` | Not supported | Stikked returns deployment-specific record fields, syntax-rendered content and reply metadata absent from the shared paste model; this adapter returns the target's `{"message":"Not found"}` response shape. |
 | GET | `/view/raw/{id}` | Implemented | Returns raw paste content. |
-| GET | `/view/{id}` | Implemented | Renders the paste view without redirecting link content. |
+| GET | `/view/{id}` | Frontend | Uses Cairnbin's normal paste view and link redirect behavior. |
 
 #### Hastebin / haste-server
 
