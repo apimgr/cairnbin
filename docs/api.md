@@ -66,7 +66,7 @@ Frontend resource routes use the same client detection as the API. Browsers rece
 |---------------|---------------|
 | `GET /` with `Accept: application/json` | `{ "ok": true, "data": { "title": "...", "description": "...", "sections": [...] } }` with the localized homepage content model |
 | `GET /pastes` | `{ "ok": true, "data": [...], "pagination": {...} }` with the requested list and pagination |
-| `GET /{id}` | The same paste object envelope as `GET /api/v1/pastes/{id}`; link pastes redirect to their target |
+| `GET /pastes/{id}` | The same paste object envelope as `GET /api/v1/pastes/{id}`; link pastes redirect to their target |
 | `POST /pastes` | JSON create response when `Accept: application/json` is sent |
 
 Use `Accept: text/plain` for the CLI-friendly text representation, or `Accept: text/html` to force the browser page.
@@ -82,7 +82,7 @@ Use `Accept: text/plain` for the CLI-friendly text representation, or `Accept: t
 | `GET /qr/{id}/image` | Returns the QR code as a PNG image. Add `?download=1` to request it as an attachment. |
 | `GET /server/tracking.js` | Returns the configured first-party tracking script only when the visitor has analytics consent and the selected provider needs one; otherwise returns `404`. |
 
-The `/raw/{id}` route and the `/{id}/raw` Pastebin-compatible alias also return
+The `/pastes/{id}/raw` route and the `/{id}/raw` Pastebin-compatible alias also return
 literal paste content. Link pastes return their target URL as text on these
 routes and never redirect.
 
@@ -116,7 +116,7 @@ GET https://pste.us/api/v1/pastes/{id}
 
 `visibility` is `0` for public and `1` for unlisted. `content_type` is empty for text pastes and set to the detected MIME type for binary uploads. Multipart uploads use file bytes and recognized filename extensions to identify formats Go's byte sniffer cannot distinguish, including DOCX and other Office documents. Raster images render as images and Markdown files receive a sanitized preview; other document formats are available through the download endpoint.
 
-If the paste is a link (`is_link: true`), the frontend and API view routes (`GET /{id}` and `GET /api/v1/pastes/{id}`) respond with a `302 Found` redirect to the target URL instead of the JSON body above. Use the `/raw` endpoint to retrieve the target URL as plain text without redirecting.
+If the paste is a link (`is_link: true`), the frontend and API view routes (`GET /pastes/{id}` and `GET /api/v1/pastes/{id}`) respond with a `302 Found` redirect to the target URL instead of the JSON body above. Use the `/raw` endpoint to retrieve the target URL as plain text without redirecting.
 
 ## Link Pastes
 
@@ -131,8 +131,8 @@ curl -q -LSsf -X POST https://pste.us/api/v1/pastes \
 - Only `http://` and `https://` target URLs are accepted; anything else (extra text, multiple lines, other schemes) is stored as a normal text paste instead.
 - Short IDs are auto-generated — there is no custom/vanity slug support.
 - The target URL is never fetched server-side.
-- `GET /{id}` (web and API) issues a `302 Found` redirect to the target.
-- `GET /api/v1/pastes/{id}/raw` (and the frontend `/view/raw`, `/dl` routes) always return the target URL as plain text, without redirecting, regardless of `is_link`.
+- `GET /pastes/{id}` (web and API) issues a `302 Found` redirect to the target.
+- `GET /api/v1/pastes/{id}/raw` and `GET /pastes/{id}/raw` (plus `/view/raw` and `/dl`) always return the target URL as plain text, without redirecting, regardless of `is_link`.
 - Expiry, burn-after-read, visibility, and owner-token deletion all work identically to text pastes.
 
 ## Delete Paste

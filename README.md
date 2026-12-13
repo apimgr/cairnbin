@@ -27,10 +27,10 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Expiry options: `1h`, `1d`, `1w`, `1m`, `3m`, `6m`, `1y`, `18m`, `2y`, `never`, or custom seconds
 - Burn after N reads — paste deleted once view count reaches threshold
 - Public and unlisted visibility, with a persistent per-owner default managed in Preferences
-- Link pastes — auto-detected when content is exactly one `http://`/`https://` URL and nothing else; visiting the paste 302-redirects to the target (`/{id}/raw` returns the target URL as text instead)
+- Link pastes — auto-detected when content is exactly one `http://`/`https://` URL and nothing else; visiting `/pastes/{id}` 302-redirects to the target (`/pastes/{id}/raw` returns the target URL as text instead)
 - Owner token — cryptographically random `own_...` value issued with a new owner and returned as `owner_token`, required to delete a paste, and viewable masked by default in `/server/preferences/tokens`
 - Manage all non-expired owner pastes from the Recent Pastes page, including unlisted pastes, with search, filtering, sorting, pagination, view, and delete confirmation
-- Raw paste view at `/raw/{id}` and `/{id}/raw`
+- Raw paste view at `/pastes/{id}/raw` and `/{id}/raw`; compatibility clients use `/raw/{id}`
 - Download at `/dl/{id}`
 - Embedded view at `/emb/{id}` (iframe-embeddable)
 - QR code at `/qr/{id}`

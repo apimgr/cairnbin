@@ -55,13 +55,13 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/qr/{id}/image` | QR code PNG image |
 | `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
-| `GET https://pste.us/remove/{id}` | Cairnbin's native owner-token form; MicroBin password deletion is unsupported |
-| `POST https://pste.us/remove/{id}` | Cairnbin's native owner-token action; MicroBin password deletion is unsupported |
+| `GET https://pste.us/remove/{id}` | Delete the paste and redirect to `/list` |
+| `POST https://pste.us/remove/{id}` | MicroBin-shaped not-found response (password deletion is unsupported) |
 | `GET https://pste.us/guide` | MicroBin-shaped not-found page (HTTP 200) |
 
 Routes that Cairnbin does not implement return MicroBin's not-found response
-shape where they do not collide with a canonical Cairnbin route. The complete
-method-by-method supported and unsupported route inventory is in
+shape. The native paste view and deletion form are at `/pastes/{id}` and
+`/pastes/{id}/delete`. The complete method-by-method route inventory is in
 [`IDEA.md`](../IDEA.md#microbin-route-compatibility-inventory).
 
 ## lenpaste Routes
@@ -69,7 +69,8 @@ method-by-method supported and unsupported route inventory is in
 | Route | Behavior |
 |-------|----------|
 | `POST https://pste.us/` | Create paste; redirect to `/{id}` |
-| `GET https://pste.us/{id}` | View paste |
+| `GET https://pste.us/{status}` on `mb.` host | Render the MicroBin create page with the path segment as status, regardless of whether it is a paste ID |
+| `GET https://pste.us/{id}` on `pb.` or `lp.` host | View an existing paste ID |
 | `GET https://pste.us/raw/{id}` | Raw text |
 | `GET https://pste.us/dl/{id}` | Download |
 | `GET https://pste.us/emb/{id}` | Embedded view |
@@ -96,6 +97,10 @@ method-by-method supported and unsupported route inventory is in
 |-------|----------|
 | `POST https://pste.us/documents` | Create from a raw request body or multipart `data` field; accepts empty content and responds `{"key": "{id}"}` |
 | `GET https://pste.us/documents/{id}` | Responds `{"key": "{id}", "data": "..."}` |
+
+`GET /raw/{id}` is shared by the raw-content compatibility routes. The native
+raw page is at `/pastes/{id}/raw`; see the IDEA collision table for differences
+in error bodies across targets.
 
 The target default key length is 10; create bodies are capped at 400,000 characters.
 
@@ -155,3 +160,10 @@ to `/`.
 ## Authentication and CSRF
 
 Every compat create route is anonymous and tokenless: no `Authorization` header, cookie, or CSRF token is needed, and any API key a protocol supplies is accepted and ignored. The whole `/api/*` tree, `POST /documents`, `POST /upload`, and `POST /` are exempt from CSRF validation; browser form routes such as `POST /pastes` still require the CSRF token.
+
+Target-specific host labels select a target only from the trusted effective
+Host, never from `Accept` or `User-Agent`: `pb`/`cairnbin`, `lp`/`lenpaste`,
+`sk`/`stikked`, `hb`/`hastebin`, `dp`/`dpaste`, and `mb`/`microbin`. Curl
+upload targets use `tb`/`termbin`, `ix`, `sprunge`, and `0x0`/`st`. These
+labels are available to compatibility handlers when shared paths have
+target-specific response shapes.
