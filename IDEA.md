@@ -148,7 +148,7 @@ Compatibility target Host labels are selected only from the trusted effective Ho
 | MicroBin `GET /` | AI.md-fixed homepage | The fixed Cairnbin homepage shadows this target route; compatibility is limited here. | None |
 | Pastebin `GET /{key}`, Lenpaste `GET /{id}`, MicroBin `GET /{status}` | Project vanity paste page | Target root routes take precedence; the native paste detail page moves to `/pastes/{id}`. The MicroBin Host renders its create page with the path value as status for every value; Pastebin and Lenpaste Hosts render known paste IDs. | `/pastes/{id}` |
 | MicroBin `GET /remove/{id}`, `POST /remove/{id}` | Project deletion page/action | MicroBin owns these methods and paths; the native owner-token form and action move to `/pastes/{id}/delete`. | `/pastes/{id}/delete` |
-| Pastebin `GET /raw/{key}`, MicroBin `GET /raw/{id}`, Haste `GET /raw/{key}` | Project raw-content route | Target raw routes take precedence; the native raw route is available at `/pastes/{id}/raw`. The target Host label selects Haste's JSON not-found body; Pastebin and MicroBin retain their target-specific raw behavior. | `/pastes/{id}/raw` |
+| Pastebin `GET /raw/{key}`, MicroBin `GET /raw/{id}`, Haste `GET /raw/{key}`, curl-upload `GET /raw/{id}` | Project raw-content route | Target raw routes take precedence; the native raw route is available at `/pastes/{id}/raw`. The target Host label selects Haste's JSON and MicroBin's HTML not-found bodies; other targets share the raw-content handler. | `/pastes/{id}/raw` |
 
 ### MicroBin route compatibility inventory
 
