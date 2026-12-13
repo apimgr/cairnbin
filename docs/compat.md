@@ -55,9 +55,14 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/qr/{id}/image` | QR code PNG image |
 | `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
-| `GET https://pste.us/remove/{id}` | Show delete form |
-| `POST https://pste.us/remove/{id}` | Delete paste |
-| `GET https://pste.us/guide` | Redirect to `/server/help` |
+| `GET https://pste.us/remove/{id}` | Cairnbin's native owner-token form; MicroBin password deletion is unsupported |
+| `POST https://pste.us/remove/{id}` | Cairnbin's native owner-token action; MicroBin password deletion is unsupported |
+| `GET https://pste.us/guide` | MicroBin-shaped not-found page (HTTP 200) |
+
+Routes that Cairnbin does not implement return MicroBin's not-found response
+shape where they do not collide with a canonical Cairnbin route. The complete
+method-by-method supported and unsupported route inventory is in
+[`IDEA.md`](../IDEA.md#microbin-route-compatibility-inventory).
 
 ## lenpaste Routes
 
@@ -143,9 +148,9 @@ to `/`.
 | `GET` or `POST https://pste.us/server/auth/register` | 302 → `/` |
 | `GET` or `POST https://pste.us/server/auth/logout` | 302 → `/` |
 | `GET` or `POST https://pste.us/server/auth/settings` | 302 → `/` |
-| `GET https://pste.us/auth/{id}` | 302 → `/` |
-| `GET https://pste.us/auth_raw/{id}` | 302 → `/` |
-| `GET https://pste.us/auth_remove_private/{id}` | 302 → `/` |
+| `GET https://pste.us/auth/{id}` | MicroBin-shaped not-found page (HTTP 200) |
+| `GET https://pste.us/auth_raw/{id}` | MicroBin-shaped not-found page (HTTP 200) |
+| `GET https://pste.us/auth_remove_private/{id}` | MicroBin-shaped not-found page (HTTP 200) |
 
 ## Authentication and CSRF
 

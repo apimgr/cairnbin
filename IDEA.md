@@ -139,6 +139,143 @@ The server must be 100% wire-compatible with the following services — existing
 
 Compatibility is wire-level only: URL paths, request/response field names, HTTP status codes, and content types must match. Internal implementation details (storage, ID format, auth mechanism, delete convention) do not need to match. Compat-created pastes use each target's own deletion convention — not the native owner token system — and the two systems must never be mixed.
 
+### MicroBin route compatibility inventory
+
+This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/src/main.rs) and its endpoint declarations under [`src/endpoints/`](https://github.com/szabodanika/microbin/tree/5268924116f87139dc83459893457d8f02ad1149/src/endpoints). The unsupported-route fixture is [`templates/error.html`](https://github.com/szabodanika/microbin/blob/5268924116f87139dc83459893457d8f02ad1149/templates/error.html), rendered by `src/endpoints/errors.rs`: HTTP 200, `text/html; charset=utf-8`, with visible `404`, `Not Found`, and `Go Home` content. The local fixture is `src/handler/compat/testdata/microbin_not_found.html`.
+
+| Method | Path | Status | Reason or mapped behavior |
+|--------|------|--------|--------------------------|
+| POST | `/api/v1/pasta` | Implemented | Fixed MicroBin compatibility path; uses the shared paste service and compatibility delete token. |
+| GET | `/api/v1/pasta` | Implemented | Fixed MicroBin compatibility path; returns the target's list representation. |
+| GET | `/api/v1/pasta/{id}` | Implemented | Fixed MicroBin compatibility path; retrieves through the shared paste service. |
+| DELETE | `/api/v1/pasta/{id}` | Implemented | Fixed MicroBin compatibility path; verifies the compatibility delete token. |
+| GET | `/` | Not supported | Cairnbin's canonical homepage is not replaced with MicroBin's create page. |
+| GET | `/{status}` | Not supported | Conflicts with Cairnbin's canonical `/{id}` paste route; the target status page cannot be mounted without changing that route. |
+| GET | `/admin` | Not supported | Admin web panel is a project non-goal. |
+| POST | `/admin` | Not supported | Admin web panel is a project non-goal. |
+| GET | `/archive/{id}` | Not supported | MicroBin archive behavior is not implemented. |
+| GET | `/auth_admin` | Not supported | Admin authentication is not implemented. |
+| GET | `/auth_admin/{status}` | Not supported | Admin authentication is not implemented. |
+| GET | `/auth/{id}` | Not supported | Per-paste encryption/password authentication is not implemented. |
+| GET | `/auth/{id}/{status}` | Not supported | Per-paste encryption/password authentication is not implemented. |
+| GET | `/auth_edit_private/{id}` | Not supported | Private-paste editing and password authentication are not implemented. |
+| GET | `/auth_edit_private/{id}/{status}` | Not supported | Private-paste editing and password authentication are not implemented. |
+| GET | `/auth_file/{id}` | Not supported | Password-protected file access is not implemented. |
+| GET | `/auth_file/{id}/{status}` | Not supported | Password-protected file access is not implemented. |
+| GET | `/auth_raw/{id}` | Not supported | Password-protected raw access is not implemented. |
+| GET | `/auth_raw/{id}/{status}` | Not supported | Password-protected raw access is not implemented. |
+| GET | `/auth_remove_private/{id}` | Not supported | Password-protected private deletion is not implemented. |
+| GET | `/auth_remove_private/{id}/{status}` | Not supported | Password-protected private deletion is not implemented. |
+| GET | `/edit/{id}` | Not supported | Pastes are immutable. |
+| GET | `/edit/{id}/{status}` | Not supported | Pastes are immutable. |
+| POST | `/edit/{id}` | Not supported | Pastes are immutable. |
+| POST | `/edit_private/{id}` | Not supported | Pastes are immutable and per-paste encryption is not implemented. |
+| POST | `/submit_edit_private/{id}` | Not supported | Pastes are immutable and per-paste encryption is not implemented. |
+| GET | `/guide` | Not supported | Cairnbin does not reproduce MicroBin's guide page. |
+| GET | `/recent` | Implemented | Uses Cairnbin's shared recent-paste page handler. |
+| GET | `/list` | Implemented | Uses the shared recent-paste service. |
+| GET | `/file/{id}` | Implemented | Uses the shared paste download handler. |
+| GET | `/p/{id}` | Implemented | Uses the shared paste view handler. |
+| POST | `/p/{id}` | Not supported | Password-protected paste retrieval is not implemented. |
+| GET | `/qr/{id}` | Implemented | Uses the shared QR page handler. |
+| GET | `/qr/{id}/image` | Implemented | Uses Cairnbin's shared QR image handler. |
+| GET | `/raw/{id}` | Implemented | Uses the shared raw-content handler. |
+| POST | `/raw/{id}` | Not supported | Password-protected raw access is not implemented. |
+| GET | `/u/{id}` | Implemented | Uses the shared URL-paste redirect handler. |
+| GET | `/url/{id}` | Implemented | Uses the shared URL-paste redirect handler. |
+| GET | `/upload/{id}` | Implemented | Uses the shared paste view handler. |
+| POST | `/upload/{id}` | Not supported | Password-protected paste retrieval is not implemented. |
+| POST | `/secure_file/{id}` | Not supported | Password-protected file access is not implemented. |
+| GET | `/remove/{id}` | Not supported | Cairnbin's native owner-token deletion form shares this path; MicroBin's password-based deletion contract is unsupported. |
+| POST | `/remove/{id}` | Not supported | Cairnbin's native owner-token deletion action shares this path; MicroBin's multipart password deletion contract is unsupported. |
+| POST | `/upload` | Implemented | Uses the shared MicroBin create handler and compatibility delete token. |
+
+### Other compatibility route inventories
+
+These rows enumerate the documented HTTP route surface for each declared target.
+
+#### Pastebin.com
+
+Target documentation: [Pastebin API documentation](https://pastebin.com/doc_api).
+
+| Method | Path | Status | Reason or mapped behavior |
+|--------|------|--------|--------------------------|
+| GET | `/{key}` | Not supported | Collides with Cairnbin's canonical short-ID paste route; preserve canonical behavior. |
+| GET | `/raw/{key}` | Not supported | Collides with Cairnbin's canonical raw-content route; preserve canonical behavior. |
+| GET | `/archive` | Implemented | Uses the shared recent-paste route. |
+| GET | `/trends` | Implemented | Uses the shared recent-paste route. |
+| POST | `/api/api_post.php` | Implemented | Supports the documented create, list, delete, and user-details options. |
+| GET | `/api/api_raw.php` | Implemented | Returns raw content or the Pastebin protocol error. |
+| POST | `/api/api_login.php` | Implemented | Returns the documented anonymous login stub. |
+
+#### Lenpaste
+
+Target source: [forkmgr/lcomrade-lenpaste](https://github.com/forkmgr/lcomrade-lenpaste).
+
+| Method | Path | Status | Reason or mapped behavior |
+|--------|------|--------|--------------------------|
+| POST | `/` | Implemented | Uses the lenpaste-compatible root form create behavior. |
+| GET | `/{id}` | Not supported | Collides with Cairnbin's canonical short-ID paste route; preserve canonical behavior. |
+| GET | `/raw/{id}` | Not supported | Collides with Cairnbin's canonical raw-content route; preserve canonical behavior. |
+| GET | `/dl/{id}` | Implemented | Uses the shared download route. |
+| GET | `/emb/{id}` | Implemented | Uses the shared embed route. |
+| POST | `/api/new` | Implemented | Creates a paste in the lenpaste response format. |
+| POST | `/api/v1/new` | Implemented | Alias of the lenpaste create handler. |
+| GET | `/api/get` | Implemented | Retrieves the paste in the lenpaste JSON shape. |
+| GET | `/api/v1/get` | Implemented | Alias of the lenpaste retrieve handler. |
+| GET | `/api/remove` | Implemented | Deletes with the compatibility delete token. |
+| DELETE | `/api/remove` | Implemented | Deletes with the compatibility delete token. |
+| GET | `/api/list` | Implemented | Returns the lenpaste list shape. |
+| GET | `/api/v1/getServerInfo` | Implemented | Returns the lenpaste server-info shape. |
+| GET | `/about` | Implemented | Redirects to the native about page. |
+| GET | `/emb_help/` | Implemented | Redirects to the native help page. |
+
+#### Stikked
+
+Target source: [Stikked](https://github.com/claudehohl/Stikked).
+
+| Method | Path | Status | Reason or mapped behavior |
+|--------|------|--------|--------------------------|
+| POST | `/api/create` | Implemented | Creates a paste and returns its view URL. |
+| GET | `/api/paste/{id}` | Implemented | Returns the Stikked JSON response shape. |
+| GET | `/view/raw/{id}` | Implemented | Returns raw paste content. |
+| GET | `/view/{id}` | Implemented | Renders the paste view without redirecting link content. |
+
+#### Hastebin / haste-server
+
+Target source: [haste-server](https://github.com/seejohnrun/haste-server).
+
+| Method | Path | Status | Reason or mapped behavior |
+|--------|------|--------|--------------------------|
+| POST | `/documents` | Implemented | Creates a paste from the request body and returns its key. |
+| GET | `/documents/{key}` | Implemented | Returns the documented key and content fields. |
+| GET | `/raw/{key}` | Not supported | Collides with Cairnbin's canonical raw-content route; preserve canonical behavior. |
+
+#### dpaste
+
+Target documentation: [dpaste API](https://dpaste.com/api/v2/).
+
+| Method | Path | Status | Reason or mapped behavior |
+|--------|------|--------|--------------------------|
+| POST | `/api` | Implemented | Supports the documented plain, URL, and JSON response formats. |
+| POST | `/api/` | Implemented | Trailing-slash alias of the create handler. |
+| POST | `/api/v2` | Implemented | Supports the documented v2 create format. |
+| POST | `/api/v2/` | Implemented | Trailing-slash alias of the v2 create handler. |
+
+#### Curl-upload services
+
+Each service has its own host and request format; the shared path is dispatched by host or distinguishing form field. Sources: [0x0.st](https://0x0.st/), [sprunge.us](https://sprunge.us/), and [ix.io](https://ix.io/).
+
+| Target | Method | Path | Status | Reason or mapped behavior |
+|--------|--------|------|--------|--------------------------|
+| 0x0.st | POST | `/` | Implemented | Multipart file upload; returns a raw URL and `X-Token`. |
+| sprunge.us | POST | `/` | Implemented | Form-field upload; returns a raw URL. |
+| ix.io | POST | `/` | Implemented | Form-field upload; returns a raw URL. |
+
+#### Termbin / fiche
+
+Targets: [Termbin](https://termbin.com/) and [fiche](https://github.com/solusipse/fiche). This is a raw TCP protocol rather than an HTTP route, so it is documented separately from the method/path inventory above. The listener accepts a stream, stores it after the client half-closes, and returns the paste URL followed by a newline.
+
 ### Help Page Structure
 
 `/server/help` presents the native REST API first (route table, envelope, Swagger/GraphiQL links, create/get/delete examples), then the web and curl workflows, then a dedicated **Compatibility** section. The Compatibility section documents every compat target (pastebin.com, microbin, lenpaste, stikked, hastebin, dpaste, the curl-upload family, termbin/fiche) with a copyable example and route table per target, and a table of the subdomain routing labels. API paths on the page use the configured `{api_version}`, never a hardcoded version.
@@ -234,10 +371,10 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | POST | `/api/{api_version}/new` | None | Create a versioned lenpaste-compatible paste from form fields; returns `id`, `url`, and `deleteToken`. |
 | GET | `/api/{api_version}/get` | None | Retrieve a versioned lenpaste-compatible paste by query ID; returns the paste JSON. |
 | GET | `/api/{api_version}/getServerInfo` | None | Return the lenpaste-compatible server information JSON. |
-| POST | `/api/{api_version}/pasta` | None; compat delete token is returned for deletion | Create a microbin-compatible paste from JSON, form, or multipart input; returns the protocol response. |
-| GET | `/api/{api_version}/pasta` | None | List pastes using the microbin-compatible response format selected by `Accept`. |
-| GET | `/api/{api_version}/pasta/{id}` | None | Retrieve a microbin-compatible paste using the response format selected by `Accept`. |
-| DELETE | `/api/{api_version}/pasta/{id}` | Compat delete token | Delete a microbin-compatible paste; returns the protocol result. |
+| POST | `/api/v1/pasta` | None; compat delete token is returned for deletion | Create a MicroBin-compatible paste from JSON, form, or multipart input; returns the protocol response. This fixed target path does not move with Cairnbin's configured API version. |
+| GET | `/api/v1/pasta` | None | List pastes using the MicroBin-compatible response format selected by `Accept`. |
+| GET | `/api/v1/pasta/{id}` | None | Retrieve a MicroBin-compatible paste using the response format selected by `Accept`. |
+| DELETE | `/api/v1/pasta/{id}` | Compat delete token | Delete a MicroBin-compatible paste; returns the protocol result. |
 | POST | `/api/create` | None; supplied `apikey` is ignored | Create a stikked-compatible paste from form fields; returns a view URL or `Error: <message>`. |
 | GET | `/api/paste/{id}` | None | Retrieve a paste using the stikked JSON response shape. |
 | GET | `/view/raw/{id}` | None | Retrieve literal content using the stikked-compatible raw route. |
@@ -266,7 +403,7 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/trends` | Page | None | Pastebin-compatible alias for the recent-paste list. |
 | GET | `/create` | Page | None | Render the paste creation form compatibility page. |
 | POST | `/create` | Compatibility action | None; optional owner token links the paste | Create a paste through the compatibility route; fields: `content`, `files`, `title`, `language`, `expires_in`, `visibility`, `burn_after`; paired API route: `POST /api/{api_version}/pastes`. |
-| GET | `/guide` | Page | None | Redirect to the server help page. |
+| GET | `/guide` | Page | None | Return MicroBin's documented not-found response shape (HTTP 200); compatibility is unsupported. |
 | GET | `/emb_help` | Page | None | Redirect to the server help page. |
 | GET | `/about` | Page | None | Redirect to the server about page. |
 | GET | `/r/{id}` | Page | None | Return literal paste content through the short raw alias. |
@@ -278,7 +415,7 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/qr/{id}/image` | Page | None | Return the paste QR code as a PNG image. |
 | GET | `/remove/{id}` | Page | None | Render the paste deletion form. |
 | POST | `/remove/{id}` | Delete action | Owner token cookie or operator token | Delete the paste before expiry; fields: `csrf_token` (owner credential is supplied by the token cookie); paired API route: `DELETE /api/{api_version}/pastes/{id}`. |
-| POST | `/upload` | Compatibility action | None; compatibility delete token is returned | Create a Microbin-compatible paste; fields: multipart `file` and protocol-compatible paste options; paired API route: `POST /api/{api_version}/pasta`. |
+| POST | `/upload` | Compatibility action | None; compatibility delete token is returned | Create a MicroBin-compatible paste; fields: multipart `file` and protocol-compatible paste options; paired API route: `POST /api/v1/pasta`. |
 | GET | `/upload/{id}` | Page | None | Render a microbin-compatible paste view. |
 | GET | `/p/{id}` | Page | None | Render a paste through the Microbin short URL. |
 | GET | `/{id}/raw` | Page | None | Return literal paste content through the Pastebin-compatible raw route. |
@@ -303,9 +440,9 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | POST | `/logout` | Redirect action | None | Redirect the unsupported logout action to the homepage; fields: N/A; paired API route: N/A. |
 | POST | `/register` | Redirect action | None | Redirect the unsupported registration action to the homepage; fields: N/A; paired API route: N/A. |
 | POST | `/settings` | Redirect action | None | Redirect the unsupported settings action to the homepage; fields: N/A; paired API route: N/A. |
-| GET | `/auth/{id}` | Page | None | Redirect the unsupported legacy authentication route to the homepage. |
-| GET | `/auth_raw/{id}` | Page | None | Redirect the unsupported legacy raw-authentication route to the homepage. |
-| GET | `/auth_remove_private/{id}` | Page | None | Redirect the unsupported legacy private-delete route to the homepage. |
+| GET | `/auth/{id}` | Page | None | Return MicroBin's not-found response shape; password authentication is unsupported. |
+| GET | `/auth_raw/{id}` | Page | None | Return MicroBin's not-found response shape; password-protected raw access is unsupported. |
+| GET | `/auth_remove_private/{id}` | Page | None | Return MicroBin's not-found response shape; password-protected private deletion is unsupported. |
 | GET | `/{id}` | Page | None | Render a paste by its short ID. |
 ### FAQ
 
