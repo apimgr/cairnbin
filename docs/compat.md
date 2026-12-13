@@ -55,7 +55,7 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/qr/{id}/image` | QR code PNG image |
 | `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
-| `GET https://pste.us/remove/{id}` | Delete the paste and redirect to `/list` |
+| `GET https://pste.us/remove/{id}` | Delete the paste and return an empty HTTP 302 with `Location: /list` |
 | `POST https://pste.us/remove/{id}` | MicroBin-shaped not-found response (password deletion is unsupported) |
 | `GET https://pste.us/guide` | MicroBin-shaped not-found page (HTTP 200) |
 
@@ -68,17 +68,17 @@ shape. The native paste view and deletion form are at `/pastes/{id}` and
 
 | Route | Behavior |
 |-------|----------|
-| `POST https://pste.us/` | Create paste; redirect to `/{id}` |
+| `POST https://pste.us/` on `lp.`/`lenpaste.` Host | Lenpaste form create (`title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, `authorURL`); responds with 302 and `Location: /{id}` |
+| `POST https://pste.us/` on curl-upload Host or with a recognized upload field | Dispatch to the sprunge, ix.io, 0x0.st, or Termbin-compatible upload handler |
 | `GET https://pste.us/{status}` on `mb.` host | Render the MicroBin create page with the path segment as status, regardless of whether it is a paste ID |
 | `GET https://pste.us/{id}` on `pb.` or `lp.` host | View an existing paste ID |
 | `GET https://pste.us/raw/{id}` | Raw text |
 | `GET https://pste.us/dl/{id}` | Download |
 | `GET https://pste.us/emb/{id}` | Embedded view |
-| `POST https://pste.us/api/new`, `POST https://pste.us/api/v1/new` | Create paste (form: `title`, `body`, `syntax`, `expiration` seconds, `oneUse`); returns `{"id","url","deleteToken"}` — `curl -q -LSsf -d "body=Hello&expiration=86400" https://pste.us/api/new` |
-| `GET https://pste.us/api/get?id=`, `GET https://pste.us/api/v1/get?id=` | Get paste JSON |
-| `GET` or `DELETE https://pste.us/api/remove?id=&deleteToken=` | Delete with the compat delete token |
-| `GET https://pste.us/api/list` | List pastes |
+| `POST https://pste.us/api/v1/new` | Create paste (form: `title`, `body`, `syntax`, `expiration` seconds, `oneUse`, `lineEnd`, `author`, `authorEmail`, `authorURL`); returns `id`, `createTime`, and `deleteTime` — `curl -q -LSsf -d "body=Hello&expiration=86400" https://pste.us/api/v1/new` |
+| `GET https://pste.us/api/v1/get?id=` | Get the target paste record JSON; one-use bodies require `openOneUse=true` |
 | `GET https://pste.us/api/v1/getServerInfo` | Server info JSON |
+| `GET https://pste.us/api/v1/` | The target returns JSON 404, but Cairnbin's fixed API-root route receives the request after trailing-slash normalization. |
 | `GET https://pste.us/about` | Redirect to `/server/about` |
 | `GET https://pste.us/emb_help/` | Redirect to `/server/help` |
 
@@ -86,8 +86,8 @@ shape. The native paste view and deletion form are at `/pastes/{id}` and
 
 | Route | Behavior |
 |-------|----------|
-| `POST https://pste.us/api/create` | Create paste (form fields `text`, `title`, `lang`, `expire` minutes, `private=1`); responds with a plain-text `/view/{id}` URL, or `Error: <msg>` |
-| `GET https://pste.us/api/paste/{id}` | Paste metadata + raw body as JSON |
+| `POST https://pste.us/api/create` | Create paste (form fields `text`, `title`, `lang`, `expire` minutes, `private=1`); responds with a newline-terminated `/view/{id}` URL or `Error: <msg>` and `application/json; charset=utf-8` |
+| `GET https://pste.us/api/paste/{id}` | Unsupported; returns Stikked's `{"message":"Not found"}` response. The target requires a configured API key and returns deployment-specific syntax-rendered data. |
 
 `name` and `apikey` fields are accepted and ignored.
 
@@ -106,12 +106,15 @@ The target default key length is 10; create bodies are capped at 400,000 charact
 
 ## dpaste Routes
 
+Target documentation, checked 2026-12-13: https://dpaste.com/api/v2/.
+
 | Route | Behavior |
 |-------|----------|
-| `POST https://pste.us/api/` | Create paste (form fields `content`, `lexer`/`syntax`/`filename`, `expires` days) |
-| `POST https://pste.us/api/v2/` | Same as `/api/` |
-
-`format=url` returns a bare URL, `format=json` returns `{"url","content","lexer"}`, and the default returns a quoted URL string.
+| `POST https://pste.us/api/v2/` | Create a paste from required `content`, optionally with `syntax`, `title`, and `expiry_days`; returns HTTP 201, a `Location` header, and the item URL body. |
+| `GET https://pste.us/api/item_detail/{ITEM_ID}` | Return public paste metadata as keyed JSON. |
+| `DELETE https://pste.us/api/delete/{ITEM_ID}` | Unsupported because target deletion requires account authentication and ownership; returns the target not-found response. |
+| `GET https://pste.us/api/user_items/{USER_ID}` | Unsupported because Cairnbin has no dpaste user accounts; returns the target not-found response. |
+| `GET https://pste.us/api/user_items_detail/{USER_ID}` | Unsupported because Cairnbin has no dpaste user accounts; returns the target not-found response. |
 
 ## curl-upload Family (sprunge / 0x0 / ix.io)
 

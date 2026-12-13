@@ -1,9 +1,10 @@
 # Cairnbin
 
 A full-stack Go application for creating and sharing text snippets anonymously. Cairnbin
-is a drop-in replacement for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server,
-dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche. It runs as a self-contained static
-binary with local SQLite by default or optional remote libSQL/Turso.
+provides documented compatibility routes for pastebin.com, microbin, lenpaste, stikked,
+hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche. Unsupported
+account-specific operations are listed in the compatibility inventory. It runs as a
+self-contained static binary with local SQLite by default or optional remote libSQL/Turso.
 
 ## Official Site
 
@@ -34,7 +35,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - MCP tools through `/api/v1/server/mcp`
 - Sitemap, Atom, and RSS discovery feeds for public pages and recent public pastes
 - Internal-only Prometheus metrics, Grafana dashboards, Loki delivery status, and per-endpoint rate limiting
-- Compatibility routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, curl-upload services, and termbin/fiche
+- Documented compatibility routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, curl-upload services, and termbin/fiche; unsupported account-specific routes are inventoried
 - Termbin/fiche raw TCP listener on port 9999, enabled by default
 - Tor hidden-service support and I2P eepsite support; both start asynchronously, and I2P uses the computed container default unless explicitly configured
 - Optional operator email notifications when SMTP is configured and signed webhook notifications for configured contact roles

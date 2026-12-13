@@ -1,6 +1,6 @@
 # Integrations
 
-Cairnbin is a drop-in replacement for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and termbin/fiche. Existing clients and tools that target those services work without modification.
+Cairnbin provides documented compatibility routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and termbin/fiche. Unsupported account-specific operations are listed in the compatibility inventory.
 
 ## Compatible APIs
 
@@ -12,7 +12,7 @@ Cairnbin is a drop-in replacement for pastebin.com, microbin, lenpaste, stikked,
 | microbin | `https://pste.us/api/v1/pasta`, `https://pste.us/upload`, `https://pste.us/p/{id}` | Compatible API, upload and retrieval |
 | stikked | `https://pste.us/api/create`, `https://pste.us/view/{id}` | Compatible create and view routes |
 | hastebin / haste-server | `https://pste.us/documents` | Compatible document create and retrieval routes |
-| dpaste | `https://pste.us/api/`, `https://pste.us/api/v2/` | Compatible create routes |
+| dpaste | `https://pste.us/api/v2/`, `https://pste.us/api/item_detail/{id}` | Compatible create and public metadata routes; account routes are unsupported |
 | curl-upload family | `https://pste.us/` | 0x0.st, sprunge.us, and ix.io field-dispatched upload protocols |
 | termbin / fiche | TCP port `9999` | Raw-TCP upload protocol, enabled by default |
 | GraphQL | `https://pste.us/api/v1/server/graphql` | Read-only query interface (GraphiQL UI at `/server/docs/graphql`) |
@@ -63,9 +63,13 @@ curl -q -LSsf -X POST https://pste.us/api/api_post.php \
 
 ## lenpaste Compatibility
 
+The `lp.`/`lenpaste.` host accepts the target browser form at `POST /` with
+`title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`,
+`authorEmail`, and `authorURL`, then returns `302 Location: /{id}`.
+
 ```bash
 curl -q -LSsf -X POST https://pste.us/api/v1/new \
-  -d "text=hello+world"
+  -d "body=hello+world"
 ```
 
 ## MCP (AI clients)
