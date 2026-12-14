@@ -147,7 +147,7 @@ The root `POST /` selectors are exact: Lenpaste is selected by its `lp`/`lenpast
 
 | Target route | Owner | Resolution | New path |
 |--------------|-------|------------|----------|
-| None | — | The compatibility inventory has no exact method-and-path collision with a Cairnbin API route or an AI.md-fixed route. Paths handled by the frontend use normal smart content negotiation and are not compatibility collisions. | — |
+| Lenpaste `GET /api/v1/` | AI.md-fixed API-root trailing-slash route | The fixed route returns its canonical `301` redirect to `/api/v1`; Lenpaste's JSON not-found response is unsupported here. | None |
 
 ### MicroBin route compatibility inventory
 
