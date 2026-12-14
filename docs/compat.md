@@ -1,10 +1,10 @@
 # Compatibility
 
-Cairnbin is a drop-in replacement for pastebin.com, microbin, lenpaste,
+Cairnbin supports selected compatible routes for pastebin.com, microbin, lenpaste,
 stikked, hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and
-termbin/fiche. Existing scripts, CLIs, and
-integrations targeting any of those services work against this server without
-modification. The service has no user accounts; unused API and user-key fields
+termbin/fiche. Only the documented routes are in scope; this is not full API
+parity. Routes outside the documented subset use Cairnbin's normal not-found
+response. The service has no user accounts; unused API and user-key fields
 are accepted and ignored, while protocol-specific delete tokens remain required
 to delete compat-created pastes.
 
@@ -56,11 +56,11 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
 | `GET https://pste.us/remove/{id}` | Delete the paste and return an empty HTTP 302 with `Location: /list` |
-| `POST https://pste.us/remove/{id}` | MicroBin-shaped not-found response (password deletion is unsupported) |
-| `GET https://pste.us/guide` | MicroBin-shaped not-found page (HTTP 200) |
+| `POST https://pste.us/remove/{id}` | Cairnbin's normal not-found response (password deletion is unsupported) |
+| `GET https://pste.us/guide` | Cairnbin's normal frontend not-found behavior; no MicroBin adapter is mounted |
 
-Routes that Cairnbin does not implement return MicroBin's not-found response
-shape. The native paste view and deletion form are at `/pastes/{id}` and
+Routes that Cairnbin does not implement return Cairnbin's normal not-found
+response. The native paste view and deletion form are at `/pastes/{id}` and
 `/pastes/{id}/delete`. The complete method-by-method route inventory is in
 [`IDEA.md`](../IDEA.md#microbin-route-compatibility-inventory).
 
@@ -87,7 +87,7 @@ shape. The native paste view and deletion form are at `/pastes/{id}` and
 | Route | Behavior |
 |-------|----------|
 | `POST https://pste.us/api/create` | Create paste (form fields `text`, `title`, `lang`, `expire` minutes, `private=1`); responds with a newline-terminated `/view/{id}` URL or `Error: <msg>` and `application/json; charset=utf-8` |
-| `GET https://pste.us/api/paste/{id}` | Unsupported; returns Stikked's `{"message":"Not found"}` response. The target requires a configured API key and returns deployment-specific syntax-rendered data. |
+| `GET https://pste.us/api/paste/{id}` | Unsupported; returns Cairnbin's normal API not-found response. The target requires a configured API key and returns deployment-specific syntax-rendered data. |
 
 `name` and `apikey` fields are accepted and ignored.
 
@@ -112,9 +112,9 @@ Target documentation, checked 2026-12-13: https://dpaste.com/api/v2/.
 |-------|----------|
 | `POST https://pste.us/api/v2/` | Create a paste from required `content`, optionally with `syntax`, `title`, and `expiry_days`; returns HTTP 201, a `Location` header, and the item URL body. |
 | `GET https://pste.us/api/item_detail/{ITEM_ID}` | Return public paste metadata as keyed JSON. |
-| `DELETE https://pste.us/api/delete/{ITEM_ID}` | Unsupported because target deletion requires account authentication and ownership; returns the target not-found response. |
-| `GET https://pste.us/api/user_items/{USER_ID}` | Unsupported because Cairnbin has no dpaste user accounts; returns the target not-found response. |
-| `GET https://pste.us/api/user_items_detail/{USER_ID}` | Unsupported because Cairnbin has no dpaste user accounts; returns the target not-found response. |
+| `DELETE https://pste.us/api/delete/{ITEM_ID}` | Unsupported because target deletion requires account authentication and ownership; returns Cairnbin's normal API not-found response. |
+| `GET https://pste.us/api/user_items/{USER_ID}` | Unsupported because Cairnbin has no dpaste user accounts; returns Cairnbin's normal API not-found response. |
+| `GET https://pste.us/api/user_items_detail/{USER_ID}` | Unsupported because Cairnbin has no dpaste user accounts; returns Cairnbin's normal API not-found response. |
 
 ## curl-upload Family (sprunge / 0x0 / ix.io)
 
@@ -156,9 +156,9 @@ to `/`.
 | `GET` or `POST https://pste.us/server/auth/register` | 302 → `/` |
 | `GET` or `POST https://pste.us/server/auth/logout` | 302 → `/` |
 | `GET` or `POST https://pste.us/server/auth/settings` | 302 → `/` |
-| `GET https://pste.us/auth/{id}` | MicroBin-shaped not-found page (HTTP 200) |
-| `GET https://pste.us/auth_raw/{id}` | MicroBin-shaped not-found page (HTTP 200) |
-| `GET https://pste.us/auth_remove_private/{id}` | MicroBin-shaped not-found page (HTTP 200) |
+| `GET https://pste.us/auth/{id}` | Cairnbin's normal frontend not-found behavior |
+| `GET https://pste.us/auth_raw/{id}` | Cairnbin's normal frontend not-found behavior |
+| `GET https://pste.us/auth_remove_private/{id}` | Cairnbin's normal frontend not-found behavior |
 
 ## Authentication and CSRF
 

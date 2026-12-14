@@ -1,13 +1,13 @@
 # Integrations
 
-Cairnbin provides documented compatibility routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and termbin/fiche. Unsupported account-specific operations are listed in the compatibility inventory.
+Cairnbin provides selected compatible routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and termbin/fiche. This is not full API parity; routes outside the documented inventory use Cairnbin's normal not-found response.
 
 ## Compatible APIs
 
 | API | Base Path | Description |
 |-----|-----------|-------------|
 | Native REST | `https://pste.us/api/v1/pastes` | Full-featured JSON API |
-| pastebin.com | `https://pste.us/api/api_post.php` | Drop-in replacement |
+| pastebin.com | `https://pste.us/api/api_post.php` | Selected compatible routes |
 | lenpaste | `https://pste.us/api/v1/new`, `https://pste.us/api/v1/get` | Compatible paste creation/retrieval |
 | microbin | `https://pste.us/api/v1/pasta`, `https://pste.us/upload`, `https://pste.us/p/{id}` | Compatible API, upload and retrieval |
 | stikked | `https://pste.us/api/create`, `https://pste.us/view/{id}` | Compatible create and view routes |
