@@ -455,9 +455,6 @@ func GetCacheDir(appName string) string {
 // Container path is /data/db/sqlite/server.db per PART 4; all other platforms
 // use {dataDir}/db/server.db.
 func GetDBPath(appName string) string {
-	if p := os.Getenv("DB_PATH"); p != "" {
-		return p
-	}
 	// DATABASE_DIR overrides only the directory; the file stays server.db (AI.md 7575).
 	if dir := os.Getenv("DATABASE_DIR"); dir != "" {
 		return filepath.Join(dir, "server.db")

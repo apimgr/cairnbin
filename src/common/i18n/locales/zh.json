@@ -138,6 +138,15 @@
     "swagger": "Swagger"
   },
   "health": {
+    "section": {
+      "version": "版本",
+      "runtime": "运行时",
+      "features": "功能",
+      "checks": "组件状态",
+      "stats": "服务器统计"
+    },
+    "feature_active": "启用",
+    "overlay_disabled": "已禁用",
     "title": "系统状态",
     "all_operational": "所有系统正常运行",
     "degraded": "性能降级",
@@ -159,6 +168,20 @@
     "requests_24h": "请求数（24小时）",
     "active_connections": "活跃连接",
     "last_checked": "最后检查：",
+    "reason": "原因",
+    "since": "开始于",
+    "recovery": "恢复",
+    "next_attempt": "下次尝试",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "self_healing_attempts": "恢复尝试次数",
+    "recovery_exhausted": "尝试次数已用尽",
+    "restart_reason": "重启原因",
+    "maintenance_message": "维护消息",
+    "maintenance_reason": {
+      "database_connection": "数据库连接失败",
+      "file_write": "文件写入失败"
+    },
     "auto_refresh": "{seconds}秒后自动刷新",
     "ok": "正常",
     "connected": "已连接",
@@ -171,6 +194,8 @@
     "checks": "检查",
     "component": "组件",
     "database": "数据库",
+    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
+    "database_locality": {"local": "本地", "remote": "远程"},
     "disk": "磁盘",
     "error": "错误",
     "geoip": "GeoIP",
@@ -337,10 +362,10 @@
     "burn_title": "N 次查看后销毁",
     "burn_body": "将 <code>burn_after</code> 设置为 1–9999 之间的数字，粘贴在被查看相应次数后会被删除。设置为 <code>0</code> 则禁用。",
     "compat_title": "兼容性",
-    "compat_intro": "兼容性端点与上述原生 API 相互独立。它们复现其他粘贴服务的通信协议，使现有脚本和命令行工具无需修改即可使用。兼容模式下的创建是匿名的（任何 API 密钥都会被接受并忽略），并使用各服务自己的删除约定，而不是所有者令牌。",
+    "compat_intro": "兼容性端点实现现有脚本和命令行工具使用的指定路由。仅支持列表中的路由。兼容创建为匿名操作，并使用各服务自己的删除约定，而不是所有者令牌。",
     "compat_subdomains_link": "子域名路由",
-    "compat_dropin": "本服务器可直接替代多种粘贴服务。无需修改，将现有脚本和命令行工具指向这里即可：",
-    "wire_compat": "与 <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a> API 在通信协议层面兼容：",
+    "compat_dropin": "本服务器支持所列粘贴服务的部分路由。将脚本或命令行工具指向此处前，请查看相应服务的路由表：",
+    "wire_compat": "指定路由与 <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a> API 在通信协议层面兼容：",
     "or": "或",
     "pb_row_create": "创建粘贴（<code>api_option=paste</code>）、列表、删除、userdetails",
     "pb_row_raw": "获取粘贴原始内容（<code>?i=ID</code>）",
@@ -349,17 +374,19 @@
     "row_list_short": "列出粘贴",
     "row_get_by_id": "按 ID 获取粘贴",
     "row_delete_by_id": "按 ID 删除粘贴",
-    "lp_row_get": "获取粘贴（<code>?id=ID</code>）",
-    "lp_row_delete": "删除粘贴（<code>?id=ID&amp;deleteToken=TOKEN</code>）",
+    "lp_row_create": "创建粘贴；返回 <code>id</code>、<code>createTime</code> 和 <code>deleteTime</code>。",
+    "lp_row_root": "使用 Lenpaste 表单字段创建粘贴；以 302 重定向到新粘贴 <code>/{id}</code>。",
+    "lp_row_get": "通过 <code>?id=ID</code> 获取粘贴；一次性内容需要 <code>openOneUse=true</code>。",
     "lp_row_info": "服务器元数据",
     "sk_row_create": "创建粘贴（表单字段 <code>text</code>/<code>title</code>/<code>name</code>/<code>lang</code>/<code>expire</code>/<code>private</code>；<code>apikey</code> 会被接受并忽略）；以纯文本返回查看地址 <code>{view_url}</code>，或 <code>Error: &lt;msg&gt;</code>",
     "sk_row_view": "重定向到原生粘贴查看页",
     "sk_row_raw": "粘贴原始内容",
-    "sk_row_json": "以 JSON 获取粘贴（<code>pid</code>、<code>title</code>、<code>name</code>、<code>created</code>、<code>lang</code>、<code>raw</code>、<code>hits</code>）",
     "hb_row_create": "根据原始请求体创建粘贴；返回 <code>{key_example}</code>",
     "hb_row_get": "以 <code>{data_example}</code> 获取粘贴内容（不存在时返回 <code>{missing_example}</code>）",
-    "hb_row_raw": "粘贴原始内容（原生原始内容路由）",
-    "dp_row_create": "创建粘贴；<code>format=url</code> 仅返回 URL，<code>format=json</code> 返回 JSON",
+    "hb_row_head": "返回 Haste 文档响应头，不包含响应正文。",
+    "hb_row_raw": "通过共享路由返回粘贴原始内容。",
+    "dp_row_create": "使用 <code>content</code> 创建粘贴，可选 <code>syntax</code>、<code>title</code> 和 <code>expiry_days</code>；返回 HTTP 201、Location 标头和项目 URL。",
+    "dp_row_item": "以带键 JSON 获取公开粘贴元数据。",
     "curlupload_title": "0x0.st / sprunge / ix.io（curl 上传系列）",
     "curlupload_intro": "与 curl 单行上传系列在通信协议层面兼容：",
     "curlupload_row": "通过 multipart 的 <code>file</code>（0x0.st）、表单字段 <code>sprunge</code>（sprunge.us）或表单字段 <code>f:1</code>（ix.io）上传；仅返回原始内容地址 <code>{raw_url}</code>。不含这些字段的请求会交给原生的创建粘贴处理程序。",
@@ -527,16 +554,19 @@
     "consent_accept": "同意",
     "consent_decline": "拒绝",
     "consent_manage": "管理偏好设置",
-    "cookie_essential_description": "网站正常运行所必需。包括安全令牌（CSRF）和站点偏好设置。这些 Cookie 严格必要，无法禁用。",
-    "cookie_preferences_description": "记住主题（深色/浅色）、语言和界面偏好等设置。禁用后，每次访问都会恢复默认值。",
-    "cookie_analytics_description": "帮助我们了解访客如何使用网站以改善体验。分析数据经过匿名化，绝不出售。",
-    "cookie_analytics_description_sold": "帮助我们了解访客如何使用网站以改善体验。分析数据可能会与第三方共享。",
     "default_data_collection": "**为提供服务而处理的信息：**\n\n- 您提交的粘贴内容，以及可选标题、语言、过期时间、可见性和阅后即焚设置\n- 用于速率限制、防止滥用和安全日志的 IP 地址及请求详情\n- 以 SHA-256 哈希保存并附带加密可恢复副本的所有者令牌；兼容协议可能使用自己的删除令牌\n- 存储在浏览器 Cookie 中的主题、语言和同意偏好\n- 如果运营者启用了分析且访客已同意，配置的服务提供商会收到 Cookie 部分所述的分析数据\n\nGeoIP 国家信息通过下载的数据库从 IP 地址推导；访客 IP 不会发送到 GeoIP 查询服务。\n\n- 所有者的默认可见性（公开或未列出）会与匿名所有者身份一起保存，并用于今后的原生粘贴内容。",
     "default_data_usage": "**信息用于：**\n\n- 根据粘贴设置和适用的删除令牌创建、显示、获取和删除粘贴\n- 应用过期和阅后即焚删除\n- 运营服务、执行速率限制、防止滥用并调查安全事件\n- 存储访客偏好并记录同意选择\n- 仅在运营者配置服务提供商且访客同意时提供分析\n- 启用邮件发送时，将联系表单消息发送到配置的收件人\n\nCairnbin 没有用户账户、付费套餐或定向广告。",
     "default_data_usage_sold": "**信息用于：**\n\n- 根据粘贴设置和适用的删除令牌创建、显示、获取和删除粘贴\n- 应用过期和阅后即焚删除\n- 运营服务、执行速率限制、防止滥用并调查安全事件\n- 存储访客偏好并记录同意选择\n- 仅在运营者配置服务提供商且访客同意时提供分析\n- 启用邮件发送时，将联系表单消息发送到配置的收件人\n\n运营者已将此实例配置为出售或共享数据。类别和条件列于下方；请使用此页面的退出控件记录此设备的退出选择。",
     "default_data_security": "**信息保护方式：**\n\n- 所有者和兼容协议删除令牌以哈希形式存储；所有者令牌另有加密的可恢复副本\n- 粘贴和令牌数据存储在运营者配置的数据库中（默认本地 SQLite，配置后可使用远程 libSQL/Turso）\n- 公网站点连接使用 HTTPS/TLS；Tor 和 I2P 地址使用各自的覆盖网络传输\n- 运营者操作受访问控制和审计日志约束\n- 运营者可以加密备份",
     "data_stored_offsite": "运营者已将此实例配置为在其自有服务器之外存储数据；请参阅下方的共享详情。",
-    "data_stored_offsite_title": "您的数据存储在此服务器之外"
+    "data_stored_offsite_title": "您的数据存储在此服务器之外",
+    "cookies": {
+      "essential": "网站运行所必需，包括安全令牌（CSRF）。这些 Cookie 严格必要，无法禁用。",
+      "preferences": "记住主题（深色/浅色）、语言和界面偏好等设置。",
+      "analytics": "帮助我们了解访客如何使用网站以改善体验。",
+      "analytics_suffix_sold": "分析数据可能会与第三方共享。",
+      "analytics_suffix_not_sold": "分析数据经过匿名化，绝不出售。"
+    }
   },
   "terms": {
     "title": "服务条款",
@@ -746,6 +776,37 @@
     "maintenance_mode": "服务不可用"
   },
   "plurals": {
+    "duration": {
+      "seconds": {
+        "other": "{count} 秒"
+      },
+      "minutes": {
+        "other": "{count} 分钟"
+      },
+      "hours": {
+        "other": "{count} 小时"
+      },
+      "days": {
+        "other": "{count} 天"
+      }
+    },
+    "size": {
+      "bytes": {
+        "other": "{count} 字节"
+      },
+      "kilobytes": {
+        "other": "{count} 千字节"
+      },
+      "megabytes": {
+        "other": "{count} 兆字节"
+      },
+      "gigabytes": {
+        "other": "{count} 吉字节"
+      },
+      "terabytes": {
+        "other": "{count} 太字节"
+      }
+    },
     "items": {
       "zero": "项",
       "one": "项",
@@ -920,7 +981,7 @@
     "microbin_delete_paste_c40f4911": "microbin — 删除粘贴",
     "deletes_a_paste_by_id_ef83d3ae": "按 ID 删除粘贴。",
     "lenpaste_create_paste_6b5e9a42": "lenpaste — 创建粘贴",
-    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "兼容 lenpaste API（https://github.com/forksmgr/lcomrade-lenpaste），也可通过 `/api/v1/new` 使用。接受 `text`、`title`、`syntax`、`ttl`（秒）和 `oneUse`。",
+    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "兼容 Lenpaste（https://github.com/forkmgr/lcomrade-lenpaste）。网页表单使用 `body`、`title`、`syntax`、`expiration`（秒）、`oneUse`、`lineEnd`、`author`、`authorEmail` 和 `authorURL`；API 路由为 `/api/v1/new`。",
     "lenpaste_paste_fields_fe4497a9": "lenpaste 粘贴字段",
     "lifetime_in_seconds_0_never_bdd56616": "有效期（秒，0 = 永不过期）",
     "delete_after_first_read_42e42eff": "首次读取后删除",
@@ -951,7 +1012,7 @@
     "document_key_returned_by_post_documents_be22c90e": "POST /documents 返回的文档键",
     "document_content_e410b127": "文档内容",
     "dpaste_create_paste_9fb239f8": "dpaste — 创建粘贴",
-    "wire_compatible_with_the_dpaste_api_https_github_90d95f09": "兼容 dpaste API（https://github.com/bartTC/dpaste），也可通过 `/api/v2/` 使用。`format=url` 返回 URL；`format=json` 返回包含 `url` 和 `content` 的 JSON。接受 `lexer`、`expires`（秒）和 `title`。",
+    "dpaste_intro": "支持文档所述 dpaste API v2 粘贴创建和公开元数据查询路由。",
     "dpaste_paste_fields_13fb8552": "dpaste 粘贴字段",
     "lifetime_in_seconds_0d8851f6": "有效期（秒）",
     "paste_url_plain_text_or_json_depending_on_format_bd56b4f4": "根据 format 参数返回粘贴 URL 或 JSON",
@@ -1169,7 +1230,7 @@
       "help_flag_token_file": "从文件读取 API 令牌",
       "help_flag_json": "输出机器可读的 JSON（等同 --output json）",
       "help_flag_output": "输出格式：json、table、plain（默认：plain）",
-      "help_flag_color": "彩色输出：auto、yes、no（默认：auto；遵循 NO_COLOR）",
+      "help_flag_color": "彩色输出：auto、on、off（默认：auto；遵循 NO_COLOR）",
       "help_flag_lang": "输出语言（默认：从 LANG 自动检测）",
       "help_flag_config": "配置档名称或路径（默认：cli.yml）",
       "help_flag_debug": "启用调试输出",
@@ -1606,6 +1667,8 @@
   },
   "paste": {
     "burn_after_label": "查看后销毁 (0=关闭)",
+    "burn_after_none": "不限次数",
+    "burn_after_first": "首次查看后",
     "cancel": "取消",
     "content_label": "内容",
     "content_placeholder": "在此粘贴代码或文本...",
@@ -1634,12 +1697,19 @@
     "expiry_1w": "1周",
     "expiry_1y": "1年",
     "expiry_2y": "2年",
+    "expiry_1min": "1分钟",
+    "expiry_10min": "10分钟",
+    "expiry_3d": "3天",
+    "expiry_4y": "4年",
+    "expiry_8y": "8年",
+    "expiry_16y": "16年",
     "expiry_3m": "3个月",
     "expiry_6m": "6个月",
     "expiry_18m": "18个月",
     "expiry_never": "永不",
     "go_home": "返回首页",
     "language_label": "语言",
+    "syntax_label": "语法",
     "qr": "二维码",
     "raw": "原始",
     "title_optional": "标题 (可选)",
@@ -1798,7 +1868,13 @@
     "status_title": "安全报告状态",
     "status_meta_title": "报告状态",
     "tracking_id": "跟踪 ID",
-    "status_rate_limited": "此状态链接每天只能打开一次。您看到的是上次加载的状态；请明天再来查看最新状态。",
+    "status_rate_limited": "此状态链接每天（UTC）只能打开一次。请明天再来查看更新后的状态。",
+    "status_received": "已收到",
+    "status_triaged": "分类处理中",
+    "status_confirmed": "已确认",
+    "status_patching": "修复中",
+    "status_disclosed": "已披露",
+    "status_wont_fix": "不予修复",
     "current_status": "当前状态",
     "severity": "严重程度",
     "pending_triage": "等待分诊",

@@ -133,6 +133,33 @@ func TestAccessLogMiddleware_NonHealthzAlwaysLogged(t *testing.T) {
 	}
 }
 
+func TestAccessLogMiddleware_RedactsSensitiveQueryValues(t *testing.T) {
+	s, dir := newAccessLogTestServer(t, false)
+	h := s.accessLogMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	r := httptest.NewRequest("GET", "/server/security/report/sec_example?token=private-token&owner_token=private-owner&reset_token=private-reset&id_token=private-id&session_id=private-session&lang=en", nil)
+	r.Header.Set("Referer", "https://user:private-password@example.test/previous?access_token=private-token&tab=reports")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	s.logManager.Close()
+
+	out := readAccessLog(t, dir)
+	for _, secret := range []string{"private-token", "private-owner", "private-reset", "private-id", "private-session", "private-password"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("access log contains sensitive value %q: %s", secret, out)
+		}
+	}
+	for _, want := range []string{
+		"token=%5Bredacted%5D", "owner_token=%5Bredacted%5D", "reset_token=%5Bredacted%5D",
+		"id_token=%5Bredacted%5D", "session_id=%5Bredacted%5D", "lang=en",
+		"access_token=%5Bredacted%5D", "tab=reports",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("access log missing %q: %s", want, out)
+		}
+	}
+}
+
 // TestAccessLogMiddleware_5xxLogsErrorContext verifies a 5xx response writes
 // error.log with error_code, http_status and request_id (PART 9 "Error
 // Logging").

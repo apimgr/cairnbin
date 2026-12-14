@@ -127,6 +127,18 @@ func TestColorAndEmojiPolicies(t *testing.T) {
 	if colorEnabledForTerminal(false) {
 		t.Fatal("color must remain disabled off a TTY")
 	}
+	forceOn := true
+	if !colorEnabled(true, &forceOn) {
+		t.Fatal("explicit color-on must enable color on a TTY")
+	}
+	forceOff := false
+	if colorEnabled(true, &forceOff) {
+		t.Fatal("explicit color-off must disable color on a TTY")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if colorEnabled(true, &forceOn) {
+		t.Fatal("NO_COLOR must override explicit color-on")
+	}
 }
 
 type singleWriteBuffer struct {

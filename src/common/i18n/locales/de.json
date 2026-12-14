@@ -138,6 +138,15 @@
     "swagger": "Swagger"
   },
   "health": {
+    "section": {
+      "version": "Version",
+      "runtime": "Laufzeit",
+      "features": "Funktionen",
+      "checks": "Komponentenstatus",
+      "stats": "Serverstatistiken"
+    },
+    "feature_active": "Aktiv",
+    "overlay_disabled": "Deaktiviert",
     "title": "Systemstatus",
     "all_operational": "Alle Systeme betriebsbereit",
     "degraded": "Beeinträchtigte Leistung",
@@ -159,6 +168,20 @@
     "requests_24h": "Anfragen (24h)",
     "active_connections": "Aktive Verbindungen",
     "last_checked": "Zuletzt geprüft:",
+    "reason": "Grund",
+    "since": "Seit",
+    "recovery": "Wiederherstellung",
+    "next_attempt": "Nächster Versuch",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert",
+    "self_healing_attempts": "Wiederherstellungsversuche",
+    "recovery_exhausted": "Versuche ausgeschöpft",
+    "restart_reason": "Neustartgrund",
+    "maintenance_message": "Wartungsmeldung",
+    "maintenance_reason": {
+      "database_connection": "Datenbankverbindung fehlgeschlagen",
+      "file_write": "Dateischreibfehler"
+    },
     "auto_refresh": "Automatische Aktualisierung in {seconds}s",
     "ok": "OK",
     "connected": "Verbunden",
@@ -171,6 +194,8 @@
     "checks": "Prüfungen",
     "component": "Komponente",
     "database": "Datenbank",
+    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
+    "database_locality": {"local": "lokal", "remote": "entfernt"},
     "disk": "Festplatte",
     "error": "Fehler",
     "geoip": "GeoIP",
@@ -337,10 +362,10 @@
     "burn_title": "Nach N Aufrufen löschen",
     "burn_body": "Setzen Sie <code>burn_after</code> auf eine Zahl von 1 bis 9999. Der Paste wird nach so vielen Aufrufen gelöscht. Mit <code>0</code> wird die Funktion deaktiviert.",
     "compat_title": "Kompatibilität",
-    "compat_intro": "Die Kompatibilitäts-Endpunkte sind von der obigen nativen API getrennt. Sie bilden das Protokoll anderer Paste-Dienste nach, sodass vorhandene Skripte und CLIs unverändert funktionieren. Erstellungen im Kompatibilitätsmodus sind anonym (jeder API-Schlüssel wird akzeptiert und ignoriert) und nutzen die Löschkonvention des jeweiligen Dienstes statt des Besitzer-Tokens.",
+    "compat_intro": "Die Kompatibilitäts-Endpunkte implementieren ausgewählte Routen, die von vorhandenen Skripten und CLIs genutzt werden. Nur aufgeführte Routen werden unterstützt. Kompatible Erstellungen sind anonym und verwenden die Löschkonvention des jeweiligen Dienstes statt des Besitzer-Tokens.",
     "compat_subdomains_link": "Subdomain-Routing",
-    "compat_dropin": "Dieser Server ist ein direkter Ersatz für mehrere Paste-Dienste. Richten Sie vorhandene Skripte und CLIs ohne Änderung hierher:",
-    "wire_compat": "Protokollkompatibel mit der <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a>-API:",
+    "compat_dropin": "Dieser Server unterstützt ausgewählte Routen der aufgeführten Paste-Dienste. Prüfen Sie die Tabelle des jeweiligen Dienstes, bevor Sie ein Skript oder CLI darauf verweisen:",
+    "wire_compat": "Ausgewählte Routen sind protokollkompatibel mit der <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a>-API:",
     "or": "oder",
     "pb_row_create": "Paste erstellen (<code>api_option=paste</code>), auflisten, löschen, userdetails",
     "pb_row_raw": "Rohinhalt des Pastes abrufen (<code>?i=ID</code>)",
@@ -349,17 +374,19 @@
     "row_list_short": "Pastes auflisten",
     "row_get_by_id": "Paste per ID abrufen",
     "row_delete_by_id": "Paste per ID löschen",
-    "lp_row_get": "Paste abrufen (<code>?id=ID</code>)",
-    "lp_row_delete": "Paste löschen (<code>?id=ID&amp;deleteToken=TOKEN</code>)",
+    "lp_row_create": "Paste erstellen; gibt <code>id</code>, <code>createTime</code> und <code>deleteTime</code> zurück.",
+    "lp_row_root": "Paste über die Lenpaste-Formularfelder erstellen; leitet mit 302 zum neuen Paste unter <code>/{id}</code> weiter.",
+    "lp_row_get": "Paste mit <code>?id=ID</code> abrufen; Einmalinhalte erfordern <code>openOneUse=true</code>.",
     "lp_row_info": "Server-Metadaten",
     "sk_row_create": "Paste erstellen (Formular <code>text</code>/<code>title</code>/<code>name</code>/<code>lang</code>/<code>expire</code>/<code>private</code>; <code>apikey</code> wird akzeptiert und ignoriert); gibt die Ansichts-URL <code>{view_url}</code> als Klartext zurück oder <code>Error: &lt;msg&gt;</code>",
     "sk_row_view": "Leitet zur nativen Paste-Ansicht weiter",
     "sk_row_raw": "Roher Paste-Inhalt",
-    "sk_row_json": "Paste als JSON abrufen (<code>pid</code>, <code>title</code>, <code>name</code>, <code>created</code>, <code>lang</code>, <code>raw</code>, <code>hits</code>)",
     "hb_row_create": "Paste aus dem rohen Request-Body erstellen; gibt <code>{key_example}</code> zurück",
     "hb_row_get": "Paste-Inhalt als <code>{data_example}</code> abrufen (<code>{missing_example}</code>, falls nicht vorhanden)",
-    "hb_row_raw": "Roher Paste-Inhalt (native Rohinhalt-Route)",
-    "dp_row_create": "Paste erstellen; <code>format=url</code> gibt nur die URL zurück, <code>format=json</code> gibt JSON zurück",
+    "hb_row_head": "Haste-Dokument-Header ohne Antworttext zurückgeben.",
+    "hb_row_raw": "Roher Paste-Inhalt über die gemeinsame Route.",
+    "dp_row_create": "Paste aus <code>content</code> erstellen; optional mit <code>syntax</code>, <code>title</code> und <code>expiry_days</code>. HTTP 201, Location-Header und Item-URL werden zurückgegeben.",
+    "dp_row_item": "Öffentliche Paste-Metadaten als JSON abrufen.",
     "curlupload_title": "0x0.st / sprunge / ix.io (curl-Upload-Familie)",
     "curlupload_intro": "Protokollkompatibel mit der Familie der curl-Einzeiler-Uploads:",
     "curlupload_row": "Upload über Multipart-<code>file</code> (0x0.st), Formularfeld <code>sprunge</code> (sprunge.us) oder <code>f:1</code> (ix.io); gibt nur die Rohinhalt-URL <code>{raw_url}</code> zurück. Anfragen ohne eines dieser Felder gehen an den nativen Paste-Erstellungs-Handler.",
@@ -527,16 +554,19 @@
     "consent_accept": "Ich stimme zu",
     "consent_decline": "Ablehnen",
     "consent_manage": "Einstellungen verwalten",
-    "cookie_essential_description": "Für den Betrieb der Website erforderlich. Dazu gehören Sicherheitstoken (CSRF) und Website-Einstellungen. Diese Cookies sind zwingend erforderlich und können nicht deaktiviert werden.",
-    "cookie_preferences_description": "Speichern Einstellungen wie Design (dunkel/hell), Sprache und Benutzeroberflächenoptionen. Bei Deaktivierung werden die Standardwerte bei jedem Besuch wiederhergestellt.",
-    "cookie_analytics_description": "Helfen uns zu verstehen, wie Besucher die Website nutzen, damit wir sie verbessern können. Analysedaten werden anonymisiert und niemals verkauft.",
-    "cookie_analytics_description_sold": "Helfen uns zu verstehen, wie Besucher die Website nutzen, damit wir sie verbessern können. Analysedaten können an Dritte weitergegeben werden.",
     "default_data_collection": "**Zur Bereitstellung des Dienstes verarbeitete Informationen:**\n\n- Übermittelte Paste-Inhalte sowie optionale Angaben zu Titel, Sprache, Ablaufzeit, Sichtbarkeit und Löschen nach dem Lesen\n- IP-Adresse und Anfragedetails für Ratenbegrenzung, Missbrauchsschutz und Sicherheitsprotokolle\n- Inhaber-Tokens als SHA-256-Hash mit verschlüsselter wiederherstellbarer Kopie; kompatible Protokolle können eigene Lösch-Tokens verwenden\n- Design-, Sprach- und Einwilligungseinstellungen in Browser-Cookies\n- Wenn der Betreiber Analyse aktiviert und Besucher zustimmen, erhält der konfigurierte Anbieter die im Abschnitt Cookies beschriebenen Analysedaten\n\nDas GeoIP-Land wird anhand der IP-Adresse mit einer heruntergeladenen Datenbank ermittelt; die Besucher-IP wird nicht an einen GeoIP-Abfragedienst gesendet.\n\n- Die Sichtbarkeit des Inhabers (öffentlich oder nicht gelistet) wird mit der anonymen Inhaberidentität gespeichert und für künftige native Pastes verwendet.",
     "default_data_usage": "**Informationen werden verwendet, um:**\n\n- Pastes gemäß ihren Einstellungen und dem jeweiligen Lösch-Token zu erstellen, anzuzeigen, abzurufen und zu löschen\n- Ablaufzeiten und Löschen nach dem Lesen umzusetzen\n- den Dienst zu betreiben, Anfragen zu begrenzen, Missbrauch zu verhindern und Sicherheitsereignisse zu untersuchen\n- Besuchereinstellungen zu speichern und Einwilligungen festzuhalten\n- Analysen nur bereitzustellen, wenn der Betreiber einen Anbieter konfiguriert hat und Besucher zugestimmt haben\n- Kontaktformularnachrichten bei aktiviertem E-Mail-Versand an den konfigurierten Empfänger zu senden\n\nCairnbin hat keine Benutzerkonten, kostenpflichtigen Tarife oder gezielte Werbung.",
     "default_data_usage_sold": "**Informationen werden verwendet, um:**\n\n- Pastes gemäß ihren Einstellungen und dem jeweiligen Lösch-Token zu erstellen, anzuzeigen, abzurufen und zu löschen\n- Ablaufzeiten und Löschen nach dem Lesen umzusetzen\n- den Dienst zu betreiben, Anfragen zu begrenzen, Missbrauch zu verhindern und Sicherheitsereignisse zu untersuchen\n- Besuchereinstellungen zu speichern und Einwilligungen festzuhalten\n- Analysen nur bereitzustellen, wenn der Betreiber einen Anbieter konfiguriert hat und Besucher zugestimmt haben\n- Kontaktformularnachrichten bei aktiviertem E-Mail-Versand an den konfigurierten Empfänger zu senden\n\nDer Betreiber hat diese Instanz so konfiguriert, dass Daten verkauft oder geteilt werden. Kategorien und Bedingungen stehen unten; verwenden Sie die Abwahl auf dieser Seite, um eine Abwahl für dieses Gerät zu speichern.",
     "default_data_security": "**Schutz der Informationen:**\n\n- Lösch-Tokens werden als Hashes gespeichert; Inhaber-Tokens besitzen zusätzlich eine verschlüsselte wiederherstellbare Kopie\n- Paste- und Token-Daten liegen in der vom Betreiber konfigurierten Datenbank (standardmäßig lokales SQLite oder bei entsprechender Konfiguration entferntes libSQL/Turso)\n- Verbindungen zur öffentlichen Website verwenden HTTPS/TLS; Tor- und I2P-Adressen nutzen ihren jeweiligen Overlay-Transport\n- Betreiberaktionen unterliegen Zugriffskontrollen und Audit-Protokollen\n- Backups können vom Betreiber verschlüsselt werden",
     "data_stored_offsite": "Der Betreiber hat diese Instanz so eingerichtet, dass Daten außerhalb des eigenen Servers gespeichert werden; Details dazu stehen unten.",
-    "data_stored_offsite_title": "Ihre Daten werden außerhalb dieses Servers gespeichert"
+    "data_stored_offsite_title": "Ihre Daten werden außerhalb dieses Servers gespeichert",
+    "cookies": {
+      "essential": "Für den Betrieb der Website erforderlich, einschließlich Sicherheitstoken (CSRF). Diese Cookies sind zwingend notwendig und können nicht deaktiviert werden.",
+      "preferences": "Speichern Einstellungen wie Design (dunkel/hell), Sprache und Optionen der Benutzeroberfläche.",
+      "analytics": "Helfen uns, die Nutzung der Website zu verstehen und das Erlebnis zu verbessern.",
+      "analytics_suffix_sold": "Analysedaten können an Dritte weitergegeben werden.",
+      "analytics_suffix_not_sold": "Analysedaten werden anonymisiert und niemals verkauft."
+    }
   },
   "terms": {
     "title": "Nutzungsbedingungen",
@@ -746,6 +776,46 @@
     "maintenance_mode": "Dienst nicht verfügbar"
   },
   "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "{count} Sekunde",
+        "other": "{count} Sekunden"
+      },
+      "minutes": {
+        "one": "{count} Minute",
+        "other": "{count} Minuten"
+      },
+      "hours": {
+        "one": "{count} Stunde",
+        "other": "{count} Stunden"
+      },
+      "days": {
+        "one": "{count} Tag",
+        "other": "{count} Tage"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "{count} Byte",
+        "other": "{count} Byte"
+      },
+      "kilobytes": {
+        "one": "{count} Kilobyte",
+        "other": "{count} Kilobytes"
+      },
+      "megabytes": {
+        "one": "{count} Megabyte",
+        "other": "{count} Megabytes"
+      },
+      "gigabytes": {
+        "one": "{count} Gigabyte",
+        "other": "{count} Gigabytes"
+      },
+      "terabytes": {
+        "one": "{count} Terabyte",
+        "other": "{count} Terabytes"
+      }
+    },
     "items": {
       "zero": "Keine Elemente",
       "one": "{count} Element",
@@ -920,7 +990,7 @@
     "microbin_delete_paste_c40f4911": "microbin — Paste löschen",
     "deletes_a_paste_by_id_ef83d3ae": "Löscht ein Paste anhand der ID.",
     "lenpaste_create_paste_6b5e9a42": "lenpaste — Paste erstellen",
-    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Drahtkompatibel mit der lenpaste-API (https://github.com/forksmgr/lcomrade-lenpaste), auch unter `/api/v1/new`. Akzeptiert `text`, `title`, `syntax`, `ttl` (Sekunden) und `oneUse`.",
+    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Kompatibel mit Lenpaste (https://github.com/forkmgr/lcomrade-lenpaste). Das Webformular verwendet `body`, `title`, `syntax`, `expiration` (Sekunden), `oneUse`, `lineEnd`, `author`, `authorEmail` und `authorURL`; die API-Route lautet `/api/v1/new`.",
     "lenpaste_paste_fields_fe4497a9": "lenpaste-Paste-Felder",
     "lifetime_in_seconds_0_never_bdd56616": "Lebensdauer in Sekunden (0 = unbegrenzt)",
     "delete_after_first_read_42e42eff": "Nach dem ersten Lesen löschen",
@@ -951,7 +1021,7 @@
     "document_key_returned_by_post_documents_be22c90e": "Dokumentschlüssel aus POST /documents",
     "document_content_e410b127": "Dokumentinhalt",
     "dpaste_create_paste_9fb239f8": "dpaste — Paste erstellen",
-    "wire_compatible_with_the_dpaste_api_https_github_90d95f09": "Drahtkompatibel mit der dpaste-API (https://github.com/bartTC/dpaste), auch unter `/api/v2/`. `format=url` liefert eine URL; `format=json` JSON mit `url` und `content`. Akzeptiert `lexer`, `expires` (Sekunden) und `title`.",
+    "dpaste_intro": "Unterstützt die dokumentierten dpaste-API-v2-Routen zum Erstellen von Pastes und Abrufen öffentlicher Metadaten.",
     "dpaste_paste_fields_13fb8552": "dpaste-Paste-Felder",
     "lifetime_in_seconds_0d8851f6": "Lebensdauer in Sekunden",
     "paste_url_plain_text_or_json_depending_on_format_bd56b4f4": "Paste-URL oder JSON je nach format-Parameter",
@@ -1169,7 +1239,7 @@
       "help_flag_token_file": "API-Token aus einer Datei lesen",
       "help_flag_json": "Maschinenlesbare JSON-Ausgabe (Alias für --output json)",
       "help_flag_output": "Ausgabeformat: json, table, plain (Standard: plain)",
-      "help_flag_color": "Farbausgabe: auto, yes, no (Standard: auto; beachtet NO_COLOR)",
+      "help_flag_color": "Farbausgabe: auto, on, off (Standard: auto; beachtet NO_COLOR)",
       "help_flag_lang": "Ausgabesprache (Standard: automatisch aus LANG)",
       "help_flag_config": "Name oder Pfad des Konfigurationsprofils (Standard: cli.yml)",
       "help_flag_debug": "Debug-Ausgabe aktivieren",
@@ -1606,6 +1676,8 @@
   },
   "paste": {
     "burn_after_label": "Nach N Aufrufen löschen (0 = aus)",
+    "burn_after_none": "Keine Begrenzung",
+    "burn_after_first": "Nach dem ersten Aufruf",
     "cancel": "Abbrechen",
     "content_label": "Inhalt",
     "content_placeholder": "Code oder Text hier einfügen...",
@@ -1634,12 +1706,19 @@
     "expiry_1w": "1 Woche",
     "expiry_1y": "1 Jahr",
     "expiry_2y": "2 Jahre",
+    "expiry_1min": "1 Minute",
+    "expiry_10min": "10 Minuten",
+    "expiry_3d": "3 Tage",
+    "expiry_4y": "4 Jahre",
+    "expiry_8y": "8 Jahre",
+    "expiry_16y": "16 Jahre",
     "expiry_3m": "3 Monate",
     "expiry_6m": "6 Monate",
     "expiry_18m": "18 Monate",
     "expiry_never": "Nie",
     "go_home": "Zur Startseite",
     "language_label": "Sprache",
+    "syntax_label": "Syntax",
     "qr": "QR",
     "raw": "Raw",
     "title_optional": "Titel (optional)",
@@ -1798,7 +1877,13 @@
     "status_title": "Status der Sicherheitsmeldung",
     "status_meta_title": "Meldungsstatus",
     "tracking_id": "Tracking-ID",
-    "status_rate_limited": "Dieser Statuslink kann nur einmal pro Tag geöffnet werden. Sie sehen den zuletzt geladenen Stand; bitte schauen Sie morgen für eine aktuelle Ansicht wieder vorbei.",
+    "status_rate_limited": "Dieser Statuslink kann nur einmal pro UTC-Tag geöffnet werden. Bitte schauen Sie morgen wieder vorbei, um eine aktualisierte Ansicht zu erhalten.",
+    "status_received": "Eingegangen",
+    "status_triaged": "In Prüfung",
+    "status_confirmed": "Bestätigt",
+    "status_patching": "In Behebung",
+    "status_disclosed": "Offenlegung",
+    "status_wont_fix": "Wird nicht behoben",
     "current_status": "Aktueller Status",
     "severity": "Schweregrad",
     "pending_triage": "Triage ausstehend",

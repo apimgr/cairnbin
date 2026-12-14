@@ -2,6 +2,18 @@ package swagger
 
 import "testing"
 
+func TestRoutesExcludeThirdPartyCompatibilityOperations(t *testing.T) {
+	for _, route := range Routes("v1") {
+		if route.Tag == "compatibility" {
+			t.Errorf("compatibility route %s %s is exposed in OpenAPI", route.Method, route.Path)
+		}
+		switch route.Method + " " + route.Path {
+		case "POST /api/api_post.php", "GET /api/api_raw.php", "POST /api/v1/pasta", "POST /api/v2/":
+			t.Errorf("compatibility route %s %s is exposed in OpenAPI", route.Method, route.Path)
+		}
+	}
+}
+
 func TestPasteCreateSchemaMatchesRequestVisibility(t *testing.T) {
 	for _, route := range Routes("v1") {
 		if route.Method != "POST" || route.Path != "/api/v1/pastes" {

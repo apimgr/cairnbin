@@ -49,7 +49,7 @@ type homepageSection struct {
 type homepageItem struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
-	URL         string `json:"url"`
+	URL         *string `json:"url"`
 	Description string `json:"description"`
 }
 
@@ -103,9 +103,13 @@ func (s *Server) resolveHomepage(r *http.Request) (homepageData, error) {
 		}
 		for _, itemDefinition := range definition.Items {
 			prefix := fmt.Sprintf("homepage.sections.%s.items.%s", definition.ID, itemDefinition.ID)
-			itemURL := itemDefinition.URL
-			if strings.HasPrefix(itemDefinition.URL, "/") {
-				itemURL = strings.TrimRight(s.assetPrefix(r), "/") + itemDefinition.URL
+			var itemURL *string
+			if itemDefinition.URL != "" {
+				resolvedURL := itemDefinition.URL
+				if strings.HasPrefix(resolvedURL, "/") {
+					resolvedURL = strings.TrimRight(s.assetPrefix(r), "/") + resolvedURL
+				}
+				itemURL = &resolvedURL
 			}
 			section.Items = append(section.Items, homepageItem{
 				ID:          itemDefinition.ID,
@@ -164,8 +168,10 @@ func validateHomepage(data homepageData) error {
 				return fmt.Errorf("homepage item ID %q is duplicated in section %q", item.ID, section.ID)
 			}
 			itemIDs[item.ID] = struct{}{}
-			if err := validateHomepageURL(item.URL); err != nil {
-				return fmt.Errorf("homepage item %q in section %q has an invalid URL: %w", item.ID, section.ID, err)
+			if item.URL != nil {
+				if err := validateHomepageURL(*item.URL); err != nil {
+					return fmt.Errorf("homepage item %q in section %q has an invalid URL: %w", item.ID, section.ID, err)
+				}
 			}
 		}
 	}

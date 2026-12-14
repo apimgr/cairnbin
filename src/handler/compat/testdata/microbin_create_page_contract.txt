@@ -1,0 +1,11 @@
+<form id="pasta-form" class="stack" action="/upload" method="POST" enctype="multipart/form-data">
+name="expiration"
+name="burn_after"
+name="syntax_highlight"
+id="syntax_highlight"
+name="privacy"
+id="content" name="content"
+name="file"
+multiple
+No limit
+First read

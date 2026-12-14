@@ -17,7 +17,7 @@ func TestWriteUsage_SpecLayout(t *testing.T) {
 		" - CLI for cairnbin", "Usage:", "# TUI mode (no args)", "Flags:",
 		"-h, --help", "-v, --version", "--shell completions [SHELL]", "--shell init [SHELL]", "--shell help",
 		"--server URL", "--token TOKEN", "--token-file FILE", "--config NAME", "--debug",
-		"--color {auto|yes|no}", "--lang CODE",
+		"--color {auto|on|off}", "--lang CODE",
 		"Shells: bash, zsh, fish, sh, dash, ksh, powershell, pwsh",
 		"Run without arguments for interactive TUI mode.",
 		"command> help' for detailed help on any command.",

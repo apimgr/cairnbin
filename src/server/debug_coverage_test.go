@@ -280,7 +280,7 @@ func TestHandleDebugError500(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusInternalServerError)
 	}
-	if !strings.Contains(w.Body.String(), "deliberate test error") {
+	if !strings.Contains(w.Body.String(), "Internal server error") {
 		t.Fatalf("500 response did not use the normal error renderer: %s", w.Body.String())
 	}
 }

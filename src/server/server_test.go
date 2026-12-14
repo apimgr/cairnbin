@@ -482,7 +482,7 @@ func TestCSRFFailureBrowserGetsHTML(t *testing.T) {
 		wantHTML   bool
 		wantSubstr string
 	}{
-		{name: "browser gets themed HTML", accept: "text/html,application/xhtml+xml", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", wantHTML: true, wantSubstr: "CSRF token validation failed"},
+		{name: "browser gets themed HTML", accept: "text/html,application/xhtml+xml", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", wantHTML: true, wantSubstr: "Invalid token"},
 		{name: "curl gets JSON envelope", accept: "*/*", ua: "curl/8.0", wantHTML: false, wantSubstr: "CSRF_FAILED"},
 		{name: "API client gets JSON envelope", accept: "application/json", ua: "cairnbin-cli/1.0", wantHTML: false, wantSubstr: "CSRF_FAILED"},
 	} {
@@ -2987,6 +2987,7 @@ type stubDB struct {
 	taskHistory       []*database.TaskHistory
 	historyErr        error
 	getPasteByIDFn    func(id string) (*model.Paste, error)
+	createPasteFn     func(paste *model.Paste) error
 	verifyAPITokenErr error
 	apiTokenPrefixes  map[string]bool
 }
@@ -2997,7 +2998,12 @@ func (d *stubDB) Ping() error                    { d.pingCount++; return d.pingE
 func (d *stubDB) OfflineFallbackAvailable() bool { return d.fallbackAvailable }
 func (d *stubDB) CountPastes() (int64, error)    { return d.pastesCount, nil }
 
-func (d *stubDB) CreatePaste(p *model.Paste) error { return nil }
+func (d *stubDB) CreatePaste(p *model.Paste) error {
+	if d.createPasteFn != nil {
+		return d.createPasteFn(p)
+	}
+	return nil
+}
 func (d *stubDB) GetPasteByID(id string) (*model.Paste, error) {
 	if d.getPasteByIDFn != nil {
 		return d.getPasteByIDFn(id)
@@ -3065,9 +3071,11 @@ func (d *stubDB) UpdateSecurityReportMetadata(id string, update database.Securit
 }
 func (d *stubDB) UpdateSecurityReportStatus(trackingID, status, comment string) error { return nil }
 func (d *stubDB) ListDisclosedSecurityReports() ([]*database.SecurityReport, error)   { return nil, nil }
-func (d *stubDB) MarkSecurityReportTokenUsed(trackingID string, at time.Time) error   { return nil }
-func (d *stubDB) GetSecurityKeypair() (*database.SecurityKeypair, error)              { return nil, nil }
-func (d *stubDB) UpsertSecurityKeypair(kp *database.SecurityKeypair) error            { return nil }
+func (d *stubDB) MarkSecurityReportTokenUsed(trackingID string, at time.Time) (bool, error) {
+	return true, nil
+}
+func (d *stubDB) GetSecurityKeypair() (*database.SecurityKeypair, error)   { return nil, nil }
+func (d *stubDB) UpsertSecurityKeypair(kp *database.SecurityKeypair) error { return nil }
 
 // newServerWithDB creates a minimal Server with both cfg and db set.
 func newServerWithDB(cfg *config.Config, db database.DB) *Server {
@@ -3742,7 +3750,10 @@ func newRecentTestServer(t *testing.T) *Server {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	s := newServerWithDB(&config.Config{Web: config.WebConfig{SiteTitle: "Cairnbin", Theme: "dark"}}, db)
+	cfg := config.DefaultConfig()
+	cfg.Web.SiteTitle = "Cairnbin"
+	cfg.Web.Theme = "dark"
+	s := newServerWithDB(cfg, db)
 	templates, err := s.buildTemplates()
 	if err != nil {
 		t.Fatalf("build templates: %v", err)
@@ -3876,7 +3887,7 @@ func TestHandleRecentOwnedPastesListsOnlyAuthenticatedOwnersPastes(t *testing.T)
 		t.Fatalf("owned-paste page status = %d, want 200: %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, "My private paste") || !strings.Contains(body, "/remove/owner-paste") {
+	if !strings.Contains(body, "My private paste") || !strings.Contains(body, "/pastes/owner-paste/delete") {
 		t.Errorf("owned-paste page did not show the owned paste and delete route")
 	}
 	if strings.Contains(body, "Another owner's paste") {
@@ -3986,7 +3997,7 @@ func TestHandleRemoveSubmitBadForm(t *testing.T) {
 	// will succeed (returns nil error for empty body). Test the token-empty path.
 	cfg := &config.Config{}
 	s := newMinimalServer(cfg)
-	r := httptest.NewRequest(http.MethodPost, "/remove/abc", strings.NewReader(""))
+	r := httptest.NewRequest(http.MethodPost, "/pastes/abc/delete", strings.NewReader(""))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 	s.handleRemoveSubmit(w, r)
@@ -4011,7 +4022,7 @@ func TestHandleRemoveSubmitInvalidCookieShowsRestore(t *testing.T) {
 	}
 	s.templates = tmpl
 
-	r := httptest.NewRequest(http.MethodPost, "/remove/abc12345", nil)
+	r := httptest.NewRequest(http.MethodPost, "/pastes/abc12345/delete", nil)
 	r.AddCookie(&http.Cookie{Name: ownerTokenCookieName, Value: "tok_stalefromwipeddbstalefromwipeddbst"})
 	r = withChiID(r, "abc12345")
 	w := httptest.NewRecorder()
@@ -4042,7 +4053,7 @@ func TestHandleRemoveSubmitInvalidTokenClearsOwnerTokenCookie(t *testing.T) {
 	s.templates = tmpl
 
 	// A stale HttpOnly owner-token cookie must be cleared after failed verification.
-	r := httptest.NewRequest(http.MethodPost, "/remove/abc12345", nil)
+	r := httptest.NewRequest(http.MethodPost, "/pastes/abc12345/delete", nil)
 	r.AddCookie(&http.Cookie{Name: ownerTokenCookieName, Value: "tok_stalefromwipeddbstalefromwipeddbst"})
 	r = withChiID(r, "abc12345")
 	w := httptest.NewRecorder()
@@ -4085,7 +4096,7 @@ func TestHandleQRNilTemplates(t *testing.T) {
 func TestHandleRemovePageNilTemplates(t *testing.T) {
 	cfg := &config.Config{}
 	s := newMinimalServer(cfg)
-	r := httptest.NewRequest(http.MethodGet, "/remove/abc", nil)
+	r := httptest.NewRequest(http.MethodGet, "/pastes/abc/delete", nil)
 	w := httptest.NewRecorder()
 	s.handleRemovePage(w, r)
 	if w.Code != http.StatusInternalServerError {
@@ -4192,7 +4203,7 @@ func TestBaseURLFallsBackToConfiguredFQDN(t *testing.T) {
 	cfg.Server.Domain = "pb.pste.us"
 	s := newMinimalServer(cfg)
 
-	r := httptest.NewRequest(http.MethodGet, "/remove/GAbj7GiR", nil)
+	r := httptest.NewRequest(http.MethodGet, "/pastes/GAbj7GiR/delete", nil)
 	r.RemoteAddr = "127.0.0.1:5555"
 	r.Host = "127.0.2.1:8443"
 	r.Header.Set("X-Forwarded-Proto", "https")
@@ -4481,8 +4492,8 @@ func TestHandleViewPaste_BinaryPaths(t *testing.T) {
 		if w.Code != http.StatusFound {
 			t.Errorf("text binary redirect status = %d, want 302", w.Code)
 		}
-		if !strings.Contains(w.Header().Get("Location"), "/raw/testid") {
-			t.Errorf("expected /raw/testid redirect, got: %q", w.Header().Get("Location"))
+		if !strings.Contains(w.Header().Get("Location"), "/pastes/testid/raw") {
+			t.Errorf("expected /pastes/testid/raw redirect, got: %q", w.Header().Get("Location"))
 		}
 	})
 
@@ -5041,7 +5052,7 @@ func TestNewHandlersWithTemplates(t *testing.T) {
 	})
 
 	t.Run("handleRemoveSubmit_no_token", func(t *testing.T) {
-		r := httptest.NewRequest(http.MethodPost, "/remove/abc", strings.NewReader(""))
+		r := httptest.NewRequest(http.MethodPost, "/pastes/abc/delete", strings.NewReader(""))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		s.handleRemoveSubmit(w, r)
@@ -5120,7 +5131,7 @@ func TestNewHandlersWithTemplates(t *testing.T) {
 		ph := handler.NewPasteHandler(db2, "", [32]byte{})
 		s2 := &Server{cfg: cfg, db: db2, pasteHandler: ph, templates: s.templates, startTime: time.Now()}
 		body := "token=tok_invalid"
-		r := withChiID(httptest.NewRequest(http.MethodPost, "/remove/abc", strings.NewReader(body)), "abc")
+		r := withChiID(httptest.NewRequest(http.MethodPost, "/pastes/abc/delete", strings.NewReader(body)), "abc")
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		s2.handleRemoveSubmit(w, r)
@@ -5548,8 +5559,15 @@ func TestStartTermbin_RoundTrip(t *testing.T) {
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	resp, _ := io.ReadAll(conn)
-	if !strings.HasPrefix(string(resp), "http://paste.example/paste/") {
-		t.Fatalf("response = %q, want a base URL line", string(resp))
+	const prefix = "http://paste.example/paste/"
+	id := strings.TrimSuffix(strings.TrimPrefix(string(resp), prefix), "\n")
+	if id == "" || id == string(resp) {
+		t.Fatalf("response = %q, want a paste URL line", string(resp))
+	}
+	fixture := readFixtureWithReplacement(t, filepath.Join(routeContractProjectRoot(t), "src", "handler", "compat", "testdata"), "termbin_tcp.txt", "{id}", id)
+	fixture = bytes.ReplaceAll(fixture, []byte("{base}"), []byte("paste.example/paste"))
+	if !bytes.Equal(resp, fixture) {
+		t.Fatalf("response = %q, want Termbin target fixture %q", resp, fixture)
 	}
 }
 
@@ -6096,7 +6114,7 @@ func TestCSRFMiddlewareScope(t *testing.T) {
 		{"/upload", true},
 		{"/", false},
 		{"/pastes", false},
-		{"/remove/abc", false},
+		{"/pastes/abc/delete", false},
 		{"/server/preferences", false},
 	}
 	for _, tc := range cases {

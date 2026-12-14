@@ -1,0 +1,5 @@
+{
+  "status": 404,
+  "contentType": "text/plain; charset=utf-8",
+  "body": "Bad API request, invalid paste ID\n"
+}

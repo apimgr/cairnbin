@@ -58,7 +58,7 @@
               <button type="button" class="copy-btn" data-js-copy data-copy-target="help-get-raw" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
-            <pre><code id="help-get-raw">curl -q -LSsf {{.BaseURL}}/raw/{id}</code></pre>
+            <pre><code id="help-get-raw">curl -q -LSsf {{.BaseURL}}/pastes/{id}/raw</code></pre>
           </div>
 
           <h3>{{t .Lang "help.h_delete_paste"}}</h3>
@@ -170,21 +170,20 @@
           </div>
 
           <h3  id="compat-lenpaste">lenpaste</h3>
-          <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/forksmgr/lcomrade-lenpaste" "name" "lenpaste"}}</p>
+          <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/forkmgr/lcomrade-lenpaste" "name" "lenpaste"}}</p>
           <div class="code-block">
               <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-lenpaste" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
-            <pre><code id="help-compat-lenpaste">curl -q -LSsf -d "body=Hello&expiration=86400" {{.BaseURL}}/api/new</code></pre>
+            <pre><code id="help-compat-lenpaste">curl -q -LSsf -d "body=Hello&expiration=86400" {{.BaseURL}}/api/v1/new</code></pre>
           </div>
           <div class="table-wrapper">
             <table class="data-table">
               <thead><tr><th scope="col">{{t .Lang "help.col_method"}}</th><th scope="col">{{t .Lang "help.col_path"}}</th><th scope="col">{{t .Lang "help.col_description"}}</th></tr></thead><tbody>
-              <tr><td>POST</td><td><code>/api/new</code> {{t .Lang "help.or"}} <code>{{.APIBase}}/new</code></td><td>{{t .Lang "help.row_create_short"}}</td></tr>
-              <tr><td>GET</td><td><code>/api/get</code> {{t .Lang "help.or"}} <code>{{.APIBase}}/get</code></td><td>{{th .Lang "help.lp_row_get"}}</td></tr>
-              <tr><td>DELETE</td><td><code>/api/remove</code> {{t .Lang "help.or"}} <code>{{.APIBase}}/remove</code></td><td>{{th .Lang "help.lp_row_delete"}}</td></tr>
-              <tr><td>GET</td><td><code>/api/list</code> {{t .Lang "help.or"}} <code>{{.APIBase}}/list</code></td><td>{{t .Lang "help.row_list_short"}}</td></tr>
-              <tr><td>GET</td><td><code>{{.APIBase}}/getServerInfo</code></td><td>{{t .Lang "help.lp_row_info"}}</td></tr>
+              <tr><td>POST</td><td><code>/</code> (<code>lp</code> host)</td><td>{{th .Lang "help.lp_row_root"}}</td></tr>
+              <tr><td>POST</td><td><code>/api/v1/new</code></td><td>{{th .Lang "help.lp_row_create"}}</td></tr>
+              <tr><td>GET</td><td><code>/api/v1/get</code></td><td>{{th .Lang "help.lp_row_get"}}</td></tr>
+              <tr><td>GET</td><td><code>/api/v1/getServerInfo</code></td><td>{{t .Lang "help.lp_row_info"}}</td></tr>
             </tbody></table>
           </div>
 
@@ -202,7 +201,6 @@
               <tr><td>POST</td><td><code>/api/create</code></td><td>{{tfh .Lang "help.sk_row_create" "view_url" (print .BaseURL "/view/{id}")}}</td></tr>
               <tr><td>GET</td><td><code>/view/{id}</code></td><td>{{t .Lang "help.sk_row_view"}}</td></tr>
               <tr><td>GET</td><td><code>/view/raw/{id}</code></td><td>{{t .Lang "help.sk_row_raw"}}</td></tr>
-              <tr><td>GET</td><td><code>/api/paste/{id}</code></td><td>{{th .Lang "help.sk_row_json"}}</td></tr>
             </tbody></table>
           </div>
 
@@ -221,23 +219,25 @@ curl -q -LSsf {{.BaseURL}}/documents/AbCdEfGh</code></pre>
               <thead><tr><th scope="col">{{t .Lang "help.col_method"}}</th><th scope="col">{{t .Lang "help.col_path"}}</th><th scope="col">{{t .Lang "help.col_description"}}</th></tr></thead><tbody>
               <tr><td>POST</td><td><code>/documents</code></td><td>{{tfh .Lang "help.hb_row_create" "key_example" `{"key":"…"}`}}</td></tr>
               <tr><td>GET</td><td><code>/documents/{key}</code></td><td>{{tfh .Lang "help.hb_row_get" "data_example" `{"data":"...","key":"..."}` "missing_example" `404 {"message":"..."}`}}</td></tr>
+              <tr><td>HEAD</td><td><code>/documents/{key}</code></td><td>{{t .Lang "help.hb_row_head"}}</td></tr>
               <tr><td>GET</td><td><code>/raw/{key}</code></td><td>{{t .Lang "help.hb_row_raw"}}</td></tr>
             </tbody></table>
           </div>
 
           <h3  id="compat-dpaste">dpaste</h3>
-          <p>{{tfh .Lang "help.wire_compat" "url" "https://github.com/bartTC/dpaste" "name" "dpaste"}}</p>
+          <p>{{t .Lang "help.dpaste_intro"}} <a href="https://dpaste.com/api/v2/">dpaste API v2</a>.</p>
           <div class="code-block">
               <button type="button" class="copy-btn" data-js-copy data-copy-target="help-compat-dpaste" aria-live="polite" aria-label="{{t .Lang "common.copy"}}">
                 <span class="copy-text">{{t .Lang "common.copy"}}</span>
               </button>
-            <pre><code id="help-compat-dpaste">curl -q -LSsf -d "content=Hello&lexer=text&expires=86400&format=url" \
-  {{.BaseURL}}/api/</code></pre>
+            <pre><code id="help-compat-dpaste">curl -q -LSsf -D - -d "content=Hello&syntax=text&expiry_days=1" \
+  {{.BaseURL}}/api/v2/</code></pre>
           </div>
           <div class="table-wrapper">
             <table class="data-table">
               <thead><tr><th scope="col">{{t .Lang "help.col_method"}}</th><th scope="col">{{t .Lang "help.col_path"}}</th><th scope="col">{{t .Lang "help.col_description"}}</th></tr></thead><tbody>
-              <tr><td>POST</td><td><code>/api/</code> {{t .Lang "help.or"}} <code>/api/v2/</code></td><td>{{th .Lang "help.dp_row_create"}}</td></tr>
+              <tr><td>POST</td><td><code>/api/v2/</code></td><td>{{th .Lang "help.dp_row_create"}}</td></tr>
+              <tr><td>GET</td><td><code>/api/item_detail/{id}</code></td><td>{{th .Lang "help.dp_row_item"}}</td></tr>
             </tbody></table>
           </div>
 

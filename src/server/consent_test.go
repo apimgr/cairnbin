@@ -65,7 +65,6 @@ func TestBuildConsentClientConfig(t *testing.T) {
 	cfg := &config.Config{}
 	p := &cfg.Server.Privacy
 	p.Consent.ShowUntilAcknowledged = true
-	p.Consent.DefaultEnabled = true
 	p.Consent.Position = "top"
 	p.Consent.Message = "We use cookies."
 	p.Consent.MessageIfSold = "We use and sell cookies."
@@ -75,13 +74,8 @@ func TestBuildConsentClientConfig(t *testing.T) {
 	p.Consent.Buttons.Decline = "Decline"
 	p.Consent.ShowPreferences = true
 	p.Consent.PreferencesText = "Manage Preferences"
-	p.Cookies.Preferences.Enabled = true
-	p.Cookies.Analytics.Enabled = true
-	p.Cookies.Essential.Description = "Required."
-	p.Cookies.Preferences.Description = "Theme and language."
-	p.Cookies.Analytics.Description = "Usage stats."
-	p.Cookies.Analytics.DescriptionSuffixNotSold = "Never sold."
-	p.Cookies.Analytics.DescriptionSuffixSold = "May be sold."
+	p.Cookies.PreferencesEnabled = true
+	p.Cookies.AnalyticsEnabled = true
 	cfg.Server.Tracking.Type = "plausible"
 	cfg.Server.Tracking.ID = "example.com"
 
@@ -93,8 +87,11 @@ func TestBuildConsentClientConfig(t *testing.T) {
 		if c.Position != "top" {
 			t.Errorf("Position = %q, want top", c.Position)
 		}
-		if !c.DefaultPreferences || !c.DefaultAnalytics {
-			t.Errorf("defaults = (%v,%v), want both true", c.DefaultPreferences, c.DefaultAnalytics)
+		if c.DefaultPreferences || c.DefaultAnalytics {
+			t.Errorf("defaults = (%v,%v), want both false until visitor consent", c.DefaultPreferences, c.DefaultAnalytics)
+		}
+		if !c.PreferencesOffered || !c.AnalyticsOffered {
+			t.Errorf("offered = (%v,%v), want both true", c.PreferencesOffered, c.AnalyticsOffered)
 		}
 		if !c.AnalyticsConfigured {
 			t.Error("AnalyticsConfigured = false, want true")
@@ -102,7 +99,7 @@ func TestBuildConsentClientConfig(t *testing.T) {
 		if c.DataSold {
 			t.Error("DataSold = true, want false")
 		}
-		if !strings.Contains(c.Descriptions.Analytics, "Never sold.") {
+		if !strings.Contains(c.Descriptions.Analytics, i18n.Translate("en", "privacy.cookies.analytics_suffix_not_sold")) {
 			t.Errorf("analytics desc = %q, want not-sold suffix", c.Descriptions.Analytics)
 		}
 	})
@@ -116,16 +113,17 @@ func TestBuildConsentClientConfig(t *testing.T) {
 		if !c.DataSold {
 			t.Error("DataSold = false, want true")
 		}
-		if !strings.Contains(c.Descriptions.Analytics, "May be sold.") {
+		if !strings.Contains(c.Descriptions.Analytics, i18n.Translate("en", "privacy.cookies.analytics_suffix_sold")) {
 			t.Errorf("analytics desc = %q, want sold suffix", c.Descriptions.Analytics)
 		}
 	})
 
-	t.Run("opt-out defaults off when default_enabled false", func(t *testing.T) {
-		p.Consent.DefaultEnabled = false
+	t.Run("unoffered categories remain off", func(t *testing.T) {
+		p.Cookies.PreferencesEnabled = false
+		p.Cookies.AnalyticsEnabled = false
 		c := buildConsentClientConfig(cfg)
-		if c.DefaultPreferences || c.DefaultAnalytics {
-			t.Errorf("defaults = (%v,%v), want both false", c.DefaultPreferences, c.DefaultAnalytics)
+		if c.PreferencesOffered || c.AnalyticsOffered || c.DefaultPreferences || c.DefaultAnalytics {
+			t.Errorf("offered/defaults = (%v,%v,%v,%v), want all false", c.PreferencesOffered, c.AnalyticsOffered, c.DefaultPreferences, c.DefaultAnalytics)
 		}
 	})
 }
@@ -137,16 +135,15 @@ func TestBuildConsentClientConfigLocalizesDefaultsAndPreservesOverrides(t *testi
 		if want := i18n.Translate(lang, "privacy.consent_banner"); got.Message != want {
 			t.Errorf("%s default consent message = %q, want %q", lang, got.Message, want)
 		}
-		if want := i18n.Translate(lang, "privacy.cookie_essential_description"); got.Descriptions.Essential != want {
+		if want := i18n.Translate(lang, "privacy.cookies.essential"); got.Descriptions.Essential != want {
 			t.Errorf("%s essential description = %q, want %q", lang, got.Descriptions.Essential, want)
 		}
 	}
 
 	cfg.Server.Privacy.Consent.Message = "Operator consent copy"
-	cfg.Server.Privacy.Cookies.Essential.Description = "Operator cookie description"
 	got := buildConsentClientConfig(cfg, "es")
-	if got.Message != "Operator consent copy" || got.Descriptions.Essential != "Operator cookie description" {
-		t.Errorf("operator overrides were translated: message=%q essential=%q", got.Message, got.Descriptions.Essential)
+	if got.Message != "Operator consent copy" || got.Descriptions.Essential != i18n.Translate("es", "privacy.cookies.essential") {
+		t.Errorf("operator consent override/localized essential description mismatch: message=%q essential=%q", got.Message, got.Descriptions.Essential)
 	}
 }
 

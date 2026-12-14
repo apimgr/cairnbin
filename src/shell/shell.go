@@ -217,7 +217,7 @@ _%s() {
         '--address[Listen address]:addr:'
         '--baseurl[Base URL]:url:'
         '--mode[Application mode]:mode:(production development)'
-        '--color[Color output]:when:(auto yes no)'
+        '--color[Color output]:when:(auto on off)'
         '--lang[Language]:lang:(%s)'
     )
     _arguments -s "${opts[@]}"
@@ -251,7 +251,7 @@ complete -c %s -l port    -d 'Listen port'
 complete -c %s -l address -d 'Listen address'
 complete -c %s -l baseurl -d 'Base URL'
 complete -c %s -l mode    -d 'Application mode'  -xa 'production development'
-complete -c %s -l color   -d 'Color output'      -xa 'auto yes no'
+complete -c %s -l color   -d 'Color output'      -xa 'auto on off'
 complete -c %s -l lang    -d 'Language'          -xa '%s'
 `, bin,
 		bin, bin, bin, bin, bin,

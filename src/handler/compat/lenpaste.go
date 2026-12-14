@@ -1,23 +1,29 @@
 package compat
 
 import (
+	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/data"
-	"github.com/apimgr/cairnbin/src/handler"
+	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/metric"
 	"github.com/apimgr/cairnbin/src/model"
 )
 
 // ─── lenpaste compatibility ───────────────────────────────────────────────────
 
-// LenCreate handles POST /api/new
+var errLenpasteAuthorTooLong = errors.New("lenpaste author metadata exceeds the target limit")
+
+// LenCreate handles the pinned Lenpaste POST /api/v1/new route.
 //
-// lenpaste form fields (per forksmgr/lcomrade-lenpaste's
+// Lenpaste form fields (per forkmgr/lcomrade-lenpaste's
 // netshare.PasteAddFromForm wire protocol):
 //
 //	title          — paste title
@@ -29,51 +35,189 @@ import (
 func (c *Handler) LenCreate(w http.ResponseWriter, r *http.Request) {
 	if err := c.parseFormLimited(w, r); err != nil {
 		if errors.Is(err, errCompatBodyTooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body exceeds maximum paste size"})
+			writeLenpasteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large")
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid form"})
+		writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
 		return
 	}
 
 	content := r.FormValue("body")
-	if strings.TrimSpace(content) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body is required"})
+	if content == "" {
+		writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
 		return
 	}
 
-	title := r.FormValue("title")
+	title := strings.NewReplacer("\n", "", "\r", "", "\t", " ").Replace(r.FormValue("title"))
+	if utf8.RuneCountInString(title) > 100 {
+		writeLenpasteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large")
+		return
+	}
 	lang := r.FormValue("syntax")
 	if lang == "" {
-		lang = "text"
+		lang = "plaintext"
+	}
+	if !lenpasteSyntaxValid(lang) {
+		writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
+		return
 	}
 
 	burn := 0
-	if r.FormValue("oneUse") == "true" {
+	useOnce, boolErr := config.ParseBool(r.FormValue("oneUse"), false)
+	if boolErr == nil && useOnce {
 		burn = 1
 	}
-
-	var expiresAt *time.Time
-	if lt, err := strconv.ParseInt(r.FormValue("expiration"), 10, 64); err == nil && lt > 0 {
-		t := time.Now().Add(time.Duration(lt) * time.Second)
-		expiresAt = &t
-	}
-
-	pasteID, deleteToken, err := c.ph.CreatePasteInternal(title, content, lang, model.VisibilityPublic, burn, expiresAt)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create paste"})
+	content, ok := normalizeLenpasteLineEnd(content, r.FormValue("lineEnd"))
+	if !ok {
+		writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
 		return
 	}
 
-	link := c.ph.PasteURL(r, pasteID)
-	writeJSON(w, http.StatusOK, map[string]string{
-		"id":          pasteID,
-		"url":         link,
-		"deleteToken": deleteToken,
-	})
+	var expiresAt *time.Time
+	if rawExpiry := r.FormValue("expiration"); rawExpiry != "" {
+		seconds, err := strconv.ParseInt(rawExpiry, 10, 64)
+		if err != nil {
+			writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
+			return
+		}
+		if seconds > int64((1<<63-1)/int64(time.Second)) {
+			writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
+			return
+		}
+		if seconds > 0 {
+			t := time.Now().Add(time.Duration(seconds) * time.Second)
+			expiresAt = &t
+		}
+	}
+
+	author, authorEmail, authorURL, err := lenpasteAuthors(r)
+	if err != nil {
+		writeLenpasteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large")
+		return
+	}
+	pasteID, _, err := c.ph.CreatePasteInternalWithAuthor(title, content, lang, model.VisibilityPublic, burn, expiresAt, author, authorEmail, authorURL)
+	if err != nil {
+		writeLenpasteError(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	paste, err := c.db.GetPasteByID(pasteID)
+	if err != nil || paste == nil {
+		writeLenpasteError(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	deleteTime := int64(0)
+	if paste.ExpiresAt != nil {
+		deleteTime = paste.ExpiresAt.Unix()
+	}
+	writeLenpasteJSON(w, http.StatusOK, struct {
+		ID         string `json:"id"`
+		CreateTime int64  `json:"createTime"`
+		DeleteTime int64  `json:"deleteTime"`
+	}{paste.ID, paste.CreatedAt.Unix(), deleteTime})
 }
 
-// LenGet handles GET /api/get?id={id}&openOneUse=true
+// LenRootCreate handles Lenpaste's browser form on its target Host.
+func (c *Handler) LenRootCreate(w http.ResponseWriter, r *http.Request) {
+	if err := c.parseFormLimited(w, r); err != nil {
+		if errors.Is(err, errCompatBodyTooLarge) {
+			http.Error(w, "Payload Too Large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+	content := r.PostForm.Get("body")
+	if content == "" {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+	title := strings.NewReplacer("\n", "", "\r", "", "\t", " ").Replace(r.PostForm.Get("title"))
+	if utf8.RuneCountInString(title) > 100 {
+		http.Error(w, "Payload Too Large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	lang := r.PostForm.Get("syntax")
+	if lang == "" {
+		lang = "plaintext"
+	}
+	if !lenpasteSyntaxValid(lang) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+	content, ok := normalizeLenpasteLineEnd(content, r.PostForm.Get("lineEnd"))
+	if !ok {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+	var expiresAt *time.Time
+	if rawExpiry := r.PostForm.Get("expiration"); rawExpiry != "" {
+		seconds, err := strconv.ParseInt(rawExpiry, 10, 64)
+		if err != nil || seconds < 0 || seconds > int64((1<<63-1)/int64(time.Second)) {
+			http.Error(w, "Bad Request", http.StatusBadRequest)
+			return
+		}
+		if seconds > 0 {
+			expires := time.Now().Add(time.Duration(seconds) * time.Second)
+			expiresAt = &expires
+		}
+	}
+	useOnce, err := config.ParseBool(r.PostForm.Get("oneUse"), false)
+	if err != nil {
+		useOnce = false
+	}
+	burn := 0
+	if useOnce {
+		burn = 1
+	}
+	author, authorEmail, authorURL, err := lenpasteAuthors(r)
+	if err != nil {
+		http.Error(w, "Payload Too Large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	pasteID, _, err := c.ph.CreatePasteInternalWithAuthor(title, content, lang, model.VisibilityPublic, burn, expiresAt, author, authorEmail, authorURL)
+	if err != nil {
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Location", "/"+pasteID)
+	w.WriteHeader(http.StatusFound)
+}
+
+func lenpasteAuthors(r *http.Request) (string, string, string, error) {
+	values := []string{r.PostForm.Get("author"), r.PostForm.Get("authorEmail"), r.PostForm.Get("authorURL")}
+	for _, value := range values {
+		if utf8.RuneCountInString(value) > 100 {
+			return "", "", "", errLenpasteAuthorTooLong
+		}
+	}
+	return values[0], values[1], values[2], nil
+}
+
+func lenpasteSyntaxValid(syntax string) bool {
+	for _, language := range data.Languages() {
+		if language == syntax {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeLenpasteLineEnd(content, lineEnd string) (string, bool) {
+	if lineEnd != "" && !strings.EqualFold(lineEnd, "LF") && !strings.EqualFold(lineEnd, "CRLF") && !strings.EqualFold(lineEnd, "CR") {
+		return "", false
+	}
+	content = strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
+	switch strings.ToLower(lineEnd) {
+	case "crlf":
+		return strings.ReplaceAll(content, "\n", "\r\n"), true
+	case "cr":
+		return strings.ReplaceAll(content, "\n", "\r"), true
+	default:
+		return content, true
+	}
+}
+
+// LenGet handles the pinned Lenpaste GET /api/v1/get?id={id}&openOneUse=true
 //
 // When a paste has burn_after==1 and openOneUse is NOT set to "true", only
 // {"id":"...","oneUse":true} is returned (body withheld), consistent with
@@ -81,115 +225,98 @@ func (c *Handler) LenCreate(w http.ResponseWriter, r *http.Request) {
 func (c *Handler) LenGet(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	if id == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id is required"})
+		writeLenpasteError(w, http.StatusBadRequest, "Bad Request")
 		return
 	}
 
 	paste, err := c.db.GetPasteByID(id)
 	if err != nil || paste == nil || c.ph.ContentRestricted(r, id) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "paste not found"})
+		writeLenpasteError(w, http.StatusNotFound, "Could not find ID")
 		return
 	}
 	if paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now()) {
-		_ = c.db.DeletePaste(id)
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "paste has expired"})
+		if deleteErr := c.db.DeletePaste(id); deleteErr != nil {
+			writeLenpasteError(w, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		writeLenpasteError(w, http.StatusNotFound, "Could not find ID")
 		return
 	}
 
 	// Withhold body for one-time pastes unless the caller explicitly
 	// acknowledges they want to consume it (openOneUse=true).
 	if paste.BurnAfter == 1 && r.URL.Query().Get("openOneUse") != "true" {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"id":     paste.ID,
-			"oneUse": true,
-		})
+		writeLenpastePaste(w, paste, true)
 		return
 	}
 
-	views, burned, verr := c.db.IncrementViewsAndCheckBurn(id)
-	if verr == nil {
-		paste.Views = views
-	} else {
-		paste.Views++
+	views, burned, err := c.db.IncrementViewsAndCheckBurn(id)
+	if err != nil {
+		if errors.Is(err, database.ErrPasteNotFound) {
+			writeLenpasteError(w, http.StatusNotFound, "Could not find ID")
+		} else {
+			writeLenpasteError(w, http.StatusInternalServerError, "Internal Server Error")
+		}
+		return
 	}
-
+	paste.Views = views
 	if burned {
 		c.ph.InvalidatePasteCache(id)
 		metric.PastesDeletedTotal.Inc()
 	}
 
 	paste.DeleteTokenHash = ""
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"id":         paste.ID,
-		"title":      paste.Title,
-		"body":       paste.Content,
-		"syntax":     paste.Language,
-		"oneUse":     paste.BurnAfter == 1,
-		"createTime": paste.CreatedAt.Unix(),
-		"deleteTime": expiryUnix(paste.ExpiresAt),
-		"views":      paste.Views,
-	})
+	writeLenpastePaste(w, paste, false)
 }
 
-// LenRemove handles DELETE /api/remove?id={id}&deleteToken={token}
-func (c *Handler) LenRemove(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	token := r.URL.Query().Get("deleteToken")
-
-	if id == "" || token == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id and deleteToken are required"})
+func writeLenpastePaste(w http.ResponseWriter, paste *model.Paste, redacted bool) {
+	if redacted {
+		writeLenpasteJSON(w, http.StatusOK, struct {
+			ID     string `json:"id"`
+			OneUse bool   `json:"oneUse"`
+		}{paste.ID, true})
 		return
 	}
-
-	if err := c.db.DeletePasteByToken(id, handler.HashToken(token)); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "paste not found or invalid token"})
-		return
+	type pasteResponse struct {
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		Body        string `json:"body"`
+		CreateTime  int64  `json:"createTime"`
+		DeleteTime  int64  `json:"deleteTime"`
+		OneUse      bool   `json:"oneUse"`
+		Syntax      string `json:"syntax"`
+		Author      string `json:"author"`
+		AuthorEmail string `json:"authorEmail"`
+		AuthorURL   string `json:"authorURL"`
 	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"message": "paste deleted"})
+	response := pasteResponse{
+		ID:          paste.ID,
+		Title:       paste.Title,
+		Body:        paste.Content,
+		CreateTime:  paste.CreatedAt.Unix(),
+		DeleteTime:  expiryUnix(paste.ExpiresAt),
+		OneUse:      paste.BurnAfter == 1,
+		Syntax:      paste.Language,
+		Author:      paste.Author,
+		AuthorEmail: paste.AuthorEmail,
+		AuthorURL:   paste.AuthorURL,
+	}
+	writeLenpasteJSON(w, http.StatusOK, response)
 }
 
-// LenList handles GET /api/list?pageSize=N&page=N
-func (c *Handler) LenList(w http.ResponseWriter, r *http.Request) {
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	if page < 1 {
-		page = 1
-	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
+func writeLenpasteError(w http.ResponseWriter, status int, message string) {
+	writeLenpasteJSON(w, status, struct {
+		Code  int    `json:"code"`
+		Error string `json:"error"`
+	}{status, message})
+}
 
-	pastes, total, err := c.db.GetPublicPastes(page, limit)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to fetch"})
-		return
+func writeLenpasteJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("lenpaste: encode response failed: %v", err)
 	}
-	pastes = c.ph.FilterRestrictedPastes(r, pastes)
-
-	type lenItem struct {
-		ID         string `json:"id"`
-		Title      string `json:"title"`
-		Syntax     string `json:"syntax"`
-		CreateTime int64  `json:"createTime"`
-		Views      int    `json:"views"`
-	}
-
-	items := make([]lenItem, 0, len(pastes))
-	for _, p := range pastes {
-		items = append(items, lenItem{
-			ID:         p.ID,
-			Title:      p.Title,
-			Syntax:     p.Language,
-			CreateTime: p.CreatedAt.Unix(),
-			Views:      p.Views,
-		})
-	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"pastes": items,
-		"count":  total,
-	})
 }
 
 // LenServerInfo handles GET /api/v1/getServerInfo (lenpaste compat).

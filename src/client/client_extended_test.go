@@ -492,7 +492,6 @@ func TestSaveCLIConfig_FullRoundTrip(t *testing.T) {
 	}
 	original.Server.Primary = "https://test.example.com"
 	original.Update.Auto = true
-	original.Update.Channel = "daily"
 	original.TUI.Enabled = true
 	original.TUI.Theme = "dark"
 	original.Defaults.Lang = "en"
@@ -515,9 +514,6 @@ func TestSaveCLIConfig_FullRoundTrip(t *testing.T) {
 	}
 	if loaded.Update.Auto != original.Update.Auto {
 		t.Errorf("Update.Auto = %v; want %v", loaded.Update.Auto, original.Update.Auto)
-	}
-	if loaded.Update.Channel != original.Update.Channel {
-		t.Errorf("Update.Channel = %q; want %q", loaded.Update.Channel, original.Update.Channel)
 	}
 	if loaded.TUI.Enabled != original.TUI.Enabled {
 		t.Errorf("TUI.Enabled = %v; want %v", loaded.TUI.Enabled, original.TUI.Enabled)

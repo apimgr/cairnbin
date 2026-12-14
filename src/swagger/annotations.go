@@ -39,11 +39,9 @@ type ResponseSpec struct {
 	Schema      map[string]interface{}
 }
 
-// Routes returns the canonical API route annotations for the cairnbin service.
-// These are the authoritative source from which the OpenAPI JSON spec is generated.
-// Compatibility routes are documented with the "compatibility" tag; they accept the
-// same wire formats as their respective upstream services so existing scripts work
-// without modification (AI.md PART 14).
+// Routes returns canonical API annotations for the OpenAPI and MCP documents.
+// Third-party compatibility routes remain in IDEA's compatibility inventories
+// and are excluded from these generated documents (AI.md PART 14).
 func Routes(apiVersion string) []Route {
 	apiBase := "/api/" + apiVersion
 
@@ -384,7 +382,7 @@ func Routes(apiVersion string) []Route {
 			Path:        apiBase + "/pasta",
 			Tag:         "compatibility",
 			Summary:     "microbin — create paste",
-			Description: "Wire-compatible with the microbin API (https://github.com/szabodanika/microbin). Accepts form fields: `content`, `title`, `syntax`, `expiry`, `burn_after_reads`, `private`.",
+			Description: "Implements the selected MicroBin create route. Accepts `content`, `title`, `language`, `visibility`, `expiry`, and `burn_after` fields.",
 			Body: &BodySpec{
 				Required:    true,
 				ContentType: "application/x-www-form-urlencoded",
@@ -394,10 +392,10 @@ func Routes(apiVersion string) []Route {
 					"properties": map[string]interface{}{
 						"content":          map[string]interface{}{"type": "string"},
 						"title":            map[string]interface{}{"type": "string"},
-						"syntax":           map[string]interface{}{"type": "string"},
-						"expiry":           map[string]interface{}{"type": "string"},
-						"burn_after_reads": map[string]interface{}{"type": "integer"},
-						"private":          map[string]interface{}{"type": "boolean"},
+						"language":   map[string]interface{}{"type": "string"},
+						"visibility": map[string]interface{}{"type": "string"},
+						"expiry":     map[string]interface{}{"type": "string"},
+						"burn_after": map[string]interface{}{"type": "integer"},
 					},
 				},
 			},
@@ -451,7 +449,7 @@ func Routes(apiVersion string) []Route {
 			Path:        "/api/new",
 			Tag:         "compatibility",
 			Summary:     "lenpaste — create paste",
-			Description: "Wire-compatible with the lenpaste API (https://github.com/forksmgr/lcomrade-lenpaste). Also available at `/api/v1/new`. Accepts form fields: `text`, `title`, `syntax`, `ttl` (seconds), `oneUse`.",
+			Description: "Compatible with Lenpaste (https://github.com/forkmgr/lcomrade-lenpaste). The web form uses `body`, `title`, `syntax`, `expiration` (seconds), `oneUse`, `lineEnd`, `author`, `authorEmail`, and `authorURL`; the API route is `/api/v1/new`.",
 			Body: &BodySpec{
 				Required:    true,
 				ContentType: "application/x-www-form-urlencoded",
@@ -533,7 +531,7 @@ func Routes(apiVersion string) []Route {
 			Path:        "/api/create",
 			Tag:         "compatibility",
 			Summary:     "stikked — create paste",
-			Description: "Wire-compatible with the stikked API (https://github.com/claudehohl/Stikked). Returns the new paste URL as plain text.",
+			Description: "Implements the selected Stikked create route. Returns the new paste URL with the target's JSON content type and newline-terminated body.",
 			Body: &BodySpec{
 				Required:    true,
 				ContentType: "application/x-www-form-urlencoded",
@@ -550,25 +548,10 @@ func Routes(apiVersion string) []Route {
 				},
 			},
 			Responses: map[int]ResponseSpec{
-				200: {Description: "Paste URL as plain text", ContentType: "text/plain"},
-				400: {Description: "Bad request", ContentType: "text/plain"},
+				200: {Description: "Paste URL as text", ContentType: "application/json; charset=utf-8"},
+				400: {Description: "Bad request", ContentType: "application/json; charset=utf-8"},
 			},
 		},
-		{
-			Method:      "GET",
-			Path:        "/api/paste/{id}",
-			Tag:         "compatibility",
-			Summary:     "stikked — get paste as JSON",
-			Description: "Returns paste metadata and content in stikked JSON format.",
-			Params: []Param{
-				{Name: "id", In: "path", Required: true, Description: "Paste ID", Schema: map[string]interface{}{"type": "string"}},
-			},
-			Responses: map[int]ResponseSpec{
-				200: {Description: "Paste as JSON", ContentType: "application/json"},
-				404: {Description: "Not found", ContentType: "application/json"},
-			},
-		},
-
 		// ─── hastebin / haste-server compatibility ───────────────────────────────
 		{
 			Method:      "POST",
@@ -622,10 +605,10 @@ func Routes(apiVersion string) []Route {
 		// ─── dpaste compatibility ────────────────────────────────────────────────
 		{
 			Method:      "POST",
-			Path:        "/api/",
+			Path:        "/api/v2/",
 			Tag:         "compatibility",
 			Summary:     "dpaste — create paste",
-			Description: "Wire-compatible with the dpaste API (https://github.com/bartTC/dpaste). Also available at `/api/v2/`. `format=url` returns a bare URL; `format=json` returns JSON with `url` and `content` fields. Accepts `lexer`, `expires` (seconds), and `title` fields.",
+			Description: "Implements the selected dpaste API v2 create route with `content` and optional `syntax`, `title`, and `expiry_days` fields. Public item metadata is available at `/api/item_detail/{id}`. Account routes outside the supported subset use Cairnbin's normal API not-found response.",
 			Body: &BodySpec{
 				Required:    true,
 				ContentType: "application/x-www-form-urlencoded",
@@ -634,16 +617,15 @@ func Routes(apiVersion string) []Route {
 					"type": "object",
 					"properties": map[string]interface{}{
 						"content": map[string]interface{}{"type": "string"},
-						"lexer":   map[string]interface{}{"type": "string", "default": "text"},
-						"expires": map[string]interface{}{"type": "integer", "description": "Lifetime in seconds"},
-						"title":   map[string]interface{}{"type": "string"},
-						"format":  map[string]interface{}{"type": "string", "enum": []string{"url", "json"}, "default": "url"},
+						"syntax":     map[string]interface{}{"type": "string", "default": "text"},
+						"expiry_days": map[string]interface{}{"type": "integer", "description": "Lifetime in days"},
+						"title":      map[string]interface{}{"type": "string"},
 					},
 				},
 			},
 			Responses: map[int]ResponseSpec{
-				200: {Description: "Paste URL (plain text) or JSON depending on format param", ContentType: "text/plain"},
-				400: {Description: "Bad request", ContentType: "text/plain"},
+				201: {Description: "Created item URL in the response body and Location header", ContentType: "text/plain"},
+				400: {Description: "Bad request", ContentType: "application/json"},
 			},
 		},
 
@@ -675,7 +657,15 @@ func Routes(apiVersion string) []Route {
 			},
 		},
 	}
-	return mergeRouteAnnotations(routes, projectRouteAnnotations(apiVersion))
+	allRoutes := mergeRouteAnnotations(routes, projectRouteAnnotations(apiVersion))
+	canonicalRoutes := allRoutes[:0]
+	for _, route := range allRoutes {
+		if route.Tag == "compatibility" {
+			continue
+		}
+		canonicalRoutes = append(canonicalRoutes, route)
+	}
+	return canonicalRoutes
 }
 
 func projectRouteAnnotations(apiVersion string) []Route {
@@ -753,10 +743,15 @@ func projectRouteAnnotations(apiVersion string) []Route {
 	}
 	routes := make([]Route, 0, len(definitions))
 	for _, definition := range definitions {
+		tag := "server"
+		lowerSummary := strings.ToLower(definition.summary)
+		if strings.Contains(lowerSummary, "compatible") || strings.Contains(lowerSummary, "curl-upload") {
+			tag = "compatibility"
+		}
 		route := Route{
 			Method:      definition.method,
 			Path:        definition.path,
-			Tag:         "compatibility",
+			Tag:         tag,
 			Summary:     definition.summary,
 			Description: definition.description,
 			Responses: map[int]ResponseSpec{
@@ -765,7 +760,7 @@ func projectRouteAnnotations(apiVersion string) []Route {
 				404: {Description: "Resource not found"},
 			},
 		}
-		if strings.Contains(definition.path, "/server/") || strings.HasPrefix(definition.path, "/api/") || strings.HasPrefix(definition.path, apiBase) {
+		if route.Tag != "compatibility" && (strings.Contains(definition.path, "/server/") || strings.HasPrefix(definition.path, "/api/") || strings.HasPrefix(definition.path, apiBase)) {
 			route.Tag = "server"
 		}
 		for _, part := range strings.Split(definition.path, "/") {

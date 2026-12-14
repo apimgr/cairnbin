@@ -461,16 +461,21 @@ func securityReportStatusRank(status string) (int, bool) {
 	}
 }
 
-// MarkSecurityReportTokenUsed records the moment the researcher's status-page
-// token was accepted, enforcing the single-use-per-day rule (AI.md 14161).
-func (s *SQLiteDB) MarkSecurityReportTokenUsed(trackingID string, at time.Time) error {
+// MarkSecurityReportTokenUsed atomically claims the researcher's status-page
+// token for one UTC day (AI.md 14161), preventing concurrent replays.
+func (s *SQLiteDB) MarkSecurityReportTokenUsed(trackingID string, at time.Time) (bool, error) {
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE security_reports SET token_last_used = ? WHERE tracking_id = ?`,
-		at, trackingID,
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE security_reports SET token_last_used = ?
+		 WHERE tracking_id = ? AND (token_last_used IS NULL OR date(token_last_used) < date(?))`,
+		at.UTC().Format(time.RFC3339Nano), trackingID, at.UTC().Format("2006-01-02"),
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
 }
 
 // UpdateSecurityReportStatus advances a report's triage state and researcher-

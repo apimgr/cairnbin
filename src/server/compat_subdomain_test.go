@@ -243,16 +243,52 @@ func TestCompatModeGateMatchedSubdomainAllowsNativeRoute(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/p/abc123", nil)
-	// microbin subdomain; /p/{id} is a native-handler route
+	// Microbin subdomain; /p/{id} is a MicroBin-owned route handled by the shared paste service.
 	req.Host = "mb.example.com"
 	rec := httptest.NewRecorder()
 
 	s.compatModeGate(next).ServeHTTP(rec, req)
 
 	if !called {
-		t.Fatal("next handler should be called for a native (non-compat-owned) route")
+		t.Fatal("next handler should be called for a MicroBin-owned route")
 	}
 	if rec.Code != http.StatusOK {
 		t.Errorf("status: got %d, want 200", rec.Code)
 	}
+}
+
+func TestCompatModeGateBlocksMicrobinRouteOnOtherTarget(t *testing.T) {
+	s := newCompatTestServer(t)
+	called := false
+	req := httptest.NewRequest(http.MethodPost, "/p/abc123", nil)
+	req.Host = "lp.example.com"
+	rec := httptest.NewRecorder()
+	s.compatModeGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })).ServeHTTP(rec, req)
+	if called {
+		t.Fatal("MicroBin route must be blocked on the lenpaste subdomain")
+	}
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", rec.Code)
+	}
+}
+
+func TestMicrobinCompatibilityPrefixDoesNotFollowConfiguredAPIVersion(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.APIVersion = "v9"
+	s := &Server{cfg: cfg}
+	rules := s.compatOwnership()["microbin"]
+	if !containsCompatRule(rules, http.MethodGet, "/api/v1/pasta") ||
+		!containsCompatRule(rules, http.MethodPost, "/api/v1/pasta") ||
+		containsCompatRule(rules, http.MethodGet, "/api/v9/pasta") {
+		t.Fatalf("MicroBin compatibility route moved with configured API version: %#v", rules)
+	}
+}
+
+func containsCompatRule(rules []compatRouteRule, method, path string) bool {
+	for _, rule := range rules {
+		if compatRuleMatches(rule, method, path) {
+			return true
+		}
+	}
+	return false
 }

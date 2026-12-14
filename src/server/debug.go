@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/go-chi/chi/v5"
 	"gopkg.in/yaml.v3"
 )
@@ -115,7 +116,7 @@ func handleDebugVars(w http.ResponseWriter, r *http.Request) {
 
 // handleDebugError500 triggers the normal themed 500 response for browser tests.
 func (s *Server) handleDebugError500(w http.ResponseWriter, r *http.Request) {
-	s.renderErrorPage(w, r, http.StatusInternalServerError, "A deliberate test error was requested.")
+	s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 }
 
 // handleDebugConfig returns the live configuration with all secret values

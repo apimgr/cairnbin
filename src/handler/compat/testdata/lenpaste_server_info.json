@@ -1,0 +1,10 @@
+{
+  "adminMail": "",
+  "adminName": "",
+  "bodyMaxlength": 10485760,
+  "maxLifeTime": -1,
+  "serverAbout": "",
+  "serverRules": "",
+  "titleMaxlength": 100,
+  "version": "test"
+}

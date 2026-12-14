@@ -231,3 +231,28 @@ func TestAnonymousSecurityThanksSurvivesReportRetention(t *testing.T) {
 		t.Fatalf("anonymous thanks row after retention = %+v", thanks)
 	}
 }
+
+func TestMarkSecurityReportTokenUsedClaimsOncePerUTCDay(t *testing.T) {
+	db := newTestDB(t)
+	report := sampleReport("sec_statusclaim1234")
+	if err := db.CreateSecurityReport(report); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{name: "first use", at: base, want: true},
+		{name: "same day replay", at: base.Add(time.Hour), want: false},
+		{name: "next UTC day", at: base.Add(24 * time.Hour), want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claimed, err := db.MarkSecurityReportTokenUsed(report.TrackingID, tc.at)
+			if err != nil || claimed != tc.want {
+				t.Fatalf("claim = (%v, %v), want (%v, nil)", claimed, err, tc.want)
+			}
+		})
+	}
+}

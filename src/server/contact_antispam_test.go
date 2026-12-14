@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/apimgr/cairnbin/src/config"
+	"github.com/apimgr/cairnbin/src/model"
 )
 
 func TestContactMarkupAndBareDomainRules(t *testing.T) {
@@ -28,6 +29,58 @@ func TestContactMarkupAndBareDomainRules(t *testing.T) {
 	}
 	if got := contactContentReason(a, "name", "person@example.net", "subject", "plain text only"); got != "" {
 		t.Errorf("plain message reason = %q, want none", got)
+	}
+}
+
+func TestAbuseReportRecognizesMountedPasteRoutes(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Domain = "example.com"
+	db := &stubDB{getPasteByIDFn: func(id string) (*model.Paste, error) {
+		if id != "knownpaste" {
+			return nil, nil
+		}
+		return &model.Paste{ID: id, Content: "reported paste", Visibility: model.VisibilityPublic}, nil
+	}}
+	server := New(db, cfg, nil, "test", "test", "test", t.TempDir(), t.TempDir())
+	request := httptest.NewRequest(http.MethodPost, "https://example.com/server/contact", nil)
+	paths := []string{
+		"/knownpaste",
+		"/pastes/knownpaste",
+		"/raw/knownpaste",
+		"/documents/knownpaste",
+		"/view/raw/knownpaste",
+		"/dl/knownpaste",
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			fields := map[string]string{
+				"type":         "abuse",
+				"reason":       "other",
+				"reported_url": "https://example.com" + path,
+			}
+			if got := server.reportContentReason(cfg, request, fields); got != "" {
+				t.Errorf("known paste route %s rejection reason = %q, want none", path, got)
+			}
+		})
+	}
+	for _, testCase := range []struct {
+		name string
+		path string
+	}{
+		{name: "unmatched route", path: "/not-a-paste"},
+		{name: "API route", path: "/api/v1/pasta/knownpaste"},
+		{name: "missing paste", path: "/raw/missingpaste"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fields := map[string]string{
+				"type":         "abuse",
+				"reason":       "other",
+				"reported_url": "https://example.com" + testCase.path,
+			}
+			if got := server.reportContentReason(cfg, request, fields); got != "content" {
+				t.Errorf("reported URL %s rejection reason = %q, want content", testCase.path, got)
+			}
+		})
 	}
 }
 

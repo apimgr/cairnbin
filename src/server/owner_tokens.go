@@ -21,6 +21,7 @@ import (
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/browsercookie"
 	"github.com/apimgr/cairnbin/src/common/httputil"
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/secretbox"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
@@ -233,7 +234,7 @@ func (s *Server) requirePrimaryOwner(w http.ResponseWriter, r *http.Request) (*d
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			writeAPIError(w, r, http.StatusForbidden, "FORBIDDEN", "errors.forbidden")
 		} else {
-			s.renderErrorPage(w, r, http.StatusForbidden, "Primary token required")
+			s.renderErrorPage(w, r, http.StatusForbidden, i18n.Translate(i18n.LangFromRequest(r), "errors.forbidden"))
 		}
 		return nil, db, false
 	}
@@ -304,22 +305,22 @@ func (s *Server) revealOwnerPrimary(w http.ResponseWriter, r *http.Request) (str
 		return "", false
 	}
 	if primary.OwnerID == "system" {
-		s.renderErrorPage(w, r, http.StatusForbidden, "The system token cannot be revealed here")
+		s.renderErrorPage(w, r, http.StatusForbidden, i18n.Translate(i18n.LangFromRequest(r), "errors.forbidden"))
 		return "", false
 	}
 	key, err := s.liveCfg().EncryptionKey()
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token unavailable")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", false
 	}
 	sealed, err := base64.StdEncoding.DecodeString(primary.TokenEnc)
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token unavailable")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", false
 	}
 	plain, err := s.openAtRest(key, sealed)
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token unavailable")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", false
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -373,27 +374,27 @@ func (s *Server) rotateOwnerPrimary(w http.ResponseWriter, r *http.Request) (str
 		return "", nil, false
 	}
 	if primary.OwnerID == "system" {
-		s.renderErrorPage(w, r, http.StatusForbidden, "The system token cannot be rotated here")
+		s.renderErrorPage(w, r, http.StatusForbidden, i18n.Translate(i18n.LangFromRequest(r), "errors.forbidden"))
 		return "", nil, false
 	}
 	token, sum, prefix, err := createOwnerCredential()
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token rotation failed")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", nil, false
 	}
 	key, err := s.liveCfg().EncryptionKey()
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token rotation failed")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", nil, false
 	}
 	sealed, err := secretbox.Seal(key, []byte(token))
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token rotation failed")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", nil, false
 	}
 	err = db.RotateOwnerToken(primary.OwnerID, primary.ID, hex.EncodeToString(sum[:]), prefix, token[len(token)-4:], base64.StdEncoding.EncodeToString(sealed))
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Token rotation failed")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return "", nil, false
 	}
 	s.tokenAuditOwner(r, primary.OwnerID, "token.rotated", "primary", prefix)
@@ -532,7 +533,7 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			writeAPIError(w, r, http.StatusBadRequest, "VALIDATION_FAILED", "errors.invalid_format")
 		} else {
-			s.renderErrorPage(w, r, http.StatusBadRequest, "The confirmation value did not match.")
+			s.renderErrorPage(w, r, http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_format"))
 		}
 		return
 	}
@@ -699,7 +700,7 @@ func parseOwnerCookieAge(value string) (time.Duration, error) {
 func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request) {
 	db, ok := s.ownerDB()
 	if !ok {
-		s.renderErrorPage(w, r, http.StatusServiceUnavailable, "Token restore unavailable")
+		s.renderErrorPage(w, r, http.StatusServiceUnavailable, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	value := strings.TrimSpace(r.FormValue("owner_token"))
@@ -707,7 +708,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 		if s.ownerRestoreFailureLimited(w, r, value, true) {
 			return
 		}
-		s.renderErrorPage(w, r, http.StatusBadRequest, "Invalid primary token")
+		s.renderErrorPage(w, r, http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.token_invalid"))
 		return
 	}
 	rec, err := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(value)), false)
@@ -715,7 +716,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 		if s.ownerRestoreFailureLimited(w, r, value, err != nil) {
 			return
 		}
-		s.renderErrorPage(w, r, http.StatusUnauthorized, "Invalid primary token")
+		s.renderErrorPage(w, r, http.StatusUnauthorized, i18n.Translate(i18n.LangFromRequest(r), "errors.token_invalid"))
 		return
 	}
 	var current *database.APITokenRecord
@@ -734,7 +735,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 		linkedName := "Linked from this browser (" + time.Now().UTC().Format("2006-01-02") + ")"
 		resourcesMoved, tokensMoved, mergeErr := db.MergeOwners(current.OwnerID, rec.OwnerID, linkedName, maxLinked)
 		if mergeErr != nil {
-			s.renderErrorPage(w, r, http.StatusConflict, mergeErr.Error())
+			s.renderErrorPage(w, r, http.StatusConflict, i18n.Translate(i18n.LangFromRequest(r), "errors.conflict"))
 			return
 		}
 		s.setOwnerCookie(w, r, value)
@@ -811,7 +812,7 @@ func (s *Server) renderOwnerRestoreRateLimit(w http.ResponseWriter, r *http.Requ
 		seconds = 1
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(seconds))
-	s.renderErrorPage(w, r, http.StatusTooManyRequests, "Too many invalid restore attempts")
+	s.renderErrorPage(w, r, http.StatusTooManyRequests, i18n.Translate(i18n.LangFromRequest(r), "errors.rate_limited"))
 	return true
 }
 
@@ -1181,7 +1182,8 @@ func (s *Server) tokenActionError(w http.ResponseWriter, r *http.Request, status
 		writeAPIError(w, r, status, code, apiErrorTranslationKey(code, message))
 		return
 	}
-	s.renderErrorPage(w, r, status, message)
+	code := errorCodeForStatus(status)
+	s.renderErrorPage(w, r, status, i18n.Translate(i18n.LangFromRequest(r), apiErrorTranslationKey(code, message)))
 }
 
 func (s *Server) tokenActionSuccess(w http.ResponseWriter, r *http.Request, data any) {

@@ -21,7 +21,7 @@
           >
           <p class="long-string">{{.Link}}</p>
           <div class="cluster">
-            <a href="{{ path (printf "/%s" .ID) }}" class="btn btn-primary">{{t .Lang "qr.view_paste"}}</a>
+            <a href="{{ path (printf "/pastes/%s" .ID) }}" class="btn btn-primary">{{t .Lang "qr.view_paste"}}</a>
             <a
               href="{{ path (printf "/qr/%s/image?download=1" .ID) }}"
               class="btn btn-secondary"

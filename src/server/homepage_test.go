@@ -12,6 +12,10 @@ import (
 	"github.com/apimgr/cairnbin/src/config"
 )
 
+func homepageURL(value string) *string {
+	return &value
+}
+
 func TestHomepageEndpointsShareLocalizedModel(t *testing.T) {
 	s := newMinimalServer(&config.Config{})
 	apiRequest := httptest.NewRequest(http.MethodGet, "/api/v1/homepage?lang=es", nil)
@@ -45,6 +49,16 @@ func TestHomepageEndpointsShareLocalizedModel(t *testing.T) {
 	}
 	if data["title"] == "Paste Sharing" {
 		t.Fatal("Spanish homepage title remained English")
+	}
+}
+
+func TestHomepageFeatureItemSerializesNullURL(t *testing.T) {
+	body, err := json.Marshal(homepageItem{ID: "feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"url":null`) {
+		t.Fatalf("feature item URL = %s, want JSON null", body)
 	}
 }
 
@@ -138,7 +152,10 @@ func TestHomepageSectionsUseHomepageMarkup(t *testing.T) {
 			Sections: []homepageSection{{
 				ID:    "formats",
 				Title: "Supported formats",
-				Items: []homepageItem{{ID: "text", Label: "Text", URL: "/create", Description: "Create a text paste."}},
+				Items: []homepageItem{
+					{ID: "text", Label: "Text", URL: homepageURL("/create"), Description: "Create a text paste."},
+					{ID: "feature", Label: "Feature", Description: "A card without a destination."},
+				},
 			}},
 		},
 	}
@@ -158,6 +175,12 @@ func TestHomepageSectionsUseHomepageMarkup(t *testing.T) {
 	}
 	if !strings.Contains(response.Body.String(), `id="homepage-item-formats-text"`) {
 		t.Fatal("homepage section item was not rendered")
+	}
+	if !strings.Contains(response.Body.String(), `<div class="hub-link" id="homepage-item-formats-feature">`) {
+		t.Fatal("homepage item without a URL was not rendered as a feature card")
+	}
+	if strings.Contains(response.Body.String(), `id="homepage-item-formats-feature" href=`) {
+		t.Fatal("homepage feature card without a URL became a link")
 	}
 }
 
@@ -222,8 +245,9 @@ func TestValidateHomepage(t *testing.T) {
 	valid := homepageData{Sections: []homepageSection{{
 		ID: "features",
 		Items: []homepageItem{
-			{ID: "local", URL: "/create"},
-			{ID: "external", URL: "https://example.com/docs"},
+			{ID: "local", URL: homepageURL("/create")},
+			{ID: "external", URL: homepageURL("https://example.com/docs")},
+			{ID: "feature"},
 		},
 	}}}
 	if err := validateHomepage(valid); err != nil {
@@ -244,23 +268,23 @@ func TestValidateHomepage(t *testing.T) {
 		},
 		{
 			name: "duplicate item IDs",
-			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "/"}, {ID: "api", URL: "/help"}}}}},
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: homepageURL("/")}, {ID: "api", URL: homepageURL("/help")}}}}},
 		},
 		{
 			name: "invalid item slug",
-			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "API", URL: "/"}}}}},
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "API", URL: homepageURL("/")}}}}},
 		},
 		{
 			name: "non-HTTPS external URL",
-			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "http://example.com"}}}}},
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: homepageURL("http://example.com")}}}}},
 		},
 		{
 			name: "protocol-relative URL",
-			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "//example.com"}}}}},
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: homepageURL("//example.com")}}}}},
 		},
 		{
 			name: "relative URL",
-			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: "docs"}}}}},
+			data: homepageData{Sections: []homepageSection{{ID: "features", Items: []homepageItem{{ID: "api", URL: homepageURL("docs")}}}}},
 		},
 	}
 	for _, test := range tests {

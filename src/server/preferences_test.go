@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -15,7 +16,165 @@ import (
 )
 
 func addConsentCookie(r *http.Request, value string) {
+	var state map[string]interface{}
+	if json.Unmarshal([]byte(value), &state) == nil {
+		if _, ok := state["timestamp"]; !ok {
+			state["timestamp"] = int64(1)
+		}
+		if encoded, err := json.Marshal(state); err == nil {
+			value = string(encoded)
+		}
+	}
 	r.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(value)})
+}
+
+func TestPreferenceCookieReadMiddlewareUsesDefaultsAndPreservesCookies(t *testing.T) {
+	cases := []struct {
+		name      string
+		configure func(*config.Config, *http.Request) *http.Request
+	}{
+		{name: "no consent"},
+		{name: "declined consent", configure: func(_ *config.Config, r *http.Request) *http.Request {
+			addConsentCookie(r, `{"essential":true,"preferences":false}`)
+			return r
+		}},
+		{name: "category disabled", configure: func(cfg *config.Config, r *http.Request) *http.Request {
+			cfg.Server.Privacy.Cookies.PreferencesEnabled = false
+			addConsentCookie(r, `{"essential":true,"preferences":true}`)
+			return r
+		}},
+		{name: "privacy opt out", configure: func(_ *config.Config, r *http.Request) *http.Request {
+			addConsentCookie(r, `{"essential":true,"preferences":true}`)
+			return r.WithContext(context.WithValue(r.Context(), privacyOptOutKey{}, true))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			applyI18nConfig(cfg)
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/sync?lang=es", nil)
+			r.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+			r.AddCookie(&http.Cookie{Name: i18n.CookieName(), Value: "fr"})
+			r.AddCookie(&http.Cookie{Name: "cairnbin_pref_order", Value: "asc"})
+			if tc.configure != nil {
+				r = tc.configure(cfg, r)
+			}
+			s := newMinimalServer(cfg)
+			applyI18nConfig(cfg)
+			defer applyI18nConfig(config.DefaultConfig())
+			var readTheme, readLang string
+			var readPrefs map[string]string
+			var raw []string
+			handler := s.preferenceCookieReadMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, filtered *http.Request) {
+				readTheme = s.themeFromRequest(filtered)
+				readLang = i18n.LangFromRequest(filtered)
+				readPrefs = appPreferencesFromRequest(filtered)
+				raw = make([]string, 0)
+				for _, cookie := range originalRequestCookies(filtered) {
+					raw = append(raw, cookie.Name+"="+cookie.Value)
+				}
+			}))
+			handler.ServeHTTP(httptest.NewRecorder(), r)
+			if readTheme != cfg.Web.Theme {
+				t.Errorf("theme = %q, want configured default %q", readTheme, cfg.Web.Theme)
+			}
+			if readLang != "es" {
+				t.Errorf("language = %q, want request-scoped query language es", readLang)
+			}
+			if len(readPrefs) != 0 {
+				t.Errorf("app preferences = %#v, want empty", readPrefs)
+			}
+			for _, want := range []string{"theme=light", "lang=fr", "cairnbin_pref_order=asc"} {
+				found := false
+				for _, cookie := range raw {
+					if cookie == want {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("original cookies lost %q: %v", want, raw)
+				}
+			}
+		})
+	}
+}
+
+func TestPreferencesExportIgnoresUnconsentedCookies(t *testing.T) {
+	cfg := config.DefaultConfig()
+	applyI18nConfig(cfg)
+	defer applyI18nConfig(config.DefaultConfig())
+	s := newMinimalServer(cfg)
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/sync?lang=es", nil)
+	r.Header.Set("Accept", "application/json")
+	r.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+	r.AddCookie(&http.Cookie{Name: i18n.CookieName(), Value: "fr"})
+	r.AddCookie(&http.Cookie{Name: "cairnbin_pref_order", Value: "asc"})
+	rec := httptest.NewRecorder()
+	handler := s.preferenceCookieReadMiddleware(http.HandlerFunc(s.handlePreferencesExport))
+	handler.ServeHTTP(rec, r)
+	var response struct {
+		Data struct {
+			Theme string            `json:"theme"`
+			Lang  string            `json:"lang"`
+			Prefs map[string]string `json:"prefs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode export response: %v", err)
+	}
+	if response.Data.Theme != cfg.Web.Theme || response.Data.Lang != "es" || len(response.Data.Prefs) != 0 {
+		t.Errorf("export state = theme:%q lang:%q prefs:%#v, want defaults with request language and no saved prefs", response.Data.Theme, response.Data.Lang, response.Data.Prefs)
+	}
+}
+
+func TestFilteredPreferenceCookiesRemainAvailableForCleanup(t *testing.T) {
+	t.Run("reset deletes hidden preference cookies", func(t *testing.T) {
+		s := newMinimalServer(config.DefaultConfig())
+		r := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("action=reset"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+		r.AddCookie(&http.Cookie{Name: "lang", Value: "fr"})
+		r.AddCookie(&http.Cookie{Name: "cairnbin_pref_order", Value: "asc"})
+		rec := httptest.NewRecorder()
+		handler := s.preferenceCookieReadMiddleware(http.HandlerFunc(s.handlePreferencesSet))
+		handler.ServeHTTP(rec, r)
+		deleted := map[string]bool{}
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.MaxAge < 0 {
+				deleted[cookie.Name] = true
+			}
+		}
+		for _, name := range []string{"theme", "lang", "cairnbin_pref_order"} {
+			if !deleted[name] {
+				t.Errorf("reset did not delete original %s cookie", name)
+			}
+		}
+	})
+	t.Run("decline expires hidden preference cookies", func(t *testing.T) {
+		s := newMinimalServer(config.DefaultConfig())
+		r := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=decline"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		addConsentCookie(r, `{"essential":true,"preferences":true}`)
+		r.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+		r.AddCookie(&http.Cookie{Name: "lang", Value: "fr"})
+		r.AddCookie(&http.Cookie{Name: "cairnbin_pref_order", Value: "asc"})
+		r = r.WithContext(context.WithValue(r.Context(), privacyOptOutKey{}, true))
+		rec := httptest.NewRecorder()
+		handler := s.preferenceCookieReadMiddleware(http.HandlerFunc(s.handleConsentSet))
+		handler.ServeHTTP(rec, r)
+		deleted := map[string]bool{}
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.MaxAge < 0 {
+				deleted[cookie.Name] = true
+			}
+		}
+		for _, name := range []string{"theme", "lang", "cairnbin_pref_order"} {
+			if !deleted[name] {
+				t.Errorf("decline did not expire original %s cookie", name)
+			}
+		}
+	})
 }
 
 // TestParseAppPref verifies the cairnbin_pref_{key} name/value allowlist
@@ -380,6 +539,9 @@ func TestOwnerVisibilityDefaultPreferencesPersistAndReset(t *testing.T) {
 func postPrefsAPI(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	s := newCSRFServer()
+	fullConfig := config.DefaultConfig()
+	fullConfig.Server.CSRF = s.cfg.Server.CSRF
+	s.cfg = fullConfig
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	addConsentCookie(req, `{"essential":true,"preferences":true}`)
@@ -581,7 +743,7 @@ func TestPreferencesCookieAttributes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newMinimalServer(config.DefaultConfig()).handlePreferencesImport(rec, req)
 	cs := rec.Result().Cookies()
-	if len(cs) != 1 || !cs[0].Secure || cs[0].MaxAge != 31536000 || cs[0].HttpOnly || cs[0].Path != "/" || cs[0].Domain != "" {
+	if len(cs) != 1 || !cs[0].Secure || cs[0].MaxAge != 31536000 || !cs[0].HttpOnly || cs[0].Path != "/" || cs[0].Domain != "" {
 		t.Errorf("cookie attributes = %+v", cs)
 	}
 }

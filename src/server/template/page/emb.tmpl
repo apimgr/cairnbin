@@ -7,7 +7,7 @@
   <div class="container container-lg">
     <header class="page-header">
       <h1 class="page-title">{{.Paste.Title}}</h1>
-      <p>{{.Paste.Views}} {{t .Lang "paste.views"}}</p>
+      <p>{{formatCount .Lang .Paste.Views}} {{t .Lang "paste.views"}}</p>
     </header>
     <section class="section-card" aria-labelledby="embed-content-heading">
       <h2 id="embed-content-heading">{{t .Lang "paste.content_label"}}</h2>

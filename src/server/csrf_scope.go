@@ -18,9 +18,12 @@ func (s *Server) csrfOutOfScope(w http.ResponseWriter, r *http.Request) bool {
 	if path == "/upload" || strings.HasPrefix(path, "/upload/") || strings.HasPrefix(path, "/view/") {
 		return true
 	}
-	for _, rules := range s.compatOwnership() {
+	for target, rules := range s.compatOwnership() {
 		for _, rule := range rules {
 			if compatRuleMatches(rule, r.Method, path) {
+				if path == "/" && compatModeFromLabel(s.requestCompatHostLabel(r)) != target {
+					continue
+				}
 				return true
 			}
 		}

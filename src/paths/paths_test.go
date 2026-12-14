@@ -58,7 +58,6 @@ func TestGetLogsDir_LOG_DIR(t *testing.T) {
 
 // TestGetDBPath_DATABASE_DIR verifies that DATABASE_DIR overrides only the directory.
 func TestGetDBPath_DATABASE_DIR(t *testing.T) {
-	_ = os.Unsetenv("DB_PATH")
 	t.Setenv("DATABASE_DIR", "/tmp/dbdir")
 	got := paths.GetDBPath("cairnbin")
 	if got != filepath.Join("/tmp/dbdir", "server.db") {
@@ -99,22 +98,12 @@ func TestGetCacheDir_EnvOverride(t *testing.T) {
 	}
 }
 
-// TestGetDBPath_EnvOverride verifies that DB_PATH overrides the computed path.
-func TestGetDBPath_EnvOverride(t *testing.T) {
-	t.Setenv("DB_PATH", "/tmp/test.db")
-	got := paths.GetDBPath("cairnbin")
-	if got != "/tmp/test.db" {
-		t.Errorf("GetDBPath: got %q, want %q", got, "/tmp/test.db")
-	}
-}
-
 // TestGetDBPath_NativeHost verifies that outside a container GetDBPath derives
 // the path from GetDataDir.
 func TestGetDBPath_NativeHost(t *testing.T) {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
 		t.Skip("running inside Docker — container path applies")
 	}
-	_ = os.Unsetenv("DB_PATH")
 	got := paths.GetDBPath("cairnbin")
 	want := filepath.Join(paths.GetDataDir("cairnbin"), "db", "server.db")
 	if got != want {
@@ -479,8 +468,6 @@ func TestGetDBPath_NativeUser(t *testing.T) {
 	skipIfContainer(t)
 	skipIfRoot(t)
 
-	_ = os.Unsetenv("DB_PATH")
-
 	got := paths.GetDBPath("cairnbin")
 	dataDir := paths.GetDataDir("cairnbin")
 	want := filepath.Join(dataDir, "db", "server.db")
@@ -498,7 +485,7 @@ func TestAllPathFunctions_ReturnAbsolutePaths(t *testing.T) {
 	// Clear all env overrides so we exercise the computed branches.
 	for _, env := range []string{
 		"CONFIG_DIR", "DATA_DIR", "LOGS_DIR", "BACKUP_DIR",
-		"PID_FILE", "CACHE_DIR", "DB_PATH",
+		"PID_FILE", "CACHE_DIR",
 		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
 	} {
 		_ = os.Unsetenv(env)

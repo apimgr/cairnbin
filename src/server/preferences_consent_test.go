@@ -283,7 +283,7 @@ func TestConsentWithdrawalClearsOnlyWithdrawnPreferenceCookies(t *testing.T) {
 			}
 			deleted := map[string]bool{}
 			for _, cookie := range rec.Result().Cookies() {
-				if cookie.MaxAge == 0 {
+				if cookie.MaxAge < 0 {
 					deleted[cookie.Name] = true
 				}
 				if cookie.Name == "owner_token" {
@@ -348,5 +348,38 @@ func TestConsentSaveUsesPreferenceControlFieldNames(t *testing.T) {
 	}
 	if !state.Preferences || !state.Analytics {
 		t.Fatalf("saved consent = %+v, want both categories enabled", state)
+	}
+}
+
+func TestConsentOfferFlagsIgnoreUnofferedChoices(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Privacy.Cookies.PreferencesEnabled = false
+	cfg.Server.Privacy.Cookies.AnalyticsEnabled = false
+	cfg.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
+	s := newMinimalServer(cfg)
+	req := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=save&consent_preferences=on&consent_analytics=on"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	s.handleConsentSet(rec, req)
+	var state consentState
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name != "cookie_consent" {
+			continue
+		}
+		value, err := url.PathUnescape(cookie.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(value), &state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !state.Essential || state.Preferences || state.Analytics {
+		t.Fatalf("saved consent = %+v, want essential only when optional categories are not offered", state)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	addConsentCookie(r, `{"essential":true,"analytics":true}`)
+	if s.checkTrackingAllowed(r) {
+		t.Error("tracking must remain disabled when analytics is not offered")
 	}
 }

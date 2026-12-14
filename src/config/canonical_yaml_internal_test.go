@@ -126,7 +126,7 @@ func TestCanonicalFieldNamesTranslateToRuntimeAndBack(t *testing.T) {
 	if cfg.Server.Contact.Admin.Webhooks["telegram_secret"] != "signing-secret" || cfg.Server.Backup.EncryptionPassword != "backup-secret" {
 		t.Fatalf("canonical secret fields did not reach runtime fields: webhook=%+v backup=%q", cfg.Server.Contact.Admin.Webhooks, cfg.Server.Backup.EncryptionPassword)
 	}
-	if cfg.Server.Privacy.Consent.Policy.URL != "/privacy-policy" || cfg.Server.Privacy.Consent.Buttons.Accept != "Accept cookies" || cfg.Server.Privacy.Cookies.Analytics.Enabled || cfg.Web.Headers.ClearSiteData.OnTokenRevocation || cfg.Web.Headers.NEL.Enabled {
+	if cfg.Server.Privacy.Consent.Policy.URL != "/privacy-policy" || cfg.Server.Privacy.Consent.Buttons.Accept != "Accept cookies" || cfg.Server.Privacy.Cookies.AnalyticsEnabled || cfg.Web.Headers.ClearSiteData.OnTokenRevocation || cfg.Web.Headers.NEL.Enabled {
 		t.Fatalf("canonical privacy/web fields did not reach runtime fields: privacy=%+v headers=%+v", cfg.Server.Privacy, cfg.Web.Headers)
 	}
 

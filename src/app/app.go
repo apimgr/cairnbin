@@ -3101,7 +3101,7 @@ func normalizeArgs(args []string) []string {
 }
 
 // applyColor applies the --color flag, updating NO_COLOR as needed.
-// Spec canonical values: auto, yes, no (AI.md PART 8).
+// Help and completion use the canonical values auto, on, and off; truthy and falsey aliases remain accepted.
 // always/never are accepted as backward-compatible aliases.
 func applyColor(v string, cliExplicit ...bool) {
 	explicitCLI := len(cliExplicit) > 0 && cliExplicit[0]
@@ -3162,7 +3162,7 @@ func printHelp(w io.Writer, name, lang string) {
       --daemon                      %s
       --debug                       %s
       --i2p                         %s
-      --color {auto|yes|no}         %s
+      --color {auto|on|off}         %s
       --lang CODE                   %s
 
 %s
@@ -3362,15 +3362,9 @@ func sqliteDatabaseDir(dataDir string) string {
 
 func startupDatabaseDirs(dataDir string) []string {
 	dirs := []string{filepath.Join(dataDir, "db")}
-	configuredPath := strings.TrimSpace(os.Getenv("DB_PATH"))
-	if configuredPath == "" {
-		configuredPath = filepath.Join(sqliteDatabaseDir(dataDir), "server.db")
-	}
-	if resolved, err := database.ResolveSQLitePath(configuredPath, sqliteDatabaseDir(dataDir)); err == nil {
-		configuredDir := filepath.Dir(resolved)
-		if filepath.Clean(configuredDir) != filepath.Clean(dirs[0]) {
-			dirs = append(dirs, configuredDir)
-		}
+	configuredDir := sqliteDatabaseDir(dataDir)
+	if filepath.Clean(configuredDir) != filepath.Clean(dirs[0]) {
+		dirs = append(dirs, configuredDir)
 	}
 	return dirs
 }

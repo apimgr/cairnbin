@@ -425,6 +425,20 @@ func flattenKeys(m map[string]interface{}, prefix string) []string {
 			full = prefix + "." + k
 		}
 		if nested, ok := v.(map[string]interface{}); ok {
+			if full == "plurals" || strings.HasPrefix(full, "plurals.") {
+				categories := true
+				for category := range nested {
+					switch category {
+					case "zero", "one", "two", "few", "many", "other":
+					default:
+						categories = false
+					}
+				}
+				if categories {
+					keys = append(keys, full)
+					continue
+				}
+			}
 			keys = append(keys, flattenKeys(nested, full)...)
 		} else {
 			keys = append(keys, full)

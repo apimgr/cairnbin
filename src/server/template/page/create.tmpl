@@ -11,6 +11,10 @@
           <p class="page-lead">{{t .Lang "paste.create_desc"}}</p>
         </header>
 
+        {{if .CompatStatus}}
+        <div class="alert alert-info" role="status">{{.CompatStatus}}</div>
+        {{end}}
+
         {{if .Error}}
         <div class="alert alert-error" role="alert">
           <p>{{t .Lang "paste.create_error"}}: {{.Error}}</p>
@@ -40,9 +44,12 @@
         </section>
         {{end}}
 
-        <form id="paste-form" class="stack" action="{{ path "/pastes" }}" method="POST" enctype="multipart/form-data">
+        <form id="{{if .MicrobinCompat}}pasta-form{{else}}paste-form{{end}}" class="stack" action="{{if .MicrobinCompat}}{{path "/upload"}}{{else}}{{path "/pastes"}}{{end}}" method="POST" enctype="multipart/form-data">
+          {{if not .MicrobinCompat}}
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          {{end}}
           <div class="grid">
+            {{if not .MicrobinCompat}}
             <div class="form-group">
               <label for="title" class="form-group-label">{{t .Lang "paste.title_optional"}}</label>
               <input
@@ -56,29 +63,40 @@
               >
               <span id="title-error" class="form-group-error" role="alert" hidden></span>
             </div>
+            {{end}}
             <div class="form-group" id="language-group">
-              <label for="language" class="form-group-label">{{t .Lang "paste.language_label"}}</label>
-              <select id="language" name="language" class="input"
+              <label for="{{if .MicrobinCompat}}syntax_highlight{{else}}language{{end}}" class="form-group-label">{{if .MicrobinCompat}}{{t .Lang "paste.syntax_label"}}{{else}}{{t .Lang "paste.language_label"}}{{end}}</label>
+              <select id="{{if .MicrobinCompat}}syntax_highlight{{else}}language{{end}}" name="{{if .MicrobinCompat}}syntax_highlight{{else}}language{{end}}" class="input"
                   aria-describedby="language-error" aria-invalid="false">
-                <option value="text">{{t .Lang "create.plain_text"}}</option>
-                <option value="bash">Bash</option>
+                <option value="{{if .MicrobinCompat}}none{{else}}text{{end}}">{{t .Lang "create.plain_text"}}</option>
+                <option value="{{if .MicrobinCompat}}sh{{else}}bash{{end}}">Bash</option>
                 <option value="c">C</option>
                 <option value="cpp">C++</option>
-                <option value="csharp">C#</option>
+                <option value="{{if .MicrobinCompat}}cs{{else}}csharp{{end}}">C#</option>
                 <option value="css">CSS</option>
                 <option value="go">Go</option>
+                {{if .MicrobinCompat}}
+                <option value="pas">Delphi</option>
+                <option value="erl">Erlang</option>
+                <option value="hs">Haskell</option>
+                <option value="lua">Lua</option>
+                <option value="lisp">Lisp</option>
+                {{end}}
                 <option value="html">HTML</option>
                 <option value="java">Java</option>
-                <option value="javascript">JavaScript</option>
+                <option value="{{if .MicrobinCompat}}js{{else}}javascript{{end}}">JavaScript</option>
                 <option value="json">JSON</option>
                 <option value="kotlin">Kotlin</option>
+                {{if .MicrobinCompat}}<option value="kt">Kotlin</option>{{end}}
                 <option value="markdown">Markdown</option>
                 <option value="php">PHP</option>
                 <option value="powershell">PowerShell</option>
-                <option value="python">Python</option>
-                <option value="ruby">Ruby</option>
-                <option value="rust">Rust</option>
+                {{if .MicrobinCompat}}<option value="r">R</option>{{end}}
+                <option value="{{if .MicrobinCompat}}py{{else}}python{{end}}">Python</option>
+                <option value="{{if .MicrobinCompat}}rb{{else}}ruby{{end}}">Ruby</option>
+                <option value="{{if .MicrobinCompat}}rs{{else}}rust{{end}}">Rust</option>
                 <option value="sql">SQL</option>
+                {{if .MicrobinCompat}}<option value="sc">Scala</option>{{end}}
                 <option value="swift">Swift</option>
                 <option value="toml">TOML</option>
                 <option value="typescript">TypeScript</option>
@@ -91,8 +109,24 @@
           <div class="grid">
             <div class="form-group">
               <label for="expires" class="form-group-label">{{t .Lang "paste.expires_label"}}</label>
-              <select id="expires" name="expires_in" class="input"
+              <select id="expires" name="{{if .MicrobinCompat}}expiration{{else}}expires_in{{end}}" class="input"
                   aria-describedby="expires-error" aria-invalid="false">
+                {{if .MicrobinCompat}}
+                <option value="1min">{{t .Lang "paste.expiry_1min"}}</option>
+                <option value="10min">{{t .Lang "paste.expiry_10min"}}</option>
+                <option value="1hour">{{t .Lang "paste.expiry_1h"}}</option>
+                <option value="24hour">{{t .Lang "paste.expiry_1d"}}</option>
+                <option value="3days">{{t .Lang "paste.expiry_3d"}}</option>
+                <option value="1week">{{t .Lang "paste.expiry_1w"}}</option>
+                <option value="1month">{{t .Lang "paste.expiry_1m"}}</option>
+                <option value="6months">{{t .Lang "paste.expiry_6m"}}</option>
+                <option value="1year">{{t .Lang "paste.expiry_1y"}}</option>
+                <option value="2years">{{t .Lang "paste.expiry_2y"}}</option>
+                <option value="4years">{{t .Lang "paste.expiry_4y"}}</option>
+                <option value="8years">{{t .Lang "paste.expiry_8y"}}</option>
+                <option value="16years">{{t .Lang "paste.expiry_16y"}}</option>
+                <option value="never">{{t .Lang "paste.expiry_never"}}</option>
+                {{else}}
                 <option value="never">{{t .Lang "paste.expiry_never"}}</option>
                 <option value="1h">{{t .Lang "paste.expiry_1h"}}</option>
                 <option value="1d">{{t .Lang "paste.expiry_1d"}}</option>
@@ -103,20 +137,31 @@
                 <option value="18m">{{t .Lang "paste.expiry_18m"}}</option>
                 <option value="1y">{{t .Lang "paste.expiry_1y"}}</option>
                 <option value="2y">{{t .Lang "paste.expiry_2y"}}</option>
+                {{end}}
               </select>
               <span id="expires-error" class="form-group-error" role="alert" hidden></span>
             </div>
             <div class="form-group">
               <label for="visibility" class="form-group-label">{{t .Lang "paste.visibility_label"}}</label>
-              <select id="visibility" name="visibility" class="input"
+              <select id="visibility" name="{{if .MicrobinCompat}}privacy{{else}}visibility{{end}}" class="input"
                   aria-describedby="visibility-error" aria-invalid="false">
-                <option value="0"{{if eq .DefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
-                <option value="1"{{if eq .DefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
+                <option value="{{if .MicrobinCompat}}public{{else}}0{{end}}"{{if eq .DefaultVisibility 0}} selected{{end}}>{{t .Lang "paste.visibility_public"}}</option>
+                <option value="{{if .MicrobinCompat}}unlisted{{else}}1{{end}}"{{if eq .DefaultVisibility 1}} selected{{end}}>{{t .Lang "paste.visibility_unlisted"}}</option>
               </select>
               <span id="visibility-error" class="form-group-error" role="alert" hidden></span>
             </div>
             <div class="form-group">
               <label for="burn_after" class="form-group-label">{{t .Lang "paste.burn_after_label"}}</label>
+              {{if .MicrobinCompat}}
+              <select id="burn_after" name="burn_after" class="input">
+                <option value="0">{{t .Lang "paste.burn_after_none"}}</option>
+                <option value="1">{{t .Lang "paste.burn_after_first"}}</option>
+                <option value="10">10</option>
+                <option value="100">100</option>
+                <option value="1000">1000</option>
+                <option value="10000">10000</option>
+              </select>
+              {{else}}
               <input
                 type="number"
                 id="burn_after"
@@ -129,17 +174,18 @@
                 aria-describedby="burn_after-error"
                 aria-invalid="false"
               >
+              {{end}}
               <span id="burn_after-error" class="form-group-error" role="alert" hidden></span>
             </div>
           </div>
-          {{if .OwnerTokenSaved}}
+          {{if and (not .MicrobinCompat) .OwnerTokenSaved}}
           <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
             <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
             <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
             <span class="badge badge-ok">{{t .Lang "preferences.token_saved_badge"}}</span>
             <p><a href="{{ path "/server/preferences/tokens" }}">{{t .Lang "preferences.token_manage"}}</a></p>
           </section>
-          {{else}}
+          {{else if not .MicrobinCompat}}
           <p class="form-group-help">{{t .Lang "preferences.token_create_notice"}}</p>
           {{end}}
           <div class="form-group">
@@ -161,8 +207,9 @@
             <input
               type="file"
               id="file-upload"
-              name="files"
+              name="{{if .MicrobinCompat}}file{{else}}files{{end}}"
               class="input"
+              {{if .MicrobinCompat}}multiple{{end}}
               aria-describedby="file-upload-hint file-upload-error"
               aria-invalid="false"
             >

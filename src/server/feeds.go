@@ -90,7 +90,7 @@ func (s *Server) publicFeedItems(r *http.Request) ([]atomEntry, time.Time, strin
 		if err != nil || p == nil || p.Visibility != 0 || p.BurnAfter > 0 || (p.ExpiresAt != nil && !p.ExpiresAt.After(time.Now())) {
 			continue
 		}
-		permalink := base + "/" + p.ID
+		permalink := base + "/pastes/" + p.ID
 		title := feedPlain(p.Title)
 		if title == "" {
 			title = p.ID

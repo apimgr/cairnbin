@@ -64,6 +64,10 @@ func (c *Handler) RootUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "content exceeds the maximum allowed size", http.StatusRequestEntityTooLarge)
 		return
 	}
+	if target == "lenpaste" {
+		c.LenRootCreate(w, r)
+		return
+	}
 	if file, _, err := r.FormFile("file"); err == nil {
 		defer func() { _ = file.Close() }()
 		body, _ := io.ReadAll(io.LimitReader(file, c.effectiveReadLimit()))
@@ -73,12 +77,12 @@ func (c *Handler) RootUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "content exceeds the maximum allowed size", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if v := r.FormValue("sprunge"); strings.TrimSpace(v) != "" {
-		c.sprungeRespond(w, r, v)
+	if r.PostForm.Has("sprunge") {
+		c.sprungeRespond(w, r, r.PostFormValue("sprunge"))
 		return
 	}
-	if v := r.FormValue("f:1"); strings.TrimSpace(v) != "" {
-		c.ixioRespond(w, r, v)
+	if r.PostForm.Has("f:1") {
+		c.ixioRespond(w, r, r.PostFormValue("f:1"))
 		return
 	}
 	// No distinguishing field was present. If the request arrived on a

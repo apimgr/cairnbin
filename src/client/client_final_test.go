@@ -296,8 +296,6 @@ func TestCLIConfig_AllFieldsSerialized(t *testing.T) {
 	cfg := cliConfig{}
 	cfg.Server.Primary = "https://test.example.com"
 	cfg.Update.Auto = true
-	cfg.Update.CheckInterval = "daily"
-	cfg.Update.Channel = "beta"
 	cfg.Display.Mode = "tui"
 	cfg.Auth.Token = "tok_test"
 	cfg.Auth.TokenFile = "/path/to/token"

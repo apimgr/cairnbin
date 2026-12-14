@@ -12,19 +12,19 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: docker-${{ gitea.ref }}
-  cancel-in-progress: ${{ gitea.ref == 'refs/heads/main' }}
+  group: docker-${{ forgejo.ref }}
+  cancel-in-progress: ${{ forgejo.ref == 'refs/heads/main' }}
 
 env:
   PROJECT_NAME: cairnbin
-  # Registry auto-detected from Gitea instance (works with self-hosted)
+  # Registry auto-detected from Forgejo instance (works with self-hosted)
   # Format: {gitea-server}/owner/repo -> extracts server for registry
-  IMAGE_NAME: ${{ gitea.repository }}
+  IMAGE_NAME: ${{ forgejo.repository }}
 
 jobs:
   build-standard:
     runs-on: ubuntu-26.04
-    if: gitea.event_name != 'schedule'
+    if: forgejo.event_name != 'schedule'
     permissions:
       contents: read
       packages: write
@@ -40,39 +40,39 @@ jobs:
 
       - name: Set registry from server URL
         run: |
-          # Extract registry from Gitea server URL (works with self-hosted)
+          # Extract registry from Forgejo server URL (works with self-hosted)
           # Example: https://git.example.com -> git.example.com
-          SERVER_URL="${{ gitea.server_url }}"
+          SERVER_URL="${{ forgejo.server_url }}"
           REGISTRY="${SERVER_URL#https://}"
           REGISTRY="${REGISTRY#http://}"
-          echo "REGISTRY=${REGISTRY}" >> $GITEA_ENV
+          echo "REGISTRY=${REGISTRY}" >> $FORGEJO_ENV
 
       - name: Log in to Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ gitea.actor }}
-          password: ${{ secrets.GITEA_TOKEN }}
+          username: ${{ forgejo.actor }}
+          password: ${{ secrets.FORGEJO_TOKEN }}
 
       - name: Set build info
         run: |
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
-          echo "YYMM=$(date +"%y%m")" >> $GITEA_ENV
-          if [[ "${{ gitea.ref }}" == refs/tags/* ]]; then
-            VERSION="${GITEA_REF_NAME}"
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
+          echo "YYMM=$(date +"%y%m")" >> $FORGEJO_ENV
+          if [[ "${{ forgejo.ref }}" == refs/tags/* ]]; then
+            VERSION="${FORGEJO_REF_NAME}"
             # Strip 'v' prefix
-            echo "VERSION=${VERSION#v}" >> $GITEA_ENV
-            echo "IS_TAG=true" >> $GITEA_ENV
-          elif [[ "${{ gitea.ref }}" == refs/heads/beta ]]; then
-            echo "VERSION=$(date -u +%Y%m%d%H%M%S)-beta" >> $GITEA_ENV
-            echo "IS_TAG=false" >> $GITEA_ENV
+            echo "VERSION=${VERSION#v}" >> $FORGEJO_ENV
+            echo "IS_TAG=true" >> $FORGEJO_ENV
+          elif [[ "${{ forgejo.ref }}" == refs/heads/beta ]]; then
+            echo "VERSION=$(date -u +%Y%m%d%H%M%S)-beta" >> $FORGEJO_ENV
+            echo "IS_TAG=false" >> $FORGEJO_ENV
           else
-            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
-            echo "IS_TAG=false" >> $GITEA_ENV
+            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
+            echo "IS_TAG=false" >> $FORGEJO_ENV
           fi
           BUILD_EPOCH=$(date -u +%s)
-          echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITEA_ENV
-          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITEA_ENV
+          echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $FORGEJO_ENV
+          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
 
       - name: Determine tags (standard)
         id: tags
@@ -87,12 +87,12 @@ jobs:
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
           else
             # Beta branch also gets beta tag
-            if [[ "${{ gitea.ref }}" == refs/heads/beta ]]; then
+            if [[ "${{ forgejo.ref }}" == refs/heads/beta ]]; then
               TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
             fi
           fi
 
-          echo "tags=$TAGS" >> $GITEA_OUTPUT
+          echo "tags=$TAGS" >> $FORGEJO_OUTPUT
 
       - name: Build and push (standard)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -117,9 +117,9 @@ jobs:
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.created=${{ env.BUILD_DATE }}
             org.opencontainers.image.revision=${{ env.COMMIT_ID }}
-            org.opencontainers.image.url=${{ gitea.server_url }}/${{ gitea.repository }}
-            org.opencontainers.image.source=${{ gitea.server_url }}/${{ gitea.repository }}
-            org.opencontainers.image.documentation=${{ gitea.server_url }}/${{ gitea.repository }}
+            org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
@@ -134,9 +134,9 @@ jobs:
             manifest:org.opencontainers.image.version=${{ env.VERSION }}
             manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
             manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
-            manifest:org.opencontainers.image.url=${{ gitea.server_url }}/${{ gitea.repository }}
-            manifest:org.opencontainers.image.source=${{ gitea.server_url }}/${{ gitea.repository }}
-            manifest:org.opencontainers.image.documentation=${{ gitea.server_url }}/${{ gitea.repository }}
+            manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.licenses=MIT
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git
@@ -150,7 +150,7 @@ jobs:
 
   build-devel:
     runs-on: ubuntu-26.04
-    if: (gitea.event_name == 'schedule' || gitea.event_name == 'workflow_dispatch' || gitea.event_name == 'push') && gitea.ref == 'refs/heads/main'
+    if: (forgejo.event_name == 'schedule' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'push') && forgejo.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
@@ -166,25 +166,25 @@ jobs:
 
       - name: Set registry from server URL
         run: |
-          SERVER_URL="${{ gitea.server_url }}"
+          SERVER_URL="${{ forgejo.server_url }}"
           REGISTRY="${SERVER_URL#https://}"
           REGISTRY="${REGISTRY#http://}"
-          echo "REGISTRY=${REGISTRY}" >> $GITEA_ENV
+          echo "REGISTRY=${REGISTRY}" >> $FORGEJO_ENV
 
       - name: Log in to Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ gitea.actor }}
-          password: ${{ secrets.GITEA_TOKEN }}
+          username: ${{ forgejo.actor }}
+          password: ${{ secrets.FORGEJO_TOKEN }}
 
       - name: Set build info
         run: |
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
-          echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
+          echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
           BUILD_EPOCH=$(date -u +%s)
-          echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITEA_ENV
-          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITEA_ENV
+          echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $FORGEJO_ENV
+          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
 
       - name: Build and push (devel)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -207,9 +207,9 @@ jobs:
             org.opencontainers.image.description=${{ env.PROJECT_NAME }} - development image (alpine, debug mode)
             org.opencontainers.image.created=${{ env.BUILD_DATE }}
             org.opencontainers.image.revision=${{ env.COMMIT_ID }}
-            org.opencontainers.image.url=${{ gitea.server_url }}/${{ gitea.repository }}
-            org.opencontainers.image.source=${{ gitea.server_url }}/${{ gitea.repository }}
-            org.opencontainers.image.documentation=${{ gitea.server_url }}/${{ gitea.repository }}
+            org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.schema-version=${{ env.VERSION }}
@@ -224,9 +224,9 @@ jobs:
             manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - development image (alpine, debug mode)
             manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
             manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
-            manifest:org.opencontainers.image.url=${{ gitea.server_url }}/${{ gitea.repository }}
-            manifest:org.opencontainers.image.source=${{ gitea.server_url }}/${{ gitea.repository }}
-            manifest:org.opencontainers.image.documentation=${{ gitea.server_url }}/${{ gitea.repository }}
+            manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.licenses=MIT
             manifest:org.opencontainers.image.version=${{ env.VERSION }}
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}

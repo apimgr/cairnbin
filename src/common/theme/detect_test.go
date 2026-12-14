@@ -14,19 +14,24 @@ func TestIsTerminalDarkTheme(t *testing.T) {
 	}{
 		// Empty value → default dark
 		{"empty", "", true},
-		// Well-known dark background codes (0-7)
+		// Dark background codes (0-6)
 		{"bg_0", "15;0", true},
 		{"bg_1", "15;1", true},
 		{"bg_2", "15;2", true},
-		{"bg_7", "15;7", true},
-		// Light background codes (8+)
+		{"bg_6", "15;6", true},
+		// Light background codes (7-15)
+		{"bg_7", "15;7", false},
 		{"bg_8", "0;8", false},
 		{"bg_15", "0;15", false},
 		// malformed: only one part → default dark
 		{"no_semicolon", "15", true},
 		// Three-part format: use last element
 		{"three_parts_dark", "15;0;0", true},
-		{"three_parts_light", "15;0;8", false},
+		{"three_parts_light", "15;0;7", false},
+		{"nonnumeric", "15;dark", true},
+		{"negative", "15;-1", true},
+		{"out_of_range", "15;16", true},
+		{"large_out_of_range", "15;99", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,6 +40,26 @@ func TestIsTerminalDarkTheme(t *testing.T) {
 			if got != tc.wantDark {
 				t.Errorf("isTerminalDarkTheme() with COLORFGBG=%q: got %v, want %v",
 					tc.colorfgbg, got, tc.wantDark)
+			}
+		})
+	}
+}
+
+func TestGetTerminalPaletteSystemUsesColorFGBG(t *testing.T) {
+	tests := []struct {
+		name      string
+		colorfgbg string
+		want      TerminalPalette
+	}{
+		{name: "dark", colorfgbg: "15;6", want: TerminalPaletteDark},
+		{name: "light", colorfgbg: "0;7", want: TerminalPaletteLight},
+		{name: "malformed defaults dark", colorfgbg: "15;unknown", want: TerminalPaletteDark},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("COLORFGBG", test.colorfgbg)
+			if got := GetTerminalPalette("system"); got != test.want {
+				t.Errorf("GetTerminalPalette(system) = %#v, want %#v", got, test.want)
 			}
 		})
 	}

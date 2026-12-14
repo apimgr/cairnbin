@@ -12,11 +12,34 @@ const (
 	VisibilityUnlisted = 1
 )
 
+// BlockType identifies whether an IP block comes from configuration or abuse detection.
+type BlockType string
+
+const (
+	BlockTypeTemporary BlockType = "temporary"
+	BlockTypePermanent BlockType = "permanent"
+)
+
+// IPBlock is the IP block model defined by AI.md PART 11.
+type IPBlock struct {
+	IP           string     `json:"ip"`
+	CIDR         string     `json:"cidr,omitempty"`
+	Type         BlockType  `json:"type"`
+	Reason       string     `json:"reason"`
+	BlockedAt    time.Time  `json:"blocked_at"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	OffenseCount int        `json:"offense_count"`
+	AutoBlocked  bool       `json:"auto_blocked"`
+}
+
 // Paste represents a stored paste/snippet.
 type Paste struct {
-	ID      string `json:"id"`
-	OwnerID string `json:"-"`
-	Title   string `json:"title"`
+	ID          string `json:"id"`
+	OwnerID     string `json:"-"`
+	Title       string `json:"title"`
+	Author      string `json:"-"`
+	AuthorEmail string `json:"-"`
+	AuthorURL   string `json:"-"`
 	// omitted in list views; redirect target URL when IsLink
 	Content string `json:"content,omitempty"`
 	// detected MIME type; empty = plain text

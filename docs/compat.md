@@ -56,12 +56,12 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
 | `GET https://pste.us/remove/{id}` | Render Cairnbin's owner-token deletion confirmation page; GET does not delete the paste |
-| `POST https://pste.us/remove/{id}` | Cairnbin's normal not-found response (password deletion is unsupported) |
+| `POST https://pste.us/remove/{id}` | Cairnbin's native owner-token delete action; this is not a MicroBin password-delete adapter |
 
 Routes that Cairnbin does not implement return Cairnbin's normal not-found
 response. The native paste view and deletion form are at `/pastes/{id}` and
 `/pastes/{id}/delete`. The complete method-by-method route inventory is in
-[`IDEA.md`](../IDEA.md#microbin-route-compatibility-inventory).
+[`IDEA.md`](https://github.com/apimgr/cairnbin/blob/main/IDEA.md#microbin-route-compatibility-inventory).
 
 ## lenpaste Routes
 
@@ -69,7 +69,7 @@ response. The native paste view and deletion form are at `/pastes/{id}` and
 |-------|----------|
 | `POST https://pste.us/` on `lp.`/`lenpaste.` Host | Lenpaste form create (`title`, `body`, `syntax`, `expiration`, `oneUse`, `lineEnd`, `author`, `authorEmail`, `authorURL`); responds with 302 and `Location: /{id}` |
 | `POST https://pste.us/` on curl-upload Host or with a recognized upload field | Dispatch to the sprunge, ix.io, 0x0.st, or Termbin-compatible upload handler |
-| `GET https://pste.us/{status}` on `mb.` host | Render the MicroBin create page with the path segment as status, regardless of whether it is a paste ID |
+| `GET https://pste.us/{status}` on `mb.` host | Use Cairnbin's normal paste-page behavior; an unknown paste ID receives the regular not-found page |
 | `GET https://pste.us/{id}` on `pb.` or `lp.` host | View an existing paste ID |
 | `GET https://pste.us/raw/{id}` | Raw text |
 | `GET https://pste.us/dl/{id}` | Download |
@@ -77,9 +77,7 @@ response. The native paste view and deletion form are at `/pastes/{id}` and
 | `POST https://pste.us/api/v1/new` | Create paste (form: `title`, `body`, `syntax`, `expiration` seconds, `oneUse`, `lineEnd`, `author`, `authorEmail`, `authorURL`); returns `id`, `createTime`, and `deleteTime` — `curl -q -LSsf -d "body=Hello&expiration=86400" https://pste.us/api/v1/new` |
 | `GET https://pste.us/api/v1/get?id=` | Get the target paste record JSON; one-use bodies require `openOneUse=true` |
 | `GET https://pste.us/api/v1/getServerInfo` | Server info JSON |
-| `GET https://pste.us/api/v1/` | The target returns JSON 404, but Cairnbin's fixed API-root route receives the request after trailing-slash normalization. |
-| `GET https://pste.us/about` | Redirect to `/server/about` |
-| `GET https://pste.us/emb_help/` | Redirect to `/server/help` |
+| `GET https://pste.us/api/v1/` | Cairnbin's fixed API-root route redirects to `/api/v1`; the Lenpaste JSON not-found response is unsupported at this path |
 
 ## stikked Routes
 
@@ -98,9 +96,11 @@ response. The native paste view and deletion form are at `/pastes/{id}` and
 | `GET https://pste.us/documents/{id}` | Responds `{"key": "{id}", "data": "..."}` |
 | `HEAD https://pste.us/documents/{id}` | Returns the document response headers without a body |
 
-`GET /raw/{id}` is shared by the raw-content compatibility routes. The native
-raw page is at `/pastes/{id}/raw`; see the IDEA collision table for differences
-in error bodies across targets.
+`GET /raw/{id}` is shared by the raw-content routes. The effective Host selects
+the handler: Haste returns its JSON not-found response, MicroBin returns its
+HTML not-found response, and other compatibility hosts use Cairnbin's native
+raw response contract. `Accept` and `User-Agent` do not select the target. The
+native raw page is at `/pastes/{id}/raw`.
 
 The target default key length is 10; create bodies are capped at 400,000 characters.
 

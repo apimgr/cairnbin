@@ -292,7 +292,7 @@ type PrivacyConfig struct {
 	Consent    ConsentConfig    `yaml:"consent"`
 	Cookies    CookieCategories `yaml:"cookies"`
 	ThirdParty ThirdPartyConfig `yaml:"third_party"`
-	Content    PrivacyContent   `yaml:"content"`
+	Content    PrivacyContent   `yaml:"-"`
 }
 
 // DataPolicy controls data-handling disclosure and CCPA applicability (PART 31).
@@ -325,8 +325,6 @@ type ConsentConfig struct {
 	// ShowUntilAcknowledged keeps the banner on every frontend page until the
 	// visitor accepts or declines.
 	ShowUntilAcknowledged bool `yaml:"show_until_acknowledged"`
-	// DefaultEnabled selects the opt-out model: non-essential cookies default on.
-	DefaultEnabled bool `yaml:"default_enabled"`
 	// Message is shown when Data.Sold is false.
 	Message string `yaml:"message"`
 	// MessageIfSold is shown when Data.Sold is true.
@@ -354,24 +352,10 @@ type ConsentButtons struct {
 	Accept  string `yaml:"accept"`
 }
 
-// CookieCategories groups the three cookie tiers shown in the preferences UI.
+// CookieCategories controls which optional cookie categories are offered.
 type CookieCategories struct {
-	Essential   CookieCategory  `yaml:"essential"`
-	Preferences CookieCategory  `yaml:"preferences"`
-	Analytics   AnalyticsCookie `yaml:"analytics"`
-}
-
-// CookieCategory is a single cookie tier: whether it is on and its description.
-type CookieCategory struct {
-	Enabled     bool   `yaml:"enabled"`
-	Description string `yaml:"description"`
-}
-
-// AnalyticsCookie extends CookieCategory with sold/not-sold description suffixes.
-type AnalyticsCookie struct {
-	CookieCategory           `yaml:",inline"`
-	DescriptionSuffixNotSold string `yaml:"description_suffix_not_sold"`
-	DescriptionSuffixSold    string `yaml:"description_suffix_sold"`
+	PreferencesEnabled bool `yaml:"preferences_enabled"`
+	AnalyticsEnabled   bool `yaml:"analytics_enabled"`
 }
 
 // ThirdPartyConfig lists third-party services that receive data. Analytics
@@ -414,16 +398,6 @@ func (p *PrivacyConfig) GetConsentMessage() string {
 		return p.Consent.MessageIfSold
 	}
 	return p.Consent.Message
-}
-
-// GetAnalyticsDescription returns the analytics cookie description with the
-// sold/not-sold suffix appended.
-func (p *PrivacyConfig) GetAnalyticsDescription() string {
-	base := p.Cookies.Analytics.Description
-	if p.Data.Sold {
-		return strings.TrimSpace(base + " " + p.Cookies.Analytics.DescriptionSuffixSold)
-	}
-	return strings.TrimSpace(base + " " + p.Cookies.Analytics.DescriptionSuffixNotSold)
 }
 
 // GetDataUsageContent returns the data-usage Markdown matching the sold setting.
@@ -1040,23 +1014,6 @@ type FooterConfig struct {
 	CustomHTML string `yaml:"custom_html"`
 }
 
-// RequestFloodConfig tunes request-flood detection.
-type RequestFloodConfig struct {
-	Multiplier    int    `yaml:"multiplier"`
-	BlockDuration string `yaml:"block_duration"`
-}
-
-// AbuseDetectionConfig configures automated abuse detection (PART 11).
-type AbuseDetectionConfig struct {
-	// RequestFlood triggers when one IP sends more than Multiplier times the
-	// read rate limit within a minute.
-	RequestFlood RequestFloodConfig `yaml:"request_flood"`
-	// AutoBlockIP blocks a flooding IP for RequestFlood.BlockDuration.
-	AutoBlockIP bool `yaml:"auto_block_ip"`
-	// AutoAlert emails the operator when an IP is auto-blocked.
-	AutoAlert bool `yaml:"auto_alert"`
-}
-
 // CompressionConfig controls response compression (PART 12).
 type CompressionConfig struct {
 	Enabled bool `yaml:"enabled"`
@@ -1451,8 +1408,8 @@ func (d DebugConfig) MaxBodyLogBytes() int {
 }
 
 // ServerSecurityConfig is the server.security block (AI.md PART 11): at-rest
-// encryption key, IP allow/block lists, abuse detection and the downloaded
-// blocklist sources, and security reports. CVE and Trivy database settings
+// encryption key, IP allow/block lists, downloaded blocklist sources, and
+// security reports. CVE and Trivy database settings
 // live in the top-level data section. Security.txt fields stay in web.security.
 type ServerSecurityConfig struct {
 	// EncryptionKey is the 32-byte AES-256-GCM key (hex-encoded) used for at-rest
@@ -1467,8 +1424,6 @@ type ServerSecurityConfig struct {
 	// BlockedIPs are permanent blocks (IP or CIDR): config-file entries only,
 	// released manually by removing the entry (PART 11 "IP Block Management").
 	BlockedIPs []string `yaml:"blocked_ips"`
-	// AbuseDetection configures automatic detection and temporary IP blocking.
-	AbuseDetection AbuseDetectionConfig `yaml:"abuse_detection"`
 	// Blocklists configures IP/domain blocklist sources downloaded daily by the
 	// scheduler into {data_dir}/security/blocklists/ (PART 18/19).
 	Blocklists BlocklistsConfig      `yaml:"blocklists"`
@@ -2025,11 +1980,6 @@ func DefaultConfig() *Config {
 				// auto-generated on first run
 				EncryptionKey:        "",
 				EncryptionKeyVersion: "v1",
-				AbuseDetection: AbuseDetectionConfig{
-					RequestFlood: RequestFloodConfig{Multiplier: 10, BlockDuration: "1h"},
-					AutoBlockIP:  true,
-					AutoAlert:    true,
-				},
 				Blocklists: BlocklistsConfig{
 					Enabled:      true,
 					ExtraSources: []BlocklistSource{},
@@ -2418,7 +2368,6 @@ func DefaultConfig() *Config {
 				},
 				Consent: ConsentConfig{
 					ShowUntilAcknowledged: true,
-					DefaultEnabled:        true,
 					Message:               "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold.",
 					MessageIfSold:         "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data may be shared with or sold to third parties as described in our Privacy Policy.",
 					Policy: ConsentPolicyLink{
@@ -2434,24 +2383,7 @@ func DefaultConfig() *Config {
 					ShowPreferences: true,
 					PreferencesText: "Manage Preferences",
 				},
-				Cookies: CookieCategories{
-					Essential: CookieCategory{
-						Enabled:     true,
-						Description: "Required for the site to function. Includes security tokens (CSRF) and site preferences. These cookies are strictly necessary and cannot be disabled.",
-					},
-					Preferences: CookieCategory{
-						Enabled:     true,
-						Description: "Remember your settings such as theme (dark/light), language, and UI preferences. Disabling will reset to defaults on each visit.",
-					},
-					Analytics: AnalyticsCookie{
-						CookieCategory: CookieCategory{
-							Enabled:     true,
-							Description: "Help us understand how visitors use our site to improve the experience.",
-						},
-						DescriptionSuffixNotSold: "Analytics data is anonymized and never sold.",
-						DescriptionSuffixSold:    "Analytics data may be shared with third parties.",
-					},
-				},
+				Cookies: CookieCategories{PreferencesEnabled: true, AnalyticsEnabled: true},
 				ThirdParty: ThirdPartyConfig{
 					Services: []ThirdPartyService{},
 				},
@@ -4103,15 +4035,6 @@ func Validate(cfg *Config) {
 		log.Printf("[config] WARNING: invalid security.reports.retention_days %d, using default %d", cfg.Server.Security.Reports.RetentionDays, d.Server.Security.Reports.RetentionDays)
 		cfg.Server.Security.Reports.RetentionDays = d.Server.Security.Reports.RetentionDays
 	}
-	ad := &cfg.Server.Security.AbuseDetection.RequestFlood
-	if ad.Multiplier < 1 {
-		log.Printf("[config] WARNING: invalid abuse_detection.request_flood.multiplier %d, using default 10", ad.Multiplier)
-		ad.Multiplier = 10
-	}
-	if dur, err := time.ParseDuration(ad.BlockDuration); err != nil || dur <= 0 {
-		log.Printf("[config] WARNING: invalid abuse_detection.request_flood.block_duration %q, using default 1h", ad.BlockDuration)
-		ad.BlockDuration = "1h"
-	}
 
 	// Database driver aliases normalize to their canonical form (AI.md 7722):
 	// sqlite/sqlite2/sqlite3 -> sqlite; libsql/turso -> libsql.
@@ -4459,8 +4382,6 @@ func Validate(cfg *Config) {
 			cfg.Server.Privacy.Consent.Position, d.Server.Privacy.Consent.Position)
 		cfg.Server.Privacy.Consent.Position = d.Server.Privacy.Consent.Position
 	}
-	// Essential cookies are strictly necessary and cannot be disabled.
-	cfg.Server.Privacy.Cookies.Essential.Enabled = true
 	// Fall back to default text for any blank consent-banner field.
 	for _, pair := range []struct {
 		val *string
@@ -7041,7 +6962,7 @@ func removeLegacyRateLimitEnabled(doc map[string]any) bool {
 // legacyWebSecurityMoves lists the web.security keys that AI.md PART 11 places
 // under server.security.
 var legacyWebSecurityMoves = []string{
-	"encryption_key", "allowlist", "blocked_ips", "abuse_detection", "blocklists", "cve", "trivy",
+	"encryption_key", "allowlist", "blocked_ips", "blocklists", "cve", "trivy",
 }
 
 // migrateWebSecurityKeys moves legacy web.security.<key> values to

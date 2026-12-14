@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -69,17 +70,15 @@ func isTerminalDarkTheme() bool {
 		// default to dark
 		return true
 	}
-	// Format: "fg;bg" where bg < 8 typically means dark background
+	// Format: foreground and background indices separated by semicolons.
 	parts := strings.Split(colorfgbg, ";")
 	if len(parts) < 2 {
 		return true
 	}
 	bg := strings.TrimSpace(parts[len(parts)-1])
-	// Common dark background colors: 0-7
-	switch bg {
-	case "0", "1", "2", "3", "4", "5", "6", "7":
+	index, err := strconv.Atoi(bg)
+	if err != nil || index < 0 || index > 15 {
 		return true
-	default:
-		return false
 	}
+	return index <= 6
 }

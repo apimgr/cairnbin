@@ -11,10 +11,8 @@ package compat
 //   - PastebinPost/delete: success with valid token, rejection with wrong token
 //   - PastebinPost/list: paste with non-nil ExpiresAt (expireDate branch)
 //   - LenGet: expired paste, oneUse body-withheld, oneUse burn-on-open, ExpiresAt → deleteTime
-//   - LenRemove: wrong deleteToken → 404
-//   - StikkedJSON: expired paste
 //   - HastebinGet: expired paste
-//   - DpasteCreate: "syntax" fallback, "filename" fallback, positive "expires"
+//   - DpasteCreate: documented positive "expiry_days" value sets an Expires header
 //   - sprungeRespond: empty content (400)
 //   - zeroXRespond: non-zero expires (X-Token header)
 //   - expiryUnix: nil input → 0; non-nil input → Unix timestamp
@@ -264,37 +262,6 @@ func TestCompatCoverage(t *testing.T) {
 		}
 	})
 
-	// ── LenRemove: wrong token → 404 ─────────────────────────────────────────
-	t.Run("LenRemove_InvalidToken", func(t *testing.T) {
-		id, _ := seedPaste(t, ch.ph, "remove me")
-
-		req := httptest.NewRequest(http.MethodDelete,
-			"/api/remove?id="+id+"&deleteToken=totally-wrong-token", nil)
-		rr := httptest.NewRecorder()
-		ch.LenRemove(rr, req)
-
-		if rr.Code != http.StatusNotFound {
-			t.Fatalf("status: got %d, want 404", rr.Code)
-		}
-	})
-
-	// ── StikkedJSON: expired paste → 404 + deletion ───────────────────────────
-	t.Run("StikkedJSON_ExpiredPaste", func(t *testing.T) {
-		id := seedExpiredPaste(t, ch.ph, "stikked expired content")
-
-		req := withID(httptest.NewRequest(http.MethodGet, "/api/paste/"+id, nil), id)
-		rr := httptest.NewRecorder()
-		ch.StikkedJSON(rr, req)
-
-		if rr.Code != http.StatusNotFound {
-			t.Fatalf("status: got %d, want 404", rr.Code)
-		}
-		paste, _ := db.GetPasteByID(id)
-		if paste != nil {
-			t.Error("StikkedJSON should delete an expired paste from the DB")
-		}
-	})
-
 	// ── HastebinGet: expired paste → 404 + deletion ───────────────────────────
 	t.Run("HastebinGet_ExpiredPaste", func(t *testing.T) {
 		id := seedExpiredPaste(t, ch.ph, "hastebin expired content")
@@ -312,59 +279,15 @@ func TestCompatCoverage(t *testing.T) {
 		}
 	})
 
-	// ── DpasteCreate: "syntax" field used when "lexer" is absent ─────────────
-	t.Run("DpasteCreate_SyntaxFieldFallback", func(t *testing.T) {
-		form := url.Values{"content": {"print('hi')"}, "syntax": {"python"}, "format": {"json"}}
-		req := httptest.NewRequest(http.MethodPost, "/api/",
-			strings.NewReader(form.Encode()))
+	// ── DpasteCreate: documented expiry_days field sets an expiry header ───────
+	t.Run("DpasteCreate_WithExpiryDays", func(t *testing.T) {
+		form := url.Values{"content": {"expires in one day"}, "expiry_days": {"1"}}
+		req := httptest.NewRequest(http.MethodPost, "/api/v2/", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rr := httptest.NewRecorder()
 		ch.DpasteCreate(rr, req)
-
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status: got %d, want 200\nbody: %s", rr.Code, rr.Body.String())
-		}
-		var resp map[string]string
-		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if resp["lexer"] != "python" {
-			t.Errorf("lexer: got %q, want %q", resp["lexer"], "python")
-		}
-	})
-
-	// ── DpasteCreate: "filename" field used when both "lexer" and "syntax" absent
-	t.Run("DpasteCreate_FilenameFieldFallback", func(t *testing.T) {
-		form := url.Values{"content": {"#!/bin/bash\necho hi"}, "filename": {"script.sh"}, "format": {"json"}}
-		req := httptest.NewRequest(http.MethodPost, "/api/",
-			strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rr := httptest.NewRecorder()
-		ch.DpasteCreate(rr, req)
-
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status: got %d, want 200\nbody: %s", rr.Code, rr.Body.String())
-		}
-		var resp map[string]string
-		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if resp["lexer"] != "script.sh" {
-			t.Errorf("lexer: got %q, want %q", resp["lexer"], "script.sh")
-		}
-	})
-
-	// ── DpasteCreate: positive "expires" value sets a future ExpiresAt ────────
-	t.Run("DpasteCreate_WithExpires", func(t *testing.T) {
-		form := url.Values{"content": {"expires in 7 days"}, "expires": {"7"}}
-		req := httptest.NewRequest(http.MethodPost, "/api/",
-			strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rr := httptest.NewRecorder()
-		ch.DpasteCreate(rr, req)
-
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status: got %d, want 200\nbody: %s", rr.Code, rr.Body.String())
+		if rr.Code != http.StatusCreated || rr.Header().Get("Expires") == "" {
+			t.Fatalf("response = (%d, %q), want 201 with Expires header", rr.Code, rr.Header().Get("Expires"))
 		}
 	})
 

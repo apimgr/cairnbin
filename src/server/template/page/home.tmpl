@@ -25,10 +25,17 @@
             {{$section := .}}
             {{range .Items}}
             <li class="hub-item">
+              {{if .URL}}
               <a class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}" href="{{.URL}}">
                 <span class="hub-title">{{.Label}}</span>
                 {{if .Description}}<span class="hub-desc">{{.Description}}</span>{{end}}
               </a>
+              {{else}}
+              <div class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}">
+                <span class="hub-title">{{.Label}}</span>
+                {{if .Description}}<span class="hub-desc">{{.Description}}</span>{{end}}
+              </div>
+              {{end}}
             </li>
             {{end}}
           </ul>

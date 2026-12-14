@@ -1,167 +1,51 @@
 package main
 
 import (
-	"reflect"
+	"bytes"
 	"strings"
 	"testing"
 )
 
-func TestResolveOutputFormat(t *testing.T) {
-	for _, tc := range []struct {
-		output string
-		json   bool
-		want   string
+func TestFormatCLIOutput(t *testing.T) {
+	tests := []struct {
+		name     string
+		color    string
+		enabled  bool
+		want     string
+		wantANSI bool
 	}{
-		{"yaml", false, "yaml"},
-		{"csv", false, "csv"},
-		{"table", false, "table"},
-		{"plain", false, "plain"},
-		{"", true, "json"},
-		{"json", false, "json"},
-	} {
-		if got := resolveOutputFormat(tc.json, tc.output); got != tc.want {
-			t.Errorf("resolveOutputFormat(%q, %v) = %q, want %q", tc.output, tc.json, got, tc.want)
-		}
+		{name: "colored success", color: "10", enabled: true, want: "\x1b[38;5;10mPaste created\x1b[0m", wantANSI: true},
+		{name: "plain output", color: "10", enabled: false, want: "Paste created"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := formatCLIOutput("Paste created", test.color, test.enabled)
+			if got != test.want {
+				t.Fatalf("formatCLIOutput() = %q, want %q", got, test.want)
+			}
+			if strings.Contains(got, "\x1b[") != test.wantANSI {
+				t.Errorf("ANSI presence = %t, want %t", strings.Contains(got, "\x1b["), test.wantANSI)
+			}
+		})
 	}
 }
 
-func TestSilentAutoUpdate(t *testing.T) {
-	var cfg cliConfig
-	cfg.Update.Auto = true
-	for _, tc := range []struct {
-		action      string
-		interactive bool
-		want        bool
-	}{
-		{action: "yes", want: true},
-		{action: "yes", interactive: true},
-		{action: "check"},
-	} {
-		if got := silentAutoUpdate(cfg, tc.action, tc.interactive); got != tc.want {
-			t.Errorf("silentAutoUpdate(auto=true, %q, interactive=%t) = %t, want %t", tc.action, tc.interactive, got, tc.want)
-		}
+func TestWriteCLIOutputAndErrorStreams(t *testing.T) {
+	var stdout bytes.Buffer
+	writeCLIOutput(&stdout, formatCLIOutput("Paste created", "10", true))
+	if got, want := stdout.String(), "\x1b[38;5;10mPaste created\x1b[0m\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
 	}
-	cfg.Update.Auto = false
-	if silentAutoUpdate(cfg, "yes", false) {
-		t.Error("silentAutoUpdate() enabled with update.auto=false")
-	}
-}
 
-func TestShouldAutoUpdateCLI(t *testing.T) {
-	var cfg cliConfig
-	cfg.Update.Auto = true
-	if !shouldAutoUpdateCLI(cfg, false) {
-		t.Fatal("update.auto should consent to a non-interactive update")
+	var stderr bytes.Buffer
+	writeCLIError(&stderr, "Error: request failed", "9", false)
+	if got, want := stderr.String(), "Error: request failed\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if shouldAutoUpdateCLI(cfg, true) {
-		t.Fatal("interactive runs must prompt instead of auto-updating")
-	}
-	cfg.Update.Auto = false
-	if shouldAutoUpdateCLI(cfg, false) {
-		t.Fatal("disabled update.auto must not auto-update")
-	}
-}
 
-func TestIsAffirmativeUpdateAnswer(t *testing.T) {
-	for _, answer := range []string{"y", "YES", " s ", "sí", "o", "oui", "j", "ja", "はい", "是", "نعم"} {
-		if !isAffirmativeUpdateAnswer(answer) {
-			t.Errorf("%q should be an affirmative update response", answer)
-		}
-	}
-	for _, answer := range []string{"", "n", "no", "nope"} {
-		if isAffirmativeUpdateAnswer(answer) {
-			t.Errorf("%q should not be an affirmative update response", answer)
-		}
-	}
-}
-
-func TestApplyCLIConfigEnvOverrides(t *testing.T) {
-	var cfg cliConfig
-	cfg.Output.Format = "table"
-	cfg.Output.Pager = "auto"
-	cfg.Defaults.Public = "unlisted"
-	cfg.Cache.TTL = "5m"
-	t.Setenv("CAIRNBIN_FORMAT", "yaml")
-	t.Setenv("CAIRNBIN_OUTPUT_PAGER", "never")
-	t.Setenv("CAIRNBIN_PUBLIC", "public")
-	t.Setenv("CAIRNBIN_CACHE_TTL", "30s")
-
-	got := applyCLIConfigEnv(cfg)
-	if got.Output.Format != "yaml" || got.Output.Pager != "never" || got.Defaults.Public != "public" || got.Cache.TTL != "30s" {
-		t.Fatalf("environment overrides were not applied: %+v", got)
-	}
-}
-
-func TestShouldUsePager(t *testing.T) {
-	longOutput := []byte(strings.Repeat("line\n", 25))
-	for _, tc := range []struct {
-		mode     string
-		terminal bool
-		content  []byte
-		want     bool
-	}{
-		{mode: "always", content: []byte("short"), want: true},
-		{mode: "never", terminal: true, content: longOutput},
-		{mode: "auto", content: longOutput},
-		{mode: "auto", terminal: true, content: []byte("short")},
-		{mode: "auto", terminal: true, content: longOutput, want: true},
-	} {
-		if got := shouldUsePager(tc.mode, tc.terminal, tc.content); got != tc.want {
-			t.Errorf("shouldUsePager(%q, terminal=%t, bytes=%d) = %t, want %t", tc.mode, tc.terminal, len(tc.content), got, tc.want)
-		}
-	}
-}
-
-func TestReorderCommandArgs(t *testing.T) {
-	got := reorderCommandArgs([]string{"notes.txt", "--lang", "go", "--output=csv", "--title", "Example"}, "--lang", "--output", "--title")
-	want := []string{"--lang", "go", "--output=csv", "--title", "Example", "notes.txt"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("reorderCommandArgs() = %#v, want %#v", got, want)
-	}
-}
-
-func TestNormalizeExpiry(t *testing.T) {
-	for _, tc := range []struct{ input, want string }{
-		{"never", "never"},
-		{"disabled", "never"},
-		{"off", "never"},
-		{"0", "never"},
-		{"1h", "1h"},
-		{"18m", "18m"},
-		{"3600", "3600"},
-	} {
-		got, err := normalizeExpiry(tc.input)
-		if err != nil || got != tc.want {
-			t.Errorf("normalizeExpiry(%q) = %q, %v; want %q", tc.input, got, err, tc.want)
-		}
-	}
-	for _, value := range []string{"0.5", "-1", "24h", "invalid"} {
-		if _, err := normalizeExpiry(value); err == nil {
-			t.Errorf("normalizeExpiry(%q) unexpectedly succeeded", value)
-		}
-	}
-}
-
-func TestParseVisibility(t *testing.T) {
-	for _, tc := range []struct {
-		input string
-		want  int
-	}{
-		{"public", 0},
-		{"yes", 0},
-		{"on", 0},
-		{"1", 0},
-		{"unlisted", 1},
-		{"no", 1},
-		{"off", 1},
-		{"0", 1},
-	} {
-		got, err := parseVisibility(tc.input)
-		if err != nil || got != tc.want {
-			t.Errorf("parseVisibility(%q) = %d, %v; want %d", tc.input, got, err, tc.want)
-		}
-	}
-	if _, err := parseVisibility("private"); err == nil {
-		t.Error("private visibility unexpectedly accepted")
+	stderr.Reset()
+	writeCLIError(&stderr, "Error: request failed", "9", true)
+	if got, want := stderr.String(), "\x1b[38;5;9mError: request failed\x1b[0m\n"; got != want {
+		t.Errorf("colored stderr = %q, want %q", got, want)
 	}
 }

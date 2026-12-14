@@ -55,6 +55,7 @@ type Snapshot struct {
 	Since              time.Time
 	Duration           time.Duration
 	SelfHealingEnabled bool
+	Exhausted          bool
 	Attempts           int
 	LastAttempt        time.Time
 	NextAttempt        time.Time
@@ -186,15 +187,21 @@ func (m *Monitor) Snapshot() Snapshot {
 }
 
 func (m *Monitor) snapshotLocked() Snapshot {
+	exhausted := m.selfHealing && m.maxAttempts > 0 && m.attempts >= m.maxAttempts
+	nextAttempt := m.nextAttempt
+	if exhausted || m.attempts == 0 {
+		nextAttempt = time.Time{}
+	}
 	return Snapshot{
 		State:              m.state,
 		Reason:             m.reason,
 		Message:            m.message,
 		Since:              m.since,
 		SelfHealingEnabled: m.selfHealing,
+		Exhausted:          exhausted,
 		Attempts:           m.attempts,
 		LastAttempt:        m.lastAttempt,
-		NextAttempt:        m.nextAttempt,
+		NextAttempt:        nextAttempt,
 		RetryInterval:      m.retryInterval,
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,51 @@ import (
 // `cairnbin_pref_*` cookie round-trips automatically without a second
 // storage mechanism ever being invented (AI.md 23498-23501).
 const prefCookiePrefix = "cairnbin_pref_"
+
+type originalCookieHeaderKey struct{}
+
+func isPreferenceCookieName(name string) bool {
+	return name == "theme" || name == i18n.CookieName() || strings.HasPrefix(name, prefCookiePrefix)
+}
+
+func originalRequestCookies(r *http.Request) []*http.Cookie {
+	headerValues, ok := r.Context().Value(originalCookieHeaderKey{}).([]string)
+	if !ok {
+		return r.Cookies()
+	}
+	original := r.Clone(r.Context())
+	original.Header = r.Header.Clone()
+	original.Header.Del("Cookie")
+	for _, value := range headerValues {
+		original.Header.Add("Cookie", value)
+	}
+	return original.Cookies()
+}
+
+// preferenceCookieReadMiddleware removes stored preference cookies from the
+// request view unless the visitor accepted the category and no honored privacy
+// signal blocks it. The original header remains available to reset and
+// withdrawal handlers so they can expire those cookies.
+func (s *Server) preferenceCookieReadMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.preferenceCookiesAllowed(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		originalHeaders := append([]string(nil), r.Header.Values("Cookie")...)
+		ctx := context.WithValue(r.Context(), originalCookieHeaderKey{}, originalHeaders)
+		filtered := r.Clone(ctx)
+		filtered.Header = r.Header.Clone()
+		filtered.Header.Del("Cookie")
+		for _, cookie := range r.Cookies() {
+			if isPreferenceCookieName(cookie.Name) {
+				continue
+			}
+			filtered.Header.Add("Cookie", cookie.Name+"="+cookie.Value)
+		}
+		next.ServeHTTP(w, filtered)
+	})
+}
 
 // Concrete cairnbin_pref_* keys (AI.md 23485 "Client-Side Preferences"):
 // the /pastes recents list's sort column, sort direction, and page size.
@@ -140,10 +186,10 @@ func parseAppPref(name, value string) (key string, val string, ok bool) {
 const prefCookieMaxAge = 365 * 24 * 60 * 60
 
 // setPreferenceCookie writes a guest preference cookie with the attributes
-// the sync contract fixes: Path=/, Max-Age=31536000, SameSite=Lax, not
-// HttpOnly, no Domain, Secure whenever the resolved request scheme is https.
+// the sync contract fixes: Path=/, Max-Age=31536000, SameSite=Lax, HttpOnly,
+// no Domain, Secure whenever the resolved request scheme is https.
 func (s *Server) setPreferenceCookie(w http.ResponseWriter, r *http.Request, name, value string) {
-	if !preferenceCookiesAllowed(r) {
+	if !s.preferenceCookiesAllowed(r) {
 		return
 	}
 	if name == "lang" {
@@ -154,7 +200,7 @@ func (s *Server) setPreferenceCookie(w http.ResponseWriter, r *http.Request, nam
 		Value:    value,
 		Path:     "/",
 		MaxAge:   prefCookieMaxAge,
-		HttpOnly: false,
+		HttpOnly: true,
 		Secure:   s.cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
@@ -164,7 +210,10 @@ func (s *Server) setPreferenceCookie(w http.ResponseWriter, r *http.Request, nam
 // visitor has recorded a cookie_consent choice that declines the preferences
 // category, theme, lang and cairnbin_pref_* cookies are never written. On a
 // first visit, these cookies wait until the visitor records a choice.
-func preferenceCookiesAllowed(r *http.Request) bool {
+func (s *Server) preferenceCookiesAllowed(r *http.Request) bool {
+	if !s.liveCfg().Server.Privacy.Cookies.PreferencesEnabled {
+		return false
+	}
 	st, ok := priorConsentState(r)
 	return ok && st.Preferences && !privacyOptOut(r)
 }
@@ -172,13 +221,16 @@ func preferenceCookiesAllowed(r *http.Request) bool {
 // preferenceConsentMissing reports whether the visitor has accepted the
 // Preferences cookie category. Privacy signals are separate because they can
 // block writes even after this category was accepted.
-func preferenceConsentMissing(r *http.Request) bool {
+func (s *Server) preferenceConsentMissing(r *http.Request) bool {
+	if !s.liveCfg().Server.Privacy.Cookies.PreferencesEnabled {
+		return true
+	}
 	st, ok := priorConsentState(r)
 	return !ok || !st.Preferences
 }
 
-func addPreferencesConsentRequired(data map[string]interface{}, r *http.Request, applied, blocked []string) {
-	if len(applied) == 0 && len(blocked) > 0 && preferenceConsentMissing(r) {
+func (s *Server) addPreferencesConsentRequired(data map[string]interface{}, r *http.Request, applied, blocked []string) {
+	if len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(r) {
 		data["consent_required"] = true
 	}
 }
@@ -392,7 +444,7 @@ func (s *Server) handlePreferencesSyncPost(w http.ResponseWriter, r *http.Reques
 	valid, _, _ := validateGuestPrefs(merged)
 	applied, blocked := s.applyGuestPrefs(w, r, valid)
 	dest := s.prefRedirectDest(r, r.PostFormValue("redirect"), "/server/preferences/sync")
-	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && preferenceConsentMissing(r))
+	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(r))
 	prefSeeOther(w, dest)
 }
 
@@ -434,12 +486,12 @@ func (s *Server) handlePreferencesImport(w http.ResponseWriter, r *http.Request)
 		data := prefsJSON(theme, lang, prefs)
 		data["applied"] = applied
 		data["ignored"] = ignored
-		addPreferencesConsentRequired(data, r, applied, blocked)
+		s.addPreferencesConsentRequired(data, r, applied, blocked)
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "data": data})
 		return
 	}
 	dest := s.prefRedirectDest(r, q.Get("redirect"), "/")
-	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && preferenceConsentMissing(r))
+	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(r))
 	prefSeeOther(w, dest)
 }
 
@@ -495,6 +547,6 @@ func (s *Server) handlePreferencesSetAPI(w http.ResponseWriter, r *http.Request)
 	data := prefsJSON(theme, lang, prefs)
 	data["applied"] = applied
 	data["ignored"] = ignored
-	addPreferencesConsentRequired(data, r, applied, blocked)
+	s.addPreferencesConsentRequired(data, r, applied, blocked)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "data": data})
 }

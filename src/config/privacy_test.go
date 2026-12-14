@@ -23,8 +23,8 @@ func TestPrivacyDefaults(t *testing.T) {
 	if len(p.Data.Sharing) != 3 {
 		t.Errorf("Data.Sharing: got %d conditions, want 3", len(p.Data.Sharing))
 	}
-	if !p.Consent.ShowUntilAcknowledged || !p.Consent.DefaultEnabled {
-		t.Error("Consent: ShowUntilAcknowledged and DefaultEnabled should default true")
+	if !p.Consent.ShowUntilAcknowledged {
+		t.Error("Consent.ShowUntilAcknowledged should default true")
 	}
 	if p.Consent.Position != "bottom" {
 		t.Errorf("Consent.Position: got %q, want bottom", p.Consent.Position)
@@ -32,16 +32,15 @@ func TestPrivacyDefaults(t *testing.T) {
 	if !p.Consent.ShowPreferences || p.Consent.PreferencesText != "Manage Preferences" {
 		t.Errorf("Consent preferences default mismatch: %+v", p.Consent)
 	}
-	if !p.Cookies.Essential.Enabled {
-		t.Error("Cookies.Essential.Enabled must default true")
+	if !p.Cookies.PreferencesEnabled || !p.Cookies.AnalyticsEnabled {
+		t.Error("optional cookie categories should be offered by default")
 	}
 	if !p.Retention.ExportAvailable || !p.Retention.DeletionAvailable {
 		t.Error("Retention export/deletion should default true")
 	}
 }
 
-// TestPrivacyDynamicMessaging verifies GetConsentMessage, GetAnalyticsDescription,
-// GetDataUsageContent, and IsCCPAApplicable flip on Data.Sold.
+// TestPrivacyDynamicMessaging verifies sold-dependent consent, usage and CCPA behavior.
 func TestPrivacyDynamicMessaging(t *testing.T) {
 	p := config.DefaultConfig().Server.Privacy
 
@@ -55,10 +54,6 @@ func TestPrivacyDynamicMessaging(t *testing.T) {
 	if p.IsCCPAApplicable() {
 		t.Error("IsCCPAApplicable: got true when data not sold")
 	}
-	notSold := p.GetAnalyticsDescription()
-	if want := p.Cookies.Analytics.Description + " " + p.Cookies.Analytics.DescriptionSuffixNotSold; notSold != want {
-		t.Errorf("GetAnalyticsDescription (not sold): got %q, want %q", notSold, want)
-	}
 
 	// Sold.
 	p.Data.Sold = true
@@ -70,10 +65,6 @@ func TestPrivacyDynamicMessaging(t *testing.T) {
 	}
 	if !p.IsCCPAApplicable() {
 		t.Error("IsCCPAApplicable: got false when data sold")
-	}
-	sold := p.GetAnalyticsDescription()
-	if want := p.Cookies.Analytics.Description + " " + p.Cookies.Analytics.DescriptionSuffixSold; sold != want {
-		t.Errorf("GetAnalyticsDescription (sold): got %q, want %q", sold, want)
 	}
 }
 
@@ -169,13 +160,12 @@ func TestValidateDisablesBadTracking(t *testing.T) {
 }
 
 // TestValidateConsentDefaults verifies invalid banner position and blank text
-// fields fall back to defaults, and essential cookies stay forced on.
+// fields fall back to defaults without adding configuration for essential cookies.
 func TestValidateConsentDefaults(t *testing.T) {
 	c := config.DefaultConfig()
 	c.Server.Privacy.Consent.Position = "sideways"
 	c.Server.Privacy.Consent.Message = ""
 	c.Server.Privacy.Consent.Buttons.Accept = ""
-	c.Server.Privacy.Cookies.Essential.Enabled = false
 	config.Validate(c)
 	if c.Server.Privacy.Consent.Position != "bottom" {
 		t.Errorf("Position: got %q, want bottom", c.Server.Privacy.Consent.Position)
@@ -185,8 +175,5 @@ func TestValidateConsentDefaults(t *testing.T) {
 	}
 	if c.Server.Privacy.Consent.Buttons.Accept == "" {
 		t.Error("blank Accept button should fall back to default")
-	}
-	if !c.Server.Privacy.Cookies.Essential.Enabled {
-		t.Error("Essential cookies must be forced enabled")
 	}
 }

@@ -50,6 +50,8 @@ type CachedDB struct {
 	rateLimits    map[string]rateLimitActivity
 }
 
+var _ TemporaryIPBlockStore = (*CachedDB)(nil)
+
 // NewDatabaseWithCache opens the configured database and optionally adds its
 // local SQLite read cache. Cache settings are ignored for the SQLite driver.
 func NewDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig) (DB, error) {
@@ -728,6 +730,48 @@ func (c *CachedDB) CreatePaste(paste *model.Paste) error {
 	if err := c.remote.CreatePaste(paste); err != nil {
 		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
 			return c.cache.CreatePaste(paste)
+		}
+		return err
+	}
+	c.reconcileAfterRemoteWrite()
+	return nil
+}
+
+func (c *CachedDB) LoadTemporaryIPBlocks(now time.Time) ([]model.IPBlock, error) {
+	if c.IsDegraded() {
+		return c.cache.LoadTemporaryIPBlocks(now)
+	}
+	blocks, err := c.remote.LoadTemporaryIPBlocks(now)
+	if err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.LoadTemporaryIPBlocks(now)
+		}
+		return nil, err
+	}
+	return blocks, nil
+}
+
+func (c *CachedDB) UpsertTemporaryIPBlock(block model.IPBlock) error {
+	if c.IsDegraded() {
+		return c.cache.UpsertTemporaryIPBlock(block)
+	}
+	if err := c.remote.UpsertTemporaryIPBlock(block); err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.UpsertTemporaryIPBlock(block)
+		}
+		return err
+	}
+	c.reconcileAfterRemoteWrite()
+	return nil
+}
+
+func (c *CachedDB) DeleteTemporaryIPBlock(ip string) error {
+	if c.IsDegraded() {
+		return c.cache.DeleteTemporaryIPBlock(ip)
+	}
+	if err := c.remote.DeleteTemporaryIPBlock(ip); err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.DeleteTemporaryIPBlock(ip)
 		}
 		return err
 	}

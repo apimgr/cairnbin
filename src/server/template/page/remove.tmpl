@@ -36,10 +36,10 @@
             <span class="badge badge-ok">{{t .Lang "preferences.token_saved_badge"}}</span>
             <p><a href="{{ path "/server/preferences/tokens" }}">{{t .Lang "preferences.token_manage"}}</a></p>
           </section>
-          <form id="confirm-form" action="{{ path (printf "/remove/%s" .ID) }}" method="POST" class="stack" data-confirm="{{t .Lang "confirm.delete_message"}}">
+          <form id="confirm-form" action="{{ path (printf "/pastes/%s/delete" .ID) }}" method="POST" class="stack" data-confirm="{{t .Lang "confirm.delete_message"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <div class="form-actions">
-              <a href="{{ path (printf "/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.cancel"}}</a>
+              <a href="{{ path (printf "/pastes/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.cancel"}}</a>
               <button type="submit" class="btn btn-danger" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.deleting"}}">{{t .Lang "paste.delete_btn"}}</button>
             </div>
           </form>

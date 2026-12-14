@@ -34,6 +34,8 @@ type ClientConfig struct {
 	Version    string
 	// Server is the base URL of the cairnbin server (may be empty on first run).
 	Server string
+	// APIVersion is the remote server's configured API version segment.
+	APIVersion string
 	// Token is the optional API token used by setup and subsequent API requests.
 	Token string
 	// Lang is the resolved Accept-Language locale string.
@@ -47,7 +49,7 @@ type ClientConfig struct {
 	// CfgPath is the path to cli.yml (used for display in setup prompts).
 	CfgPath string
 	// Theme is the resolved tui.theme value from cli.yml ("dark", "light",
-	// or "auto"). Empty defaults to dark (AI.md "CLI Theme Configuration").
+	// or "system"). Empty defaults to dark (AI.md "CLI Theme Configuration").
 	Theme string
 	// Mouse enables Bubble Tea mouse events when configured.
 	Mouse bool
@@ -79,6 +81,7 @@ func checkServerURL(server string) bool {
 
 // Run initialises and starts the bubbletea program.
 func Run(cfg ClientConfig) error {
+	SetAPIVersion(cfg.APIVersion)
 	m := newModel(cfg)
 	opts := []tea.ProgramOption{tea.WithAltScreen()}
 	if cfg.Mouse {
@@ -92,8 +95,8 @@ func Run(cfg ClientConfig) error {
 // newModel builds the initial Model and chooses the starting state.
 func newModel(cfg ClientConfig) Model {
 	setUILang(cfg.Lang)
-	// Resolve dark/light/auto per AI.md "CLI Theme Configuration" —
-	// GetTerminalPalette handles the "auto" -> system-detect branch.
+	// Resolve dark/light/system per AI.md "CLI Theme Configuration" —
+	// GetTerminalPalette handles system detection through COLORFGBG.
 	CurrentTheme = theme.GetTerminalPalette(cfg.Theme)
 	useUnicode = currentDisplayEnv(cfg.Unicode).SupportsUnicode()
 	styles := StylesFromTerminalPalette(CurrentTheme)

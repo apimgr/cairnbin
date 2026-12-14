@@ -45,6 +45,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/buildinfo"
 	"github.com/apimgr/cairnbin/src/common/domainutil"
 	"github.com/apimgr/cairnbin/src/common/email"
+	commonformat "github.com/apimgr/cairnbin/src/common/format"
 	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/listener"
@@ -126,6 +127,8 @@ type HealthResponse struct {
 	Build           BuildInfo    `json:"build"`
 	Uptime          string       `json:"uptime"`
 	Mode            string       `json:"mode"`
+	DBType          string       `json:"db_type"`
+	DBLocality      string       `json:"db_locality"`
 	Timestamp       time.Time    `json:"timestamp"`
 	Features        FeaturesInfo `json:"features"`
 	Checks          ChecksInfo   `json:"checks"`
@@ -146,9 +149,10 @@ type MaintenanceInfo struct {
 // SelfHealingInfo reports the self-healing loop state (PART 20).
 type SelfHealingInfo struct {
 	Enabled     bool       `json:"enabled"`
+	Exhausted   bool       `json:"exhausted"`
 	Attempts    int        `json:"attempts"`
-	LastAttempt *time.Time `json:"last_attempt,omitempty"`
-	NextAttempt *time.Time `json:"next_attempt,omitempty"`
+	LastAttempt *time.Time `json:"last_attempt"`
+	NextAttempt *time.Time `json:"next_attempt"`
 }
 
 // ProjectInfo holds public branding fields.
@@ -1269,6 +1273,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	s.registerSecurityDataHealthChecks(cfg)
 	s.registerTLSHealthCheck(cfg)
 	s.ReloadBlocklists()
+	s.loadPersistedIPBlocks()
 
 	s.setupRoutes()
 	return s
@@ -1307,6 +1312,36 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 		},
 		"healthDegradedReasonLabel": func(lang, reason string) string {
 			return healthDegradedReasonLabel(lang, reason)
+		},
+		"healthOverlayStatusLabel": func(lang, status string) string {
+			return healthOverlayStatusLabel(lang, status)
+		},
+		"healthDatabaseDisplay": func(lang, dbType, locality string) string {
+			return healthDatabaseDisplay(lang, dbType, locality)
+		},
+		"healthMaintenanceReasonLabel": func(lang, reason string) string {
+			return maintenanceReasonLabel(lang, reason)
+		},
+		"healthRestartReasonLabel": func(lang, reason string) string {
+			return restartReasonLabel(lang, reason)
+		},
+		"healthFormatTimestamp": func(lang string, value time.Time) string {
+			return healthFormatTimestamp(lang, value)
+		},
+		"healthFormatOptionalTimestamp": func(lang string, value *time.Time) string {
+			return healthFormatOptionalTimestamp(lang, value)
+		},
+		"healthFormatBuildDate": func(lang, value string) string {
+			return healthFormatBuildDate(lang, value)
+		},
+		"healthFormatCount": func(lang string, value interface{}) string {
+			return healthFormatCount(lang, value)
+		},
+		"formatCount": func(lang string, value interface{}) string {
+			return healthFormatCount(lang, value)
+		},
+		"ownerTokenTime": func(lang, zone, value string) string {
+			return ownerTokenTime(lang, zone, value)
 		},
 		"trackingEnabled": func() bool {
 			return s.liveCfg().Server.Tracking.Enabled()
@@ -1414,6 +1449,41 @@ func healthDegradedReasonLabel(lang, reason string) string {
 	}
 }
 
+func healthOverlayStatusLabel(lang, status string) string {
+	switch status {
+	case "healthy":
+		return i18n.Translate(lang, "health.healthy")
+	case "unavailable":
+		return i18n.Translate(lang, "health.error")
+	case "disabled":
+		return i18n.Translate(lang, "health.overlay_disabled")
+	case "starting":
+		return i18n.Translate(lang, "status_values.starting")
+	default:
+		return i18n.Translate(lang, "health.error")
+	}
+}
+
+func healthDatabaseDisplay(lang, dbType, locality string) string {
+	if dbType == "" {
+		dbType = "sqlite"
+	}
+	if locality == "" {
+		locality = "local"
+	}
+	typeKey := "health.database_type." + dbType
+	typeLabel := i18n.Translate(lang, typeKey)
+	if typeLabel == typeKey {
+		typeLabel = dbType
+	}
+	localityKey := "health.database_locality." + locality
+	localityLabel := i18n.Translate(lang, localityKey)
+	if localityLabel == localityKey {
+		localityLabel = locality
+	}
+	return fmt.Sprintf("%s (%s)", typeLabel, localityLabel)
+}
+
 // ownerTokenCookieName is the project-unique browser cookie name for the
 // resource-owner token, recorded in IDEA.md per AI.md PART 11 "Naming".
 const ownerTokenCookieName = ownerCookieName
@@ -1473,6 +1543,7 @@ func (s *Server) buildDateISO() string {
 // It updates rate limiter thresholds and tracks restart-required key changes.
 func (s *Server) OnConfigChange(next *config.Config) {
 	if next != nil {
+		s.releaseAllowlistedIPBlocks(next)
 		if s.geoipDB != nil {
 			s.geoipDB.SetContentRestrictions(next.Server.GeoIP.ContentRestrictions)
 		}
@@ -1991,7 +2062,7 @@ func (s *Server) setupRoutes() {
 			writeAPIError(w, req, http.StatusNotFound, "NOT_FOUND", "errors.not_found")
 			return
 		}
-		s.renderErrorPage(w, req, http.StatusNotFound, "The requested resource was not found.")
+		s.renderErrorPage(w, req, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(req), "errors.not_found"))
 	})
 	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
 		if allowed := s.allowedMethods(req.URL.Path); len(allowed) > 0 {
@@ -2001,7 +2072,7 @@ func (s *Server) setupRoutes() {
 			writeAPIError(w, req, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "errors.method_not_allowed")
 			return
 		}
-		s.renderErrorPage(w, req, http.StatusMethodNotAllowed, "That method is not allowed for this resource.")
+		s.renderErrorPage(w, req, http.StatusMethodNotAllowed, i18n.Translate(i18n.LangFromRequest(req), "errors.method_not_allowed"))
 	})
 
 	// Canonical middleware execution order (AI.md:7156-7184). Numbered steps
@@ -2032,6 +2103,7 @@ func (s *Server) setupRoutes() {
 	r.Use(s.pathSecurityMiddleware)
 	r.Use(s.authFailureFloorMiddleware)
 	r.Use(s.securityHeadersMiddleware)
+	r.Use(s.preferenceCookieReadMiddleware)
 	r.Use(s.secFetchMiddleware)
 	r.Use(s.maxRequestBodyMiddleware)
 	r.Use(s.contactBodyLimitMiddleware)
@@ -2094,7 +2166,6 @@ func (s *Server) setupRoutes() {
 	// PART 16 §23602-23605, §23619-23620). Load order (common -> components
 	// -> public) is enforced by <link> order in partial/head.tmpl.
 	r.Get("/static/css/common.css", s.handleCSS("common"))
-	r.Get("/locales/{lang}.json", s.handleLocale)
 	r.Get("/static/css/runtime.css", s.handleRuntimeCSS)
 	r.Handle("/static/css/swagger-theme.css", s.swaggerHandler.ThemeCSSHandler())
 	r.Handle("/static/css/graphql-theme.css", s.graphqlHandler.ThemeCSSHandler())
@@ -2283,18 +2354,16 @@ func (s *Server) setupRoutes() {
 		r.Get(path, handler.AuthStubRedirect)
 		r.Post(path, handler.AuthStubRedirect)
 	}
-	// microbin auth-gate redirects
-	// user profiles → home
-	r.Get("/u/{username}", handler.AuthStubRedirect)
-	r.Get("/auth/{id}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/"+chi.URLParam(r, "id"), http.StatusFound)
-	})
-	r.Get("/auth_raw/{id}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/raw/"+chi.URLParam(r, "id"), http.StatusFound)
-	})
-	r.Get("/auth_remove_private/{id}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/remove/"+chi.URLParam(r, "id"), http.StatusFound)
-	})
+	r.Get("/remove/{id}", s.handleRemovePage)
+	r.Post("/remove/{id}", s.maybeDeleteRateLimit(s.handleRemoveSubmit))
+	for _, path := range []string{
+		"/edit_private/{id}", "/submit_edit_private/{id}",
+		"/edit/{id}", "/secure_file/{id}", "/upload/{id}", "/p/{id}", "/raw/{id}",
+	} {
+		r.Post(path, func(w http.ResponseWriter, req *http.Request) {
+			s.renderErrorPage(w, req, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(req), "errors.not_found"))
+		})
+	}
 
 	// ── pastebin.com API compatibility ───────────────────────────────────────
 	r.Post("/api/api_post.php", s.maybeRateLimit(s.compatHandler.PastebinPost))
@@ -2302,32 +2371,29 @@ func (s *Server) setupRoutes() {
 	r.Post("/api/api_login.php", s.compatHandler.PastebinLogin)
 
 	// ── lenpaste API compatibility ───────────────────────────────────────────
-	r.Post("/api/new", s.maybeRateLimit(s.compatHandler.LenCreate))
-	r.Get("/api/get", s.maybeReadRateLimit(s.compatHandler.LenGet))
-	r.Delete("/api/remove", s.maybeDeleteRateLimit(s.compatHandler.LenRemove))
-	// some clients use GET
-	r.Get("/api/remove", s.maybeDeleteRateLimit(s.compatHandler.LenRemove))
-	r.Get("/api/list", s.maybeReadRateLimit(s.compatHandler.LenList))
+	r.Post("/api/v1/new", s.maybeRateLimit(s.compatHandler.LenCreate))
+	r.Get("/api/v1/get", s.maybeReadRateLimit(s.compatHandler.LenGet))
+	r.Get("/api/v1/getServerInfo", s.maybeReadRateLimit(s.compatHandler.LenServerInfo))
 
 	// ── stikked API compatibility ────────────────────────────────────────────
 	r.Post("/api/create", s.maybeRateLimit(s.compatHandler.StikkedCreate))
-	r.Get("/api/paste/{id}", s.maybeReadRateLimit(s.compatHandler.StikkedJSON))
 	r.Get("/view/raw/{id}", s.maybeReadRateLimit(s.pasteHandler.GetRawPaste))
-	// /view/{id} always renders the normal paste-detail page — unlike the root
-	// /{id} route, it never redirects to the target URL for link pastes.
-	r.Get("/view/{id}", s.maybeReadRateLimit(func(w http.ResponseWriter, r *http.Request) {
-		s.renderPasteView(w, r, true)
-	}))
+	r.Get("/view/{id}", s.maybeReadRateLimit(s.handleViewPaste))
 
 	// ── hastebin / haste-server compatibility ────────────────────────────────
 	r.Post("/documents", s.maybeRateLimit(s.compatHandler.HastebinCreate))
 	r.Get("/documents/{id}", s.maybeReadRateLimit(s.compatHandler.HastebinGet))
+	r.Head("/documents/{id}", s.maybeReadRateLimit(s.compatHandler.HastebinGet))
 
 	// ── dpaste compatibility ─────────────────────────────────────────────────
-	r.Post("/api/", s.maybeRateLimit(s.compatHandler.DpasteCreate))
-	r.Post("/api", s.maybeRateLimit(s.compatHandler.DpasteCreate))
 	r.Post("/api/v2/", s.maybeRateLimit(s.compatHandler.DpasteCreate))
-	r.Post("/api/v2", s.maybeRateLimit(s.compatHandler.DpasteCreate))
+	r.Get("/api/item_detail/{id}", s.maybeReadRateLimit(s.compatHandler.DpasteItemDetail))
+	// MicroBin fixes this compatibility prefix to /api/v1 regardless of the
+	// version configured for Cairnbin's canonical API.
+	r.Get("/api/v1/pasta", s.maybeReadRateLimit(s.compatHandler.MicrobinList))
+	r.Post("/api/v1/pasta", s.maybeRateLimit(s.compatHandler.MicrobinCreate))
+	r.Get("/api/v1/pasta/{id}", s.maybeReadRateLimit(s.compatHandler.MicrobinGet))
+	r.Delete("/api/v1/pasta/{id}", s.maybeDeleteRateLimit(s.compatHandler.MicrobinDelete))
 
 	// ── Versioned API (native) ───────────────────────────────────────────────
 	r.Get("/api", s.handleAPIInfo)
@@ -2348,17 +2414,6 @@ func (s *Server) setupRoutes() {
 		})
 		r.Get("/pastes", s.maybeReadRateLimit(s.pasteHandler.ListPastes))
 		r.Post("/pastes", s.maybeRateLimit(s.pasteHandler.CreatePaste))
-
-		// microbin-style /pasta alias
-		r.Get("/pasta", s.maybeReadRateLimit(s.compatHandler.MicrobinList))
-		r.Post("/pasta", s.maybeRateLimit(s.compatHandler.MicrobinCreate))
-		r.Get("/pasta/{id}", s.maybeReadRateLimit(s.compatHandler.MicrobinGet))
-		r.Delete("/pasta/{id}", s.maybeDeleteRateLimit(s.compatHandler.MicrobinDelete))
-
-		// lenpaste v1 versioned aliases
-		r.Post("/new", s.compatHandler.LenCreate)
-		r.Get("/get", s.maybeReadRateLimit(s.compatHandler.LenGet))
-		r.Get("/getServerInfo", s.maybeReadRateLimit(s.compatHandler.LenServerInfo))
 
 		// Server info
 		r.Get("/server/healthz", s.maybeHealthRateLimit(s.handleHealthzAPI))
@@ -2442,31 +2497,21 @@ func (s *Server) setupRoutes() {
 	r.Post("/create", s.maybeRateLimit(s.handleWebCreate))
 	r.Get("/create", s.handleCreatePage)
 
-	// ── Redirect aliases ────────────────────────────────────────────────────
-	r.Get("/guide", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/server/help", http.StatusFound)
-	})
-	r.Get("/emb_help", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/server/help", http.StatusFound)
-	})
-	r.Get("/about", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/server/about", http.StatusFound)
-	})
-
 	// ── Web: paste views ─────────────────────────────────────────────────────
-	r.Get("/raw/{id}", s.maybeReadRateLimit(s.pasteHandler.GetRawPaste))
+	r.Get("/raw/{id}", s.maybeReadRateLimit(s.handleCompatRaw))
 	r.Get("/r/{id}", s.maybeReadRateLimit(s.pasteHandler.GetRawPaste))
 	r.Get("/dl/{id}", s.maybeReadRateLimit(s.handleDownload))
 	r.Get("/download/{id}", s.maybeReadRateLimit(s.handleDownload))
 	// microbin alias
 	r.Get("/file/{id}", s.maybeReadRateLimit(s.handleDownload))
+	r.Get("/pastes/{id}/raw", s.maybeReadRateLimit(s.pasteHandler.GetRawPaste))
 	r.Get("/emb/{id}", s.maybeReadRateLimit(s.handleEmbed))
 	r.Get("/qr/{id}", s.maybeReadRateLimit(s.handleQR))
 	r.Get("/qr/{id}/image", s.maybeReadRateLimit(s.handleQRImage))
-	r.Get("/remove/{id}", s.handleRemovePage)
-	r.Post("/remove/{id}", s.maybeDeleteRateLimit(s.handleRemoveSubmit))
+	r.Get("/pastes/{id}/delete", s.handleRemovePage)
+	r.Post("/pastes/{id}/delete", s.maybeDeleteRateLimit(s.handleRemoveSubmit))
 	// microbin upload compatibility alias uses the compat token and response contract.
-	r.Post("/upload", s.maybeRateLimit(s.compatHandler.MicrobinCreate))
+	r.Post("/upload", s.maybeRateLimit(s.compatHandler.MicrobinUpload))
 	// microbin upload alias
 	r.Get("/upload/{id}", s.maybeReadRateLimit(s.handleViewPaste))
 	// microbin short URL
@@ -2483,7 +2528,8 @@ func (s *Server) setupRoutes() {
 	r.Get("/server/docs/graphql", s.graphqlHandler.ServeHTTP)
 
 	// ── Paste view — catch-all (must be last) ────────────────────────────────
-	r.Get("/{id}", s.maybeReadRateLimit(s.handleViewPaste))
+	r.Get("/pastes/{id}", s.maybeReadRateLimit(s.handleViewPaste))
+	r.Get("/{id}", s.maybeReadRateLimit(s.handleCompatRootStatus))
 }
 
 // urlNormalizeMiddleware collapses repeated slashes without cleaning dot
@@ -2635,7 +2681,7 @@ func (s *Server) rejectOversizedRequestBody(w http.ResponseWriter, r *http.Reque
 		writeAPIError(w, r, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "errors.bad_request")
 		return
 	}
-	s.renderErrorPage(w, r, http.StatusRequestEntityTooLarge, "The request body is too large.")
+	s.renderErrorPage(w, r, http.StatusRequestEntityTooLarge, i18n.Translate(i18n.LangFromRequest(r), "errors.bad_request"))
 }
 
 func (s *Server) rejectMaxActiveRequest(w http.ResponseWriter, r *http.Request) {
@@ -3041,10 +3087,10 @@ func wellKnownFallback(s *Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
-			s.renderErrorPage(w, r, http.StatusMethodNotAllowed, "That method is not allowed for this resource.")
+			s.renderErrorPage(w, r, http.StatusMethodNotAllowed, i18n.Translate(i18n.LangFromRequest(r), "errors.method_not_allowed"))
 			return
 		}
-		s.renderErrorPage(w, r, http.StatusNotFound, "")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 	}
 }
 
@@ -3443,7 +3489,7 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isWebSocketUpgrade(r) {
 			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !s.ownOriginAllowed(origin) {
-				http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+				http.Error(w, i18n.Translate(i18n.LangFromRequest(r), "errors.forbidden"), http.StatusForbidden)
 				return
 			}
 		}
@@ -3619,7 +3665,7 @@ func (s *Server) csrfFailureResponse(w http.ResponseWriter, r *http.Request, rea
 		writeJSON(w, http.StatusForbidden, body)
 		return
 	}
-	s.renderErrorPage(w, r, http.StatusForbidden, "CSRF token validation failed. Please reload the page and try again.")
+	s.renderErrorPage(w, r, http.StatusForbidden, i18n.Translate(i18n.LangFromRequest(r), "errors.token_invalid"))
 }
 
 func isWebSocketUpgrade(r *http.Request) bool {
@@ -4401,8 +4447,9 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		snap := s.maintenance.Snapshot()
 		status = "maintenance"
 		sh := SelfHealingInfo{
-			Enabled:  snap.SelfHealingEnabled,
-			Attempts: snap.Attempts,
+			Enabled:   snap.SelfHealingEnabled,
+			Exhausted: snap.Exhausted,
+			Attempts:  snap.Attempts,
 		}
 		if !snap.LastAttempt.IsZero() {
 			la := snap.LastAttempt.UTC()
@@ -4450,6 +4497,7 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 			Fallback: checks.Database == "degraded",
 		}
 	}
+	dbType, dbLocality := healthDatabaseIdentity(cfg.Server.Database.Type, databaseType(s.db))
 	hr := HealthResponse{
 		Project: ProjectInfo{
 			Name:        cfg.Server.Branding.EffectiveTitle(),
@@ -4468,6 +4516,8 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		},
 		Uptime:      formatUptime(time.Since(s.startTime)),
 		Mode:        appMode,
+		DBType:      dbType,
+		DBLocality:  dbLocality,
 		Timestamp:   time.Now().UTC().Truncate(time.Second),
 		Maintenance: maint,
 		Features: FeaturesInfo{
@@ -4485,6 +4535,44 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		},
 	}
 	return hr
+}
+
+func databaseType(db database.DB) string {
+	if db == nil {
+		return ""
+	}
+	return db.Type()
+}
+
+func healthDatabaseIdentity(configured, active string) (string, string) {
+	normalize := func(value string) string {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "sqlite", "sqlite2", "sqlite3":
+			return "sqlite"
+		case "libsql", "turso":
+			return "libsql"
+		case "postgres", "postgresql", "pgsql":
+			return "postgres"
+		case "mysql", "mariadb":
+			return "mysql"
+		case "mssql":
+			return "mssql"
+		default:
+			return ""
+		}
+	}
+	dbType := normalize(active)
+	if dbType == "" || strings.EqualFold(strings.TrimSpace(active), "unavailable") || strings.EqualFold(strings.TrimSpace(active), "stub") {
+		dbType = normalize(configured)
+	}
+	if dbType == "" {
+		dbType = "sqlite"
+	}
+	locality := "remote"
+	if dbType == "sqlite" {
+		locality = "local"
+	}
+	return dbType, locality
 }
 
 // buildTorInfo returns the TorInfo block for health responses.
@@ -4605,17 +4693,20 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		s.handleHealthzJSON(w, r)
 		return
 	case "text":
-		hr := s.buildHealthResponse(i18n.LangFromRequest(r))
+		lang := i18n.LangFromRequest(r)
+		hr := s.buildHealthResponse(lang)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(httpStatusForHealth(hr.Status))
-		writeHealthText(w, hr)
+		writeHealthFrontendText(w, hr, lang)
 		return
 	}
-	hr := s.buildHealthResponse(i18n.LangFromRequest(r))
+	lang := i18n.LangFromRequest(r)
+	hr := s.buildHealthResponse(lang)
 	s.renderTemplate(w, r, "healthz.html", map[string]interface{}{
-		"Health":    hr,
-		"SiteTitle": s.liveCfg().Web.SiteTitle,
-		"Theme":     s.liveCfg().Web.Theme,
+		"Health":        hr,
+		"UptimeDisplay": commonformat.Duration(lang, time.Since(s.startTime)),
+		"SiteTitle":     s.liveCfg().Web.SiteTitle,
+		"Theme":         s.liveCfg().Web.Theme,
 	}, httpStatusForHealth(hr.Status))
 }
 
@@ -4635,23 +4726,26 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 	_, _ = fmt.Fprintf(w, "build.date: %s\n", hr.Build.Date)
 	_, _ = fmt.Fprintf(w, "uptime: %s\n", hr.Uptime)
 	_, _ = fmt.Fprintf(w, "mode: %s\n", hr.Mode)
+	_, _ = fmt.Fprintf(w, "db_type: %s\n", hr.DBType)
+	_, _ = fmt.Fprintf(w, "db_locality: %s\n", hr.DBLocality)
 	_, _ = fmt.Fprintf(w, "timestamp: %s\n", hr.Timestamp.UTC().Format(time.RFC3339))
 	if hr.Maintenance != nil {
 		_, _ = fmt.Fprintf(w, "maintenance.reason: %s\n", hr.Maintenance.Reason)
 		_, _ = fmt.Fprintf(w, "maintenance.message: %s\n", hr.Maintenance.Message)
 		_, _ = fmt.Fprintf(w, "maintenance.since: %s\n", hr.Maintenance.Since.UTC().Format(time.RFC3339))
 		_, _ = fmt.Fprintf(w, "maintenance.self_healing.enabled: %t\n", hr.Maintenance.SelfHealing.Enabled)
+		_, _ = fmt.Fprintf(w, "maintenance.self_healing.exhausted: %t\n", hr.Maintenance.SelfHealing.Exhausted)
 		_, _ = fmt.Fprintf(w, "maintenance.self_healing.attempts: %d\n", hr.Maintenance.SelfHealing.Attempts)
-		if hr.Maintenance.SelfHealing.LastAttempt != nil {
-			_, _ = fmt.Fprintf(w, "maintenance.self_healing.last_attempt: %s\n", hr.Maintenance.SelfHealing.LastAttempt.UTC().Format(time.RFC3339))
-		}
-		if hr.Maintenance.SelfHealing.NextAttempt != nil {
-			_, _ = fmt.Fprintf(w, "maintenance.self_healing.next_attempt: %s\n", hr.Maintenance.SelfHealing.NextAttempt.UTC().Format(time.RFC3339))
-		}
+		_, _ = fmt.Fprintf(w, "maintenance.self_healing.last_attempt: %s\n", healthTimestampValue(hr.Maintenance.SelfHealing.LastAttempt))
+		_, _ = fmt.Fprintf(w, "maintenance.self_healing.next_attempt: %s\n", healthTimestampValue(hr.Maintenance.SelfHealing.NextAttempt))
 	}
 	writeOverlayHealthText(w, "tor", hr.Features.Tor.Status, hr.Features.Tor.Hostname, "", hr.Features.Tor.State)
 	writeOverlayHealthText(w, "i2p", hr.Features.I2P.Status, hr.Features.I2P.Hostname, hr.Features.I2P.Provider, hr.Features.I2P.State)
 	_, _ = fmt.Fprintf(w, "features.geoip: %s\n", hr.Features.GeoIP)
+	_, _ = fmt.Fprintf(w, "features.cache.fallback: %t\n", hr.Features.Cache.Fallback)
+	if hr.Features.Database != nil {
+		_, _ = fmt.Fprintf(w, "features.database.fallback: %t\n", hr.Features.Database.Fallback)
+	}
 	_, _ = fmt.Fprintf(w, "checks.database: %s\n", hr.Checks.Database)
 	_, _ = fmt.Fprintf(w, "checks.cache: %s\n", hr.Checks.Cache)
 	_, _ = fmt.Fprintf(w, "checks.disk: %s\n", hr.Checks.Disk)
@@ -4671,6 +4765,13 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 	_, _ = fmt.Fprintf(w, "stats.requests_total: %d\n", hr.Stats.RequestsTotal)
 	_, _ = fmt.Fprintf(w, "stats.requests_24h: %d\n", hr.Stats.Requests24h)
 	_, _ = fmt.Fprintf(w, "stats.active_connections: %d\n", hr.Stats.ActiveConns)
+}
+
+func healthTimestampValue(value *time.Time) string {
+	if value == nil {
+		return "null"
+	}
+	return value.UTC().Format(time.RFC3339)
 }
 
 func writeOverlayHealthText(w io.Writer, name, status, hostname, provider, state string) {
@@ -4743,14 +4844,14 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 					fmt.Sprintf("GET    /api/%s/pastes/{id}/raw", av): "get paste raw text",
 				},
 				"web": map[string]string{
-					"GET  /":            "home",
-					"GET  /create":      "create form",
-					"POST /create":      "create paste (form/raw)",
-					"GET  /{id}":        "view paste",
-					"GET  /raw/{id}":    "raw content",
-					"GET  /dl/{id}":     "download",
-					"GET  /emb/{id}":    "embed view",
-					"GET  /remove/{id}": "delete form",
+					"GET  /":                   "home",
+					"GET  /create":             "create form",
+					"POST /create":             "create paste (form/raw)",
+					"GET  /pastes/{id}":        "view paste",
+					"GET  /raw/{id}":           "raw content",
+					"GET  /dl/{id}":            "download",
+					"GET  /emb/{id}":           "embed view",
+					"GET  /pastes/{id}/delete": "delete form",
 				},
 				"compat_pastebin": map[string]string{
 					"POST /api/api_post.php":  "create/list/delete paste (api_option field dispatches)",
@@ -4764,11 +4865,10 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 					fmt.Sprintf("DELETE /api/%s/pasta/{id}", av): "delete paste",
 				},
 				"compat_lenpaste": map[string]string{
-					"POST   /api/new":    fmt.Sprintf("create paste (also /api/%s/new)", av),
-					"GET    /api/get":    fmt.Sprintf("get paste (?id=ID) (also /api/%s/get)", av),
-					"DELETE /api/remove": fmt.Sprintf("delete paste (?id=ID&deleteToken=TOKEN) (also /api/%s/remove)", av),
-					"GET    /api/list":   fmt.Sprintf("list pastes (also /api/%s/list)", av),
-					fmt.Sprintf("GET    /api/%s/getServerInfo", av): "server metadata",
+					"POST /api/v1/new":           "create paste; returns id, createTime and deleteTime",
+					"GET  /api/v1/get":           "get paste (?id=ID; openOneUse=true for one-use content)",
+					"GET  /api/v1/getServerInfo": "server metadata",
+					"GET  /api/v1/":              "unsupported: trailing slash normalizes to the fixed API discovery route",
 				},
 				"compat_stikked": map[string]string{
 					"POST /api/create":     "create paste; returns bare URL",
@@ -4779,8 +4879,11 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 					"GET  /documents/{key}": "get document; returns {\"key\":\"…\",\"data\":\"…\"}",
 				},
 				"compat_dpaste": map[string]string{
-					"POST /api/":    "create paste (also /api/v2/); format=url|json",
-					"POST /api/v2/": "create paste (dpaste v2 alias)",
+					"POST /api/v2/":                        "create paste; returns HTTP 201, Location and URL body",
+					"DELETE /api/delete/{id}":              "unsupported: target requires account authentication",
+					"GET /api/item_detail/{id}":            "get public paste metadata",
+					"GET /api/user_items/{user_id}":        "unsupported: target requires user accounts",
+					"GET /api/user_items_detail/{user_id}": "unsupported: target requires user accounts",
 				},
 				"compat_curl_upload": map[string]string{
 					"POST /": "0x0.st (-F file=@…) / sprunge (-F sprunge=<-) / ix.io (-F f:1=<-) / raw body; returns bare URL",
@@ -4852,7 +4955,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	homepage, err := s.resolveHomepage(r)
 	if err != nil {
 		log.Printf("home: invalid content model: %v", err)
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "homepage data is unavailable")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	data := map[string]interface{}{
@@ -4878,7 +4981,11 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 			for _, section := range homepage.Sections {
 				_, _ = fmt.Fprintf(w, "\n%s\n", section.Title)
 				for _, item := range section.Items {
-					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", item.Label, item.URL, item.Description)
+					url := ""
+					if item.URL != nil {
+						url = *item.URL
+					}
+					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", item.Label, url, item.Description)
 				}
 			}
 			return
@@ -4944,7 +5051,7 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resourcePath := strings.TrimRight(s.assetPrefix(r), "/") + "/" + url.PathEscape(resp.ID)
+	resourcePath := strings.TrimRight(s.assetPrefix(r), "/") + "/pastes/" + url.PathEscape(resp.ID)
 	if resp.OwnerToken != "" {
 		s.setOwnerCookie(w, r, resp.OwnerToken)
 		if resp.IsLink {
@@ -5032,7 +5139,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	if ownedOnly {
 		lister, ok := s.db.(database.OwnerPasteLister)
 		if !ok {
-			s.renderErrorPage(w, r, http.StatusServiceUnavailable, "Owned paste listing is unavailable")
+			s.renderErrorPage(w, r, http.StatusServiceUnavailable, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 			return
 		}
 		pastes, total, searchErr = lister.SearchOwnerPastes(ownerID, page, limit, search, sortBy, order, pasteType)
@@ -5040,7 +5147,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 		pastes, total, searchErr = s.db.SearchPublicPastes(page, limit, search, sortBy, order, pasteType)
 	}
 	if searchErr != nil {
-		s.renderErrorPage(w, r, http.StatusServiceUnavailable, "Paste listing is unavailable")
+		s.renderErrorPage(w, r, http.StatusServiceUnavailable, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	if pastes == nil {
@@ -5187,16 +5294,31 @@ func (s *Server) handleViewPaste(w http.ResponseWriter, r *http.Request) {
 	s.renderPasteView(w, r, false)
 }
 
+func (s *Server) handleCompatRootStatus(w http.ResponseWriter, r *http.Request) {
+	s.handleViewPaste(w, r)
+}
+
+func (s *Server) handleCompatRaw(w http.ResponseWriter, r *http.Request) {
+	switch compat.TargetFromContext(r) {
+	case "hastebin":
+		s.compatHandler.HastebinRaw(w, r)
+	case "microbin":
+		s.compatHandler.MicrobinRaw(w, r)
+	default:
+		s.pasteHandler.GetRawPaste(w, r)
+	}
+}
+
 // renderPasteView renders (or redirects to) a paste for a given request. The
-// root vanity route (/{id}) redirects link pastes straight to their target
-// URL; the explicit /view/{id} route always renders the normal paste detail
-// view, even for links, so forceView lets callers opt out of the redirect.
+// /pastes/{id} route redirects link pastes straight to their target URL; the
+// explicit /view/{id} route always renders the normal paste detail view, even
+// for links, so forceView lets callers opt out of the redirect.
 func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceView bool) {
 	id := chi.URLParam(r, "id")
 
 	// Reject reserved system slugs — these are never valid paste IDs.
 	if isReservedSlug(id) {
-		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 
@@ -5206,12 +5328,12 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		case "json":
 			writeAPIError(w, r, http.StatusInternalServerError, "SERVER_ERROR", "errors.server_error")
 		default:
-			s.renderErrorPage(w, r, http.StatusInternalServerError, "An internal error occurred. Please try again.")
+			s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		}
 		return
 	}
 	if paste == nil {
-		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 
@@ -5226,9 +5348,9 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 	// Content negotiation per PART 16: CLI tools get raw text, browsers get HTML.
 	switch detectClientType(r) {
 	case "text":
-		// Binary pastes (base64-stored) should be fetched via /raw/{id}.
+		// Binary pastes (base64-stored) should be fetched via the native raw route.
 		if paste.ContentType != "" && !strings.HasPrefix(paste.ContentType, "text/") {
-			http.Redirect(w, r, "/raw/"+id, http.StatusFound)
+			http.Redirect(w, r, "/pastes/"+id+"/raw", http.StatusFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -5283,14 +5405,14 @@ var markdownTitleEscaper = strings.NewReplacer(
 
 // buildEmbedSnippets returns copy-ready HTML and Markdown embed snippets for a
 // paste. The HTML snippet iframes /emb/{id} (the frame-ancestors allow-listed
-// endpoint); Markdown has no iframe syntax, so images link inline via /raw/{id}
+// endpoint); Markdown has no iframe syntax, so images link inline via the native raw route
 // and everything else becomes a plain link to the paste view.
 func buildEmbedSnippets(base, id, title string, isImage bool) (embedHTML, embedMarkdown string) {
 	escTitle := template.HTMLEscapeString(title)
 	embedHTML = `<iframe src="` + base + `/emb/` + id + `" width="100%" height="400" loading="lazy" title="` + escTitle + `"></iframe>`
 	mdTitle := markdownTitleEscaper.Replace(title)
 	if isImage {
-		embedMarkdown = "![" + mdTitle + "](" + base + "/raw/" + id + ")"
+		embedMarkdown = "![" + mdTitle + "](" + base + "/pastes/" + id + "/raw)"
 	} else {
 		embedMarkdown = "[" + mdTitle + "](" + base + "/" + id + ")"
 	}
@@ -5412,7 +5534,7 @@ func (s *Server) handleEmbed(w http.ResponseWriter, r *http.Request) {
 
 	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil || paste == nil {
-		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 
@@ -5496,7 +5618,7 @@ func (s *Server) removePageData(r *http.Request, id, message string, success boo
 		"Success":         success,
 		"OwnerTokenSaved": false,
 		"OwnerTokenLast4": "",
-		"PageReturnPath":  strings.TrimRight(s.assetPrefix(r), "/") + "/remove/" + url.PathEscape(id),
+		"PageReturnPath":  strings.TrimRight(s.assetPrefix(r), "/") + "/pastes/" + url.PathEscape(id) + "/delete",
 	}
 	db, ok := s.ownerDB()
 	if !ok {
@@ -5567,7 +5689,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 
 	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil || paste == nil {
-		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 
@@ -5626,7 +5748,7 @@ func (s *Server) handleURLRedirect(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	paste, err := s.pasteHandler.GetPasteForWebRequest(id, r)
 	if err != nil || paste == nil {
-		s.renderErrorPage(w, r, http.StatusNotFound, "The requested paste was not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 	content := strings.TrimSpace(paste.Content)
@@ -5770,7 +5892,7 @@ func (s *Server) contactData(r *http.Request) map[string]interface{} {
 func (s *Server) handleContact(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	if !s.liveCfg().Server.Pages.Contact.Enabled {
-		s.renderErrorPage(w, r, http.StatusNotFound, "The requested resource was not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 	data := s.contactData(r)
@@ -6253,10 +6375,12 @@ func (s *Server) privacyPageData(r *http.Request) map[string]interface{} {
 	data["ConsentPreferences"] = consent.DefaultPreferences
 	data["ConsentAnalytics"] = consent.DefaultAnalytics
 	if prior, ok := priorConsentState(r); ok {
-		data["ConsentPreferences"] = prior.Preferences
-		data["ConsentAnalytics"] = prior.Analytics
+		data["ConsentPreferences"] = prior.Preferences && consent.PreferencesOffered
+		data["ConsentAnalytics"] = prior.Analytics && consent.AnalyticsOffered
 	}
 	data["ConsentAnalyticsConfigured"] = tracking.Enabled()
+	data["ConsentPreferencesOffered"] = consent.PreferencesOffered
+	data["ConsentAnalyticsOffered"] = consent.AnalyticsOffered
 	data["ThirdPartyServices"] = cfg.EffectiveThirdParty()
 	data["DPOName"] = strings.TrimSpace(cfg.Server.Contact.DPO.Name)
 	data["DPOEmail"] = cfg.DPOEmailPublic()
@@ -6364,7 +6488,8 @@ func (s *Server) checkTrackingAllowed(r *http.Request) bool {
 		return false
 	}
 	st, ok := priorConsentState(r)
-	return ok && st.Analytics && s.liveCfg().Server.Tracking.Enabled()
+	privacy := s.liveCfg().Server.Privacy
+	return ok && st.Analytics && privacy.Cookies.AnalyticsEnabled && s.liveCfg().Server.Tracking.Enabled()
 }
 
 func (s *Server) handleTrackingJS(w http.ResponseWriter, r *http.Request) {
@@ -6429,15 +6554,15 @@ func (s *Server) handleConsentSet(w http.ResponseWriter, r *http.Request) {
 	state := consentState{Essential: true, Timestamp: time.Now().Unix()}
 	switch strings.TrimSpace(r.PostFormValue("choice")) {
 	case "accept":
-		state.Preferences = true
-		state.Analytics = analyticsConfigured
+		state.Preferences = cfg.Server.Privacy.Cookies.PreferencesEnabled
+		state.Analytics = cfg.Server.Privacy.Cookies.AnalyticsEnabled && analyticsConfigured
 	case "decline":
 		// Essential only — Preferences/Analytics stay false.
 	case "save":
-		state.Preferences = r.PostForm.Has("consent_preferences")
-		state.Analytics = analyticsConfigured && r.PostForm.Has("consent_analytics")
+		state.Preferences = cfg.Server.Privacy.Cookies.PreferencesEnabled && r.PostForm.Has("consent_preferences")
+		state.Analytics = cfg.Server.Privacy.Cookies.AnalyticsEnabled && analyticsConfigured && r.PostForm.Has("consent_analytics")
 	default:
-		s.renderErrorPage(w, r, http.StatusBadRequest, "Invalid consent choice.")
+		s.renderErrorPage(w, r, http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_format"))
 		return
 	}
 	withdrawnPreferences := hadPrior && prior.Preferences && !state.Preferences
@@ -6580,7 +6705,7 @@ func (s *Server) activeAnnouncements(r *http.Request) []announcementView {
 func (s *Server) handleAnnouncementDismiss(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PostFormValue("id"))
 	if id == "" {
-		s.renderErrorPage(w, r, http.StatusBadRequest, "Invalid announcement id.")
+		s.renderErrorPage(w, r, http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_format"))
 		return
 	}
 	ids := dismissedAnnouncementIDs(r)
@@ -6698,8 +6823,8 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("consent_form") == "1" {
 		prior, hadPrior := priorConsentState(r)
 		state := consentState{
-			Essential: true, Preferences: r.PostForm.Has("consent_preferences"),
-			Analytics: s.liveCfg().Server.Tracking.Enabled() && r.PostForm.Has("consent_analytics"),
+			Essential: true, Preferences: s.liveCfg().Server.Privacy.Cookies.PreferencesEnabled && r.PostForm.Has("consent_preferences"),
+			Analytics: s.liveCfg().Server.Privacy.Cookies.AnalyticsEnabled && s.liveCfg().Server.Tracking.Enabled() && r.PostForm.Has("consent_analytics"),
 			Timestamp: time.Now().Unix(),
 		}
 		encoded, _ := json.Marshal(state)
@@ -6734,7 +6859,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 		prefsReq.Header.Set("Cookie", strings.Join(cookiePairs, "; "))
 	}
 	if resetLang {
-		if preferenceCookiesAllowed(prefsReq) {
+		if s.preferenceCookiesAllowed(prefsReq) {
 			http.SetCookie(w, &http.Cookie{Name: i18n.CookieName(), Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), Secure: s.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 		} else {
 			blocked = append(blocked, "lang")
@@ -6769,7 +6894,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	dest := s.prefRedirectDest(r, r.PostFormValue("redirect"), "/")
-	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && preferenceConsentMissing(prefsReq))
+	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(prefsReq))
 	prefSeeOther(w, dest)
 }
 
@@ -6782,7 +6907,7 @@ func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) bool {
 		}
 	}
 	seen := map[string]bool{"theme": true, i18n.CookieName(): true, "cookie_consent": true, "ccpa_opt_out": true, "cairnbin_build": true, "dismissed_announcements": true, flashCookieName: true}
-	for _, cookie := range r.Cookies() {
+	for _, cookie := range originalRequestCookies(r) {
 		if strings.HasPrefix(cookie.Name, prefCookiePrefix) {
 			seen[cookie.Name] = true
 		}
@@ -7398,7 +7523,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	tmpl, err := s.templateForRequest(name, r)
 	if err != nil {
 		log.Printf("template %s not loaded", name)
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "internal server error")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	if data == nil {
@@ -7450,9 +7575,11 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	data["ConsentPreferences"] = consent.DefaultPreferences
 	data["ConsentAnalytics"] = consent.DefaultAnalytics
 	data["ConsentAnalyticsConfigured"] = s.liveCfg().Server.Tracking.Enabled()
+	data["ConsentPreferencesOffered"] = consent.PreferencesOffered
+	data["ConsentAnalyticsOffered"] = consent.AnalyticsOffered
 	if prior, ok := priorConsentState(r); ok {
-		data["ConsentPreferences"] = prior.Preferences
-		data["ConsentAnalytics"] = prior.Analytics
+		data["ConsentPreferences"] = prior.Preferences && consent.PreferencesOffered
+		data["ConsentAnalytics"] = prior.Analytics && consent.AnalyticsOffered
 	}
 	tracking := s.liveCfg().Server.Tracking
 	data["Tracking"] = &tracking
@@ -7516,7 +7643,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	var buf bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&buf, "base", data); err != nil {
 		log.Printf("template %s error: %v", name, err)
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "internal server error")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -7766,7 +7893,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 					"method", r.Method,
 					"path", r.URL.Path,
 					"ip", clientIP(r))
-				s.renderErrorPage(w, r, http.StatusInternalServerError, "An internal server error occurred.")
+				s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 			}
 		}()
 		next.ServeHTTP(w, r)

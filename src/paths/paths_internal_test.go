@@ -119,7 +119,6 @@ func TestGetCacheDir_Container(t *testing.T) {
 
 func TestGetDBPath_Container(t *testing.T) {
 	applyEnv(t, pathEnv{isContainer: true})
-	t.Setenv("DB_PATH", "")
 	if got := GetDBPath("cairnbin"); got != "/data/db/sqlite/server.db" {
 		t.Errorf("GetDBPath container: got %q, want %q", got, "/data/db/sqlite/server.db")
 	}
@@ -183,7 +182,6 @@ func TestGetCacheDir_LinuxRoot(t *testing.T) {
 
 func TestGetDBPath_LinuxRoot(t *testing.T) {
 	applyEnv(t, pathEnv{isContainer: false, isRoot: true, goos: "linux"})
-	_ = os.Unsetenv("DB_PATH")
 	_ = os.Unsetenv("DATA_DIR")
 	want := filepath.Join("/var/lib/apimgr/cairnbin", "db", "server.db")
 	if got := GetDBPath("cairnbin"); got != want {
@@ -494,7 +492,7 @@ func TestEnsureDir_NonRoot(t *testing.T) {
 
 func TestWindowsRootPaths(t *testing.T) {
 	applyEnv(t, pathEnv{isContainer: false, isRoot: true, goos: "windows"})
-	for _, k := range []string{"CONFIG_DIR", "DATA_DIR", "CACHE_DIR", "LOG_DIR", "LOGS_DIR", "DATABASE_DIR", "DB_PATH"} {
+	for _, k := range []string{"CONFIG_DIR", "DATA_DIR", "CACHE_DIR", "LOG_DIR", "LOGS_DIR", "DATABASE_DIR"} {
 		_ = os.Unsetenv(k)
 	}
 	t.Setenv("ProgramData", "C:\\ProgramData")
@@ -517,7 +515,6 @@ func TestGetDBPath_DarwinRoot(t *testing.T) {
 	applyEnv(t, pathEnv{isContainer: false, isRoot: true, goos: "darwin"})
 	_ = os.Unsetenv("DATA_DIR")
 	_ = os.Unsetenv("DATABASE_DIR")
-	_ = os.Unsetenv("DB_PATH")
 	want := filepath.Join("/Library", "Application Support", "apimgr", "cairnbin", "db", "server.db")
 	if got := GetDBPath("cairnbin"); got != want {
 		t.Errorf("GetDBPath darwin root: got %q, want %q", got, want)

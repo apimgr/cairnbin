@@ -22,7 +22,8 @@ func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Durat
 	})
 	gui.SetRequestPolicy(timeout, retries, retryDelay)
 	guiCfg := gui.Config{
-		Server: server,
+		Server:     server,
+		APIVersion: cfg.Server.APIVersion,
 		Token:  token,
 		Lang:   lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {

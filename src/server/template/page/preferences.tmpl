@@ -61,8 +61,8 @@
         {{$c := consentInfo .Lang}}
         <div class="form-group">
           <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$c.Descriptions.Essential}}</span></label>
-          <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>
-          <label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}{{if not .ConsentAnalyticsConfigured}} disabled{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>
+          {{if $c.PreferencesOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>{{end}}
+          {{if $c.AnalyticsOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}{{if not .ConsentAnalyticsConfigured}} disabled{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>{{end}}
           {{if .CCPAEnabled}}<label class="check"><input class="check-box" type="checkbox" name="ccpa_opt_out" value="1"{{if .CCPAOptedOut}} checked{{end}}><span class="check-label">{{t .Lang "privacy.ccpa_do_not_sell"}}</span></label>{{end}}
         </div>
       </section>

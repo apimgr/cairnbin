@@ -186,9 +186,12 @@
     "copy_code": "Copy Code",
     "title_optional": "Title (optional)",
     "language_label": "Language",
+    "syntax_label": "Syntax",
     "expires_label": "Expires",
     "visibility_label": "Visibility",
     "burn_after_label": "Burn after views (0 = off)",
+    "burn_after_none": "No limit",
+    "burn_after_first": "First read",
     "content_label": "Content",
     "content_placeholder": "Paste your code or text here...",
     "max_size_hint": "Maximum size: {size}",
@@ -217,6 +220,12 @@
     "expiry_18m": "18 Months",
     "expiry_1y": "1 Year",
     "expiry_2y": "2 Years",
+    "expiry_1min": "1 Minute",
+    "expiry_10min": "10 Minutes",
+    "expiry_3d": "3 Days",
+    "expiry_4y": "4 Years",
+    "expiry_8y": "8 Years",
+    "expiry_16y": "16 Years",
     "visibility_public": "Public (listed)",
     "visibility_unlisted": "Unlisted (link only)",
     "owner_token_label": "Owner Token",
@@ -285,6 +294,15 @@
     "image_alt": "QR code for {link}"
   },
   "health": {
+    "section": {
+      "version": "Version",
+      "runtime": "Runtime",
+      "features": "Features",
+      "checks": "Component Status",
+      "stats": "Server Statistics"
+    },
+    "feature_active": "Active",
+    "overlay_disabled": "Disabled",
     "title": "System Status",
     "all_operational": "All Systems Operational",
     "degraded": "Degraded Performance",
@@ -312,6 +330,8 @@
     "component": "Component",
     "component_status": "Component Status",
     "database": "Database",
+    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
+    "database_locality": {"local": "local", "remote": "remote"},
     "cache": "Cache",
     "disk": "Disk",
     "scheduler": "Scheduler",
@@ -320,6 +340,20 @@
     "requests_24h": "Requests (24h)",
     "active_connections": "Active Connections",
     "last_checked": "Last checked:",
+    "reason": "Reason",
+    "since": "Since",
+    "recovery": "Recovery",
+    "next_attempt": "Next attempt",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "self_healing_attempts": "Recovery attempts",
+    "recovery_exhausted": "Attempts exhausted",
+    "restart_reason": "Restart reason",
+    "maintenance_message": "Maintenance message",
+    "maintenance_reason": {
+      "database_connection": "Database connection failure",
+      "file_write": "File system write failure"
+    },
     "auto_refresh": "Auto-refresh in {seconds}s",
     "ok": "OK",
     "error": "Error",
@@ -485,10 +519,10 @@
     "burn_title": "Burn after N views",
     "burn_body": "Set <code>burn_after</code> to a number 1–9999. The paste is deleted after that many views. Set to <code>0</code> to disable.",
     "compat_title": "Compatibility",
-    "compat_intro": "Compatibility endpoints are separate from the native API above. They reproduce the wire protocol of other paste services so existing scripts and CLIs work unmodified. Compat creates are anonymous (any API key is accepted and ignored) and use each service's own delete convention, not the owner token.",
+    "compat_intro": "Compatibility endpoints implement selected routes used by existing scripts and CLIs. Only listed routes are supported. Compat creates are anonymous and use each service's delete convention, not the owner token.",
     "compat_subdomains_link": "Subdomain routing",
-    "compat_dropin": "This server is a drop-in replacement for multiple paste services. Point existing scripts and CLIs here without modification:",
-    "wire_compat": "Wire-compatible with the <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a> API:",
+    "compat_dropin": "This server supports selected routes from the listed paste services. Check each service table before pointing a script or CLI here:",
+    "wire_compat": "Selected routes are wire-compatible with the <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a> API:",
     "or": "or",
     "pb_row_create": "Create paste (<code>api_option=paste</code>), list, delete, userdetails",
     "pb_row_raw": "Get raw paste content (<code>?i=ID</code>)",
@@ -497,17 +531,19 @@
     "row_list_short": "List pastes",
     "row_get_by_id": "Get paste by ID",
     "row_delete_by_id": "Delete paste by ID",
-    "lp_row_get": "Get paste (<code>?id=ID</code>)",
-    "lp_row_delete": "Delete paste (<code>?id=ID&amp;deleteToken=TOKEN</code>)",
+    "lp_row_create": "Create a paste; returns <code>id</code>, <code>createTime</code>, and <code>deleteTime</code>.",
+    "lp_row_root": "Create from the Lenpaste web form fields; returns a 302 redirect to the new paste at <code>/{id}</code>.",
+    "lp_row_get": "Get a paste by <code>?id=ID</code>; one-use content requires <code>openOneUse=true</code>.",
     "lp_row_info": "Server metadata",
     "sk_row_create": "Create paste (form <code>text</code>/<code>title</code>/<code>name</code>/<code>lang</code>/<code>expire</code>/<code>private</code>; <code>apikey</code> accepted and ignored); returns the view URL <code>{view_url}</code> as plain text, or <code>Error: &lt;msg&gt;</code>",
     "sk_row_view": "Redirects to the native paste view",
     "sk_row_raw": "Raw paste content",
-    "sk_row_json": "Get paste as JSON (<code>pid</code>, <code>title</code>, <code>name</code>, <code>created</code>, <code>lang</code>, <code>raw</code>, <code>hits</code>)",
     "hb_row_create": "Create paste from the raw request body; returns <code>{key_example}</code>",
     "hb_row_get": "Get paste content as <code>{data_example}</code> (<code>{missing_example}</code> if missing)",
-    "hb_row_raw": "Raw paste content (native raw route)",
-    "dp_row_create": "Create paste; <code>format=url</code> returns bare URL, <code>format=json</code> returns JSON",
+    "hb_row_head": "Return Haste document headers without a response body.",
+    "hb_row_raw": "Raw paste content through the shared route.",
+    "dp_row_create": "Create a paste from <code>content</code> with optional <code>syntax</code>, <code>title</code>, and <code>expiry_days</code>; returns HTTP 201, a Location header, and the item URL.",
+    "dp_row_item": "Get public paste metadata as keyed JSON.",
     "curlupload_title": "0x0.st / sprunge / ix.io (curl-upload family)",
     "curlupload_intro": "Wire-compatible with the curl-upload one-liner family:",
     "curlupload_row": "Upload via multipart <code>file</code> (0x0.st), form <code>sprunge</code> (sprunge.us), or form <code>f:1</code> (ix.io); returns a bare raw-content URL <code>{raw_url}</code>. Requests with none of these fields fall through to the native paste-create handler.",
@@ -674,16 +710,19 @@
     "consent_accept": "I Agree",
     "consent_decline": "Decline",
     "consent_manage": "Manage Preferences",
-    "cookie_essential_description": "Required for the site to function. Includes security tokens (CSRF) and site preferences. These cookies are strictly necessary and cannot be disabled.",
-    "cookie_preferences_description": "Remember your settings such as theme (dark/light), language, and UI preferences. Disabling will reset to defaults on each visit.",
-    "cookie_analytics_description": "Help us understand how visitors use our site to improve the experience. Analytics data is anonymized and never sold.",
-    "cookie_analytics_description_sold": "Help us understand how visitors use our site to improve the experience. Analytics data may be shared with third parties.",
     "default_data_collection": "**Information handled to provide the service:**\n\n- Paste content and the optional title, language, expiry, visibility, and burn-after-read settings you submit\n- IP address and request details used for rate limiting, abuse prevention, and security logs\n- Owner tokens, stored as a SHA-256 hash with an encrypted recoverable copy; compatibility protocols may use their own delete tokens\n- Theme, language, and consent preferences stored in browser cookies\n- If an operator enables analytics and a visitor consents, the configured provider receives the analytics data described in the Cookies section\n\nGeoIP country information is derived from the IP address using a downloaded database; the visitor's IP is not sent to a GeoIP lookup service.\n\n- The owner's default paste visibility (public or unlisted) is stored with the anonymous owner identity and used for future native pastes.",
     "default_data_usage": "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nCairnbin has no user accounts, paid tiers, or targeted advertising.",
     "default_data_usage_sold": "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nThe operator has configured this instance to sell or share data. The categories and conditions are listed in the data-sharing section below; use the opt-out control on this page to record a device-level opt-out.",
     "default_data_security": "**How information is protected:**\n\n- Owner and compatibility delete tokens are stored as hashes; owner tokens also have an encrypted recoverable copy\n- Paste and token data are stored in the database configured by the operator (local SQLite by default, or remote libSQL/Turso when configured)\n- Public-site connections use HTTPS/TLS; Tor and I2P addresses use their overlay network transport\n- Operator actions are subject to access controls and audit logging\n- Backups can be encrypted by the operator",
     "data_stored_offsite": "The operator configured this instance to store data outside its own server; see the sharing details below.",
-    "data_stored_offsite_title": "Your data is stored outside this server"
+    "data_stored_offsite_title": "Your data is stored outside this server",
+    "cookies": {
+      "essential": "Required for the site to function. Includes security tokens (CSRF). These cookies are strictly necessary and cannot be disabled.",
+      "preferences": "Remember your settings such as theme (dark/light), language, and UI preferences.",
+      "analytics": "Help us understand how visitors use our site to improve the experience.",
+      "analytics_suffix_sold": "Analytics data may be shared with third parties.",
+      "analytics_suffix_not_sold": "Analytics data is anonymized and never sold."
+    }
   },
   "terms": {
     "title": "Terms of Service",
@@ -893,6 +932,46 @@
     "maintenance_mode": "Service unavailable"
   },
   "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "{count} second",
+        "other": "{count} seconds"
+      },
+      "minutes": {
+        "one": "{count} minute",
+        "other": "{count} minutes"
+      },
+      "hours": {
+        "one": "{count} hour",
+        "other": "{count} hours"
+      },
+      "days": {
+        "one": "{count} day",
+        "other": "{count} days"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "{count} byte",
+        "other": "{count} bytes"
+      },
+      "kilobytes": {
+        "one": "{count} kilobyte",
+        "other": "{count} kilobytes"
+      },
+      "megabytes": {
+        "one": "{count} megabyte",
+        "other": "{count} megabytes"
+      },
+      "gigabytes": {
+        "one": "{count} gigabyte",
+        "other": "{count} gigabytes"
+      },
+      "terabytes": {
+        "one": "{count} terabyte",
+        "other": "{count} terabytes"
+      }
+    },
     "items": {
       "zero": "No items",
       "one": "{count} item",
@@ -1067,7 +1146,7 @@
     "microbin_delete_paste_c40f4911": "microbin — delete paste",
     "deletes_a_paste_by_id_ef83d3ae": "Deletes a paste by ID.",
     "lenpaste_create_paste_6b5e9a42": "lenpaste — create paste",
-    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Wire-compatible with the lenpaste API (https://github.com/forksmgr/lcomrade-lenpaste). Also available at `/api/v1/new`. Accepts form fields: `text`, `title`, `syntax`, `ttl` (seconds), `oneUse`.",
+    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Compatible with Lenpaste (https://github.com/forkmgr/lcomrade-lenpaste). The web form uses `body`, `title`, `syntax`, `expiration` (seconds), `oneUse`, `lineEnd`, `author`, `authorEmail`, and `authorURL`; the API route is `/api/v1/new`.",
     "lenpaste_paste_fields_fe4497a9": "lenpaste paste fields",
     "lifetime_in_seconds_0_never_bdd56616": "Lifetime in seconds (0 = never)",
     "delete_after_first_read_42e42eff": "Delete after first read",
@@ -1098,7 +1177,7 @@
     "document_key_returned_by_post_documents_be22c90e": "Document key returned by POST /documents",
     "document_content_e410b127": "Document content",
     "dpaste_create_paste_9fb239f8": "dpaste — create paste",
-    "wire_compatible_with_the_dpaste_api_https_github_90d95f09": "Wire-compatible with the dpaste API (https://github.com/bartTC/dpaste). Also available at `/api/v2/`. `format=url` returns a bare URL; `format=json` returns JSON with `url` and `content` fields. Accepts `lexer`, `expires` (seconds), and `title` fields.",
+    "dpaste_intro": "Supports dpaste's documented API v2 routes for creating pastes and retrieving public metadata.",
     "dpaste_paste_fields_13fb8552": "dpaste paste fields",
     "lifetime_in_seconds_0d8851f6": "Lifetime in seconds",
     "paste_url_plain_text_or_json_depending_on_format_bd56b4f4": "Paste URL (plain text) or JSON depending on format param",
@@ -1316,7 +1395,7 @@
       "help_flag_token_file": "Read the API token from file",
       "help_flag_json": "Output machine-readable JSON (alias for --output json)",
       "help_flag_output": "Output format: json, table, plain (default: plain)",
-      "help_flag_color": "Color output: auto, yes, no (default: auto; honors NO_COLOR)",
+      "help_flag_color": "Color output: auto, on, off (default: auto; honors NO_COLOR)",
       "help_flag_lang": "Output language (default: auto-detect from LANG)",
       "help_flag_config": "Config profile name or path (default: cli.yml)",
       "help_flag_debug": "Enable debug output",
@@ -1800,7 +1879,13 @@
     "status_title": "Security Report Status",
     "status_meta_title": "Report Status",
     "tracking_id": "Tracking ID",
-    "status_rate_limited": "This status link may only be opened once per day. You are seeing the last loaded state; please check back tomorrow for a fresh view.",
+    "status_rate_limited": "This status link may only be opened once per UTC day. Please check back tomorrow for an updated view.",
+    "status_received": "Received",
+    "status_triaged": "Triaged",
+    "status_confirmed": "Confirmed",
+    "status_patching": "Patching",
+    "status_disclosed": "Disclosed",
+    "status_wont_fix": "Won't Fix",
     "current_status": "Current status",
     "severity": "Severity",
     "pending_triage": "Pending triage",

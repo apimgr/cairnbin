@@ -129,14 +129,11 @@
           <section id="cookies" class="section-card" aria-labelledby="cookies-heading">
           <h2 id="cookies-heading">{{t .Lang "privacy.cookies_heading"}}</h2>
           <ul class="feature-list">
-            <li><strong>{{t .Lang "privacy.essential_label"}}</strong> {{privacyText .Lang "essential_cookies" .Privacy.Cookies.Essential.Description}}</li>
-            <li><strong>{{t .Lang "privacy.preferences_label"}}</strong> {{privacyText .Lang "preference_cookies" .Privacy.Cookies.Preferences.Description}}</li>
-            {{if .Tracking.Enabled}}
-              {{if .Privacy.Data.Sold}}
-            <li><strong>{{tf .Lang "privacy.analytics_label" "type" .Tracking.TypeName}}</strong> {{privacyText .Lang "analytics_cookies_sold" .Privacy.GetAnalyticsDescription}}</li>
-              {{else}}
-            <li><strong>{{tf .Lang "privacy.analytics_label" "type" .Tracking.TypeName}}</strong> {{privacyText .Lang "analytics_cookies" .Privacy.GetAnalyticsDescription}}</li>
-              {{end}}
+            <li><strong>{{t .Lang "privacy.essential_label"}}</strong> {{t .Lang "privacy.cookies.essential"}}</li>
+            {{if .ConsentPreferencesOffered}}<li><strong>{{t .Lang "privacy.preferences_label"}}</strong> {{t .Lang "privacy.cookies.preferences"}}</li>{{end}}
+            {{if and .ConsentAnalyticsOffered .Tracking.Enabled}}
+              {{$suffix := "privacy.cookies.analytics_suffix_not_sold"}}{{if .Privacy.Data.Sold}}{{$suffix = "privacy.cookies.analytics_suffix_sold"}}{{end}}
+            <li><strong>{{tf .Lang "privacy.analytics_label" "type" .Tracking.TypeName}}</strong> {{t .Lang "privacy.cookies.analytics"}} {{t .Lang $suffix}}</li>
             {{end}}
           </ul>
           {{if .Privacy.Consent.ShowPreferences}}
@@ -149,8 +146,8 @@
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <input type="hidden" name="choice" value="save">
               <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$consent.Descriptions.Essential}}</span></label>
-              <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Preferences}}</span></label>
-              {{if .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Analytics}}</span></label>{{end}}
+              {{if $consent.PreferencesOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Preferences}}</span></label>{{end}}
+              {{if and $consent.AnalyticsOffered .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$consent.Descriptions.Analytics}}</span></label>{{end}}
               <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
             </form>
           </noscript>

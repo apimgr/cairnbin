@@ -34,6 +34,11 @@ func WriteStartupBanner(writer io.Writer, config BannerConfig) {
 	Write(writer, clientBanner(config))
 }
 
+// ColorEnabled reports whether ANSI color is allowed for client output.
+func ColorEnabled(forceColor *bool) bool {
+	return colorEnabled(term.IsTerminal(int(os.Stdout.Fd())), forceColor)
+}
+
 func clientBanner(config BannerConfig) Banner {
 	binaryName := strings.TrimSpace(config.AppName)
 	if binaryName == "" {
@@ -55,7 +60,17 @@ func clientBanner(config BannerConfig) Banner {
 }
 
 func colorEnabledForTerminal(isTerminal bool) bool {
-	if !isTerminal || os.Getenv("NO_COLOR") != "" || os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED") == "1" {
+	return colorEnabled(isTerminal, nil)
+}
+
+func colorEnabled(isTerminal bool, forceColor *bool) bool {
+	if !isTerminal || os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	if forceColor != nil {
+		return *forceColor
+	}
+	if os.Getenv("CAIRNBIN_OUTPUT_COLOR_DISABLED") == "1" {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") {

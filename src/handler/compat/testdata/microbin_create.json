@@ -1,0 +1,5 @@
+{
+  "deleteToken": "{token}",
+  "id": "{id}",
+  "url": "http://example.com/{id}"
+}

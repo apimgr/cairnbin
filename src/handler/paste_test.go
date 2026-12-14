@@ -245,7 +245,7 @@ func TestCreatePaste_EmptyContent(t *testing.T) {
 	}
 }
 
-// TestCreatePaste_Form verifies form submit redirects to /{id} with 303.
+// TestCreatePaste_Form verifies form submit redirects to the native paste path.
 func TestCreatePaste_Form(t *testing.T) {
 	h, _ := newTestHandler(t)
 
@@ -262,12 +262,12 @@ func TestCreatePaste_Form(t *testing.T) {
 		t.Fatalf("status: got %d, want 303", rr.Code)
 	}
 	loc := rr.Header().Get("Location")
-	if !strings.HasPrefix(loc, "/") {
-		t.Errorf("Location %q should start with /", loc)
+	parsedLocation, err := url.Parse(loc)
+	if err != nil || parsedLocation.Path == "" {
+		t.Fatalf("Location %q is not a valid URL", loc)
 	}
-	// Location must be /{id} — 8-char alphanumeric id after the slash.
-	if len(loc) < 2 {
-		t.Errorf("Location %q too short", loc)
+	if !strings.HasPrefix(parsedLocation.Path, "/pastes/") {
+		t.Errorf("Location %q should use the native /pastes/{id} route", loc)
 	}
 }
 

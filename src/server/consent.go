@@ -28,6 +28,8 @@ type consentClientConfig struct {
 	// DefaultPreferences/DefaultAnalytics seed the opt-out model defaults.
 	DefaultPreferences bool `json:"defaultPreferences"`
 	DefaultAnalytics   bool `json:"defaultAnalytics"`
+	PreferencesOffered bool `json:"preferencesOffered"`
+	AnalyticsOffered   bool `json:"analyticsOffered"`
 	// AnalyticsConfigured reports whether an analytics platform is configured;
 	// the analytics toggle is only meaningful when true.
 	AnalyticsConfigured bool `json:"analyticsConfigured"`
@@ -64,16 +66,13 @@ func buildConsentClientConfig(cfg *config.Config, languages ...string) consentCl
 	acceptText := localizedDefault(lang, c.Buttons.Accept, defaults.Consent.Buttons.Accept, "privacy.consent_accept")
 	declineText := localizedDefault(lang, c.Buttons.Decline, defaults.Consent.Buttons.Decline, "privacy.consent_decline")
 	preferencesText := localizedDefault(lang, c.PreferencesText, defaults.Consent.PreferencesText, "privacy.consent_manage")
-	essentialDescription := localizedDefault(lang, p.Cookies.Essential.Description, defaults.Cookies.Essential.Description, "privacy.cookie_essential_description")
-	preferencesDescription := localizedDefault(lang, p.Cookies.Preferences.Description, defaults.Cookies.Preferences.Description, "privacy.cookie_preferences_description")
-	analyticsDescription := p.GetAnalyticsDescription()
-	defaultAnalytics := defaults.Cookies.Analytics.Description + " " + defaults.Cookies.Analytics.DescriptionSuffixNotSold
-	analyticsKey := "privacy.cookie_analytics_description"
+	essentialDescription := i18n.Translate(lang, "privacy.cookies.essential")
+	preferencesDescription := i18n.Translate(lang, "privacy.cookies.preferences")
+	analyticsSuffix := "privacy.cookies.analytics_suffix_not_sold"
 	if p.Data.Sold {
-		defaultAnalytics = defaults.Cookies.Analytics.Description + " " + defaults.Cookies.Analytics.DescriptionSuffixSold
-		analyticsKey = "privacy.cookie_analytics_description_sold"
+		analyticsSuffix = "privacy.cookies.analytics_suffix_sold"
 	}
-	analyticsDescription = localizedDefault(lang, analyticsDescription, defaultAnalytics, analyticsKey)
+	analyticsDescription := i18n.Translate(lang, "privacy.cookies.analytics") + " " + i18n.Translate(lang, analyticsSuffix)
 	return consentClientConfig{
 		ShowUntilAcknowledged: c.ShowUntilAcknowledged,
 		Position:              consentPosition(c.Position),
@@ -85,8 +84,10 @@ func buildConsentClientConfig(cfg *config.Config, languages ...string) consentCl
 		ShowPreferences:       c.ShowPreferences,
 		PreferencesText:       preferencesText,
 		DataSold:              p.Data.Sold,
-		DefaultPreferences:    c.DefaultEnabled && p.Cookies.Preferences.Enabled,
-		DefaultAnalytics:      c.DefaultEnabled && p.Cookies.Analytics.Enabled,
+		DefaultPreferences:    false,
+		DefaultAnalytics:      false,
+		PreferencesOffered:    p.Cookies.PreferencesEnabled,
+		AnalyticsOffered:      p.Cookies.AnalyticsEnabled,
 		AnalyticsConfigured:   cfg.Server.Tracking.Enabled(),
 		Descriptions: consentDescriptions{
 			Essential:   essentialDescription,
@@ -124,15 +125,13 @@ func localizedPrivacyText(lang, field, value string) string {
 	case "data_security":
 		defaultValue, key = defaults.Content.DataSecurity, "privacy.default_data_security"
 	case "essential_cookies":
-		defaultValue, key = defaults.Cookies.Essential.Description, "privacy.cookie_essential_description"
+		return i18n.Translate(lang, "privacy.cookies.essential")
 	case "preference_cookies":
-		defaultValue, key = defaults.Cookies.Preferences.Description, "privacy.cookie_preferences_description"
+		return i18n.Translate(lang, "privacy.cookies.preferences")
 	case "analytics_cookies":
-		defaultValue = defaults.Cookies.Analytics.Description + " " + defaults.Cookies.Analytics.DescriptionSuffixNotSold
-		key = "privacy.cookie_analytics_description"
+		return i18n.Translate(lang, "privacy.cookies.analytics") + " " + i18n.Translate(lang, "privacy.cookies.analytics_suffix_not_sold")
 	case "analytics_cookies_sold":
-		defaultValue = defaults.Cookies.Analytics.Description + " " + defaults.Cookies.Analytics.DescriptionSuffixSold
-		key = "privacy.cookie_analytics_description_sold"
+		return i18n.Translate(lang, "privacy.cookies.analytics") + " " + i18n.Translate(lang, "privacy.cookies.analytics_suffix_sold")
 	}
 	if key == "" {
 		return value

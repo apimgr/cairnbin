@@ -1,0 +1,7 @@
+{
+  "status": 200,
+  "contentType": "application/octet-stream",
+  "contentDisposition": "attachment; filename=\"test\"; filename*=UTF-8''test",
+  "nosniff": "nosniff",
+  "body": "lenpaste body"
+}

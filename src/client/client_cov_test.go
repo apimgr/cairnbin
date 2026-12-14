@@ -141,8 +141,6 @@ func TestSaveCLIConfig_RoundTrip(t *testing.T) {
 
 	original := cliConfig{}
 	original.Server.Primary = "https://paste.example.com"
-	original.Update.Channel = "beta"
-	original.Update.CheckInterval = "daily"
 	original.Display.Mode = "cli"
 
 	if err := saveCLIConfig(original); err != nil {
@@ -155,9 +153,6 @@ func TestSaveCLIConfig_RoundTrip(t *testing.T) {
 	}
 	if loaded.Server.Primary != original.Server.Primary {
 		t.Errorf("Server = %q; want %q", loaded.Server.Primary, original.Server.Primary)
-	}
-	if loaded.Update.Channel != original.Update.Channel {
-		t.Errorf("Channel = %q; want %q", loaded.Update.Channel, original.Update.Channel)
 	}
 	if loaded.Display.Mode != original.Display.Mode {
 		t.Errorf("Mode = %q; want %q", loaded.Display.Mode, original.Display.Mode)
@@ -373,8 +368,8 @@ func TestCmdGet_RequestPath(t *testing.T) {
 	c := &client{server: srv.URL}
 	c.cmdGet([]string{"mypasteid"})
 
-	if gotPath != "/raw/mypasteid" {
-		t.Errorf("path = %q; want /raw/mypasteid", gotPath)
+	if gotPath != "/api/v1/pastes/mypasteid/raw" {
+		t.Errorf("path = %q; want /api/v1/pastes/mypasteid/raw", gotPath)
 	}
 }
 

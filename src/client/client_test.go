@@ -359,12 +359,6 @@ func TestLoadCLIConfig_MissingFile_ReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected nil error for missing file, got %v", err)
 	}
-	if cfg.Update.Channel != "stable" {
-		t.Errorf("default channel = %q; want stable", cfg.Update.Channel)
-	}
-	if cfg.Update.CheckInterval != "per_invocation" {
-		t.Errorf("default check_interval = %q; want per_invocation", cfg.Update.CheckInterval)
-	}
 	if cfg.Display.Mode != "auto" {
 		t.Errorf("default display mode = %q; want auto", cfg.Display.Mode)
 	}
@@ -413,6 +407,13 @@ func TestSaveCLIConfig_CreatesFile(t *testing.T) {
 	cfg.Server.Primary = "https://paste.example.com"
 	if err := saveCLIConfig(cfg); err != nil {
 		t.Fatalf("saveCLIConfig: %v", err)
+	}
+	serialized, err := os.ReadFile(cfgFile)
+	if err != nil {
+		t.Fatalf("read serialized CLI config: %v", err)
+	}
+	if strings.Contains(string(serialized), "channel:") || strings.Contains(string(serialized), "check_interval:") {
+		t.Fatalf("CLI config contains forbidden update settings: %s", serialized)
 	}
 
 	data, err := os.ReadFile(cfgFile)

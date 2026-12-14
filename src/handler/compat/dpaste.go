@@ -1,28 +1,26 @@
 package compat
 
 import (
+	_ "embed"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/apimgr/cairnbin/src/model"
 )
 
-// ─── dpaste compatibility ────────────────────────────────────────────────────
+//go:embed testdata/dpaste_not_found.html
+var dpasteNotFoundPage string
 
-// DpasteCreate handles POST /api/ and POST /api/v2/ (dpaste create).
-//
-// dpaste form fields:
-//
-//	content  — content (required)
-//	lexer    — language (aliases: "syntax", "filename")
-//	expires  — days until expiry (0/absent = never)
-//	format   — "default" (quoted URL), "url" (bare URL), "json"
-//
-// The native GET /{id}/raw route serves raw content for dpaste clients.
+// DpasteCreate implements the current documented POST /api/v2/ endpoint.
 func (c *Handler) DpasteCreate(w http.ResponseWriter, r *http.Request) {
 	if err := c.parseFormLimited(w, r); err != nil {
 		if errors.Is(err, errCompatBodyTooLarge) {
@@ -37,39 +35,74 @@ func (c *Handler) DpasteCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "This field is required.", http.StatusBadRequest)
 		return
 	}
-	lang := r.FormValue("lexer")
-	if lang == "" {
-		lang = r.FormValue("syntax")
-	}
-	if lang == "" {
-		lang = r.FormValue("filename")
-	}
-	if lang == "" {
-		lang = "text"
+	title := r.FormValue("title")
+	syntax := r.FormValue("syntax")
+	if syntax == "" {
+		syntax = "text"
 	}
 	var expiresAt *time.Time
-	if d, err := strconv.Atoi(r.FormValue("expires")); err == nil && d > 0 {
-		t := time.Now().Add(time.Duration(d) * 24 * time.Hour)
-		expiresAt = &t
+	if raw := r.FormValue("expiry_days"); raw != "" {
+		days, err := strconv.Atoi(raw)
+		if err != nil || days < 0 {
+			http.Error(w, "invalid expiry_days", http.StatusBadRequest)
+			return
+		}
+		if days > 0 {
+			expires := time.Now().Add(time.Duration(days) * 24 * time.Hour)
+			expiresAt = &expires
+		}
 	}
-	pasteID, _, err := c.ph.CreatePasteInternal("", content, lang, model.VisibilityPublic, 0, expiresAt)
+	id, _, err := c.ph.CreatePasteInternal(title, content, syntax, model.VisibilityPublic, 0, expiresAt)
 	if err != nil {
 		http.Error(w, "could not create snippet", http.StatusInternalServerError)
 		return
 	}
-	link := c.origin(r) + "/" + pasteID
-	switch r.FormValue("format") {
-	case "url":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = fmt.Fprintln(w, link)
-	case "json":
-		writeJSON(w, http.StatusOK, map[string]string{
-			"url":     link,
-			"content": content,
-			"lexer":   lang,
-		})
-	default:
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "%q", link)
+	itemURL := strings.TrimRight(c.origin(r), "/") + "/" + id
+	w.Header().Set("Location", itemURL)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if expiresAt != nil {
+		w.Header().Set("Expires", expiresAt.UTC().Format(http.TimeFormat))
+	}
+	w.WriteHeader(http.StatusCreated)
+	if _, err := w.Write([]byte(itemURL)); err != nil {
+		log.Printf("dpaste: write create response failed: %v", err)
+	}
+}
+
+func (c *Handler) dpasteNotFound(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	w.WriteHeader(http.StatusNotFound)
+	if _, err := io.WriteString(w, dpasteNotFoundPage); err != nil {
+		log.Printf("dpaste: write unsupported-route response failed: %v", err)
+	}
+}
+
+// DpasteItemDetail returns public paste metadata in dpaste's keyed JSON shape.
+func (c *Handler) DpasteItemDetail(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	paste, err := c.db.GetPasteByID(id)
+	if err != nil || paste == nil || paste.Visibility != model.VisibilityPublic || c.ph.ContentRestricted(r, id) || (paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now())) {
+		c.dpasteNotFound(w)
+		return
+	}
+	var expiry string
+	if paste.ExpiresAt != nil {
+		expiry = paste.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	response := map[string]any{
+		id: map[string]any{
+			"title":     paste.Title,
+			"syntax":    paste.Language,
+			"expiry":    expiry,
+			"size":      utf8.RuneCountInString(paste.Content),
+			"poster_id": nil,
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(response); err != nil {
+		log.Printf("dpaste: encode item detail response failed: %v", err)
 	}
 }

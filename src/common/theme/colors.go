@@ -77,13 +77,13 @@ var TerminalPaletteLight = TerminalPalette{
 }
 
 // GetTerminalPalette returns the ANSI-mapped palette for the given theme
-// mode string. Valid values: "dark", "light", "auto". Defaults to dark.
+// mode string. Valid values: "dark", "light", "system". Defaults to dark.
 func GetTerminalPalette(themeMode string) TerminalPalette {
 	switch themeMode {
 	case "light":
 		return TerminalPaletteLight
-	case "auto":
-		if IsSystemDarkTheme() {
+	case "system":
+		if isTerminalDarkTheme() {
 			return TerminalPaletteDark
 		}
 		return TerminalPaletteLight

@@ -1,12 +1,11 @@
-// Package compat implements route handlers for third-party paste-tool API
-// compatibility so existing scripts and CLIs work unmodified by pointing
-// them at this server.
+// Package compat implements the explicitly inventoried third-party routes
+// that let supported paste tools use Cairnbin's shared paste service.
 //
-// Supported wire-compatible APIs and their reference docs:
+// Protocol references for selected compatible routes:
 //
 //	pastebin.com:        https://pastebin.com/doc_api
 //	microbin:            https://github.com/szabodanika/microbin
-//	lenpaste fork:       https://github.com/forksmgr/lcomrade-lenpaste
+//	lenpaste fork:       https://github.com/forkmgr/lcomrade-lenpaste
 //	stikked:             https://github.com/claudehohl/Stikked
 //	hastebin/haste:      https://github.com/toptal/haste-server
 //	dpaste:              https://github.com/bartTC/dpaste

@@ -144,7 +144,7 @@ func TestBuildEmbedSnippets(t *testing.T) {
 
 	t.Run("image paste links raw", func(t *testing.T) {
 		_, md := buildEmbedSnippets(base, "img42", "Logo", true)
-		wantMD := "![Logo](https://paste.example.com/raw/img42)"
+		wantMD := "![Logo](https://paste.example.com/pastes/img42/raw)"
 		if md != wantMD {
 			t.Errorf("markdown = %q, want %q", md, wantMD)
 		}

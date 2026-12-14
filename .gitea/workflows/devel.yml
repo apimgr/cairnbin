@@ -18,6 +18,7 @@ permissions:
 
 env:
   PROJECT_NAME: cairnbin
+  INTERNAL_NAME: cairnbin
 
 jobs:
   # Compute VERSION once — matrix legs must never each compute their own value.
@@ -40,8 +41,8 @@ jobs:
       image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /root/.cache/go-build
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     strategy:
       matrix:
         include:
@@ -66,12 +67,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Create canonical Go cache paths
+        run: mkdir -p "$GOMODCACHE" "$GOCACHE"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
-            /go/pkg/mod
-            /root/.cache/go-build
+            /usr/local/share/go/pkg/mod
+            /usr/local/share/go/cache
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-${{ matrix.goos }}-${{ matrix.goarch }}-devel
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-${{ matrix.goos }}-${{ matrix.goarch }}-

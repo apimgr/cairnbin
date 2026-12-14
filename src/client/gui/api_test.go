@@ -160,8 +160,8 @@ func TestFetchPasteRawSuccess(t *testing.T) {
 		if r.Method != http.MethodGet {
 			t.Errorf("method = %q, want GET", r.Method)
 		}
-		if r.URL.Path != "/raw/abc123" {
-			t.Errorf("path = %q, want /raw/abc123", r.URL.Path)
+		if r.URL.Path != "/api/v1/pastes/abc123/raw" {
+			t.Errorf("path = %q, want /api/v1/pastes/abc123/raw", r.URL.Path)
 		}
 		w.Write([]byte("Hello World"))
 	}))
@@ -173,6 +173,24 @@ func TestFetchPasteRawSuccess(t *testing.T) {
 	}
 	if content != "Hello World" {
 		t.Errorf("content = %q, want 'Hello World'", content)
+	}
+}
+
+func TestFetchPasteRawUsesConfiguredAPIVersion(t *testing.T) {
+	previous := apiVersion
+	t.Cleanup(func() { SetAPIVersion(previous) })
+	SetAPIVersion("v2")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/pastes/abc123/raw" {
+			t.Errorf("path = %q, want /api/v2/pastes/abc123/raw", r.URL.Path)
+		}
+		_, _ = w.Write([]byte("Hello World"))
+	}))
+	defer server.Close()
+
+	if _, err := fetchPasteRaw(server.URL, "en", "abc123"); err != nil {
+		t.Fatalf("fetchPasteRaw failed: %v", err)
 	}
 }
 

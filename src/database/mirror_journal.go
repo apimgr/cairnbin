@@ -892,8 +892,25 @@ func (c *CachedDB) UpdateSecurityReportStatus(id, status, comment string) error 
 	return c.remoteWrite(func() error { return c.remote.UpdateSecurityReportStatus(id, status, comment) }, func() error { return c.cache.UpdateSecurityReportStatus(id, status, comment) })
 }
 
-func (c *CachedDB) MarkSecurityReportTokenUsed(id string, at time.Time) error {
-	return c.remoteWrite(func() error { return c.remote.MarkSecurityReportTokenUsed(id, at) }, func() error { return c.cache.MarkSecurityReportTokenUsed(id, at) })
+func (c *CachedDB) MarkSecurityReportTokenUsed(id string, at time.Time) (bool, error) {
+	if c.IsDegraded() {
+		return c.cache.MarkSecurityReportTokenUsed(id, at)
+	}
+	claimed, err := c.remote.MarkSecurityReportTokenUsed(id, at)
+	if err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.MarkSecurityReportTokenUsed(id, at)
+		}
+		return false, err
+	}
+	if !claimed {
+		return false, nil
+	}
+	if _, err := c.cache.MarkSecurityReportTokenUsed(id, at); err != nil {
+		return false, err
+	}
+	c.reconcileAfterRemoteWrite()
+	return true, nil
 }
 
 func (c *CachedDB) UpsertSecurityKeypair(keypair *SecurityKeypair) error {

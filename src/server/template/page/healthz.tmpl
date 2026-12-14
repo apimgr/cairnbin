@@ -49,8 +49,34 @@
       {{end}}
       </section>
 
+      {{if or .Health.Maintenance .Health.PendingRestart}}
+      <section class="section-card" aria-labelledby="health-guidance-heading">
+        <h2 id="health-guidance-heading">{{t .Lang "health.status"}}</h2>
+        {{if .Health.Maintenance}}
+        <p><strong>{{t .Lang "health.maintenance_message"}}:</strong> {{.Health.Maintenance.Message}}</p>
+        <p><strong>{{t .Lang "health.reason"}}:</strong> {{healthMaintenanceReasonLabel .Lang .Health.Maintenance.Reason}}</p>
+        <p><strong>{{t .Lang "health.since"}}:</strong> {{healthFormatTimestamp .Lang .Health.Maintenance.Since}}</p>
+        <p><strong>{{t .Lang "health.recovery"}}:</strong>
+          {{if .Health.Maintenance.SelfHealing.Exhausted}}{{t .Lang "health.recovery_exhausted"}}
+          {{else if .Health.Maintenance.SelfHealing.Enabled}}{{t .Lang "health.enabled"}}
+          {{else}}{{t .Lang "health.disabled"}}{{end}}
+          ({{t .Lang "health.self_healing_attempts"}}: {{formatCount .Lang .Health.Maintenance.SelfHealing.Attempts}})
+        </p>
+        {{if .Health.Maintenance.SelfHealing.NextAttempt}}
+        <p><strong>{{t .Lang "health.next_attempt"}}:</strong> {{healthFormatOptionalTimestamp .Lang .Health.Maintenance.SelfHealing.NextAttempt}}</p>
+        {{end}}
+        {{end}}
+        {{if .Health.PendingRestart}}
+        <p><strong>{{t .Lang "health.restart_required"}}</strong></p>
+        <ul>
+          {{range .Health.RestartReason}}<li>{{healthRestartReasonLabel $.Lang .}}</li>{{end}}
+        </ul>
+        {{end}}
+      </section>
+      {{end}}
+
       <section class="section-card" aria-labelledby="health-version-heading">
-        <h2 id="health-version-heading">{{t .Lang "health.version"}}</h2>
+        <h2 id="health-version-heading">{{t .Lang "health.section.version"}}</h2>
         <dl class="info-list">
           <dt>🏷️ {{t .Lang "health.version"}}</dt>
           <dd><code>{{.Health.Version}}</code></dd>
@@ -62,16 +88,16 @@
           <dd><code>{{.Health.Build.Commit}}</code></dd>
 
           <dt>📅 {{t .Lang "health.build_date"}}</dt>
-          <dd>{{.Health.Build.Date}}</dd>
+          <dd>{{healthFormatBuildDate .Lang .Health.Build.Date}}</dd>
         </dl>
       </section>
 
       <!-- 4. Runtime -->
       <section class="section-card" aria-labelledby="health-runtime-heading">
-        <h2 id="health-runtime-heading">{{t .Lang "health.runtime"}}</h2>
+        <h2 id="health-runtime-heading">{{t .Lang "health.section.runtime"}}</h2>
         <dl class="info-list">
           <dt>⬆️ {{t .Lang "health.uptime"}}</dt>
-          <dd>{{.Health.Uptime}}</dd>
+          <dd title="{{.Health.Uptime}}">{{.UptimeDisplay}}</dd>
 
           <dt>🔧 {{t .Lang "health.mode"}}</dt>
           <dd>
@@ -82,6 +108,9 @@
             {{end}}
           </dd>
 
+          <dt>🗄️ {{t .Lang "health.database"}}</dt>
+          <dd>{{healthDatabaseDisplay .Lang .Health.DBType .Health.DBLocality}}</dd>
+
           <dt>🕐 {{t .Lang "health.timestamp"}}</dt>
           <dd><time datetime="{{fmtISOTime .Health.Timestamp}}">{{fmtTime .Health.Timestamp .Lang .TimeZone}}</time></dd>
         </dl>
@@ -89,11 +118,11 @@
 
       <!-- 5. Features -->
       <section class="section-card" aria-labelledby="health-features-heading">
-        <h2 id="health-features-heading">{{t .Lang "health.features"}}</h2>
+        <h2 id="health-features-heading">{{t .Lang "health.section.features"}}</h2>
         <ul class="feature-list">
           {{if .Health.Features.Tor.Enabled}}
           <li class="feature-enabled">
-            {{t .Lang "health.tor_hidden"}}: <span class="status status-{{if eq .Health.Features.Tor.Status "healthy"}}ok{{else if eq .Health.Features.Tor.Status "unavailable"}}error{{else}}warning{{end}}">{{.Health.Features.Tor.Status}}</span>
+            {{t .Lang "health.tor_hidden"}}: <span class="status status-{{if eq .Health.Features.Tor.Status "healthy"}}ok{{else if eq .Health.Features.Tor.Status "unavailable"}}error{{else}}warning{{end}}">{{healthOverlayStatusLabel .Lang .Health.Features.Tor.Status}}</span>
             {{if .Health.Features.Tor.Hostname}}
             <div class="code-block">
               <pre><code>{{.Health.Features.Tor.Hostname}}</code></pre>
@@ -104,11 +133,11 @@
             {{end}}
           </li>
           {{else}}
-          <li class="feature-disabled">🧅 {{t .Lang "health.tor_hidden"}}</li>
+          <li class="feature-disabled">🧅 {{t .Lang "health.tor_hidden"}}: {{t .Lang "health.overlay_disabled"}}</li>
           {{end}}
           {{if .Health.Features.I2P.Enabled}}
           <li class="feature-enabled">
-            {{t .Lang "health.i2p_eepsite"}}: <span class="status status-{{if eq .Health.Features.I2P.Status "healthy"}}ok{{else if eq .Health.Features.I2P.Status "unavailable"}}error{{else}}warning{{end}}">{{.Health.Features.I2P.Status}}</span>
+            {{t .Lang "health.i2p_eepsite"}}: <span class="status status-{{if eq .Health.Features.I2P.Status "healthy"}}ok{{else if eq .Health.Features.I2P.Status "unavailable"}}error{{else}}warning{{end}}">{{healthOverlayStatusLabel .Lang .Health.Features.I2P.Status}}</span>
             {{if .Health.Features.I2P.Hostname}}
             <div class="code-block">
               <pre><code>{{.Health.Features.I2P.Hostname}}</code></pre>
@@ -119,7 +148,7 @@
             {{end}}
           </li>
           {{else}}
-          <li class="feature-disabled">🔗 {{t .Lang "health.i2p_eepsite"}}</li>
+          <li class="feature-disabled">🔗 {{t .Lang "health.i2p_eepsite"}}: {{t .Lang "health.overlay_disabled"}}</li>
           {{end}}
           {{if .Health.Features.GeoIP}}
           <li class="feature-enabled">🌍 {{t .Lang "health.geoip"}}</li>
@@ -132,7 +161,7 @@
 
       <!-- 6. Checks -->
       <section class="section-card" aria-labelledby="health-checks-heading">
-        <h2 id="health-checks-heading">{{t .Lang "health.checks"}}</h2>
+        <h2 id="health-checks-heading">{{t .Lang "health.section.checks"}}</h2>
         <div class="table-wrapper">
           <table class="data-table">
             <thead>
@@ -211,16 +240,16 @@
 
       <!-- 7. Stats -->
       <section class="section-card" aria-labelledby="health-statistics-heading">
-        <h2 id="health-statistics-heading">{{t .Lang "health.server_statistics"}}</h2>
+        <h2 id="health-statistics-heading">{{t .Lang "health.section.stats"}}</h2>
         <dl class="info-list">
           <dt>{{t .Lang "health.total_requests"}}</dt>
-          <dd>{{.Health.Stats.RequestsTotal}}</dd>
+          <dd>{{healthFormatCount .Lang .Health.Stats.RequestsTotal}}</dd>
 
           <dt>{{t .Lang "health.requests_24h"}}</dt>
-          <dd>{{.Health.Stats.Requests24h}}</dd>
+          <dd>{{healthFormatCount .Lang .Health.Stats.Requests24h}}</dd>
 
           <dt>{{t .Lang "health.active_connections"}}</dt>
-          <dd>{{.Health.Stats.ActiveConns}}</dd>
+          <dd>{{healthFormatCount .Lang .Health.Stats.ActiveConns}}</dd>
         </dl>
       </section>
 

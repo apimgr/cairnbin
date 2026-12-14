@@ -20,6 +20,8 @@ import (
 type Config struct {
 	// Server is the base URL of the cairnbin server (may be empty on first run).
 	Server string
+	// APIVersion is the remote server's configured API version segment.
+	APIVersion string
 	// Token is the optional API token used by setup and subsequent API requests.
 	Token string
 	// Lang is the resolved Accept-Language locale string.
@@ -35,7 +37,7 @@ type Config struct {
 	// CfgPath is the path to cli.yml (used for display in setup prompts).
 	CfgPath string
 	// Theme is the resolved gui theme value from cli.yml ("dark", "light",
-	// or "auto"). Empty defaults to dark (AI.md "CLI Theme Configuration").
+	// or "system"). Empty defaults to dark (AI.md "CLI Theme Configuration").
 	Theme string
 }
 
@@ -91,6 +93,7 @@ func IsGUIAvailable() bool {
 // Windows, and BSD, so there is no per-platform launcher file to maintain.
 func LaunchGUI(config *Config) error {
 	setUILang(config.Lang)
+	SetAPIVersion(config.APIVersion)
 
 	gogpuApp := gogpu.NewApp(gogpu.DefaultConfig().
 		WithTitle("cairnbin CLI").

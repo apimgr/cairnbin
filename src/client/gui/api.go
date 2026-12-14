@@ -35,7 +35,15 @@ type listResponse struct {
 }
 
 // apiVersion is the {api_version} route segment (PART 14) this GUI targets.
-const apiVersion = "v1"
+var apiVersion = "v1"
+
+// SetAPIVersion selects the remote API version used by GUI requests.
+func SetAPIVersion(version string) {
+	if version == "" {
+		version = "v1"
+	}
+	apiVersion = version
+}
 
 // apiClient is a lightweight HTTP client used by the GUI API helpers.
 type apiClient struct {
@@ -126,7 +134,7 @@ func fetchPasteRaw(server, lang, id string) (string, error) {
 // fetchPasteRawWithToken retrieves raw content with optional API authentication.
 func fetchPasteRawWithToken(server, lang, token, id string) (string, error) {
 	a := newAPIClient(server, lang, token)
-	resp, err := a.get("/raw/" + url.PathEscape(id))
+	resp, err := a.get("/api/" + apiVersion + "/pastes/" + url.PathEscape(id) + "/raw")
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", t("err_get"), err)
 	}

@@ -109,11 +109,22 @@ func TestMaxAttemptsCap(t *testing.T) {
 	m.SetChecker(func() (bool, string, string) { return false, ReasonDatabaseConnection, "db down" })
 
 	m.tick()
+	initial := m.Snapshot()
+	if initial.Attempts != 0 || !initial.NextAttempt.IsZero() || initial.Exhausted {
+		t.Fatalf("pre-attempt snapshot = %#v, want zero attempts, no next attempt, not exhausted", initial)
+	}
 	for i := 0; i < 5; i++ {
 		m.tick()
 	}
 	if got := m.Snapshot().Attempts; got != 2 {
 		t.Fatalf("expected attempts capped at 2, got %d", got)
+	}
+	snapshot := m.Snapshot()
+	if !snapshot.Exhausted {
+		t.Fatal("snapshot should report exhausted after reaching max attempts")
+	}
+	if !snapshot.NextAttempt.IsZero() {
+		t.Fatalf("exhausted snapshot next attempt = %v, want zero", snapshot.NextAttempt)
 	}
 }
 

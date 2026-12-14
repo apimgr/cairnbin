@@ -186,9 +186,12 @@
     "copy_code": "copia il codice",
     "title_optional": "titolo (facoltativo)",
     "language_label": "Lingua",
+    "syntax_label": "Sintassi",
     "expires_label": "Scade",
     "visibility_label": "Visibilità",
     "burn_after_label": "masterizza dopo le visualizzazioni (0 = disattivato)",
+    "burn_after_none": "Nessun limite",
+    "burn_after_first": "Dopo la prima lettura",
     "content_label": "contenuto",
     "content_placeholder": "incolla il tuo codice o testo qui...",
     "max_size_hint": "dimensione massima: {size}",
@@ -217,6 +220,12 @@
     "expiry_18m": "18 mesi",
     "expiry_1y": "1 anno",
     "expiry_2y": "2 anni",
+    "expiry_1min": "1 minuto",
+    "expiry_10min": "10 minuti",
+    "expiry_3d": "3 giorni",
+    "expiry_4y": "4 anni",
+    "expiry_8y": "8 anni",
+    "expiry_16y": "16 anni",
     "visibility_public": "pubblico (elencato)",
     "visibility_unlisted": "non elencato (solo collegamento)",
     "owner_token_label": "token proprietario",
@@ -285,6 +294,15 @@
     "image_alt": "codice QR per {link}"
   },
   "health": {
+    "section": {
+      "version": "Versione",
+      "runtime": "Runtime",
+      "features": "Funzionalità",
+      "checks": "Stato componenti",
+      "stats": "Statistiche del server"
+    },
+    "feature_active": "Attivo",
+    "overlay_disabled": "Disabilitato",
     "title": "stato del sistema",
     "all_operational": "tutti i sistemi operativi",
     "degraded": "prestazioni ridotte",
@@ -312,6 +330,8 @@
     "component": "Componente",
     "component_status": "stato del componente",
     "database": "banca dati",
+    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
+    "database_locality": {"local": "locale", "remote": "remoto"},
     "cache": "cache",
     "disk": "disco",
     "scheduler": "pianificazione",
@@ -320,6 +340,20 @@
     "requests_24h": "Richieste (24 ore)",
     "active_connections": "Connessioni attive",
     "last_checked": "ultimo controllo:",
+    "reason": "Motivo",
+    "since": "Da",
+    "recovery": "Ripristino",
+    "next_attempt": "Prossimo tentativo",
+    "enabled": "Attivato",
+    "disabled": "Disattivato",
+    "self_healing_attempts": "Tentativi di ripristino",
+    "recovery_exhausted": "Tentativi esauriti",
+    "restart_reason": "Motivo del riavvio",
+    "maintenance_message": "Messaggio di manutenzione",
+    "maintenance_reason": {
+      "database_connection": "Errore di connessione al database",
+      "file_write": "Errore di scrittura dei file"
+    },
     "auto_refresh": "aggiornamento automatico in {seconds}s",
     "ok": "OK",
     "error": "errore",
@@ -484,10 +518,10 @@
     "burn_title": "masterizza dopo N visualizzazioni",
     "burn_body": "imposta <code>burn_after</code> su un numero compreso tra 1 e 9999. L'incolla viene eliminato dopo così tante visualizzazioni. Imposta su <code>0</code> per disabilitare.",
     "compat_title": "compatibilità",
-    "compat_intro": "gli endpoint di compatibilità sono separati dall'API nativa sopra. Riproducono il protocollo wire di altri servizi di incolla in modo che gli script e le CLI esistenti funzionino senza modifiche. Le creazioni compat sono anonime (qualsiasi chiave API viene accettata e ignorata) e utilizzano la convenzione di eliminazione di ciascun servizio, non il token del proprietario.",
+    "compat_intro": "Gli endpoint di compatibilità implementano percorsi selezionati usati dagli script e dalle CLI esistenti. Sono supportati solo i percorsi elencati. Le creazioni compatibili sono anonime e usano la convenzione di eliminazione di ciascun servizio, non il token del proprietario.",
     "compat_subdomains_link": "routing del sottodominio",
-    "compat_dropin": "questo server è un sostituto immediato per più servizi di incolla. Indica qui gli script e le CLI esistenti senza modifiche:",
-    "wire_compat": "compatibile via cavo con l'API <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a>:",
+    "compat_dropin": "Questo server supporta percorsi selezionati dei servizi di incolla elencati. Consulta la tabella di ciascun servizio prima di indirizzare qui uno script o una CLI:",
+    "wire_compat": "I percorsi selezionati sono compatibili a livello di protocollo con l’API <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a>:",
     "or": "o",
     "pb_row_create": "Crea incolla (<code>api_option=paste</code>), elenca, elimina, dettagli utente",
     "pb_row_raw": "ottieni contenuto incollato non elaborato (<code>?i=ID</code>)",
@@ -496,17 +530,19 @@
     "row_list_short": "elenco incolla",
     "row_get_by_id": "ottieni incolla per ID",
     "row_delete_by_id": "Elimina incolla per ID",
-    "lp_row_get": "Ottieni incolla (<code>?id=ID</code>)",
-    "lp_row_delete": "Elimina incolla (<code>?id=ID&deleteToken=TOKEN</code>)",
+    "lp_row_create": "Crea un paste; restituisce <code>id</code>, <code>createTime</code> e <code>deleteTime</code>.",
+    "lp_row_root": "Crea con i campi del modulo Lenpaste; reindirizza con 302 al nuovo paste in <code>/{id}</code>.",
+    "lp_row_get": "Ottieni un paste con <code>?id=ID</code>; il contenuto monouso richiede <code>openOneUse=true</code>.",
     "lp_row_info": "metadati del server",
     "sk_row_create": "Crea incolla (forma <code>testo</code>/<code>titolo</code>/<code>nome</code>/<code>lang</code>/<code>scadenza</code>/<code>privato</code>; <code>apikey</code> accettato e ignorato); restituisce l'URL di visualizzazione <code>{view_url}</code> come testo semplice o <code>Errore: <msg></code>",
     "sk_row_view": "reindirizza alla visualizzazione incolla nativa",
     "sk_row_raw": "contenuto di pasta grezza",
-    "sk_row_json": "ottieni incolla come JSON (<code>pid</code>, <code>title</code>, <code>name</code>, <code>created</code>, <code>lang</code>, <code>raw</code>, <code>hits</code>)",
     "hb_row_create": "crea incolla dal corpo della richiesta non elaborata; restituisce <code>{key_example}</code>",
     "hb_row_get": "ottieni il contenuto incollato come <code>{data_example}</code> (<code>{missing_example}</code> se mancante)",
-    "hb_row_raw": "contenuto di pasta grezza (percorso grezzo nativo)",
-    "dp_row_create": "Crea incolla; <code>format=url</code> restituisce l'URL semplice, <code>format=json</code> restituisce JSON",
+    "hb_row_head": "Restituisce le intestazioni del documento Haste senza corpo della risposta.",
+    "hb_row_raw": "Contenuto grezzo del paste tramite il percorso condiviso.",
+    "dp_row_create": "Crea un paste con <code>content</code> e, facoltativamente, <code>syntax</code>, <code>title</code> ed <code>expiry_days</code>; restituisce HTTP 201, Location e l'URL.",
+    "dp_row_item": "Ottieni i metadati pubblici del paste in JSON.",
     "curlupload_title": "0x0.st / sprunge / ix.io (famiglia di caricamento curl)",
     "curlupload_intro": "compatibile con cavo con la famiglia one-liner curl-upload:",
     "curlupload_row": "caricamento tramite <code>file</code> multiparte (0x0.st), modulo <code>sprunge</code> (sprunge.us) o modulo <code>f:1</code> (ix.io); restituisce un URL di semplice contenuto <code>{raw_url}</code>. Le richieste con nessuno di questi campi passano al gestore incolla-crea nativo.",
@@ -674,16 +710,19 @@
     "consent_accept": "Sono d'accordo",
     "consent_decline": "Rifiuta",
     "consent_manage": "Gestisci Preferenze",
-    "cookie_essential_description": "necessario per il funzionamento del sito. Include token di sicurezza (CSRF) e preferenze del sito. Questi cookie sono strettamente necessari e non possono essere disabilitati.",
-    "cookie_preferences_description": "ricorda le tue impostazioni come tema (scuro/chiaro), lingua e preferenze dell'interfaccia utente. La disabilitazione ripristinerà le impostazioni predefinite ad ogni visita.",
-    "cookie_analytics_description": "Aiutaci a capire come i visitatori utilizzano il nostro sito per migliorare l'esperienza. I dati analitici sono resi anonimi e mai venduti.",
-    "cookie_analytics_description_sold": "Aiutaci a capire come i visitatori utilizzano il nostro sito per migliorare l'esperienza. I dati analitici potrebbero essere condivisi con terze parti.",
     "default_data_collection": "**Informazioni trattate per fornire il servizio:**\n\n- Incolla il contenuto e le impostazioni facoltative di titolo, lingua, scadenza, visibilità e masterizzazione dopo la lettura che invii\n- Indirizzo IP e dettagli della richiesta utilizzati per la limitazione della velocità, la prevenzione degli abusi e i registri di sicurezza\n- Token del proprietario, archiviati come hash SHA-256 con una copia recuperabile crittografata; i protocolli di compatibilità possono utilizzare i propri token di eliminazione\n- Preferenze relative a tema, lingua e consenso memorizzate nei cookie del browser\n- Se un operatore abilita l'analisi e un visitatore acconsente, il fornitore configurato riceve i dati di analisi descritti nella sezione Cookie\n\nLe informazioni sul paese GeoIP vengono derivate dall'indirizzo IP utilizzando un database scaricato; l'IP del visitatore non viene inviato a un servizio di ricerca GeoIP.\n\n- La visibilità predefinita del proprietario (pubblica o non in elenco) viene salvata con l’identità anonima e usata per i futuri paste nativi.",
     "default_data_usage": "**Le informazioni vengono utilizzate per:**\n\n- Crea, visualizza, recupera ed elimina le paste in base alle relative impostazioni e al proprietario applicabile o al token di eliminazione della compatibilità\n- Applica la scadenza e l'eliminazione della masterizzazione dopo la lettura\n- Gestire il servizio, applicare limiti di velocità, prevenire abusi e indagare su eventi di sicurezza\n- Memorizzare le preferenze dei visitatori e registrare le scelte di consenso\n- Fornire analisi solo quando un operatore ha configurato un fornitore e il visitatore ha acconsentito\n- Consegna dei messaggi del modulo di contatto al destinatario configurato quando è abilitata la consegna della posta elettronica\n\nCairnbin non ha account utente, livelli a pagamento o pubblicità mirata.",
     "default_data_usage_sold": "**Le informazioni vengono utilizzate per:**\n\n- Crea, visualizza, recupera ed elimina le paste in base alle relative impostazioni e al proprietario applicabile o al token di eliminazione della compatibilità\n- Applica la scadenza e l'eliminazione della masterizzazione dopo la lettura\n- Gestire il servizio, applicare limiti di velocità, prevenire abusi e indagare su eventi di sicurezza\n- Memorizzare le preferenze dei visitatori e registrare le scelte di consenso\n- Fornire analisi solo quando un operatore ha configurato un fornitore e il visitatore ha acconsentito\n- Consegna dei messaggi del modulo di contatto al destinatario configurato quando è abilitata la consegna della posta elettronica\n\nL'operatore ha configurato questa istanza per vendere o condividere dati. Le categorie e le condizioni sono elencate nella sezione di condivisione dei dati di seguito; utilizzare il controllo di rinuncia in questa pagina per registrare una rinuncia a livello di dispositivo.",
     "default_data_security": "**Come vengono protette le informazioni:**\n\n- I token di eliminazione del proprietario e della compatibilità vengono archiviati come hash; i token del proprietario hanno anche una copia recuperabile crittografata\n- I dati incolla e token vengono archiviati nel database configurato dall'operatore (SQLite locale per impostazione predefinita o libSQL/Turso remoto quando configurato)\n- Le connessioni al sito pubblico utilizzano HTTPS/TLS; Gli indirizzi Tor e I2P utilizzano il trasporto di rete overlay\n- Le azioni dell'operatore sono soggette a controlli di accesso e registrazione di audit\n- I backup possono essere crittografati dall'operatore",
     "data_stored_offsite": "L’operatore ha configurato questa istanza per archiviare i dati al di fuori del proprio server; consulta i dettagli di condivisione qui sotto.",
-    "data_stored_offsite_title": "I dati sono archiviati al di fuori di questo server"
+    "data_stored_offsite_title": "I dati sono archiviati al di fuori di questo server",
+    "cookies": {
+      "essential": "Necessari per il funzionamento del sito, inclusi i token di sicurezza (CSRF). Sono strettamente necessari e non possono essere disabilitati.",
+      "preferences": "Ricordano impostazioni come tema (scuro/chiaro), lingua e preferenze dell’interfaccia.",
+      "analytics": "Ci aiutano a capire come i visitatori usano il sito per migliorare l’esperienza.",
+      "analytics_suffix_sold": "I dati analitici possono essere condivisi con terze parti.",
+      "analytics_suffix_not_sold": "I dati analitici sono anonimizzati e non vengono mai venduti."
+    }
   },
   "terms": {
     "title": "Termini di servizio",
@@ -893,6 +932,55 @@
     "maintenance_mode": "servizio non disponibile"
   },
   "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "{count} secondo",
+        "many": "{count} secondi",
+        "other": "{count} secondi"
+      },
+      "minutes": {
+        "one": "{count} minuto",
+        "many": "{count} minuti",
+        "other": "{count} minuti"
+      },
+      "hours": {
+        "one": "{count} ora",
+        "many": "{count} ore",
+        "other": "{count} ore"
+      },
+      "days": {
+        "one": "{count} giorno",
+        "many": "{count} giorni",
+        "other": "{count} giorni"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "{count} byte",
+        "many": "{count} byte",
+        "other": "{count} byte"
+      },
+      "kilobytes": {
+        "one": "{count} kilobyte",
+        "many": "{count} kilobyte",
+        "other": "{count} kilobyte"
+      },
+      "megabytes": {
+        "one": "{count} megabyte",
+        "many": "{count} megabyte",
+        "other": "{count} megabyte"
+      },
+      "gigabytes": {
+        "one": "{count} gigabyte",
+        "many": "{count} gigabyte",
+        "other": "{count} gigabyte"
+      },
+      "terabytes": {
+        "one": "{count} terabyte",
+        "many": "{count} terabyte",
+        "other": "{count} terabyte"
+      }
+    },
     "items": {
       "zero": "Nessun articolo",
       "one": "articolo {count}",
@@ -1067,7 +1155,7 @@
     "microbin_delete_paste_c40f4911": "microbina — elimina la pasta",
     "deletes_a_paste_by_id_ef83d3ae": "elimina un incolla per ID.",
     "lenpaste_create_paste_6b5e9a42": "lenpaste: crea incolla",
-    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "compatibile via cavo con l'API lenpaste (https://github.com/forksmgr/lcomrade-lenpaste). Disponibile anche in `/api/v1/new`. Accetta i campi del modulo: `testo`, `titolo`, `sintassi`, `ttl` (secondi), `oneUse`.",
+    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Compatibile con Lenpaste (https://github.com/forkmgr/lcomrade-lenpaste). Il modulo web usa `body`, `title`, `syntax`, `expiration` (secondi), `oneUse`, `lineEnd`, `author`, `authorEmail` e `authorURL`; la route API è `/api/v1/new`.",
     "lenpaste_paste_fields_fe4497a9": "campi incolla lenpaste",
     "lifetime_in_seconds_0_never_bdd56616": "durata in secondi (0 = mai)",
     "delete_after_first_read_42e42eff": "Elimina dopo la prima lettura",
@@ -1098,7 +1186,7 @@
     "document_key_returned_by_post_documents_be22c90e": "chiave documento restituita tramite POST /documents",
     "document_content_e410b127": "contenuto del documento",
     "dpaste_create_paste_9fb239f8": "dpaste — crea incolla",
-    "wire_compatible_with_the_dpaste_api_https_github_90d95f09": "compatibile via cavo con l'API dpaste (https://github.com/bartTC/dpaste). Disponibile anche su \"/api/v2/\". `format=url` restituisce un semplice URL; `format=json` restituisce JSON con i campi `url` e `content`. Accetta i campi \"lexer\", \"expires\" (secondi) e \"title\".",
+    "dpaste_intro": "Supporta le route documentate di dpaste API v2 per creare paste e leggere metadati pubblici.",
     "dpaste_paste_fields_13fb8552": "campi incolla incolla",
     "lifetime_in_seconds_0d8851f6": "durata in secondi",
     "paste_url_plain_text_or_json_depending_on_format_bd56b4f4": "incolla URL (testo semplice) o JSON a seconda del parametro formato",
@@ -1316,7 +1404,7 @@
       "help_flag_token_file": "legge il token API dal file",
       "help_flag_json": "output JSON leggibile dalla macchina (alias per --output json)",
       "help_flag_output": "formato di output: json, tabella, semplice (impostazione predefinita: semplice)",
-      "help_flag_color": "Output colore: automatico, sì, no (impostazione predefinita: automatico; rispetta NO_COLOR)",
+      "help_flag_color": "Output colore: auto, on, off (impostazione predefinita: auto; rispetta NO_COLOR)",
       "help_flag_lang": "lingua di output (impostazione predefinita: rilevamento automatico da LANG)",
       "help_flag_config": "nome o percorso del profilo di configurazione (impostazione predefinita: cli.yml)",
       "help_flag_debug": "abilita l'output di debug",
@@ -1798,7 +1886,13 @@
     "status_title": "stato del rapporto sulla sicurezza",
     "status_meta_title": "stato del rapporto",
     "tracking_id": "ID di tracciamento",
-    "status_rate_limited": "questo collegamento di stato può essere aperto solo una volta al giorno. Stai vedendo l'ultimo stato caricato; per favore torna domani per una nuova visione.",
+    "status_rate_limited": "Questo collegamento di stato può essere aperto solo una volta al giorno UTC. Torna domani per visualizzare un aggiornamento.",
+    "status_received": "Ricevuto",
+    "status_triaged": "In valutazione",
+    "status_confirmed": "Confermato",
+    "status_patching": "Correzione in corso",
+    "status_disclosed": "Divulgato",
+    "status_wont_fix": "Non verrà risolto",
     "current_status": "stato attuale",
     "severity": "gravità",
     "pending_triage": "valutazione in sospeso",

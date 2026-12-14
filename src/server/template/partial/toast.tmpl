@@ -32,8 +32,8 @@
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="choice" value="save">
       <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$c.Descriptions.Essential}}</span></label>
-      <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>
-      {{if .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>{{end}}
+      {{if $c.PreferencesOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>{{end}}
+      {{if and $c.AnalyticsOffered .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>{{end}}
       <div class="form-actions">
         <button type="submit" formmethod="dialog" class="btn btn-secondary">{{t .Lang "common.cancel"}}</button>
         <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>

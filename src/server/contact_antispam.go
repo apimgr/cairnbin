@@ -751,12 +751,12 @@ func contactReportFieldLimitError(fields map[string]string) (string, int, bool) 
 }
 
 func isPasteResourcePattern(pattern string, cfg *config.Config) bool {
-	if pattern == "/{id}" || pattern == "/view/{id}" || pattern == "/view/raw/{id}" ||
+	if pattern == "/{id}" || pattern == "/pastes/{id}" || pattern == "/view/{id}" || pattern == "/view/raw/{id}" ||
 		pattern == "/api/paste/{id}" || pattern == "/documents/{id}" || pattern == "/pasta/{id}" ||
 		pattern == "/{id}/raw" || pattern == "/raw/{id}" || pattern == "/r/{id}" ||
 		pattern == "/dl/{id}" || pattern == "/download/{id}" || pattern == "/file/{id}" ||
 		pattern == "/emb/{id}" || pattern == "/qr/{id}" || pattern == "/qr/{id}/image" ||
-		pattern == "/remove/{id}" || pattern == "/upload/{id}" || pattern == "/p/{id}" ||
+		pattern == "/remove/{id}" || pattern == "/pastes/{id}/delete" || pattern == "/upload/{id}" || pattern == "/p/{id}" ||
 		pattern == "/url/{id}" || pattern == "/u/{id}" {
 		return true
 	}

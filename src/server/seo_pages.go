@@ -179,7 +179,7 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 				if modifiedAt.IsZero() {
 					modifiedAt = p.CreatedAt
 				}
-				add(&set, "/"+p.ID, "weekly", "0.6", modifiedAt)
+				add(&set, "/pastes/"+p.ID, "weekly", "0.6", modifiedAt)
 			}
 			offset += available
 		}
@@ -249,7 +249,7 @@ func robotsRuleMatches(rule, path string) bool {
 func (s *Server) handleLLMs(w http.ResponseWriter, r *http.Request) {
 	cfg := s.liveCfg()
 	if !cfg.Web.LLMs.Enabled {
-		s.renderErrorPage(w, r, http.StatusNotFound, "")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 	base := strings.TrimRight(s.baseURL(r), "/")

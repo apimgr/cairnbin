@@ -138,6 +138,15 @@
     "swagger": "Swagger"
   },
   "health": {
+    "section": {
+      "version": "Versión",
+      "runtime": "Tiempo de ejecución",
+      "features": "Características",
+      "checks": "Estado de componentes",
+      "stats": "Estadísticas del servidor"
+    },
+    "feature_active": "Activo",
+    "overlay_disabled": "Deshabilitado",
     "title": "Estado del sistema",
     "all_operational": "Todos los sistemas operativos",
     "degraded": "Rendimiento degradado",
@@ -159,6 +168,20 @@
     "requests_24h": "Solicitudes (24h)",
     "active_connections": "Conexiones activas",
     "last_checked": "Última verificación:",
+    "reason": "Motivo",
+    "since": "Desde",
+    "recovery": "Recuperación",
+    "next_attempt": "Próximo intento",
+    "enabled": "Activada",
+    "disabled": "Desactivada",
+    "self_healing_attempts": "Intentos de recuperación",
+    "recovery_exhausted": "Intentos agotados",
+    "restart_reason": "Motivo del reinicio",
+    "maintenance_message": "Mensaje de mantenimiento",
+    "maintenance_reason": {
+      "database_connection": "Fallo de conexión a la base de datos",
+      "file_write": "Fallo al escribir archivos"
+    },
     "auto_refresh": "Auto-actualización en {seconds}s",
     "ok": "OK",
     "connected": "Conectado",
@@ -171,6 +194,8 @@
     "checks": "Comprobaciones",
     "component": "Componente",
     "database": "Base de datos",
+    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
+    "database_locality": {"local": "local", "remote": "remoto"},
     "disk": "Disco",
     "error": "Error",
     "geoip": "GeoIP",
@@ -337,10 +362,10 @@
     "burn_title": "Destruir tras N visualizaciones",
     "burn_body": "Establezca <code>burn_after</code> en un número de 1 a 9999. El paste se elimina tras esa cantidad de visualizaciones. Use <code>0</code> para desactivarlo.",
     "compat_title": "Compatibilidad",
-    "compat_intro": "Los endpoints de compatibilidad son independientes de la API nativa descrita arriba. Reproducen el protocolo de otros servicios de pastes para que los scripts y CLI existentes funcionen sin cambios. Las creaciones en modo compatible son anónimas (cualquier clave de API se acepta y se ignora) y usan la convención de eliminación de cada servicio, no el token del propietario.",
+    "compat_intro": "Los endpoints de compatibilidad implementan rutas seleccionadas que usan los scripts y CLI existentes. Solo se admiten las rutas enumeradas. Las creaciones compatibles son anónimas y usan la convención de eliminación de cada servicio, no el token del propietario.",
     "compat_subdomains_link": "Enrutamiento por subdominio",
-    "compat_dropin": "Este servidor sustituye directamente a varios servicios de pastes. Apunte aquí sus scripts y CLI existentes sin modificarlos:",
-    "wire_compat": "Compatible a nivel de protocolo con la API de <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a>:",
+    "compat_dropin": "Este servidor admite rutas seleccionadas de los servicios de pastes indicados. Consulte la tabla de cada servicio antes de dirigir aquí un script o CLI:",
+    "wire_compat": "Las rutas seleccionadas son compatibles a nivel de protocolo con la API de <a href=\"{url}\" target=\"_blank\" rel=\"noopener\">{name}</a>:",
     "or": "o",
     "pb_row_create": "Crear paste (<code>api_option=paste</code>), listar, eliminar, userdetails",
     "pb_row_raw": "Obtener el contenido sin formato del paste (<code>?i=ID</code>)",
@@ -349,17 +374,19 @@
     "row_list_short": "Listar pastes",
     "row_get_by_id": "Obtener paste por ID",
     "row_delete_by_id": "Eliminar paste por ID",
-    "lp_row_get": "Obtener paste (<code>?id=ID</code>)",
-    "lp_row_delete": "Eliminar paste (<code>?id=ID&amp;deleteToken=TOKEN</code>)",
+    "lp_row_create": "Crear un paste; devuelve <code>id</code>, <code>createTime</code> y <code>deleteTime</code>.",
+    "lp_row_root": "Crear con los campos del formulario de Lenpaste; redirige con 302 al nuevo paste en <code>/{id}</code>.",
+    "lp_row_get": "Obtener un paste con <code>?id=ID</code>; el contenido de un solo uso requiere <code>openOneUse=true</code>.",
     "lp_row_info": "Metadatos del servidor",
     "sk_row_create": "Crear paste (formulario <code>text</code>/<code>title</code>/<code>name</code>/<code>lang</code>/<code>expire</code>/<code>private</code>; <code>apikey</code> se acepta y se ignora); devuelve la URL de visualización <code>{view_url}</code> como texto sin formato, o <code>Error: &lt;msg&gt;</code>",
     "sk_row_view": "Redirige a la vista nativa del paste",
     "sk_row_raw": "Contenido sin formato del paste",
-    "sk_row_json": "Obtener el paste como JSON (<code>pid</code>, <code>title</code>, <code>name</code>, <code>created</code>, <code>lang</code>, <code>raw</code>, <code>hits</code>)",
     "hb_row_create": "Crear paste a partir del cuerpo sin formato de la petición; devuelve <code>{key_example}</code>",
     "hb_row_get": "Obtener el contenido del paste como <code>{data_example}</code> (<code>{missing_example}</code> si no existe)",
-    "hb_row_raw": "Contenido sin formato del paste (ruta nativa de contenido sin formato)",
-    "dp_row_create": "Crear paste; <code>format=url</code> devuelve solo la URL, <code>format=json</code> devuelve JSON",
+    "hb_row_head": "Devolver los encabezados del documento Haste sin cuerpo de respuesta.",
+    "hb_row_raw": "Contenido sin formato del paste mediante la ruta compartida.",
+    "dp_row_create": "Crear un paste con <code>content</code> y opcionalmente <code>syntax</code>, <code>title</code> y <code>expiry_days</code>; devuelve HTTP 201, Location y la URL.",
+    "dp_row_item": "Obtener metadatos públicos del paste en JSON.",
     "curlupload_title": "0x0.st / sprunge / ix.io (familia de subida con curl)",
     "curlupload_intro": "Compatible a nivel de protocolo con la familia de subidas de una sola línea con curl:",
     "curlupload_row": "Subida mediante <code>file</code> multipart (0x0.st), campo de formulario <code>sprunge</code> (sprunge.us) o campo <code>f:1</code> (ix.io); devuelve solo la URL del contenido sin formato <code>{raw_url}</code>. Las peticiones sin ninguno de estos campos pasan al manejador nativo de creación de pastes.",
@@ -527,16 +554,19 @@
     "consent_accept": "Acepto",
     "consent_decline": "Rechazar",
     "consent_manage": "Gestionar preferencias",
-    "cookie_essential_description": "Necesarias para que el sitio funcione. Incluyen tokens de seguridad (CSRF) y preferencias del sitio. Son estrictamente necesarias y no se pueden desactivar.",
-    "cookie_preferences_description": "Recuerdan ajustes como el tema (oscuro/claro), el idioma y las preferencias de interfaz. Si se desactivan, los ajustes se restablecen en cada visita.",
-    "cookie_analytics_description": "Nos ayudan a entender cómo se usa el sitio para mejorar la experiencia. Los datos analíticos se anonimizan y nunca se venden.",
-    "cookie_analytics_description_sold": "Nos ayudan a entender cómo se usa el sitio para mejorar la experiencia. Los datos analíticos pueden compartirse con terceros.",
     "default_data_collection": "**Información tratada para prestar el servicio:**\n\n- El contenido de las publicaciones y el título, idioma, caducidad, visibilidad y opciones de borrado tras lectura que envíes\n- Dirección IP y datos de solicitud usados para limitar solicitudes, prevenir abusos y registrar eventos de seguridad\n- Tokens de propietario, almacenados como hash SHA-256 con una copia recuperable cifrada; los protocolos compatibles pueden tener sus propios tokens de borrado\n- Preferencias de tema, idioma y consentimiento almacenadas en cookies del navegador\n- Si el operador habilita analítica y el visitante da su consentimiento, el proveedor configurado recibe los datos descritos en la sección Cookies\n\nLa información de país GeoIP se obtiene de la dirección IP mediante una base de datos descargada; la IP del visitante no se envía a un servicio de consulta GeoIP.\n\n- La visibilidad predeterminada del propietario (pública o no listada) se guarda con la identidad anónima y se usa en futuros pastes nativos.",
     "default_data_usage": "**La información se usa para:**\n\n- Crear, mostrar, recuperar y borrar publicaciones según sus ajustes y el token de borrado aplicable\n- Aplicar la caducidad y el borrado tras lectura\n- Operar el servicio, limitar solicitudes, prevenir abusos e investigar incidentes de seguridad\n- Guardar preferencias del visitante y registrar decisiones de consentimiento\n- Ofrecer analítica solo si el operador configuró un proveedor y el visitante dio su consentimiento\n- Enviar mensajes del formulario de contacto al destinatario configurado cuando el correo está habilitado\n\nCairnbin no tiene cuentas de usuario, planes de pago ni publicidad dirigida.",
     "default_data_usage_sold": "**La información se usa para:**\n\n- Crear, mostrar, recuperar y borrar publicaciones según sus ajustes y el token de borrado aplicable\n- Aplicar la caducidad y el borrado tras lectura\n- Operar el servicio, limitar solicitudes, prevenir abusos e investigar incidentes de seguridad\n- Guardar preferencias del visitante y registrar decisiones de consentimiento\n- Ofrecer analítica solo si el operador configuró un proveedor y el visitante dio su consentimiento\n- Enviar mensajes del formulario de contacto al destinatario configurado cuando el correo está habilitado\n\nEl operador configuró esta instancia para vender o compartir datos. Las categorías y condiciones aparecen abajo; usa el control de exclusión de esta página para registrar la exclusión de este dispositivo.",
     "default_data_security": "**Cómo se protege la información:**\n\n- Los tokens de borrado se guardan como hashes; los tokens de propietario también tienen una copia recuperable cifrada\n- Las publicaciones y los tokens se guardan en la base configurada por el operador (SQLite local por defecto o libSQL/Turso remoto si se configura)\n- Las conexiones al sitio público usan HTTPS/TLS; las direcciones Tor e I2P usan su transporte de red superpuesta\n- Las acciones del operador están sujetas a controles de acceso y registros de auditoría\n- El operador puede cifrar las copias de seguridad",
     "data_stored_offsite": "El operador configuró esta instancia para almacenar datos fuera de su propio servidor; consulte los detalles de uso compartido a continuación.",
-    "data_stored_offsite_title": "Tus datos se almacenan fuera de este servidor"
+    "data_stored_offsite_title": "Tus datos se almacenan fuera de este servidor",
+    "cookies": {
+      "essential": "Necesarias para que el sitio funcione, incluidos los tokens de seguridad (CSRF). Son estrictamente necesarias y no se pueden desactivar.",
+      "preferences": "Recuerdan ajustes como el tema (oscuro/claro), el idioma y las preferencias de la interfaz.",
+      "analytics": "Nos ayudan a entender cómo se usa el sitio para mejorar la experiencia.",
+      "analytics_suffix_sold": "Los datos analíticos pueden compartirse con terceros.",
+      "analytics_suffix_not_sold": "Los datos analíticos se anonimizan y nunca se venden."
+    }
   },
   "terms": {
     "title": "Términos de servicio",
@@ -746,6 +776,46 @@
     "maintenance_mode": "Servicio no disponible"
   },
   "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "{count} segundo",
+        "other": "{count} segundos"
+      },
+      "minutes": {
+        "one": "{count} minuto",
+        "other": "{count} minutos"
+      },
+      "hours": {
+        "one": "{count} hora",
+        "other": "{count} horas"
+      },
+      "days": {
+        "one": "{count} día",
+        "other": "{count} días"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "{count} byte",
+        "other": "{count} bytes"
+      },
+      "kilobytes": {
+        "one": "{count} kilobyte",
+        "other": "{count} kilobytes"
+      },
+      "megabytes": {
+        "one": "{count} megabyte",
+        "other": "{count} megabytes"
+      },
+      "gigabytes": {
+        "one": "{count} gigabyte",
+        "other": "{count} gigabytes"
+      },
+      "terabytes": {
+        "one": "{count} terabyte",
+        "other": "{count} terabytes"
+      }
+    },
     "items": {
       "zero": "Sin elementos",
       "one": "{count} elemento",
@@ -920,7 +990,7 @@
     "microbin_delete_paste_c40f4911": "microbin — eliminar publicación",
     "deletes_a_paste_by_id_ef83d3ae": "Elimina una publicación por ID.",
     "lenpaste_create_paste_6b5e9a42": "lenpaste — crear publicación",
-    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Compatible con lenpaste (https://github.com/forksmgr/lcomrade-lenpaste), también en `/api/v1/new`. Acepta `text`, `title`, `syntax`, `ttl` (segundos) y `oneUse`.",
+    "wire_compatible_with_the_lenpaste_api_https_gith_d933eed1": "Compatible con Lenpaste (https://github.com/forkmgr/lcomrade-lenpaste). El formulario web usa `body`, `title`, `syntax`, `expiration` (segundos), `oneUse`, `lineEnd`, `author`, `authorEmail` y `authorURL`; la ruta API es `/api/v1/new`.",
     "lenpaste_paste_fields_fe4497a9": "Campos de lenpaste",
     "lifetime_in_seconds_0_never_bdd56616": "Duración en segundos (0 = nunca)",
     "delete_after_first_read_42e42eff": "Eliminar tras la primera lectura",
@@ -951,7 +1021,7 @@
     "document_key_returned_by_post_documents_be22c90e": "Clave del documento devuelta por POST /documents",
     "document_content_e410b127": "Contenido del documento",
     "dpaste_create_paste_9fb239f8": "dpaste — crear publicación",
-    "wire_compatible_with_the_dpaste_api_https_github_90d95f09": "Compatible con dpaste (https://github.com/bartTC/dpaste), también en `/api/v2/`. `format=url` devuelve una URL; `format=json`, JSON con `url` y `content`. Acepta `lexer`, `expires` (segundos) y `title`.",
+    "dpaste_intro": "Admite las rutas documentadas de dpaste API v2 para crear pastes y consultar metadatos públicos.",
     "dpaste_paste_fields_13fb8552": "Campos de dpaste",
     "lifetime_in_seconds_0d8851f6": "Duración en segundos",
     "paste_url_plain_text_or_json_depending_on_format_bd56b4f4": "URL de la publicación o JSON según el parámetro format",
@@ -1169,7 +1239,7 @@
       "help_flag_token_file": "Leer el token de API desde un archivo",
       "help_flag_json": "Salida JSON legible por máquina (alias de --output json)",
       "help_flag_output": "Formato de salida: json, table, plain (por defecto: plain)",
-      "help_flag_color": "Color en la salida: auto, yes, no (por defecto: auto; respeta NO_COLOR)",
+      "help_flag_color": "Color en la salida: auto, on, off (por defecto: auto; respeta NO_COLOR)",
       "help_flag_lang": "Idioma de salida (por defecto: detectado desde LANG)",
       "help_flag_config": "Nombre o ruta del perfil de configuración (por defecto: cli.yml)",
       "help_flag_debug": "Activar la salida de depuración",
@@ -1606,6 +1676,8 @@
   },
   "paste": {
     "burn_after_label": "Eliminar tras N vistas (0 = desactivado)",
+    "burn_after_none": "Sin límite",
+    "burn_after_first": "Después de la primera lectura",
     "cancel": "Cancelar",
     "content_label": "Contenido",
     "content_placeholder": "Pega tu código o texto aquí...",
@@ -1634,12 +1706,19 @@
     "expiry_1w": "1 semana",
     "expiry_1y": "1 año",
     "expiry_2y": "2 años",
+    "expiry_1min": "1 minuto",
+    "expiry_10min": "10 minutos",
+    "expiry_3d": "3 días",
+    "expiry_4y": "4 años",
+    "expiry_8y": "8 años",
+    "expiry_16y": "16 años",
     "expiry_3m": "3 meses",
     "expiry_6m": "6 meses",
     "expiry_18m": "18 meses",
     "expiry_never": "Nunca",
     "go_home": "Ir al inicio",
     "language_label": "Idioma",
+    "syntax_label": "Sintaxis",
     "qr": "QR",
     "raw": "Raw",
     "title_optional": "Título (opcional)",
@@ -1798,7 +1877,13 @@
     "status_title": "Estado del informe de seguridad",
     "status_meta_title": "Estado del informe",
     "tracking_id": "ID de seguimiento",
-    "status_rate_limited": "Este enlace de estado solo puede abrirse una vez al día. Está viendo el último estado cargado; vuelva mañana para ver uno actualizado.",
+    "status_rate_limited": "Este enlace de estado solo puede abrirse una vez por día UTC. Vuelva mañana para ver una actualización.",
+    "status_received": "Recibido",
+    "status_triaged": "En evaluación",
+    "status_confirmed": "Confirmado",
+    "status_patching": "En corrección",
+    "status_disclosed": "Divulgado",
+    "status_wont_fix": "No se corregirá",
     "current_status": "Estado actual",
     "severity": "Gravedad",
     "pending_triage": "Pendiente de triaje",

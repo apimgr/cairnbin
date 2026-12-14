@@ -10,7 +10,7 @@
             <h1 class="page-title">{{.Paste.Title}}</h1>
             <div class="cluster">
               <span class="badge badge-neutral">{{.ContentLabel}}</span>
-              <span class="text-muted">{{.Paste.Views}} {{t .Lang "paste.views"}}</span>
+              <span class="text-muted">{{formatCount .Lang .Paste.Views}} {{t .Lang "paste.views"}}</span>
               <span class="text-muted">{{t .Lang "paste.created"}} <time datetime="{{fmtISOTime .Paste.CreatedAt}}">{{fmtTime .Paste.CreatedAt .Lang .TimeZone}}</time></span>
             </div>
             <div class="cluster">
@@ -18,7 +18,7 @@
               <a href="{{ path (printf "/dl/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "common.download"}}</a>
               <a href="{{ path (printf "/emb/%s" .ID) }}" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">{{t .Lang "paste.embed"}}</a>
               <a href="{{ path (printf "/qr/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.qr"}}</a>
-              <a href="{{ path (printf "/remove/%s" .ID) }}" class="btn btn-danger">{{t .Lang "common.delete"}}</a>
+              <a href="{{ path (printf "/pastes/%s/delete" .ID) }}" class="btn btn-danger">{{t .Lang "common.delete"}}</a>
               <button type="button" data-js-copy data-copy-target="paste-code" data-copied-label="{{t .Lang "js.copied"}}" aria-live="polite" class="btn btn-primary" id="copyBtn">
                 {{t .Lang "paste.copy"}}
               </button>

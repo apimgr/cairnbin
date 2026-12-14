@@ -8,6 +8,7 @@ package server
 import (
 	"crypto/tls"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,68 @@ func isHealthzPath(p string) bool {
 	return strings.HasPrefix(p, "/api/") && strings.HasSuffix(p, "/server/healthz")
 }
 
+func sanitizeAccessLogQuery(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return "[redacted]"
+	}
+	redacted := false
+	for key := range values {
+		if sensitiveAccessLogQueryKey(key) {
+			values[key] = []string{"[redacted]"}
+			redacted = true
+		}
+	}
+	if !redacted {
+		return raw
+	}
+	return values.Encode()
+}
+
+func sensitiveAccessLogQueryKey(key string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+	if normalized == "token" || strings.HasSuffix(normalized, "_token") || strings.HasPrefix(normalized, "token_") {
+		return true
+	}
+	for _, marker := range []string{"secret", "password", "credential", "api_key", "apikey", "signature", "jwt"} {
+		if strings.Contains(normalized, marker) {
+			return true
+		}
+	}
+	switch normalized {
+	case "session", "session_id", "code", "key", "auth", "authorization", "pwd", "sig":
+		return true
+	}
+	return strings.HasSuffix(normalized, "_code") || strings.HasSuffix(normalized, "_key") || strings.HasPrefix(normalized, "auth_")
+}
+
+func sanitizeAccessLogReferer(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	referer, err := url.Parse(raw)
+	if err != nil {
+		return "[redacted]"
+	}
+	modified := false
+	if referer.User != nil {
+		referer.User = url.User("[redacted]")
+		modified = true
+	}
+	safeQuery := sanitizeAccessLogQuery(referer.RawQuery)
+	if safeQuery != referer.RawQuery {
+		referer.RawQuery = safeQuery
+		modified = true
+	}
+	if modified {
+		return referer.String()
+	}
+	return raw
+}
+
 // accessLogMiddleware records every request to access.log via the logging
 // manager and mirrors 5xx responses to error.log. It must run after
 // realIPMiddleware (RemoteAddr rewritten) and securityHeadersMiddleware
@@ -82,11 +145,11 @@ func (s *Server) accessLogMiddleware(next http.Handler) http.Handler {
 			Time:      start,
 			Method:    r.Method,
 			Path:      r.URL.Path,
-			Query:     r.URL.RawQuery,
+			Query:     sanitizeAccessLogQuery(r.URL.RawQuery),
 			Protocol:  r.Proto,
 			Status:    ww.Status(),
 			Bytes:     int64(ww.BytesWritten()),
-			Referer:   r.Referer(),
+			Referer:   sanitizeAccessLogReferer(r.Referer()),
 			UserAgent: r.UserAgent(),
 			Latency:   latency,
 			RequestID: w.Header().Get("X-Request-ID"),

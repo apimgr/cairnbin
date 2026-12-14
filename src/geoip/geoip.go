@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/retry"
 	"github.com/apimgr/cairnbin/src/common/sourcehealth"
 	maxminddb "github.com/oschwald/maxminddb-golang"
@@ -762,7 +763,7 @@ func (d *DB) Middleware() func(http.Handler) http.Handler {
 					if OnBlocked != nil {
 						OnBlocked(r, class)
 					}
-					http.Error(w, "access denied: your region is not permitted", http.StatusForbidden)
+					http.Error(w, i18n.Translate(i18n.LangFromRequest(r), "errors.blocked_by_country"), http.StatusForbidden)
 					return
 				}
 			}

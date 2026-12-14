@@ -32,6 +32,12 @@ func targetFromContext(r *http.Request) string {
 	return v
 }
 
+// TargetFromContext reports the compatibility target selected by the server's
+// trusted-host subdomain routing, or an empty string on the base hostname.
+func TargetFromContext(r *http.Request) string {
+	return targetFromContext(r)
+}
+
 // TargetFromContextForTest exposes targetFromContext to other packages'
 // tests (e.g. the server package's compatModeGate tests) so they can assert
 // on the context wiring without an import cycle. Not used by production code.

@@ -173,18 +173,10 @@ func TestStartupDatabaseDirsIncludeConfiguredDirectory(t *testing.T) {
 	dataDir := filepath.Join(appTestTempDir(t), "data")
 	databaseDir := filepath.Join(appTestTempDir(t), "database", "sqlite")
 	t.Setenv("DATABASE_DIR", databaseDir)
-	t.Setenv("DB_PATH", "")
 
 	want := []string{filepath.Join(dataDir, "db"), databaseDir}
 	if got := startupDatabaseDirs(dataDir); !reflect.DeepEqual(got, want) {
 		t.Fatalf("startupDatabaseDirs() = %#v, want %#v", got, want)
-	}
-
-	customPath := filepath.Join(appTestTempDir(t), "custom", "server.db")
-	t.Setenv("DB_PATH", customPath)
-	want = []string{filepath.Join(dataDir, "db"), filepath.Dir(customPath)}
-	if got := startupDatabaseDirs(dataDir); !reflect.DeepEqual(got, want) {
-		t.Fatalf("startupDatabaseDirs() with DB_PATH = %#v, want %#v", got, want)
 	}
 }
 
@@ -856,12 +848,11 @@ func TestRunMultipleFlagsBeforeHelp(t *testing.T) {
 
 // ─── Scheduler CLI ────────────────────────────────────────────────────────────
 
-// tempDBPath creates a temp dir, sets DB_PATH to a SQLite file inside it, and
-// returns a restore func. Call defer restore() at the top of the test.
+// tempDBPath creates a temp directory for SQLite writes.
 func tempDBPath(t *testing.T) {
 	t.Helper()
 	dir := appTestTempDir(t)
-	t.Setenv("DB_PATH", filepath.Join(dir, "test.db"))
+	t.Setenv("DATABASE_DIR", dir)
 	// Prevent any config file from overriding the DB path.
 	t.Setenv("CONFIG_DIR", dir)
 }

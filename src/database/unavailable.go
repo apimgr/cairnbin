@@ -35,6 +35,7 @@ var _ interface {
 var _ interface {
 	FreshAppSecret(string, time.Duration) ([]byte, bool)
 } = (*unavailableDB)(nil)
+var _ TemporaryIPBlockStore = (*unavailableDB)(nil)
 
 func newUnavailableDB(err error, retry func() (DB, error)) DB {
 	if err == nil {
@@ -97,6 +98,42 @@ func (u *unavailableDB) InsertAuditMirror(timestamp int64, level, category, acti
 		return fmt.Errorf("database audit mirror is unavailable")
 	}
 	return mirror.InsertAuditMirror(timestamp, level, category, action, actorIP, targetType, targetID, details, success)
+}
+
+func (u *unavailableDB) LoadTemporaryIPBlocks(now time.Time) ([]model.IPBlock, error) {
+	db, err := u.reconnect()
+	if err != nil {
+		return nil, err
+	}
+	store, ok := db.(TemporaryIPBlockStore)
+	if !ok {
+		return nil, fmt.Errorf("database temporary IP block storage is unavailable")
+	}
+	return store.LoadTemporaryIPBlocks(now)
+}
+
+func (u *unavailableDB) UpsertTemporaryIPBlock(block model.IPBlock) error {
+	db, err := u.reconnect()
+	if err != nil {
+		return err
+	}
+	store, ok := db.(TemporaryIPBlockStore)
+	if !ok {
+		return fmt.Errorf("database temporary IP block storage is unavailable")
+	}
+	return store.UpsertTemporaryIPBlock(block)
+}
+
+func (u *unavailableDB) DeleteTemporaryIPBlock(ip string) error {
+	db, err := u.reconnect()
+	if err != nil {
+		return err
+	}
+	store, ok := db.(TemporaryIPBlockStore)
+	if !ok {
+		return fmt.Errorf("database temporary IP block storage is unavailable")
+	}
+	return store.DeleteTemporaryIPBlock(ip)
 }
 
 func (u *unavailableDB) Close() error {
@@ -424,10 +461,10 @@ func (u *unavailableDB) ListDisclosedSecurityReports() ([]*SecurityReport, error
 	return db.ListDisclosedSecurityReports()
 }
 
-func (u *unavailableDB) MarkSecurityReportTokenUsed(trackingID string, at time.Time) error {
+func (u *unavailableDB) MarkSecurityReportTokenUsed(trackingID string, at time.Time) (bool, error) {
 	db, err := u.use()
 	if err != nil {
-		return err
+		return false, err
 	}
 	return db.MarkSecurityReportTokenUsed(trackingID, at)
 }

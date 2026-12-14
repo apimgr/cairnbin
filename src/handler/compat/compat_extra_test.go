@@ -13,18 +13,24 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apimgr/cairnbin/src/model"
 )
 
 // ─── stikked ────────────────────────────────────────────────────────────────
+// Stikked fixtures follow the pinned API controller and default API view in IDEA.md.
 
 func TestStikkedCreate_Success(t *testing.T) {
 	h, _ := newCompatHandler(t)
 
 	form := url.Values{"text": {"hello stikked"}, "title": {"t"}, "lang": {"go"}, "expire": {"60"}, "private": {"1"}}
 	req := httptest.NewRequest(http.MethodPost, "/api/create", strings.NewReader(form.Encode()))
+	req.Host = "compat.example"
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rr := httptest.NewRecorder()
 	h.StikkedCreate(rr, req)
@@ -32,8 +38,15 @@ func TestStikkedCreate_Success(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rr.Code)
 	}
-	if !strings.Contains(rr.Body.String(), "/view/") {
-		t.Fatalf("body = %q, want a /view/ URL", rr.Body.String())
+	if got := rr.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want application/json; charset=utf-8", got)
+	}
+	id := strings.TrimSpace(strings.TrimPrefix(rr.Body.String(), "http://compat.example/view/"))
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("body = %q, want the target view URL", rr.Body.String())
+	}
+	if want := stikkedFixture(t, "stikked_create_success.txt", "{id}", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -45,37 +58,28 @@ func TestStikkedCreate_EmptyText(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.StikkedCreate(rr, req)
 
-	if !strings.HasPrefix(rr.Body.String(), "Error:") {
-		t.Fatalf("body = %q, want an Error: prefix", rr.Body.String())
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("status/content type = %d %q, want 200 application/json; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if want := "Error: Missing paste text\n"; rr.Body.String() != want {
+		t.Fatalf("body = %q, want target error fixture %q", rr.Body.String(), want)
 	}
 }
 
-func TestStikkedJSON_FoundAndMissing(t *testing.T) {
-	h, _ := newCompatHandler(t)
-	id, _ := seedPaste(t, h.ph, "stikked json body")
-
-	req := withID(httptest.NewRequest(http.MethodGet, "/api/paste/"+id, nil), id)
-	rr := httptest.NewRecorder()
-	h.StikkedJSON(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rr.Code)
+func stikkedFixture(t *testing.T, name, placeholder, value string) []byte {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read pinned Stikked fixture %s: %v", name, err)
 	}
-	var got map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
-		t.Fatalf("invalid json: %v", err)
+	if placeholder != "" {
+		fixture = bytes.ReplaceAll(fixture, []byte(placeholder), []byte(value))
 	}
-	if got["raw"] != "stikked json body" || got["pid"] != id {
-		t.Fatalf("unexpected payload: %v", got)
-	}
-
-	req = withID(httptest.NewRequest(http.MethodGet, "/api/paste/nope", nil), "nope")
-	rr = httptest.NewRecorder()
-	h.StikkedJSON(rr, req)
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("missing status = %d, want 404", rr.Code)
-	}
+	return fixture
 }
 
+// Haste fixtures follow lib/document_handler.js at
+// https://github.com/jirutka/haste-server/tree/24856669317db088a150d2a227fc717262753d9e.
 // ─── hastebin / haste-server ──────────────────────────────────────────────────
 
 func TestHastebinCreateAndGet(t *testing.T) {
@@ -87,6 +91,9 @@ func TestHastebinCreateAndGet(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("create status = %d, want 200", rr.Code)
 	}
+	if got := rr.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("create Content-Type = %q, want application/json", got)
+	}
 	var created map[string]string
 	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil {
 		t.Fatalf("invalid create json: %v", err)
@@ -95,12 +102,24 @@ func TestHastebinCreateAndGet(t *testing.T) {
 	if key == "" {
 		t.Fatal("create returned empty key")
 	}
+	if len(key) != 10 {
+		t.Fatalf("create key length = %d, want target default 10", len(key))
+	}
+	if want := hasteFixture(t, "haste_document_created.json", "{key}", key); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("create body = %q, want fixture %q", rr.Body.Bytes(), want)
+	}
 
 	req = withID(httptest.NewRequest(http.MethodGet, "/documents/"+key, nil), key)
 	rr = httptest.NewRecorder()
 	h.HastebinGet(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("get status = %d, want 200", rr.Code)
+	}
+	if got := rr.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("get Content-Type = %q, want application/json", got)
+	}
+	if want := hasteFixture(t, "haste_document_found.json", "{key}", key); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("get body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 	var fetched map[string]string
 	if err := json.Unmarshal(rr.Body.Bytes(), &fetched); err != nil {
@@ -111,13 +130,47 @@ func TestHastebinCreateAndGet(t *testing.T) {
 	}
 }
 
+func TestHastebinCreateMultipartDataFixture(t *testing.T) {
+	h, _ := newCompatHandler(t)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("data", "multipart haste content"); err != nil {
+		t.Fatalf("write multipart data field: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close multipart form: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/documents", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	h.HastebinCreate(response, req)
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("status/content type = %d %q, want 200 application/json", response.Code, response.Header().Get("Content-Type"))
+	}
+	var created map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if len(created["key"]) != 10 {
+		t.Fatalf("multipart create key length = %d, want 10", len(created["key"]))
+	}
+	paste, err := h.db.GetPasteByID(created["key"])
+	if err != nil || paste == nil || paste.Content != "multipart haste content" {
+		t.Fatalf("multipart field was not stored: paste=%v err=%v", paste, err)
+	}
+}
+
 func TestHastebinCreate_Empty(t *testing.T) {
 	h, _ := newCompatHandler(t)
 	req := httptest.NewRequest(http.MethodPost, "/documents", strings.NewReader("   "))
 	rr := httptest.NewRecorder()
 	h.HastebinCreate(rr, req)
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rr.Code)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("status/content type = %d %q, want 200 application/json", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	var created map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || len(created["key"]) != 10 {
+		t.Fatalf("empty document response = %q, want a 10-character key", rr.Body.String())
 	}
 }
 
@@ -129,43 +182,97 @@ func TestHastebinGet_Missing(t *testing.T) {
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rr.Code)
 	}
+	if got := rr.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", got)
+	}
+	if want := hasteFixture(t, "haste_document_not_found.json", "", ""); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("body = %q, want Haste fixture %q", rr.Body.Bytes(), want)
+	}
+}
+
+func hasteFixture(t *testing.T, name, placeholder, value string) []byte {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read pinned Haste fixture %s: %v", name, err)
+	}
+	if placeholder != "" {
+		fixture = bytes.ReplaceAll(fixture, []byte(placeholder), []byte(value))
+	}
+	return bytes.TrimSuffix(fixture, []byte("\n"))
+}
+
+func TestHastebinRawTargetFixtures(t *testing.T) {
+	h, _ := newCompatHandler(t)
+
+	t.Run("missing_document", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/raw/missing", nil)
+		req = withID(req, "missing")
+		response := httptest.NewRecorder()
+		h.HastebinRaw(response, req)
+		fixture, err := os.ReadFile("testdata/haste_raw_not_found.json")
+		if err != nil {
+			t.Fatalf("read pinned Haste raw not-found fixture: %v", err)
+		}
+		fixture = bytes.TrimSuffix(fixture, []byte("\n"))
+		if response.Code != http.StatusNotFound || response.Header().Get("Content-Type") != "application/json" || !bytes.Equal(response.Body.Bytes(), fixture) {
+			t.Fatalf("Haste raw missing response = (%d, %q, %q), want target fixture", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+		}
+	})
+
+	t.Run("raw_content", func(t *testing.T) {
+		id, _, err := h.ph.CreatePasteInternal("", "raw haste fixture", "text", model.VisibilityPublic, 0, nil)
+		if err != nil {
+			t.Fatalf("CreatePasteInternal: %v", err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/raw/"+id, nil)
+		req = withID(req, id)
+		response := httptest.NewRecorder()
+		h.HastebinRaw(response, req)
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/plain" || !bytes.Equal(response.Body.Bytes(), hasteFixture(t, "haste_raw_found.txt", "", "")) {
+			t.Fatalf("Haste raw response = (%d, %q, %q), want target fixture", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+		}
+	})
 }
 
 // ─── dpaste ───────────────────────────────────────────────────────────────────
 
 func dpastePost(t *testing.T, h *Handler, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rr := httptest.NewRecorder()
 	h.DpasteCreate(rr, req)
 	return rr
 }
 
-func TestDpasteCreate_Formats(t *testing.T) {
+func TestDpasteCreate_CurrentDocumentedResponseFixture(t *testing.T) {
 	h, _ := newCompatHandler(t)
+	rr := dpastePost(t, h, url.Values{"content": {"hello dpaste"}, "title": {"Fixture title"}, "syntax": {"go"}})
+	if rr.Code != http.StatusCreated || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("create response = (%d, %q), want 201 text/plain; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	id := strings.TrimPrefix(rr.Body.String(), "http://example.com/")
+	if id == rr.Body.String() || id == "" || rr.Header().Get("Location") != rr.Body.String() {
+		t.Fatalf("create response URL = %q, Location = %q", rr.Body.String(), rr.Header().Get("Location"))
+	}
+	if want := bytes.TrimSuffix(dpasteFixture(t, "dpaste_create_url.txt", id), []byte("\n")); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("create body = %q, want fixture %q", rr.Body.Bytes(), want)
+	}
+	paste, err := h.db.GetPasteByID(id)
+	if err != nil || paste == nil || paste.Title != "Fixture title" || paste.Language != "go" || paste.Content != "hello dpaste" {
+		t.Fatalf("created paste = %#v, error = %v", paste, err)
+	}
+}
 
-	// default → quoted URL.
-	rr := dpastePost(t, h, url.Values{"content": {"x"}, "expires": {"7"}})
-	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Body.String(), `"`) {
-		t.Fatalf("default format body = %q (status %d)", rr.Body.String(), rr.Code)
+func dpasteFixture(t *testing.T, name, id string) []byte {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read dpaste fixture %s: %v", name, err)
 	}
-
-	// url → bare URL.
-	rr = dpastePost(t, h, url.Values{"content": {"x"}, "format": {"url"}})
-	if strings.HasPrefix(rr.Body.String(), `"`) || !strings.Contains(rr.Body.String(), "http") {
-		t.Fatalf("url format body = %q", rr.Body.String())
-	}
-
-	// json → object with url/content/lexer.
-	rr = dpastePost(t, h, url.Values{"content": {"y"}, "lexer": {"go"}, "format": {"json"}})
-	var got map[string]string
-	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
-		t.Fatalf("invalid json: %v", err)
-	}
-	if got["content"] != "y" || got["lexer"] != "go" || got["url"] == "" {
-		t.Fatalf("unexpected json payload: %v", got)
-	}
+	fixture = bytes.ReplaceAll(fixture, []byte("{id}"), []byte(id))
+	return fixture
 }
 
 func TestDpasteCreate_Empty(t *testing.T) {
@@ -173,6 +280,34 @@ func TestDpasteCreate_Empty(t *testing.T) {
 	rr := dpastePost(t, h, url.Values{"content": {""}})
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rr.Code)
+	}
+	if rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" || rr.Body.String() == "" {
+		t.Fatalf("empty response = (%d, %q, %q), want a plain-text validation error", rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
+	}
+}
+
+func TestDpasteItemDetailMissingUsesTargetNotFoundFixture(t *testing.T) {
+	h, _ := newCompatHandler(t)
+	req := withID(httptest.NewRequest(http.MethodGet, "/api/item_detail/missing", nil), "missing")
+	response := httptest.NewRecorder()
+	h.DpasteItemDetail(response, req)
+	if response.Code != http.StatusNotFound || response.Header().Get("Content-Type") != "text/html; charset=UTF-8" || !bytes.Equal(response.Body.Bytes(), dpasteFixture(t, "dpaste_not_found.html", "")) {
+		t.Fatalf("missing item detail = (%d, %q, %q), want target not-found fixture", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+	}
+}
+
+func TestDpasteItemDetailUsesDocumentedFixture(t *testing.T) {
+	h, _ := newCompatHandler(t)
+	id, _, err := h.ph.CreatePasteInternal("Fixture title", "data", "go", 0, 0, nil)
+	if err != nil {
+		t.Fatalf("CreatePasteInternal: %v", err)
+	}
+	req := withID(httptest.NewRequest(http.MethodGet, "/api/item_detail/"+id, nil), id)
+	response := httptest.NewRecorder()
+	h.DpasteItemDetail(response, req)
+	want := dpasteFixture(t, "dpaste_item_detail.json", id)
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/json" || !bytes.Equal(response.Body.Bytes(), want) {
+		t.Fatalf("item detail response = (%d, %q, %q), want target fixture %q", response.Code, response.Header().Get("Content-Type"), response.Body.String(), want)
 	}
 }
 
@@ -186,8 +321,15 @@ func TestRootUpload_Sprunge(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RootUpload(rr, req)
 
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("sprunge body = %q (status %d), want a /raw/ URL", rr.Body.String(), rr.Code)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("sprunge response = (%d, %q), want 200 text/plain; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/raw/")
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("sprunge body = %q, want raw URL", rr.Body.String())
+	}
+	if want := dpasteFixture(t, "sprunge_upload.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("sprunge body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -199,8 +341,15 @@ func TestRootUpload_IxIo(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RootUpload(rr, req)
 
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("ix.io body = %q (status %d)", rr.Body.String(), rr.Code)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("ix.io response = (%d, %q), want 200 text/plain; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/raw/")
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("ix.io body = %q, want raw URL", rr.Body.String())
+	}
+	if want := dpasteFixture(t, "ixio_upload.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("ix.io body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -224,11 +373,19 @@ func TestRootUpload_ZeroXMultipartFile(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("0x0 status = %d, want 200", rr.Code)
 	}
-	if !strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("0x0 body = %q, want a /raw/ URL", rr.Body.String())
+	if got := rr.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Fatalf("0x0 Content-Type = %q, want text/plain; charset=utf-8", got)
 	}
-	if rr.Header().Get("X-Token") == "" {
+	if token := rr.Header().Get("X-Token"); token == "" {
 		t.Fatal("0x0 response missing X-Token header")
+	} else {
+		id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/raw/")
+		if id == rr.Body.String() || id == "" {
+			t.Fatalf("0x0 body = %q, want raw URL", rr.Body.String())
+		}
+		if want := dpasteFixture(t, "zerox_upload.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+			t.Fatalf("0x0 body = %q, want fixture %q", rr.Body.Bytes(), want)
+		}
 	}
 }
 
@@ -264,8 +421,15 @@ func TestRootUpload_SubdomainForced_Termbin(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rr.Code)
 	}
-	if strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("body = %q, termbin subdomain must return a bare id URL, not /raw/", rr.Body.String())
+	if got := rr.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want text/plain; charset=utf-8", got)
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/")
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("body = %q, want bare ID URL", rr.Body.String())
+	}
+	if want := dpasteFixture(t, "termbin_http.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -294,8 +458,15 @@ func TestRootUpload_SubdomainForced_IxIo(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RootUpload(rr, req)
 
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("body = %q (status %d), want a /raw/ URL", rr.Body.String(), rr.Code)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("response = (%d, %q), want 200 text/plain; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/raw/")
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("body = %q, want raw URL", rr.Body.String())
+	}
+	if want := dpasteFixture(t, "ixio_upload.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -306,8 +477,15 @@ func TestRootUpload_SubdomainForced_Sprunge(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RootUpload(rr, req)
 
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("body = %q (status %d), want a /raw/ URL", rr.Body.String(), rr.Code)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("response = (%d, %q), want 200 text/plain; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/raw/")
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("body = %q, want raw URL", rr.Body.String())
+	}
+	if want := dpasteFixture(t, "sprunge_upload.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -318,8 +496,15 @@ func TestRootUpload_SubdomainForced_ZeroX0(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RootUpload(rr, req)
 
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "/raw/") {
-		t.Fatalf("body = %q (status %d), want a /raw/ URL", rr.Body.String(), rr.Code)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("response = (%d, %q), want 200 text/plain; charset=utf-8", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://example.com/raw/")
+	if id == rr.Body.String() || id == "" {
+		t.Fatalf("body = %q, want raw URL", rr.Body.String())
+	}
+	if want := dpasteFixture(t, "zerox_upload.txt", id); !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatalf("body = %q, want fixture %q", rr.Body.Bytes(), want)
 	}
 }
 
@@ -350,6 +535,22 @@ func TestRootUpload_SubdomainForced_EmptyBodyFallsThroughToCreate(t *testing.T) 
 	}
 }
 
+func TestRootUpload_EmptyDocumentedFieldUsesItsProtocolError(t *testing.T) {
+	for _, field := range []string{"sprunge", "f:1"} {
+		t.Run(field, func(t *testing.T) {
+			h, _ := newCompatHandler(t)
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(field+"="))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rr := httptest.NewRecorder()
+			h.RootUpload(rr, req)
+
+			if rr.Code != http.StatusBadRequest || rr.Body.String() != "no content\n" {
+				t.Fatalf("response = (%d, %q), want protocol-specific no-content error", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
 // ─── termbinHTTPRespond (tb./termbin. subdomain HTTP alias) ───────────────────
 
 func TestTermbinHTTPRespond_Success(t *testing.T) {
@@ -376,8 +577,8 @@ func TestTermbinHTTPRespond_EmptyContent(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.termbinHTTPRespond(rr, req, "   \n")
 
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rr.Code)
+	if rr.Code != http.StatusBadRequest || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" || rr.Body.String() != "no content\n" {
+		t.Fatalf("response = (%d, %q, %q), want target empty-content response", rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
 	}
 }
 
@@ -481,8 +682,8 @@ func TestDpasteCreate_ExceedsConfiguredMaxSize(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.DpasteCreate(rr, req)
 
-	if rr.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("status = %d, want 413\nbody: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusRequestEntityTooLarge || rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("response = (%d, %q), want 413 text/plain response", rr.Code, rr.Header().Get("Content-Type"))
 	}
 }
 
@@ -512,11 +713,13 @@ func termbinRoundTrip(t *testing.T, h *Handler, content string, maxSize int64) s
 func TestTermbinServe_Success(t *testing.T) {
 	h, _ := newCompatHandler(t)
 	resp := termbinRoundTrip(t, h, "termbin content\n", 32768)
-	if !strings.HasPrefix(resp, "http://paste.example/") {
+	id := strings.TrimSuffix(strings.TrimPrefix(resp, "http://paste.example/"), "\n")
+	if id == resp || id == "" {
 		t.Fatalf("response = %q, want a base URL line", resp)
 	}
-	if !strings.HasSuffix(resp, "\n") {
-		t.Fatalf("response = %q, want trailing newline", resp)
+	want := strings.ReplaceAll(string(dpasteFixture(t, "termbin_tcp.txt", id)), "{base}", "paste.example")
+	if resp != want {
+		t.Fatalf("response = %q, want target fixture %q", resp, want)
 	}
 }
 

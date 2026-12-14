@@ -22,7 +22,6 @@ concurrency:
 env:
   PROJECT_NAME: cairnbin
   INTERNAL_NAME: cairnbin
-  TMPDIR: /tmp
 
 jobs:
   lint:
@@ -33,15 +32,15 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
         run: |
           PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
-          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
-          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
@@ -62,15 +61,15 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
         run: |
           PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
-          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
-          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
@@ -81,9 +80,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-
       - name: Run tests with coverage
+        id: coverage
         run: |
           COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
+          echo "covdir=$COVDIR" >> "$GITHUB_OUTPUT"
           mkdir -p "$COVDIR/data"
           PROJECT_TMP_DIR="$PROJECT_TMP_DIR" TMPDIR="$COVDIR" go test -buildvcs=false -v -cover -timeout 30m ./... -args -test.gocoverdir="$COVDIR/data"
           go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
@@ -103,8 +104,8 @@ jobs:
         with:
           name: coverage-report
           path: |
-            ${{ env.COVDIR }}/coverage.out
-            ${{ env.COVDIR }}/coverage.html
+            ${{ steps.coverage.outputs.covdir }}/coverage.out
+            ${{ steps.coverage.outputs.covdir }}/coverage.html
           retention-days: 30
 
       - name: Clean project temp run
@@ -125,15 +126,15 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
         run: |
           PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
-          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
-          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
@@ -152,15 +153,15 @@ jobs:
       options: "--user 0:0"
     env:
       GOFLAGS: -buildvcs=false
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
         run: |
           PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
-          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$PROJECT_TMP_DIR/go/mod" >> "$GITHUB_ENV"
-          echo "GOCACHE=$PROJECT_TMP_DIR/go/build" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
@@ -180,6 +181,8 @@ jobs:
       options: "--user 0:0"
     env:
       GOFLAGS: -buildvcs=false
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: bash scripts/verify-licenses.sh
@@ -250,52 +253,3 @@ jobs:
           image-ref: local/scan-target:ci
           exit-code: '1'
           severity: CRITICAL,HIGH
-
-  upload-artifacts:
-    needs: [build]
-    runs-on: ubuntu-26.04
-    if: github.event_name != 'schedule'
-    container:
-      image: casjaysdev/go:latest
-      options: "--user 0:0"
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Set build info
-        run: |
-          echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
-          BUILD_EPOCH=$(date -u +%s)
-          echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITHUB_ENV"
-          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_ENV"
-          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> "$GITHUB_ENV"
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> "$GITHUB_ENV"
-          fi
-      - name: Build linux/amd64 server
-        env:
-          GOOS: linux
-          GOARCH: amd64
-        run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o cairnbin-linux-amd64 ./src
-      - name: Build linux/amd64 CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          GOOS: linux
-          GOARCH: amd64
-        run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o cairnbin-cli-linux-amd64 ./src/client
-      - name: Upload CI binaries
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ci-binaries-${{ github.sha }}
-          path: |
-            cairnbin-linux-amd64
-            cairnbin-cli-linux-amd64
-          retention-days: 7

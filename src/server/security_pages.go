@@ -13,6 +13,7 @@ import (
 
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/httputil"
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/go-chi/chi/v5"
@@ -149,10 +150,16 @@ func (s *Server) handleSecurityThanks(w http.ResponseWriter, r *http.Request) {
 	cfg := s.liveCfg()
 	reports, err := s.db.ListDisclosedSecurityReports()
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Could not load acknowledgments.")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	entries := buildAckEntries(reports)
+	lang := i18n.LangFromRequest(r)
+	for index := range entries {
+		if entries[index].Severity != "" {
+			entries[index].Severity = securitySeverityLabel(lang, entries[index].Severity)
+		}
+	}
 	data := map[string]interface{}{
 		"SiteTitle": cfg.Web.SiteTitle,
 		"Theme":     cfg.Web.Theme,
@@ -207,23 +214,25 @@ func buildAckEntries(reports []*database.SecurityReport) []ackEntry {
 // token is compared in constant time, is single-use-per-day, and expires 30 days
 // after the report is closed (Disclosed / Won't Fix).
 func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
 	cfg := s.liveCfg()
 	trackingID := strings.TrimSpace(chi.URLParam(r, "tracking_id"))
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if trackingID == "" || token == "" {
-		s.renderErrorPage(w, r, http.StatusNotFound, "Report not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 
 	rep, err := s.db.GetSecurityReport(trackingID)
 	if err != nil {
-		s.renderErrorPage(w, r, http.StatusInternalServerError, "Could not load the report status.")
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	// Uniform not-found response whether the id is unknown or the token is wrong,
 	// so the endpoint does not confirm the existence of a tracking id.
 	if rep == nil {
-		s.renderErrorPage(w, r, http.StatusNotFound, "Report not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 	sum := sha256.Sum256([]byte(token))
@@ -236,21 +245,22 @@ func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Reque
 			Result:   audit.ResultFailure,
 			Target:   &audit.Target{Type: "security_report", ID: trackingID},
 		})
-		s.renderErrorPage(w, r, http.StatusNotFound, "Report not found.")
+		s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 		return
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 
 	// Expiry: 30 days after the report is closed. A report is closed once it is
 	// Disclosed or marked Won't Fix.
 	if closedAt, closed := securityReportClosedAt(rep); closed && now.After(closedAt.Add(securityClosedGrace)) {
-		s.renderErrorPage(w, r, http.StatusGone, "This report is closed and its status link has expired.")
+		s.renderErrorPage(w, r, http.StatusGone, i18n.Translate(i18n.LangFromRequest(r), "errors.token_expired"))
 		return
 	}
 
-	// Single-use-per-day: the token unlocks the page once per calendar day (UTC).
-	if rep.TokenLastUsed != nil && sameUTCDate(*rep.TokenLastUsed, now) {
+	// Single-use-per-day: claim the UTC day atomically after the quick read check.
+	// The database condition closes the race between concurrent requests.
+	renderRateLimited := func() {
 		s.securityLog("security.status_token_reused", "tracking_id", trackingID, "ip", clientIP(r))
 		s.auditLog(r, audit.Entry{
 			Event:    "security.status_token_reused",
@@ -262,10 +272,24 @@ func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Reque
 		data["RateLimited"] = true
 		w.WriteHeader(http.StatusTooManyRequests)
 		s.renderTemplate(w, r, "security_report_status.html", data)
+	}
+	if rep.TokenLastUsed != nil && sameUTCDate(*rep.TokenLastUsed, now) {
+		renderRateLimited()
 		return
 	}
-	if err := s.db.MarkSecurityReportTokenUsed(trackingID, now); err != nil {
+	if httputil.IsHeadRequest(r) {
+		s.renderTemplate(w, r, "security_report_status.html", s.reportStatusPageData(r, cfg, rep))
+		return
+	}
+	claimed, err := s.db.MarkSecurityReportTokenUsed(trackingID, now)
+	if err != nil {
 		log.Printf("security status: mark token used failed: %v", err)
+		s.renderErrorPage(w, r, http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
+		return
+	}
+	if !claimed {
+		renderRateLimited()
+		return
 	}
 	s.securityLog("security.status_viewed", "tracking_id", trackingID, "status", rep.Status)
 	s.auditLog(r, audit.Entry{
@@ -283,24 +307,25 @@ func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Reque
 // report content is ever surfaced here.
 func (s *Server) reportStatusPageData(r *http.Request, cfg *config.Config, rep *database.SecurityReport) map[string]interface{} {
 	expected := rep.CreatedAt.AddDate(0, 0, rep.DisclosureDays)
+	lang := i18n.LangFromRequest(r)
 	data := map[string]interface{}{
 		"SiteTitle":     cfg.Web.SiteTitle,
 		"Theme":         cfg.Web.Theme,
 		"BaseURL":       s.baseURL(r),
 		"TrackingID":    rep.TrackingID,
-		"Status":        rep.Status,
-		"Severity":      rep.Severity,
+		"Status":        securityStatusLabel(lang, rep.Status),
+		"Severity":      securitySeverityLabel(lang, rep.Severity),
 		"Component":     rep.Component,
 		"Comment":       strings.TrimSpace(rep.MaintainerComment),
-		"ReceivedAt":    rep.CreatedAt.Local().Format("January 2, 2006"),
-		"UpdatedAt":     rep.UpdatedAt.Local().Format("January 2, 2006"),
-		"ExpectedDate":  expected.Local().Format("January 2, 2006"),
+		"ReceivedAt":    i18n.FormatDateInZone(rep.CreatedAt, lang, "UTC"),
+		"UpdatedAt":     i18n.FormatDateInZone(rep.UpdatedAt, lang, "UTC"),
+		"ExpectedDate":  i18n.FormatDateInZone(expected, lang, "UTC"),
 		"Stages":        securityStatusStages,
 		"CurrentStage":  rep.Status,
 		"SecurityEmail": s.publicSecurityEmail(r),
 	}
 	if rep.DisclosedAt != nil {
-		data["DisclosedAt"] = rep.DisclosedAt.UTC().Format("2006-01-02")
+		data["DisclosedAt"] = i18n.FormatDateInZone(*rep.DisclosedAt, lang, "UTC")
 	}
 	return data
 }
@@ -313,6 +338,26 @@ var securityStatusStages = []string{
 	database.SecStatusConfirmed,
 	database.SecStatusPatching,
 	database.SecStatusDisclosed,
+	database.SecStatusWontFix,
+}
+
+func securityStatusLabel(lang, status string) string {
+	switch status {
+	case database.SecStatusReceived, database.SecStatusTriaged, database.SecStatusConfirmed,
+		database.SecStatusPatching, database.SecStatusDisclosed, database.SecStatusWontFix:
+		return i18n.Translate(lang, "security.status_"+status)
+	default:
+		return i18n.Translate(lang, "errors.server_error")
+	}
+}
+
+func securitySeverityLabel(lang, severity string) string {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "critical", "high", "medium", "low", "informational":
+		return i18n.Translate(lang, "contact.severity_"+strings.ToLower(strings.TrimSpace(severity)))
+	default:
+		return i18n.Translate(lang, "security.pending_triage")
+	}
 }
 
 // securityReportClosedAt returns the moment a report was closed and whether it

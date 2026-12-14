@@ -261,6 +261,14 @@ func TestPasteURL(t *testing.T) {
 		}
 	})
 
+	t.Run("native_path", func(t *testing.T) {
+		h := &PasteHandler{db: db, baseURL: "https://example.com"}
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if got, want := h.NativePasteURL(r, "abc12345"), "https://example.com/pastes/abc12345"; got != want {
+			t.Errorf("NativePasteURL() = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("http", func(t *testing.T) {
 		h := &PasteHandler{db: db}
 		r := httptest.NewRequest(http.MethodGet, "/", nil)

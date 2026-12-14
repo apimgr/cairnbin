@@ -585,9 +585,9 @@ __check_status "pastebin.com login stub → 200" POST "${DOCKER_BASE_URL}/api/ap
   --data "api_dev_key=x&api_user_name=x&api_user_password=x"
 
 # lenpaste compat — wire protocol is form-encoded (netshare.PasteAddFromForm
-# in forksmgr/lcomrade-lenpaste reads req.PostForm, not a JSON body); the
+# in forkmgr/lcomrade-lenpaste reads req.PostForm, not a JSON body); the
 # content field is "body", not "text"
-__check_status "lenpaste /api/new → 200/201" POST "${DOCKER_BASE_URL}/api/new" 200 \
+__check_status "unlisted lenpaste /api/new → 404" POST "${DOCKER_BASE_URL}/api/new" 404 \
   --data "body=Hello&expiration=86400"
 __check_status "lenpaste /api/v1/new → 200" POST "${DOCKER_BASE_URL}/api/v1/new" 200 \
   --data "body=Hello&expiration=86400"
@@ -606,9 +606,9 @@ __check_status "hastebin /documents → 200" POST "${DOCKER_BASE_URL}/documents"
   --data-binary "Hello"
 
 # dpaste compat
-__check_status "dpaste /api/ → 200" POST "${DOCKER_BASE_URL}/api/" 200 \
+__check_status "unlisted dpaste /api/ → 404" POST "${DOCKER_BASE_URL}/api/" 404 \
   --data "content=Hello&lexer=text"
-__check_status "dpaste /api/v2/ → 200" POST "${DOCKER_BASE_URL}/api/v2/" 200 \
+__check_status "dpaste /api/v2/ → 201" POST "${DOCKER_BASE_URL}/api/v2/" 201 \
   --data "content=Hello&format=json"
 
 # curl-upload family (POST / dispatches by field)

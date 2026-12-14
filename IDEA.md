@@ -148,6 +148,7 @@ The root `POST /` selectors are exact: Lenpaste is selected by its `lp`/`lenpast
 | Target route | Owner | Resolution | New path |
 |--------------|-------|------------|----------|
 | Lenpaste `GET /api/v1/` | AI.md-fixed API-root trailing-slash route | The fixed route returns its canonical `301` redirect to `/api/v1`; Lenpaste's JSON not-found response is unsupported here. | None |
+| `GET /raw/{id}` | Host-selected compatibility handler | Haste and MicroBin retain their distinct target not-found responses; other compatibility hosts use Cairnbin's native raw handler and canonical not-found response. The target is selected from the effective Host, never from `Accept` or `User-Agent`. | None |
 
 ### MicroBin route compatibility inventory
 
@@ -231,8 +232,6 @@ Target source: [forkmgr/lcomrade-lenpaste at `e68a86b06b8b4a6e63a392335939cce5cf
 | GET | `/api/v1/get` | Implemented | Retrieves the paste in the Lenpaste storage-record JSON shape. |
 | GET | `/api/v1/getServerInfo` | Implemented | Returns the lenpaste server-info shape. |
 | GET | `/api/v1/` | Not supported | Shadowed by AI.md's fixed trailing-slash normalization for the canonical API root, so Lenpaste's JSON 404 response cannot be returned. |
-| GET | `/about` | Frontend | Uses Cairnbin's normal about-page redirect and smart content negotiation. |
-| GET | `/emb_help/` | Frontend | Uses Cairnbin's normal help-page redirect and smart content negotiation. |
 
 #### Stikked
 
@@ -418,8 +417,6 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/trends` | Page | None | Pastebin-compatible alias for the recent-paste list. |
 | GET | `/create` | Page | None | Render the paste creation form compatibility page. |
 | POST | `/create` | Compatibility action | None; optional owner token links the paste | Create a paste through the compatibility route; fields: `content`, `files`, `title`, `language`, `expires_in`, `visibility`, `burn_after`; paired API route: `POST /api/{api_version}/pastes`. |
-| GET | `/emb_help` | Page | None | Redirect to the server help page. |
-| GET | `/about` | Page | None | Redirect to the server about page. |
 | GET | `/r/{id}` | Page | None | Return literal paste content through the short raw alias. |
 | GET | `/dl/{id}` | Page | None | Download the original paste content. |
 | GET | `/download/{id}` | Page | None | Download the original paste content. |

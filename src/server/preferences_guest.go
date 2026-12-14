@@ -134,7 +134,7 @@ func (s *Server) applyGuestPrefs(w http.ResponseWriter, r *http.Request, valid m
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	if !preferenceCookiesAllowed(r) {
+	if !s.preferenceCookiesAllowed(r) {
 		return nil, names
 	}
 	for _, name := range names {
@@ -144,12 +144,12 @@ func (s *Server) applyGuestPrefs(w http.ResponseWriter, r *http.Request, valid m
 }
 
 func expirePreferenceCookies(w http.ResponseWriter, r *http.Request, secure bool) {
-	for _, cookie := range r.Cookies() {
+	for _, cookie := range originalRequestCookies(r) {
 		if cookie.Name != "theme" && cookie.Name != i18n.CookieName() && !strings.HasPrefix(cookie.Name, prefCookiePrefix) {
 			continue
 		}
 		http.SetCookie(w, &http.Cookie{
-			Name: cookie.Name, Value: "", Path: "/", MaxAge: 0,
+			Name: cookie.Name, Value: "", Path: "/", MaxAge: -1,
 			Expires: time.Unix(1, 0), Secure: secure, SameSite: http.SameSiteLaxMode,
 		})
 	}
@@ -162,7 +162,7 @@ func (s *Server) currentGuestPrefs(r *http.Request, valid map[string]string) (th
 	theme = s.themeFromRequest(r)
 	lang = i18n.LangFromRequest(r)
 	prefs = appPreferencesFromRequest(r)
-	if !preferenceCookiesAllowed(r) {
+	if !s.preferenceCookiesAllowed(r) {
 		return theme, lang, prefs
 	}
 	if v, ok := valid["theme"]; ok {

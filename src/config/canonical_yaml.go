@@ -282,8 +282,6 @@ var configPathAliases = map[string][]configPathAlias{
 		{"consent.policy_version", "consent.policy.version"},
 		{"consent.buttons_accept", "consent.buttons.accept"},
 		{"consent.buttons_decline", "consent.buttons.decline"},
-		{"cookies.preferences_enabled", "cookies.preferences.enabled"},
-		{"cookies.analytics_enabled", "cookies.analytics.enabled"},
 	},
 	"web": {
 		{"headers.clear_site_data_on_token_revocation", "headers.clear_site_data.on_token_revocation"},

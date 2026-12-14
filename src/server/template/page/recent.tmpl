@@ -66,15 +66,15 @@
         <div class="stack">
           {{range .Pastes}}
           <article class="section-card stack">
-            <h2><a href="{{if $.OwnedOnly}}{{path (printf "/view/%s" .ID)}}{{else}}{{path (printf "/%s" .ID)}}{{end}}">{{.Title}}</a></h2>
+            <h2><a href="{{path (printf "/pastes/%s" .ID)}}">{{.Title}}</a></h2>
             <div class="cluster">
               <span class="badge badge-neutral">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span>
-              <span class="text-muted">{{.Views}} {{t $.Lang "recent.views"}}</span>
+              <span class="text-muted">{{formatCount $.Lang .Views}} {{t $.Lang "recent.views"}}</span>
               <time class="text-muted" datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time>
             </div>
             {{if $.OwnedOnly}}
             <div class="cluster">
-              <a class="btn btn-danger" href="{{path (printf "/remove/%s" .ID)}}">{{t $.Lang "common.delete"}}</a>
+              <a class="btn btn-danger" href="{{path (printf "/pastes/%s/delete" .ID)}}">{{t $.Lang "common.delete"}}</a>
             </div>
             {{end}}
           </article>
@@ -87,7 +87,7 @@
           {{else}}
           <span class="btn btn-secondary" aria-disabled="true">{{t .Lang "recent.previous"}}</span>
           {{end}}
-          <span class="text-muted">{{tf .Lang "common.page_x_of_y" "current" .Page "total" .Pages}}</span>
+          <span class="text-muted">{{tf .Lang "common.page_x_of_y" "current" (formatCount .Lang .Page) "total" (formatCount .Lang .Pages)}}</span>
           {{if .HasNext}}
           <a class="btn btn-secondary" href="{{ path .CurrentPath }}?page={{.NextPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}{{if .OwnedOnly}}&amp;scope=owned{{end}}">{{t .Lang "recent.next"}}</a>
           {{else}}

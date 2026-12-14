@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/handler/compat"
 )
 
@@ -27,7 +28,7 @@ var compatSubdomainAliases = map[string]string{
 	// Curl-upload family: these four share one route (POST /, dispatched by
 	// compat.RootUpload via form-field presence), so unlike the targets above
 	// they are NOT listed in compatOwnership() — compatModeGate must never
-	// exclusively hide POST / for one target. Instead, the resolved mode is
+	// exclusively hide POST / or GET /raw/{id} for one target. Instead, the resolved mode is
 	// threaded into the request context via compat.WithTarget below, and
 	// RootUpload consults it to interpret a plain, field-less body as that
 	// target's content.
@@ -39,11 +40,9 @@ var compatSubdomainAliases = map[string]string{
 	"st":      "zerox0",
 }
 
-// compatRouteRule identifies one compat-handler-owned route (method plus an
-// exact path or a path prefix). Only routes actually dispatched to a
-// compatHandler.* method are listed here — native handlers that are simply
-// reachable under an extra alias path (e.g. /list, /file/{id}, /p/{id}) stay
-// available under every Host, since they don't emulate a foreign wire format.
+// compatRouteRule identifies one target-owned route (method plus an exact path
+// or a path prefix), including unsupported target routes that return the
+// target's documented not-found response.
 type compatRouteRule struct {
 	method string
 	path   string
@@ -60,8 +59,10 @@ func (s *Server) compatOwnership() map[string][]compatRouteRule {
 			{http.MethodPost, "/api/api_post.php", false},
 			{http.MethodGet, "/api/api_raw.php", false},
 			{http.MethodPost, "/api/api_login.php", false},
+			{http.MethodGet, "/raw/", true},
 		},
 		"lenpaste": {
+			{http.MethodPost, "/", false},
 			{http.MethodPost, "/api/new", false},
 			{http.MethodGet, "/api/get", false},
 			{http.MethodDelete, "/api/remove", false},
@@ -70,26 +71,39 @@ func (s *Server) compatOwnership() map[string][]compatRouteRule {
 			{http.MethodPost, av + "/new", false},
 			{http.MethodGet, av + "/get", false},
 			{http.MethodGet, av + "/getServerInfo", false},
+			{http.MethodGet, "/raw/", true},
+			{http.MethodGet, "/dl/", true},
 		},
 		"stikked": {
 			{http.MethodPost, "/api/create", false},
-			{http.MethodGet, "/api/paste/", true},
+			{http.MethodGet, "/view/raw/", true},
 		},
 		"hastebin": {
 			{http.MethodPost, "/documents", false},
 			{http.MethodGet, "/documents/", true},
+			{http.MethodGet, "/raw/", true},
 		},
 		"dpaste": {
-			{http.MethodPost, "/api/", false},
 			{http.MethodPost, "/api/v2/", false},
+			{http.MethodGet, "/api/item_detail/", true},
 		},
 		"microbin": {
 			{http.MethodPost, "/upload", false},
-			{http.MethodGet, "/upload/", true},
-			{http.MethodGet, av + "/pasta", false},
-			{http.MethodPost, av + "/pasta", false},
-			{http.MethodGet, av + "/pasta/", true},
-			{http.MethodDelete, av + "/pasta/", true},
+			{http.MethodPost, "/upload/", true},
+			{http.MethodPost, "/p/", true},
+			{http.MethodGet, "/raw/", true},
+			{http.MethodPost, "/raw/", true},
+			{http.MethodGet, "/url/", true},
+			{http.MethodGet, "/u/", true},
+			{http.MethodGet, "/file/", true},
+			{http.MethodPost, "/secure_file/", true},
+			{http.MethodPost, "/edit/", true},
+			{http.MethodPost, "/edit_private/", true},
+			{http.MethodPost, "/submit_edit_private/", true},
+			{http.MethodGet, "/api/v1/pasta", false},
+			{http.MethodPost, "/api/v1/pasta", false},
+			{http.MethodGet, "/api/v1/pasta/", true},
+			{http.MethodDelete, "/api/v1/pasta/", true},
 		},
 	}
 }
@@ -150,13 +164,25 @@ func (s *Server) compatModeGate(next http.Handler) http.Handler {
 		// field-less POST / body on tb./termbin./ix./sprunge./0x0./st.
 		// subdomains. A no-op for targets RootUpload doesn't recognise.
 		r = compat.WithTarget(r, mode)
-		for target, rules := range s.compatOwnership() {
+		targetRules := s.compatOwnership()
+		modeOwnsRoute := false
+		for _, rule := range targetRules[mode] {
+			if compatRuleMatches(rule, r.Method, r.URL.Path) {
+				modeOwnsRoute = true
+				break
+			}
+		}
+		sharedCurlRoot := r.Method == http.MethodPost && r.URL.Path == "/" &&
+			(mode == "termbin" || mode == "ixio" || mode == "sprunge" || mode == "zerox0")
+		sharedCurlRaw := r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/raw/") &&
+			(mode == "termbin" || mode == "ixio" || mode == "sprunge" || mode == "zerox0")
+		for target, rules := range targetRules {
 			if target == mode {
 				continue
 			}
 			for _, rule := range rules {
-				if compatRuleMatches(rule, r.Method, r.URL.Path) {
-					s.renderErrorPage(w, r, http.StatusNotFound, "The requested resource was not found.")
+				if !modeOwnsRoute && !sharedCurlRoot && !sharedCurlRaw && compatRuleMatches(rule, r.Method, r.URL.Path) {
+					s.renderErrorPage(w, r, http.StatusNotFound, i18n.Translate(i18n.LangFromRequest(r), "errors.not_found"))
 					return
 				}
 			}

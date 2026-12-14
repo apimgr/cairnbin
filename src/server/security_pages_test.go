@@ -1,6 +1,10 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -319,7 +323,177 @@ func TestHandleSecurityThanks_Returns200(t *testing.T) {
 	}
 }
 
+type disclosedSecurityReportsDB struct {
+	*stubDB
+	reports []*database.SecurityReport
+}
+
+func (d *disclosedSecurityReportsDB) ListDisclosedSecurityReports() ([]*database.SecurityReport, error) {
+	return d.reports, nil
+}
+
+func TestHandleSecurityThanks_LocalizesSeverity(t *testing.T) {
+	db := &disclosedSecurityReportsDB{
+		stubDB: &stubDB{},
+		reports: []*database.SecurityReport{{
+			CreditPreference: "name",
+			CreditName:       "Researcher",
+			Severity:         "high",
+			Component:        "api",
+		}},
+	}
+	s := New(db, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	r := httptest.NewRequest(http.MethodGet, "/server/security/thanks", nil)
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), ">High</td>") {
+		t.Errorf("localized security severity: status=%d body=%q", w.Code, w.Body.String())
+	}
+}
+
 // ─── handleSecurityReportStatus ───────────────────────────────────────────────
+
+type failedStatusTokenWriteDB struct {
+	*stubDB
+	report *database.SecurityReport
+	claimed bool
+	markErr error
+	markCalls int
+}
+
+func (d *failedStatusTokenWriteDB) GetSecurityReport(string) (*database.SecurityReport, error) {
+	return d.report, nil
+}
+
+func (d *failedStatusTokenWriteDB) MarkSecurityReportTokenUsed(string, time.Time) (bool, error) {
+	d.markCalls++
+	return d.claimed, d.markErr
+}
+
+func TestHandleSecurityReportStatus_HeadDoesNotClaimDailyUse(t *testing.T) {
+	token := "status-token"
+	sum := sha256.Sum256([]byte(token))
+	db := &failedStatusTokenWriteDB{
+		stubDB: &stubDB{},
+		report: &database.SecurityReport{
+			TrackingID: "sec_example",
+			Status:     database.SecStatusReceived,
+			TokenHash:  hex.EncodeToString(sum[:]),
+			CreatedAt:  time.Now().UTC(),
+			UpdatedAt:  time.Now().UTC(),
+		},
+	}
+	s := New(db, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	r := httptest.NewRequest(http.MethodHead, "/server/security/report/sec_example?token="+token, nil)
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("HEAD status = %d, want 200", w.Code)
+	}
+	if w.Body.Len() != 0 {
+		t.Fatalf("HEAD response body = %q, want empty", w.Body.String())
+	}
+	if db.markCalls != 0 {
+		t.Fatalf("HEAD token-use writes = %d, want 0", db.markCalls)
+	}
+}
+
+func TestHandleSecurityReportStatus_FailsClosedWhenUseCannotBeRecorded(t *testing.T) {
+	token := "status-token"
+	sum := sha256.Sum256([]byte(token))
+	db := &failedStatusTokenWriteDB{
+		stubDB: &stubDB{},
+		report: &database.SecurityReport{
+			TrackingID: "sec_example",
+			Status:     database.SecStatusReceived,
+			Component:  "sensitive-component",
+			TokenHash:  hex.EncodeToString(sum[:]),
+			CreatedAt:  time.Now().UTC(),
+			UpdatedAt:  time.Now().UTC(),
+		},
+		markErr: errors.New("status token write failed"),
+	}
+	cfg := config.DefaultConfig()
+	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	r := httptest.NewRequest(http.MethodGet, "/server/security/report/sec_example?token="+token, nil)
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, r)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status token write failure = %d, want 500", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "sensitive-component") {
+		t.Fatal("status page disclosed report metadata after token-use write failed")
+	}
+}
+
+func TestHandleSecurityReportStatus_RateLimitsLostAtomicClaim(t *testing.T) {
+	token := "status-token"
+	sum := sha256.Sum256([]byte(token))
+	db := &failedStatusTokenWriteDB{
+		stubDB: &stubDB{},
+		report: &database.SecurityReport{
+			TrackingID: "sec_example",
+			Status:     database.SecStatusReceived,
+			Component:  "sensitive-component",
+			TokenHash:  hex.EncodeToString(sum[:]),
+			CreatedAt:  time.Now().UTC(),
+			UpdatedAt:  time.Now().UTC(),
+		},
+	}
+	cfg := config.DefaultConfig()
+	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	r := httptest.NewRequest(http.MethodGet, "/server/security/report/sec_example?token="+token, nil)
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, r)
+
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("lost status token claim = %d, want 429", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "sensitive-component") {
+		t.Fatal("same-day repeat disclosed report data")
+	}
+}
+
+func TestHandleSecurityReportStatus_LocalizesStatusSeverityAndProgress(t *testing.T) {
+	token := "status-token"
+	sum := sha256.Sum256([]byte(token))
+	db := &failedStatusTokenWriteDB{
+		stubDB: &stubDB{},
+		claimed: true,
+		report: &database.SecurityReport{
+			TrackingID: "sec_example",
+			Status:     database.SecStatusReceived,
+			Severity:   "critical",
+			TokenHash:  hex.EncodeToString(sum[:]),
+			CreatedAt:  time.Now().UTC(),
+			UpdatedAt:  time.Now().UTC(),
+		},
+	}
+	cfg := config.DefaultConfig()
+	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	r := httptest.NewRequest(http.MethodGet, "/server/security/report/sec_example?token="+token, nil)
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("localized status page = %d, want 200", w.Code)
+	}
+	body := html.UnescapeString(w.Body.String())
+	body = html.UnescapeString(body)
+	for _, want := range []string{"<strong>Received</strong>", "<dd>Critical</dd>", "Won't Fix"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("localized status page missing %q", want)
+		}
+	}
+}
 
 func TestHandleSecurityReportStatus_MissingTrackingID(t *testing.T) {
 	db := &stubDB{}
@@ -333,6 +507,12 @@ func TestHandleSecurityReportStatus_MissingTrackingID(t *testing.T) {
 
 	if w.Code == http.StatusOK {
 		t.Errorf("expected non-200 for blank tracking_id, got 200")
+	}
+	if got := w.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("status-link referrer policy = %q, want no-referrer", got)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("status-link cache policy = %q, want no-store", got)
 	}
 }
 

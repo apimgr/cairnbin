@@ -19,6 +19,7 @@ import (
 
 	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/email"
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/pgp"
@@ -290,11 +291,11 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 	// Server-side validation — the server is authoritative (never trust client).
 	if name == "" || fromEmail == "" || component == "" || severity == "" ||
 		summary == "" || steps == "" || impact == "" || creditPref == "" {
-		fail(http.StatusBadRequest, "Please complete all required fields.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.required"))
 		return
 	}
 	if !validContactEmail(fromEmail) {
-		fail(http.StatusBadRequest, "Please enter a valid email address.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_email"))
 		return
 	}
 	lengths := map[string]int{"name": 100, "email": 254, "researcher_gpg": 16384, "component": 255, "component_other": 255, "endpoint": 2048, "summary": 200, "steps": 10000, "impact": 5000, "suggested_fix": 5000}
@@ -305,28 +306,28 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 			continue
 		}
 		if utf8.RuneCountInString(value) > limit || (field == "researcher_gpg" && strings.HasPrefix(strings.ToLower(value), "https://") && utf8.RuneCountInString(value) > 2048) {
-			fail(http.StatusBadRequest, fmt.Sprintf("%s must be at most %d characters.", field, limit))
+			fail(http.StatusBadRequest, i18n.TranslateFormat(i18n.LangFromRequest(r), "errors.too_long", i18n.Args("max", strconv.Itoa(limit))))
 			return
 		}
 	}
 	if creditPref == "handle" && utf8.RuneCountInString(creditName) > 100 {
-		fail(http.StatusBadRequest, "credit_name must be at most 100 characters.")
+		fail(http.StatusBadRequest, i18n.TranslateFormat(i18n.LangFromRequest(r), "errors.too_long", i18n.Args("max", "100")))
 		return
 	}
 	if !validSeverities[severity] {
-		fail(http.StatusBadRequest, "Please choose a valid severity.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_format"))
 		return
 	}
 	if !validCreditPrefs[creditPref] {
-		fail(http.StatusBadRequest, "Please choose a valid credit preference.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_format"))
 		return
 	}
 	if creditPref == "handle" && creditName == "" {
-		fail(http.StatusBadRequest, "Please enter the credit handle to display.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.required"))
 		return
 	}
 	if !agreement {
-		fail(http.StatusBadRequest, "You must agree to coordinated disclosure to submit a report.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.required"))
 		return
 	}
 
@@ -338,16 +339,16 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 		banned := s.recordContactBlock(contactAntispam(cfg), r, "captcha", true, time.Now())
 		if banned {
 			w.Header().Set("Retry-After", strconv.Itoa(contactBanRetryAfter(contactAntispam(cfg))))
-			fail(http.StatusTooManyRequests, "Please try again later.")
+			fail(http.StatusTooManyRequests, i18n.Translate(i18n.LangFromRequest(r), "errors.rate_limited"))
 			return
 		}
-		fail(http.StatusBadRequest, "Captcha answer was incorrect. Please try again.")
+		fail(http.StatusBadRequest, i18n.Translate(i18n.LangFromRequest(r), "errors.invalid_format"))
 		return
 	}
 	if reason := s.allowContactSubmission(contactAntispam(cfg), r, fromEmail, time.Now()); reason != "" {
 		s.recordContactBlock(contactAntispam(cfg), r, reason, false, time.Now())
 		w.Header().Set("Retry-After", strconv.Itoa(contactRetryAfter(contactAntispam(cfg))))
-		fail(http.StatusTooManyRequests, "Please try again later.")
+		fail(http.StatusTooManyRequests, i18n.Translate(i18n.LangFromRequest(r), "errors.rate_limited"))
 		return
 	}
 
@@ -362,20 +363,20 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 	key, err := cfg.EncryptionKey()
 	if err != nil {
 		log.Printf("security report: encryption key unavailable: %v", err)
-		fail(http.StatusServiceUnavailable, "Security reporting is temporarily unavailable. Please email the security contact directly.")
+		fail(http.StatusServiceUnavailable, i18n.Translate(i18n.LangFromRequest(r), "errors.maintenance_mode"))
 		return
 	}
 
 	trackingID, err := randomHex(16)
 	if err != nil {
-		fail(http.StatusInternalServerError, "Could not process your report. Please try again.")
+		fail(http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	trackingID = "sec_" + trackingID
 
 	rawToken, err := randomHex(32)
 	if err != nil {
-		fail(http.StatusInternalServerError, "Could not process your report. Please try again.")
+		fail(http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	tokenHash := sha256.Sum256([]byte(rawToken))
@@ -411,7 +412,7 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 	if err != nil {
 		database.SecurityReportEncryptionMu.Unlock()
 		log.Printf("security report: seal failed: %v", err)
-		fail(http.StatusInternalServerError, "Could not securely store your report. Please try again.")
+		fail(http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 
@@ -436,7 +437,7 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 	if err != nil {
 		database.SecurityReportEncryptionMu.Unlock()
 		log.Printf("security report: encrypt researcher contact failed: %v", err)
-		fail(http.StatusInternalServerError, "Could not securely store your report. Please try again.")
+		fail(http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	researcherLanguage := securityReportLanguage(r, cfg)
@@ -458,7 +459,7 @@ func (s *Server) handleSecurityReport(w http.ResponseWriter, r *http.Request, cf
 	if err := s.db.CreateSecurityReport(rec); err != nil {
 		database.SecurityReportEncryptionMu.Unlock()
 		log.Printf("security report: store failed: %v", err)
-		fail(http.StatusInternalServerError, "Could not record your report. Please try again.")
+		fail(http.StatusInternalServerError, i18n.Translate(i18n.LangFromRequest(r), "errors.server_error"))
 		return
 	}
 	database.SecurityReportEncryptionMu.Unlock()

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -27,6 +29,68 @@ type microbinCreateFields struct {
 	Visibility string `json:"visibility"`
 	Expiry     string `json:"expiry"`
 	BurnAfter  int    `json:"burn_after"`
+}
+
+// MicrobinRaw implements MicroBin's GET /raw/{id} response, including its
+// distinct missing-paste status and media type.
+func (c *Handler) MicrobinRaw(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	paste, err := c.db.GetPasteByID(id)
+	if err != nil || paste == nil || c.ph.ContentRestricted(r, id) || (paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now())) {
+		if paste != nil && paste.ExpiresAt != nil && paste.ExpiresAt.Before(time.Now()) {
+			if err := c.db.DeletePaste(id); err != nil {
+				log.Printf("microbin: delete expired raw paste %s failed: %v", id, err)
+			}
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		if _, err := io.WriteString(w, "Upload not found! :-("); err != nil {
+			log.Printf("microbin: write raw not-found response failed: %v", err)
+		}
+		return
+	}
+	if _, burned, err := c.db.IncrementViewsAndCheckBurn(id); err == nil && burned {
+		c.ph.InvalidatePasteCache(id)
+		metric.PastesDeletedTotal.Inc()
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.WriteString(w, paste.Content); err != nil {
+		log.Printf("microbin: write raw paste failed: %v", err)
+	}
+}
+
+// MicrobinUpload implements the MicroBin browser form's create-and-redirect
+// flow while reusing the shared compatibility create handler and paste store.
+func (c *Handler) MicrobinUpload(w http.ResponseWriter, r *http.Request) {
+	request := r.Clone(r.Context())
+	request.Header = r.Header.Clone()
+	request.Header.Set("Accept", "application/json")
+	response := httptest.NewRecorder()
+	c.MicrobinCreate(response, request)
+	if response.Code != http.StatusCreated {
+		for name, values := range response.Header() {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
+		w.WriteHeader(response.Code)
+		if _, err := w.Write(response.Body.Bytes()); err != nil {
+			log.Printf("microbin: write upload error response failed: %v", err)
+		}
+		return
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || created.ID == "" {
+		log.Printf("microbin: decode upload create response failed: %v", err)
+		microbinError(w, http.StatusInternalServerError, "could not create paste", r)
+		return
+	}
+	target := "/upload/" + url.PathEscape(created.ID)
+	w.Header().Set("Location", target)
+	w.WriteHeader(http.StatusFound)
 }
 
 // MicrobinCreate implements the MicroBin-compatible create endpoint. It uses
@@ -124,8 +188,17 @@ func microbinFieldsFromForm(r *http.Request, body *microbinCreateFields) {
 	body.Content = r.FormValue("content")
 	body.Title = r.FormValue("title")
 	body.Language = r.FormValue("language")
+	if body.Language == "" {
+		body.Language = r.FormValue("syntax_highlight")
+	}
 	body.Visibility = r.FormValue("visibility")
+	if body.Visibility == "" {
+		body.Visibility = r.FormValue("privacy")
+	}
 	body.Expiry = r.FormValue("expiry")
+	if body.Expiry == "" {
+		body.Expiry = r.FormValue("expiration")
+	}
 	if n, err := strconv.Atoi(r.FormValue("burn_after")); err == nil {
 		body.BurnAfter = n
 	}

@@ -16,8 +16,7 @@
           <div class="alert alert-warning" role="alert">
             {{t .Lang "security.status_rate_limited"}}
           </div>
-          {{end}}
-
+          {{else}}
           <dl class="info-list">
               <dt>{{t .Lang "security.current_status"}}</dt>
               <dd><strong>{{.Status}}</strong></dd>
@@ -40,7 +39,7 @@
           <h3>{{t .Lang "security.progress"}}</h3>
           <ol class="stack">
             {{range .Stages}}
-            <li{{if eq . $.CurrentStage}} class="status status-info" aria-current="step"{{end}}>{{.}}</li>
+              <li{{if eq . $.CurrentStage}} class="status status-info" aria-current="step"{{end}}>{{t $.Lang (printf "security.status_%s" .)}}</li>
             {{end}}
           </ol>
 
@@ -55,6 +54,7 @@
             {{if .SecurityEmail}}{{t .Lang "security.status_contact_email"}}
             <a href="mailto:{{.SecurityEmail}}" class="long-string">{{.SecurityEmail}}</a>{{end}}
           </p>
+          {{end}}
         </section>
     </div>
 {{end}}

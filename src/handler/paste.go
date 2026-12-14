@@ -229,7 +229,11 @@ func (h *PasteHandler) InvalidatePasteCache(id string) {
 
 // generateID returns an 8-character random alphanumeric string using crypto/rand.
 func generateID() (string, error) {
-	b := make([]byte, 8)
+	return generateIDLength(8)
+}
+
+func generateIDLength(length int) (string, error) {
+	b := make([]byte, length)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
@@ -645,7 +649,7 @@ func (h *PasteHandler) createFromRequest(r *http.Request) (*model.CreateResponse
 		h.refreshActiveTokenGauge()
 	}
 
-	link := h.PasteURL(r, paste.ID)
+	link := h.NativePasteURL(r, paste.ID)
 	resp := &model.CreateResponse{
 		ID:         paste.ID,
 		Title:      paste.Title,
@@ -696,7 +700,7 @@ func (h *PasteHandler) CreatePaste(w http.ResponseWriter, r *http.Request) {
 	// Browser form submit without JS that reaches the API handler directly:
 	// redirect to the paste view (the /create web route renders a confirmation).
 	if !isAPI && !isJSON && strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
-		http.Redirect(w, r, "/"+resp.ID, http.StatusSeeOther)
+		http.Redirect(w, r, h.NativePasteURL(r, resp.ID), http.StatusSeeOther)
 		return
 	}
 
@@ -1228,6 +1232,10 @@ func (h *PasteHandler) PasteURL(r *http.Request, id string) string {
 	return h.Base(r) + "/" + id
 }
 
+func (h *PasteHandler) NativePasteURL(r *http.Request, id string) string {
+	return h.Base(r) + "/pastes/" + id
+}
+
 // Base resolves the per-request absolute base URL (no trailing slash). It
 // delegates to the injected server resolver (PART 12 full chain) when present;
 // otherwise it honours the static baseURL override, and finally falls back to
@@ -1256,8 +1264,32 @@ func (h *PasteHandler) CreatePasteInternal(
 	title, content, lang string,
 	vis, burnAfter int,
 	expiresAt *time.Time,
+	idLengths ...int,
 ) (pasteID, deleteToken string, err error) {
-	if title == "" {
+	return h.createPasteInternal(title, content, lang, vis, burnAfter, expiresAt, "", "", "", false, idLengths...)
+}
+
+// CreatePasteInternalWithAuthor creates through the shared paste backend while
+// preserving optional Lenpaste author metadata for its compatibility response.
+func (h *PasteHandler) CreatePasteInternalWithAuthor(
+	title, content, lang string,
+	vis, burnAfter int,
+	expiresAt *time.Time,
+	author, authorEmail, authorURL string,
+	idLengths ...int,
+) (pasteID, deleteToken string, err error) {
+	return h.createPasteInternal(title, content, lang, vis, burnAfter, expiresAt, author, authorEmail, authorURL, true, idLengths...)
+}
+
+func (h *PasteHandler) createPasteInternal(
+	title, content, lang string,
+	vis, burnAfter int,
+	expiresAt *time.Time,
+	author, authorEmail, authorURL string,
+	preserveEmptyTitle bool,
+	idLengths ...int,
+) (pasteID, deleteToken string, err error) {
+	if title == "" && !preserveEmptyTitle {
 		title = "Untitled"
 	}
 	if lang == "" {
@@ -1278,8 +1310,12 @@ func (h *PasteHandler) CreatePasteInternal(
 		}
 	}
 
+	idLength := 8
+	if len(idLengths) > 0 && idLengths[0] > 0 {
+		idLength = idLengths[0]
+	}
 	for range 10 {
-		id, e := generateID()
+		id, e := generateIDLength(idLength)
 		if e != nil {
 			return "", "", e
 		}
@@ -1304,6 +1340,9 @@ func (h *PasteHandler) CreatePasteInternal(
 	paste := &model.Paste{
 		ID:              pasteID,
 		Title:           title,
+		Author:          author,
+		AuthorEmail:     authorEmail,
+		AuthorURL:       authorURL,
 		Content:         content,
 		ContentType:     contentType,
 		Language:        lang,

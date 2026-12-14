@@ -58,9 +58,9 @@
             {{end}}
             <dl class="info-list">
               <dt>{{t $.Lang "preferences.owner_scope"}}</dt><dd>{{if eq .scope "read"}}{{t $.Lang "preferences.owner_scope_read"}}{{else}}{{t $.Lang "preferences.owner_scope_read_write"}}{{end}}</dd>
-              <dt>{{t $.Lang "preferences.owner_created_at"}}</dt><dd><time>{{.created_at}}</time> UTC</dd>
-              <dt>{{t $.Lang "preferences.owner_last_used_at"}}</dt><dd>{{if .last_used_at}}<time>{{.last_used_at}}</time> UTC{{else}}{{t $.Lang "preferences.owner_never_used"}}{{end}}</dd>
-              <dt>{{t $.Lang "preferences.owner_expires_at"}}</dt><dd>{{if .expires_at}}<time>{{.expires_at}}</time> UTC{{else}}{{t $.Lang "preferences.owner_never"}}{{end}}</dd>
+              <dt>{{t $.Lang "preferences.owner_created_at"}}</dt><dd><time datetime="{{.created_at}}">{{ownerTokenTime $.Lang $.TimeZone .created_at}}</time></dd>
+              <dt>{{t $.Lang "preferences.owner_last_used_at"}}</dt><dd>{{if .last_used_at}}<time datetime="{{.last_used_at}}">{{ownerTokenTime $.Lang $.TimeZone .last_used_at}}</time>{{else}}{{t $.Lang "preferences.owner_never_used"}}{{end}}</dd>
+              <dt>{{t $.Lang "preferences.owner_expires_at"}}</dt><dd>{{if .expires_at}}<time datetime="{{.expires_at}}">{{ownerTokenTime $.Lang $.TimeZone .expires_at}}</time>{{else}}{{t $.Lang "preferences.owner_never"}}{{end}}</dd>
             </dl>
             <div class="cluster">
               <form method="post" action="{{ path (printf "/server/preferences/tokens/%s/reveal" .id) }}">

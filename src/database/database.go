@@ -21,6 +21,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+var ErrPasteNotFound = errors.New("paste not found")
+
 // SecurityReportEncryptionMu serializes encrypted report submissions with key
 // rotation so no report can be sealed under an outgoing key between re-encryption and key installation.
 var SecurityReportEncryptionMu sync.Mutex
@@ -140,13 +142,22 @@ type DB interface {
 	UpdateSecurityReportMetadata(trackingID string, update SecurityReportUpdate) (string, error)
 	UpdateSecurityReportStatus(trackingID, status, maintainerComment string) error
 	ListDisclosedSecurityReports() ([]*SecurityReport, error)
-	MarkSecurityReportTokenUsed(trackingID string, at time.Time) error
+	MarkSecurityReportTokenUsed(trackingID string, at time.Time) (bool, error)
 
 	// Project PGP keypair metadata (PART 11 → GPG Keypair Management). The keys
 	// themselves live on disk; only fingerprint/expiry/publish state is stored.
 	GetSecurityKeypair() (*SecurityKeypair, error)
 	UpsertSecurityKeypair(kp *SecurityKeypair) error
 }
+
+// TemporaryIPBlockStore persists automatic IP blocks across server restarts.
+type TemporaryIPBlockStore interface {
+	LoadTemporaryIPBlocks(now time.Time) ([]model.IPBlock, error)
+	UpsertTemporaryIPBlock(block model.IPBlock) error
+	DeleteTemporaryIPBlock(ip string) error
+}
+
+var _ TemporaryIPBlockStore = (*SQLiteDB)(nil)
 
 // RateLimitDB stores abuse counters for deployments using the server database
 // as their configured counter backend.
@@ -446,6 +457,9 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 			id               TEXT PRIMARY KEY,
 			owner_id         TEXT NOT NULL DEFAULT '',
 			title            TEXT NOT NULL DEFAULT 'Untitled',
+			author           TEXT NOT NULL DEFAULT '',
+			author_email     TEXT NOT NULL DEFAULT '',
+			author_url       TEXT NOT NULL DEFAULT '',
 			content          TEXT NOT NULL,
 			language         TEXT NOT NULL DEFAULT 'text',
 			content_type     TEXT NOT NULL DEFAULT '',
@@ -461,6 +475,14 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		`CREATE INDEX IF NOT EXISTS idx_pastes_created_at   ON pastes(created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_pastes_expires_at   ON pastes(expires_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_pastes_burn_after   ON pastes(burn_after)`,
+		`CREATE TABLE IF NOT EXISTS ip_blocks (
+			ip            TEXT PRIMARY KEY,
+			reason        TEXT NOT NULL,
+			blocked_at    INTEGER NOT NULL,
+			expires_at    INTEGER NOT NULL,
+			offense_count INTEGER NOT NULL DEFAULT 1
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_ip_blocks_expires_at ON ip_blocks(expires_at)`,
 
 		// Scheduler persistent state (PART 18).
 		`CREATE TABLE IF NOT EXISTS scheduler_tasks (
@@ -637,6 +659,10 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	// Schema updates — idempotent; ignore "already exists" errors.
 	updates := []string{
 		`ALTER TABLE pastes ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''`,
+		// devel: Lenpaste compatibility metadata; these columns preserve author fields without exposing them in the canonical API.
+		`ALTER TABLE pastes ADD COLUMN author TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE pastes ADD COLUMN author_email TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE pastes ADD COLUMN author_url TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE pastes ADD COLUMN burn_after INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE pastes ADD COLUMN delete_token_hash TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE pastes ADD COLUMN content_type TEXT NOT NULL DEFAULT ''`,
@@ -1242,9 +1268,9 @@ func (s *SQLiteDB) CreatePaste(p *model.Paste) error {
 	defer cancel()
 	return s.Write(ctx, func(tx WriteTx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes
-			(id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt,
+			(id, owner_id, title, author, author_email, author_url, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.OwnerID, p.Title, p.Author, p.AuthorEmail, p.AuthorURL, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt,
 			p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt,
 		); err != nil {
 			return err
@@ -1261,9 +1287,6 @@ func preparePaste(p *model.Paste) {
 	now := time.Now()
 	p.CreatedAt = now
 	p.UpdatedAt = now
-	if p.Title == "" {
-		p.Title = "Untitled"
-	}
 	if p.Language == "" && !p.IsLink {
 		p.Language = "text"
 	}
@@ -1276,7 +1299,7 @@ func (s *SQLiteDB) CreatePasteWithPrimaryToken(p *model.Paste, tokenHash, tokenP
 	ctx, cancel := dbCtx(dbTxTimeout)
 	defer cancel()
 	return s.Write(ctx, func(tx WriteTx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes (id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.OwnerID, p.Title, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt, p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pastes (id, owner_id, title, author, author_email, author_url, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.OwnerID, p.Title, p.Author, p.AuthorEmail, p.AuthorURL, p.Content, p.Language, p.ContentType, p.Visibility, p.IsLink, p.ExpiresAt, p.BurnAfter, p.DeleteTokenHash, p.Views, p.CreatedAt, p.UpdatedAt); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id, default_visibility) VALUES (?, ?)`, p.OwnerID, p.Visibility); err != nil {
@@ -1295,9 +1318,9 @@ func (s *SQLiteDB) GetPasteByID(id string) (*model.Paste, error) {
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT id, owner_id, title, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at
+		`SELECT id, owner_id, title, author, author_email, author_url, content, language, content_type, visibility, is_link, expires_at, burn_after, delete_token_hash, views, created_at, updated_at
 		 FROM pastes WHERE id = ?`, id,
-	).Scan(&p.ID, &p.OwnerID, &p.Title, &p.Content, &p.Language, &p.ContentType, &p.Visibility, &p.IsLink,
+	).Scan(&p.ID, &p.OwnerID, &p.Title, &p.Author, &p.AuthorEmail, &p.AuthorURL, &p.Content, &p.Language, &p.ContentType, &p.Visibility, &p.IsLink,
 		&expiresAt, &p.BurnAfter, &p.DeleteTokenHash, &p.Views, &p.CreatedAt, &p.UpdatedAt)
 
 	if err == sql.ErrNoRows {
@@ -1506,7 +1529,7 @@ func (s *SQLiteDB) IncrementViewsAndCheckBurn(id string) (views int, burned bool
 			time.Now(), id,
 		).Scan(&views, &burnAfter); err != nil {
 			if err == sql.ErrNoRows {
-				return fmt.Errorf("paste not found")
+				return ErrPasteNotFound
 			}
 			return err
 		}
@@ -1519,6 +1542,64 @@ func (s *SQLiteDB) IncrementViewsAndCheckBurn(id string) (views int, burned bool
 		return nil
 	})
 	return views, burned, err
+}
+
+// LoadTemporaryIPBlocks removes expired rows and returns active automatic IP
+// blocks from the persistent server database.
+func (s *SQLiteDB) LoadTemporaryIPBlocks(now time.Time) ([]model.IPBlock, error) {
+	ctx, cancel := dbCtx(dbTxTimeout)
+	defer cancel()
+	var blocks []model.IPBlock
+	err := s.Write(ctx, func(tx WriteTx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM ip_blocks WHERE expires_at <= ?`, now.Unix()); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT ip, reason, blocked_at, expires_at, offense_count FROM ip_blocks WHERE expires_at > ?`, now.Unix())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var block model.IPBlock
+			var blockedAt, expiresAt int64
+			if err := rows.Scan(&block.IP, &block.Reason, &blockedAt, &expiresAt, &block.OffenseCount); err != nil {
+				return err
+			}
+			block.BlockedAt = time.Unix(blockedAt, 0)
+			expires := time.Unix(expiresAt, 0)
+			block.ExpiresAt = &expires
+			block.Type = model.BlockTypeTemporary
+			block.AutoBlocked = true
+			blocks = append(blocks, block)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return rows.Close()
+	})
+	return blocks, err
+}
+
+// UpsertTemporaryIPBlock stores or refreshes one automatic IP block.
+func (s *SQLiteDB) UpsertTemporaryIPBlock(block model.IPBlock) error {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	if block.Type != model.BlockTypeTemporary || !block.AutoBlocked || block.ExpiresAt == nil {
+		return fmt.Errorf("temporary IP block requires temporary type, automatic origin, and an expiry")
+	}
+	return s.Write(ctx, func(tx WriteTx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO ip_blocks (ip, reason, blocked_at, expires_at, offense_count) VALUES (?, ?, ?, ?, ?) ON CONFLICT(ip) DO UPDATE SET reason=excluded.reason, blocked_at=excluded.blocked_at, expires_at=excluded.expires_at, offense_count=excluded.offense_count`,
+			block.IP, block.Reason, block.BlockedAt.Unix(), block.ExpiresAt.Unix(), block.OffenseCount)
+		return err
+	})
+}
+
+// DeleteTemporaryIPBlock removes one automatic IP block.
+func (s *SQLiteDB) DeleteTemporaryIPBlock(ip string) error {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM ip_blocks WHERE ip = ?`, ip)
+	return err
 }
 
 // DeletePaste removes a paste by ID with no token check (admin / internal use).

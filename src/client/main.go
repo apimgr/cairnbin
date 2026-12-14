@@ -165,9 +165,7 @@ type cliConfig struct {
 		RetryDelay string `yaml:"retry_delay"`
 	} `yaml:"server"`
 	Update struct {
-		Auto          bool   `yaml:"auto"`
-		CheckInterval string `yaml:"check_interval"`
-		Channel       string `yaml:"channel"`
+		Auto bool `yaml:"auto"`
 	} `yaml:"update"`
 	Display struct {
 		Mode string `yaml:"mode"`
@@ -219,8 +217,6 @@ func loadCLIConfig() (cliConfig, error) {
 	cfg.Server.Timeout = "30s"
 	cfg.Server.Retry = 3
 	cfg.Server.RetryDelay = "1s"
-	cfg.Update.Channel = "stable"
-	cfg.Update.CheckInterval = "per_invocation"
 	cfg.Display.Mode = "auto"
 	cfg.Output.Format = "table"
 	cfg.Output.Color = "auto"
@@ -765,6 +761,7 @@ func main() {
 	// Load cli.yml.
 	fileCfg, cfgErr := loadCLIConfig()
 	fileCfg = applyCLIConfigEnv(fileCfg)
+	setCLIOutputTheme(fileCfg.TUI.Theme)
 	initializeLogging(fileCfg)
 	if cfgErr != nil {
 		// A present but unreadable or malformed cli.yml is a configuration
@@ -784,7 +781,7 @@ func main() {
 	// back-compat boolean alias, folded into the resolved format below.
 	outputDefault := firstNonEmpty(fileCfg.Defaults.Output, fileCfg.Output.Format)
 	outputFlag := flag.String("output", envOrDefault("CAIRNBIN_FORMAT", envOrDefault("CAIRNBIN_OUTPUT_FORMAT", firstNonEmpty(outputDefault, "plain"))), "output format: json, yaml, table, plain, csv")
-	colorFlag := flag.String("color", envOrDefault("CAIRNBIN_OUTPUT_COLOR", firstNonEmpty(fileCfg.Output.Color, "auto")), "color output: auto, yes, no")
+	colorFlag := flag.String("color", envOrDefault("CAIRNBIN_OUTPUT_COLOR", firstNonEmpty(fileCfg.Output.Color, "auto")), "color output: auto, on, off")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	showHelp := flag.Bool("help", false, "show help and exit")
 	debugDefault, _ := config.ParseBool(envOrDefault("CAIRNBIN_DEBUG", ""), fileCfg.Debug)
@@ -828,7 +825,7 @@ func main() {
 		os.Exit(exitUsage)
 	}
 
-	// TERM=dumb suppresses control codes by default; --color=yes is the sole
+	// TERM=dumb suppresses control codes by default; --color=on is the sole
 	// override and Unicode output remains independently disabled by display checks.
 	colorFlagSet := false
 	flag.CommandLine.Visit(func(parsed *flag.Flag) {
@@ -1283,6 +1280,7 @@ func runTUI(server, lang string, cfg cliConfig, token string, timeout time.Durat
 		BinaryName: binName(),
 		Version:    Version,
 		Server:     server,
+		APIVersion: cfg.Server.APIVersion,
 		Token:      token,
 		Lang:       lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {
@@ -1680,7 +1678,7 @@ func (c *client) cmdCreate(args []string) {
 	}
 	if resp.StatusCode != http.StatusCreated {
 		errMsg, _ := result["error"].(string)
-		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_server_error", "command", "create", "status", resp.StatusCode, "message", errMsg))
+		printCLIError(fmt.Sprintf("%s: %s", binName(), tf("op_server_error", "command", "create", "status", resp.StatusCode, "message", errMsg)))
 		os.Exit(exitGeneral)
 	}
 
@@ -1738,7 +1736,7 @@ func (c *client) cmdCreate(args []string) {
 	if token == "" {
 		token = stringValue(data["delete_token"])
 	}
-	fmt.Printf("%-14s%s\n", t("create_url_label"), link)
+	printCLISuccess(fmt.Sprintf("%-14s%s", t("create_url_label"), link))
 	if token != "" {
 		label, note := t("create_token_label"), t("create_token_once")
 		if tokenSaved {
@@ -1770,7 +1768,7 @@ func (c *client) cmdGet(args []string) {
 	// metadata via the JSON API; plain/table (table has no meaning for a
 	// single resource, so it degrades to plain) return raw content only,
 	// as documented in the "--output plain" example.
-	path := "/raw/" + url.PathEscape(id)
+	path := "/api/" + c.apiVer() + "/pastes/" + url.PathEscape(id) + "/raw"
 	if c.outputFormat == "json" || c.outputFormat == "yaml" {
 		path = "/api/" + c.apiVer() + "/pastes/" + url.PathEscape(id)
 	}
@@ -1902,7 +1900,7 @@ func (c *client) cmdDelete(args []string) {
 		return
 	}
 	if !c.quiet {
-		fmt.Println(tf("delete_ok", "id", id))
+		printCLISuccess(tf("delete_ok", "id", id))
 	}
 }
 
@@ -2517,8 +2515,6 @@ func applyCLIConfigEnv(cfg cliConfig) cliConfig {
 			cfg.Server.Retry = parsed
 		}
 	}
-	cfg.Update.Channel = envOrDefault("CAIRNBIN_UPDATE_CHANNEL", cfg.Update.Channel)
-	cfg.Update.CheckInterval = envOrDefault("CAIRNBIN_UPDATE_CHECK_INTERVAL", cfg.Update.CheckInterval)
 	applyBoolEnv("CAIRNBIN_UPDATE_AUTO", &cfg.Update.Auto)
 	cfg.Display.Mode = envOrDefault("CAIRNBIN_DISPLAY_MODE", cfg.Display.Mode)
 	cfg.Output.Format = envOrDefault("CAIRNBIN_FORMAT", envOrDefault("CAIRNBIN_OUTPUT_FORMAT", cfg.Output.Format))
@@ -2671,7 +2667,7 @@ func writeUsage(w io.Writer) {
 	helpRow(w, "--token-file FILE", t("help_flag_token_file"))
 	helpRow(w, "--config NAME", t("help_flag_config"))
 	helpRow(w, "--debug", t("help_flag_debug"))
-	helpRow(w, "--color {auto|yes|no}", t("help_flag_color"))
+	helpRow(w, "--color {auto|on|off}", t("help_flag_color"))
 	helpRow(w, "--lang CODE", t("help_flag_lang"))
 	_, _ = fmt.Fprintln(w)
 

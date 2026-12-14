@@ -20,6 +20,7 @@ concurrency:
 
 env:
   PROJECT_NAME: cairnbin
+  INTERNAL_NAME: cairnbin
 
 jobs:
   lint:
@@ -30,6 +31,8 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: go vet ./...
@@ -43,15 +46,24 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Run tests with coverage
+      - name: Set project temp root
         run: |
-          mkdir -p "/tmp/${{ forgejo.repository_owner }}"
-          COVDIR=$(mktemp -d "/tmp/${{ forgejo.repository_owner }}/$(basename "${{ forgejo.repository }}")-XXXXXX")
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
+          echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$FORGEJO_ENV"
+      - name: Run tests with coverage
+        id: coverage
+        run: |
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$FORGEJO_ENV"
-          mkdir -p "$COVDIR/tmp"
-          TMPDIR="$COVDIR/tmp" go test -buildvcs=false -v -cover -timeout 30m -coverprofile="$COVDIR/coverage.out" ./...
+          echo "covdir=$COVDIR" >> "$FORGEJO_OUTPUT"
+          mkdir -p "$COVDIR/data"
+          PROJECT_TMP_DIR="$PROJECT_TMP_DIR" TMPDIR="$COVDIR" go test -buildvcs=false -v -cover -timeout 30m ./... -args -test.gocoverdir="$COVDIR/data"
+          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
       - name: Enforce coverage threshold
         run: |
           THRESHOLD=60
@@ -61,6 +73,24 @@ jobs:
             exit 1
           fi
           echo "Coverage: $PCT%"
+      - name: Generate coverage report
+        run: go tool cover -html="$COVDIR/coverage.out" -o "$COVDIR/coverage.html"
+      - name: Upload coverage report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: coverage-report
+          path: |
+            ${{ steps.coverage.outputs.covdir }}/coverage.out
+            ${{ steps.coverage.outputs.covdir }}/coverage.html
+          retention-days: 30
+      - name: Clean project temp run
+        if: always()
+        run: |
+          if [ -n "${COVDIR:-}" ] && [ -d "$COVDIR" ]; then
+            case "$COVDIR" in
+              "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-"*) rm -r -- "$COVDIR" ;;
+            esac
+          fi
 
   build:
     needs: [lint, test]
@@ -71,6 +101,8 @@ jobs:
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: go build -buildvcs=false -trimpath ./...
@@ -82,6 +114,8 @@ jobs:
       options: "--user 0:0"
     env:
       GOFLAGS: -buildvcs=false
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: govulncheck ./...
@@ -94,6 +128,8 @@ jobs:
       options: "--user 0:0"
     env:
       GOFLAGS: -buildvcs=false
+      GOMODCACHE: /usr/local/share/go/pkg/mod
+      GOCACHE: /usr/local/share/go/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: bash scripts/verify-licenses.sh
@@ -115,8 +151,8 @@ jobs:
           elif [ "${{ forgejo.event_name }}" = "pull_request" ]; then
             BASE="${{ forgejo.event.pull_request.base.sha }}"; HEAD="${{ forgejo.event.pull_request.head.sha }}"
           fi
-          echo "base=$BASE" >> "$GITEA_OUTPUT"
-          echo "head=$HEAD" >> "$GITEA_OUTPUT"
+          echo "base=$BASE" >> "$FORGEJO_OUTPUT"
+          echo "head=$HEAD" >> "$FORGEJO_OUTPUT"
 
       - name: TruffleHog secret scan
         uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341  # v3.99.0
@@ -134,43 +170,12 @@ jobs:
       - name: Enforce SHA-pinned third-party actions
         run: |
           # Every third-party action must be pinned to a full 40-char commit SHA
-          bad=$(grep -RnE '^[[:space:]]*uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true)
+          bad=$(grep -RnE '^[[:space:]]*uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' | grep -vE 'uses:[[:space:]]+\./' || true)
           if [ -n "$bad" ]; then
             echo "::error::unpinned actions found:"
             echo "$bad"
             exit 1
           fi
-
-  coverage:
-    needs: [build]
-    runs-on: ubuntu-26.04
-    if: forgejo.event_name != 'schedule'
-    container:
-      image: casjaysdev/go:latest
-      options: "--user 0:0"
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Generate coverage report
-        run: |
-          REPO_NAME=$(basename "$GITEA_REPOSITORY")
-          mkdir -p "/tmp/$GITEA_REPOSITORY_OWNER"
-          COVDIR=$(mktemp -d "/tmp/$GITEA_REPOSITORY_OWNER/${REPO_NAME}-XXXXXX")
-          go test -buildvcs=false -v -cover -timeout 30m -coverprofile="$COVDIR/coverage.out" ./...
-          go tool cover -html="$COVDIR/coverage.out" -o "$COVDIR/coverage.html"
-          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
-          echo "Total coverage: $PCT%"
-          cp "$COVDIR/coverage.out" coverage.out
-          cp "$COVDIR/coverage.html" coverage.html
-      - name: Upload coverage report
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: coverage-report
-          path: |
-            coverage.out
-            coverage.html
-          retention-days: 30
 
   image-scan:
     runs-on: ubuntu-26.04
@@ -186,52 +191,3 @@ jobs:
           image-ref: local/scan-target:ci
           exit-code: '1'
           severity: CRITICAL,HIGH
-
-  upload-artifacts:
-    needs: [build]
-    runs-on: ubuntu-26.04
-    if: forgejo.event_name != 'schedule'
-    container:
-      image: casjaysdev/go:latest
-      options: "--user 0:0"
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Set build info
-        run: |
-          echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$FORGEJO_ENV"
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$FORGEJO_ENV"
-          BUILD_EPOCH=$(date -u +%s)
-          echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$FORGEJO_ENV"
-          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> "$FORGEJO_ENV"
-          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> "$FORGEJO_ENV"
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> "$FORGEJO_ENV"
-          fi
-      - name: Build linux/amd64 server
-        env:
-          GOOS: linux
-          GOARCH: amd64
-        run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o cairnbin-linux-amd64 ./src
-      - name: Build linux/amd64 CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          GOOS: linux
-          GOARCH: amd64
-        run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o cairnbin-cli-linux-amd64 ./src/client
-      - name: Upload CI binaries
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ci-binaries-${{ forgejo.sha }}
-          path: |
-            cairnbin-linux-amd64
-            cairnbin-cli-linux-amd64
-          retention-days: 7
