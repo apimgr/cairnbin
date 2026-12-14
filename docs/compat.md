@@ -97,6 +97,7 @@ response. The native paste view and deletion form are at `/pastes/{id}` and
 |-------|----------|
 | `POST https://pste.us/documents` | Create from a raw request body or multipart `data` field; accepts empty content and responds `{"key": "{id}"}` |
 | `GET https://pste.us/documents/{id}` | Responds `{"key": "{id}", "data": "..."}` |
+| `HEAD https://pste.us/documents/{id}` | Returns the document response headers without a body |
 
 `GET /raw/{id}` is shared by the raw-content compatibility routes. The native
 raw page is at `/pastes/{id}/raw`; see the IDEA collision table for differences

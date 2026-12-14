@@ -254,6 +254,7 @@ Target source: [haste-server npm package `0.2.1`](https://registry.npmjs.org/has
 |--------|------|--------|--------------------------|
 | POST | `/documents` | Implemented | Creates a paste from a raw body or multipart `data` field and returns its 10-character key. |
 | GET | `/documents/{key}` | Implemented | Returns the documented key and content fields. |
+| HEAD | `/documents/{key}` | Implemented | Returns the Haste-compatible document headers without a response body. |
 | GET | `/raw/{key}` | Implemented | Returns raw content; see collision table for shared target-route limitations. |
 
 #### dpaste
@@ -382,6 +383,7 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | GET | `/view/raw/{id}` | None | Retrieve literal content using the stikked-compatible raw route. |
 | POST | `/documents` | None | Create a hastebin-compatible paste from a raw body or multipart `data` field; accepts empty content and returns a 10-character JSON key. |
 | GET | `/documents/{id}` | None | Retrieve a hastebin-compatible paste by key; returns JSON content and key. |
+| HEAD | `/documents/{id}` | None | Return the Haste-compatible document headers without a response body. |
 | GET | `/raw/{id}` | None | Return literal content through the compatibility raw route shared by Pastebin, MicroBin, Haste and curl-upload clients; see the collision table for target-specific error-shape limits. |
 | POST | `/api/v2/` | None | Create a paste from the documented fields; returns HTTP 201 and the URL in both `Location` and the response body. |
 | DELETE | `/api/delete/{id}` | None | Unsupported: requires dpaste account authentication and ownership; returns Cairnbin's normal API not-found response. |
@@ -480,7 +482,7 @@ Yes — every paste has an iframe-embeddable view, and the paste view page provi
 Yes — pipe content to the create endpoint with `curl`, or use the `cairnbin-cli` client for full API access.
 
 **Does it work with my existing pastebin.com/hastebin/dpaste scripts?**
-Yes — the compat layer is wire-compatible with pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family, and termbin/fiche; existing scripts work unmodified.
+The listed compatibility routes work with existing scripts and clients that use those routes. Cairnbin does not provide full API parity for these services; check the compatibility inventory for the supported subset.
 
 **Is there a rate limit?**
 Yes. Rate limiting is always on: anonymous requests use per-IP counters, valid Bearer requests use per-token counters, and failed authentication is counted per IP. Read, write, health, global-burst, strict token-action, and auth-failure limits are configurable under `server.rate_limit`. Counters persist in `server.db` by default or use the configured Redis/Valkey cache; cache failure falls back to per-instance memory and degrades cache health.

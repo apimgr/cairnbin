@@ -7,10 +7,10 @@
 ## About
 
 A full-stack Go application for creating and sharing text snippets anonymously. It
-provides documented compatibility routes for pastebin.com, microbin, lenpaste, stikked,
-hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche. Unsupported
-account-specific operations are listed in the compatibility documentation. It runs as a
-self-contained static binary with local SQLite by default or optional remote libSQL/Turso.
+provides selected compatible routes for pastebin.com, microbin, lenpaste, stikked,
+hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche; this is not
+full API parity. See the compatibility documentation for the supported route subset. It
+runs as a self-contained static binary with local SQLite by default or optional remote libSQL/Turso.
 
 ## Official Site
 
@@ -46,7 +46,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - OpenAPI/Swagger docs at `/api/v1/server/swagger`
 - Read-only GraphQL queries at `/api/v1/server/graphql` and `/api/graphql` (GraphiQL UI at `/server/docs/graphql`)
 - MCP endpoint at `/api/v1/server/mcp` (aliases `/api/mcp`, `/mcp`) so AI clients can use the API as tools with the same Bearer tokens
-- Documented compatibility routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (sprunge/0x0/ix.io), and termbin/fiche (raw TCP on port 9999, enabled by default); unsupported routes are listed in the compatibility inventory
+- Selected compatible routes for pastebin.com, microbin, lenpaste, stikked, hastebin/haste-server, dpaste, the curl-upload family (sprunge/0x0/ix.io), and termbin/fiche (raw TCP on port 9999, enabled by default); see the compatibility inventory for the supported subset
 - Built-in scheduler for expiry cleanup, backups, database health probes, low-disk alerts, security-database updates, and self-update checks (no external cron)
 - Backup and restore with optional AES-256-GCM encryption (Argon2id key derivation)
 - Self-update with SHA-256 verification, privileged staging, and startup-readiness rollback (stable/beta/devel channels)
