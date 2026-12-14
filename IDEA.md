@@ -398,6 +398,17 @@ The legacy owner-token browser name remains usable during the configured cookie 
 |--------|------|----------------|----------------|--------------------------------------------|
 | GET | `/server/tracking.js` | Tracking asset | None | Return the consent-gated first-party tracking script for the configured provider. |
 | GET | `/` | Page | None | Render the paste creation homepage. |
+| GET | `/feed.xml` | Feed | None | Return the Atom feed of recent public pastes. |
+| GET | `/llms.txt` | Discovery file | None | Return the same generated AI-agent description as `/.well-known/llms.txt`. |
+| GET | `/login` | Redirect action | None | Redirect the unsupported login page to the homepage. |
+| GET | `/logout` | Redirect action | None | Redirect the unsupported logout page to the homepage. |
+| GET | `/register` | Redirect action | None | Redirect the unsupported registration page to the homepage. |
+| GET | `/rss.xml` | Feed | None | Return the RSS feed of recent public pastes. |
+| GET | `/server` | Redirect action | None | Permanently redirect to `/server/about`. |
+| GET | `/settings` | Redirect action | None | Redirect the unsupported settings page to the homepage. |
+| GET | `/sitemap.xml` | Sitemap | None | Return the static URL set or an index for paginated sitemap files. |
+| GET | `/sitemap-{page}.xml` | Sitemap | None | Return the requested paginated sitemap URL set. |
+| GET | `/{id}` | Page | None | Render a paste by its short ID, or the normal not-found page for an unknown ID. |
 | GET | `/pastes` | Page | None | List recent public pastes and render the paste list page. |
 | POST | `/pastes` | Create action | None; optional owner cookie links the paste | Create a paste from the no-JavaScript web form; fields: `csrf_token`, `title`, `language`, `expires_in`, `visibility`, `burn_after`, `content`, `files`; paired API route: `POST /api/{api_version}/pastes`. |
 | GET | `/recent` | Page | None | Compatibility alias for the recent-paste list. |
@@ -446,9 +457,6 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | POST | `/logout` | Redirect action | None | Redirect the unsupported logout action to the homepage; fields: N/A; paired API route: N/A. |
 | POST | `/register` | Redirect action | None | Redirect the unsupported registration action to the homepage; fields: N/A; paired API route: N/A. |
 | POST | `/settings` | Redirect action | None | Redirect the unsupported settings action to the homepage; fields: N/A; paired API route: N/A. |
-| GET | `/auth/{id}` | Page | None | Return MicroBin's not-found response shape; password authentication is unsupported. |
-| GET | `/auth_raw/{id}` | Page | None | Return MicroBin's not-found response shape; password-protected raw access is unsupported. |
-| GET | `/auth_remove_private/{id}` | Page | None | Return MicroBin's not-found response shape; password-protected private deletion is unsupported. |
 ### FAQ
 
 **Do I need an account to create a paste?**
