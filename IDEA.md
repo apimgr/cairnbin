@@ -181,7 +181,7 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | POST | `/edit/{id}` | Frontend | No Cairnbin edit action exists; normal frontend not-found behavior applies. |
 | POST | `/edit_private/{id}` | Frontend | No Cairnbin private-edit action exists; normal frontend not-found behavior applies. |
 | POST | `/submit_edit_private/{id}` | Frontend | No Cairnbin private-edit action exists; normal frontend not-found behavior applies. |
-| GET | `/guide` | Frontend | No Cairnbin guide page exists; normal frontend not-found behavior applies. |
+| GET | `/guide` | Not supported | No Cairnbin guide page exists; returns MicroBin's documented not-found response shape (HTTP 200). |
 | GET | `/recent` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
 | GET | `/list` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
 | GET | `/file/{id}` | Frontend | Uses Cairnbin's normal smart frontend download behavior. |
@@ -417,7 +417,6 @@ The legacy owner-token browser name remains usable during the configured cookie 
 | GET | `/trends` | Page | None | Pastebin-compatible alias for the recent-paste list. |
 | GET | `/create` | Page | None | Render the paste creation form compatibility page. |
 | POST | `/create` | Compatibility action | None; optional owner token links the paste | Create a paste through the compatibility route; fields: `content`, `files`, `title`, `language`, `expires_in`, `visibility`, `burn_after`; paired API route: `POST /api/{api_version}/pastes`. |
-| GET | `/guide` | Page | None | Return MicroBin's documented not-found response shape (HTTP 200); compatibility is unsupported. |
 | GET | `/emb_help` | Page | None | Redirect to the server help page. |
 | GET | `/about` | Page | None | Redirect to the server about page. |
 | GET | `/r/{id}` | Page | None | Return literal paste content through the short raw alias. |
