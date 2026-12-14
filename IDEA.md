@@ -181,7 +181,6 @@ This inventory is based on MicroBin [`src/main.rs`](https://github.com/szabodani
 | POST | `/edit/{id}` | Frontend | No Cairnbin edit action exists; normal frontend not-found behavior applies. |
 | POST | `/edit_private/{id}` | Frontend | No Cairnbin private-edit action exists; normal frontend not-found behavior applies. |
 | POST | `/submit_edit_private/{id}` | Frontend | No Cairnbin private-edit action exists; normal frontend not-found behavior applies. |
-| GET | `/guide` | Frontend | Cairnbin has no guide page; use its normal frontend not-found behavior without a MicroBin adapter. |
 | GET | `/recent` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
 | GET | `/list` | Frontend | Uses Cairnbin's shared recent-paste page and smart content negotiation. |
 | GET | `/file/{id}` | Frontend | Uses Cairnbin's normal smart frontend download behavior. |

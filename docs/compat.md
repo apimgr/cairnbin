@@ -55,9 +55,8 @@ All `api_dev_key` and `api_user_key` fields are accepted but ignored.
 | `GET https://pste.us/qr/{id}/image` | QR code PNG image |
 | `GET https://pste.us/recent` | Recent public pastes |
 | `GET https://pste.us/list` | Recent public pastes |
-| `GET https://pste.us/remove/{id}` | Delete the paste and return an empty HTTP 302 with `Location: /list` |
+| `GET https://pste.us/remove/{id}` | Render Cairnbin's owner-token deletion confirmation page; GET does not delete the paste |
 | `POST https://pste.us/remove/{id}` | Cairnbin's normal not-found response (password deletion is unsupported) |
-| `GET https://pste.us/guide` | Cairnbin's normal frontend not-found behavior; no MicroBin adapter is mounted |
 
 Routes that Cairnbin does not implement return Cairnbin's normal not-found
 response. The native paste view and deletion form are at `/pastes/{id}` and
