@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +140,17 @@ func TestAccessLogMiddleware_RedactsSensitiveQueryValues(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	r := httptest.NewRequest("GET", "/server/security/report/sec_example?token=private-token&owner_token=private-owner&reset_token=private-reset&id_token=private-id&session_id=private-session&lang=en", nil)
-	r.Header.Set("Referer", "https://user:private-password@example.test/previous?access_token=private-token&tab=reports")
+	referer := url.URL{
+		Scheme: "https",
+		User:   url.UserPassword("user", "private-password"),
+		Host:   "example.test",
+		Path:   "/previous",
+		RawQuery: url.Values{
+			"access_token": {"private-token"},
+			"tab":          {"reports"},
+		}.Encode(),
+	}
+	r.Header.Set("Referer", referer.String())
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	s.logManager.Close()
 
