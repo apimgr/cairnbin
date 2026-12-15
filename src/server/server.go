@@ -4595,7 +4595,7 @@ func (s *Server) buildI2PInfo() I2PInfo {
 		return I2PInfo{Enabled: false, Running: false, State: "disabled", Status: "disabled", Hostname: "", Provider: "none"}
 	}
 	s.overlayMu.RLock()
-	status, addr, provider := s.i2pStatus, s.i2pHostname, s.i2pProvider
+	status, addr := s.i2pStatus, s.i2pHostname
 	s.overlayMu.RUnlock()
 	if !s.i2pManager.Enabled() {
 		return I2PInfo{Enabled: false, Running: false, State: "disabled", Status: "disabled", Hostname: "", Provider: "none"}
@@ -4603,8 +4603,13 @@ func (s *Server) buildI2PInfo() I2PInfo {
 	if status == "" {
 		status = "starting"
 	}
-	if provider == i2p.ProviderNone {
+	lifecycle := s.i2pManager.Lifecycle()
+	provider := s.i2pManager.Provider()
+	if lifecycle == "no_provider" || provider == i2p.ProviderNone {
 		return I2PInfo{Enabled: false, Running: false, State: "no_provider", Status: "disabled", Hostname: "", Provider: "none"}
+	}
+	if lifecycle == "building" || lifecycle == "running" || lifecycle == "error" || lifecycle == "starting" {
+		status = lifecycle
 	}
 	state, healthStatus := overlayLifecycle(status)
 	running := state == "running"

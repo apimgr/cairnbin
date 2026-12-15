@@ -1,9 +1,13 @@
 package i2p
 
 import (
+	"bufio"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,10 +29,8 @@ func fakeI2PdScript(t *testing.T) string {
 	return script
 }
 
-// fakeI2PdScriptWithDestination is like fakeI2PdScript, but also parses its
-// --datadir argument and writes a fake site-keys.dat file into <datadir>/site
-// so callers that wait on waitForKeysAddress (e.g. startI2PdLocked) succeed
-// without a real i2pd binary.
+// fakeI2PdScriptWithDestination emulates the dedicated i2pd SAM listener by
+// launching the test binary's helper process on the configured SAM port.
 func fakeI2PdScriptWithDestination(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -47,24 +49,23 @@ func fakeI2PdScriptWithDestination(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(certDir, "fixture.crt"), []byte("test reseed certificate"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("I2P_FAKE_TEST_BINARY", os.Args[0])
 	body := `#!/bin/sh
-datadir=""
+conf=""
 take_next=""
 for arg in "$@"; do
   if [ -n "$take_next" ]; then
-    datadir="$arg"
+    conf="$arg"
     take_next=""
     continue
   fi
   case "$arg" in
-    --datadir=*) datadir="${arg#--datadir=}" ;;
-    --datadir) take_next="1" ;;
+    --conf=*) conf="${arg#--conf=}" ;;
+    --conf) take_next="1" ;;
   esac
 done
-mkdir -p "$datadir/site"
-printf 'fake-destination-blob' > "$datadir/site/site-keys.dat"
-trap 'exit 0' TERM
-while true; do sleep 1; done
+port=$(awk -F ' = ' '$1 == "port" { print $2 }' "$conf")
+I2P_FAKE_SAM_PORT="$port" exec "$I2P_FAKE_TEST_BINARY" -test.run='^TestI2PdSAMHelper$'
 `
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -72,11 +73,56 @@ while true; do sleep 1; done
 	return script
 }
 
+func TestI2PdSAMHelper(t *testing.T) {
+	port := os.Getenv("I2P_FAKE_SAM_PORT")
+	if port == "" {
+		return
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go serveFakeSAM(conn)
+	}
+}
+
+func serveFakeSAM(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		switch {
+		case strings.HasPrefix(line, "HELLO "):
+			_, _ = conn.Write([]byte("HELLO REPLY RESULT=OK VERSION=3.3\n"))
+		case strings.HasPrefix(line, "DEST GENERATE "):
+			raw := make([]byte, 663)
+			raw[386] = 4
+			priv := i2pBase64.EncodeToString(raw)
+			_, _ = fmt.Fprintf(conn, "DEST REPLY RESULT=OK PUB=fake PRIV=%s\n", priv)
+		case strings.HasPrefix(line, "SESSION CREATE "):
+			_, _ = conn.Write([]byte("SESSION STATUS RESULT=OK\n"))
+		case strings.HasPrefix(line, "STREAM FORWARD "):
+			_, _ = conn.Write([]byte("STREAM STATUS RESULT=OK\n"))
+		case strings.HasPrefix(line, "QUIT"):
+			return
+		}
+	}
+}
+
 func TestStartI2Pd_AliveThenGracefulClose(t *testing.T) {
 	bin := fakeI2PdScript(t)
 	tmp := t.TempDir()
 
-	proc, err := startI2Pd(bin, filepath.Join(tmp, "data"), filepath.Join(tmp, "log"), filepath.Join(tmp, "config", "i2p", "tunnels.conf"))
+	proc, err := startI2Pd(bin, filepath.Join(tmp, "config", "i2p", "i2pd.conf"), filepath.Join(tmp, "data", "i2p"), filepath.Join(tmp, "config", "i2p", "tunnels.conf"), filepath.Join(tmp, "config", "i2p", "tunnels.d"))
 	if err != nil {
 		t.Fatalf("startI2Pd: %v", err)
 	}
@@ -108,7 +154,7 @@ func TestStartI2Pd_CloseIsIdempotent(t *testing.T) {
 	bin := fakeI2PdScript(t)
 	tmp := t.TempDir()
 
-	proc, err := startI2Pd(bin, filepath.Join(tmp, "data"), filepath.Join(tmp, "log"), filepath.Join(tmp, "config", "i2p", "tunnels.conf"))
+	proc, err := startI2Pd(bin, filepath.Join(tmp, "config", "i2p", "i2pd.conf"), filepath.Join(tmp, "data", "i2p"), filepath.Join(tmp, "config", "i2p", "tunnels.conf"), filepath.Join(tmp, "config", "i2p", "tunnels.d"))
 	if err != nil {
 		t.Fatalf("startI2Pd: %v", err)
 	}
@@ -122,7 +168,7 @@ func TestStartI2Pd_CloseIsIdempotent(t *testing.T) {
 
 func TestStartI2Pd_InvalidBinary(t *testing.T) {
 	tmp := t.TempDir()
-	_, err := startI2Pd(filepath.Join(tmp, "does-not-exist"), tmp, tmp, filepath.Join(tmp, "tunnels.conf"))
+	_, err := startI2Pd(filepath.Join(tmp, "does-not-exist"), filepath.Join(tmp, "i2pd.conf"), filepath.Join(tmp, "data"), filepath.Join(tmp, "tunnels.conf"), filepath.Join(tmp, "tunnels.d"))
 	if err == nil {
 		t.Error("expected error when the i2pd binary does not exist")
 	}

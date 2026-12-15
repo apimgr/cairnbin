@@ -109,6 +109,7 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 	if CommitID == "" {
 		CommitID = "N/A"
 	}
+	Version = effectiveBuildVersion(Version, CommitID)
 	if BuildEpoch == "" {
 		BuildEpoch = "0"
 	}
@@ -126,6 +127,18 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 		return &ExitError{Code: code}
 	}
 	return nil
+}
+
+func effectiveBuildVersion(version, commitID string) string {
+	if version != "devel" || len(commitID) < 7 {
+		return version
+	}
+	for _, char := range commitID {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", char) {
+			return version
+		}
+	}
+	return strings.ToLower(commitID[:7])
 }
 
 // run is retained as the unit-testable command-line boundary.

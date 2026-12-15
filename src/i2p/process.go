@@ -20,28 +20,26 @@ type osProcess struct {
 	pidPath string
 }
 
-// startI2Pd launches i2pd as a child process pointed at the given
-// tunnels.conf, with its data/config/log directories under the server's
-// own directory tree (never a system-wide i2pd install).
-func startI2Pd(bin, dataDir, logDir, tunnelsPath string) (*osProcess, error) {
-	i2pDataDir := filepath.Join(dataDir, "i2p")
-	logPath := filepath.Join(logDir, "i2pd.log")
-
+// startI2Pd launches the dedicated router with only the app-generated config
+// and empty tunnel definitions; the eepsite itself is owned by SAM.
+func startI2Pd(bin, configPath, dataDir, tunnelsPath, tunnelsDir string) (*osProcess, error) {
 	args := []string{
-		"--datadir", i2pDataDir,
+		"--conf", configPath,
 		"--tunconf", tunnelsPath,
-		"--log", "file",
-		"--logfile", logPath,
+		"--tunnelsdir", tunnelsDir,
+		"--datadir", dataDir,
+		"--pidfile", filepath.Join(dataDir, "i2pd.pid"),
 	}
 
 	cmd := exec.Command(bin, args...)
+	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("exec i2pd: %w", err)
 	}
 
 	// i2pd process PID is persisted to {data_dir}/i2p/i2pd.pid (Model A only)
 	// so operators can locate the managed child process on disk.
-	pidPath := filepath.Join(i2pDataDir, "i2pd.pid")
+	pidPath := filepath.Join(dataDir, "i2pd.pid")
 	if writeErr := writeSecureI2PFile(pidPath, []byte(fmt.Sprintf("%d\n", cmd.Process.Pid))); writeErr != nil {
 		_ = cmd.Process.Kill()
 		return nil, fmt.Errorf("write i2pd pid file: %w", writeErr)

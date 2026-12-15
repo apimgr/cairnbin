@@ -2,7 +2,10 @@ package i2p
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -130,34 +133,20 @@ func TestB32Address_DifferentInputsDifferentOutput(t *testing.T) {
 	}
 }
 
-// ─── getTunnelsConfig ───────────────────────────────────────────────────────
+// ─── getI2PDConf ───────────────────────────────────────────────────────────
 
-func TestGetTunnelsConfig_ContainsExpectedDirectives(t *testing.T) {
-	cfg := &Config{
-		InboundLength:    3,
-		OutboundLength:   3,
-		InboundQuantity:  5,
-		OutboundQuantity: 5,
-		SignatureType:    7,
-	}
-	siteDir := "/tmp/example/i2p/site"
-	out := getTunnelsConfig(cfg, siteDir, 54321)
-
+func TestGetI2PDConfIsolatedSAMOnly(t *testing.T) {
+	out := getI2PDConf(64123, "/var/log/cairnbin/i2pd.log")
 	for _, want := range []string{
-		"[site]",
-		"type = server",
-		"host = 127.0.0.1",
-		"port = 54321",
-		"keys = " + filepath.Join(siteDir, "site-keys.dat"),
-		"inbound.length = 3",
-		"outbound.length = 3",
-		"inbound.quantity = 5",
-		"outbound.quantity = 5",
-		"signaturetype = 7",
+		"notransit = true", "floodfill = false", "[sam]", "enabled = true",
+		"port = 64123", "[http]", "[httpproxy]", "[socksproxy]", "[bob]", "[i2cp]", "[i2pcontrol]", "[upnp]",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("getTunnelsConfig missing %q\nfull output:\n%s", want, out)
+			t.Errorf("i2pd.conf missing %q", want)
 		}
+	}
+	if strings.Contains(out, "type = server") {
+		t.Fatal("i2pd.conf must not define an eepsite tunnel")
 	}
 }
 
@@ -232,43 +221,85 @@ func TestPrepareReseedCertificates_CopiesTrustedCertsPrivately(t *testing.T) {
 	}
 }
 
-// ─── waitForKeysAddress ─────────────────────────────────────────────────────
+// ─── destination key parsing ───────────────────────────────────────────────
 
-func TestWaitForKeysAddress_TimesOutWhenFileNeverAppears(t *testing.T) {
-	tmp := t.TempDir()
-	ctx := context.Background()
-	_, err := waitForKeysAddress(ctx, tmp, 500*time.Millisecond)
-	if err == nil {
-		t.Error("expected timeout error when key file never appears")
-	}
+func fakeI2PPriv() string {
+	raw := make([]byte, 663)
+	binary.BigEndian.PutUint16(raw[385:387], 4)
+	return i2pBase64.EncodeToString(raw)
 }
 
-func TestWaitForKeysAddress_ReturnsAddressOnceFileAppears(t *testing.T) {
-	tmp := t.TempDir()
-	keyPath := filepath.Join(tmp, "site-keys.dat")
-
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		_ = os.WriteFile(keyPath, []byte("fake-destination-bytes"), 0o600)
-	}()
-
-	ctx := context.Background()
-	addr, err := waitForKeysAddress(ctx, tmp, 3*time.Second)
+func TestDestinationBytesUsesI2PBase64AndCertificateLength(t *testing.T) {
+	priv := fakeI2PPriv()
+	decoded, err := destinationBytes(priv)
 	if err != nil {
-		t.Fatalf("waitForKeysAddress: %v", err)
+		t.Fatalf("destinationBytes: %v", err)
 	}
-	want := b32Address([]byte("fake-destination-bytes"))
-	if addr != want {
-		t.Errorf("waitForKeysAddress = %q; want %q", addr, want)
+	if len(decoded) != 391 {
+		t.Fatalf("destination length = %d, want 391", len(decoded))
+	}
+	encoded, err := i2pBase64.DecodeString(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded, encoded[:391]) {
+		t.Fatal("destination bytes do not match the certificate-sized prefix")
 	}
 }
 
-func TestWaitForKeysAddress_ContextCancelled(t *testing.T) {
-	tmp := t.TempDir()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := waitForKeysAddress(ctx, tmp, 5*time.Second); err == nil {
-		t.Error("expected error when context already cancelled")
+func TestB32AddressMatchesKnownDestinationVector(t *testing.T) {
+	destination, err := destinationBytes(fakeI2PPriv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "2gqojishy4iphofa32eliw6kouz3g7myvxlshvq5vb6m3u24hxvq.b32.i2p"
+	if got := b32Address(destination); got != want {
+		t.Fatalf("b32Address() = %q, want %q", got, want)
+	}
+}
+
+func TestDestinationBytesRejectsMalformedKeys(t *testing.T) {
+	truncated := make([]byte, 390)
+	truncated[386] = 4
+	for _, value := range []string{"not-base64", fakeI2PPriv() + "\n", i2pBase64.EncodeToString(make([]byte, 386)), i2pBase64.EncodeToString(truncated)} {
+		if _, err := destinationBytes(value); err == nil {
+			t.Errorf("destinationBytes(%q) unexpectedly succeeded", value)
+		}
+	}
+}
+
+func TestWatchSAMSocketMarksSessionLost(t *testing.T) {
+	m := NewManager(context.Background(), Config{Enabled: true}, http.NewServeMux())
+	svc := &service{}
+	m.mu.Lock()
+	m.svc = svc
+	m.mu.Unlock()
+	watch, peer := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		m.watchSAMSocket(svc, watch)
+		close(done)
+	}()
+	_ = peer.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("SAM socket watcher did not detect EOF")
+	}
+	if got := m.Lifecycle(); got != "error" {
+		t.Fatalf("lifecycle = %q, want error", got)
+	}
+	_ = watch.Close()
+}
+
+func TestI2PBase64UsesI2PAlphabet(t *testing.T) {
+	encoded := i2pBase64.EncodeToString([]byte{0xff, 0xff})
+	if !strings.Contains(encoded, "~") {
+		t.Fatalf("I2P encoding %q lacks the ~ alphabet character", encoded)
+	}
+	decoded, err := i2pBase64.DecodeString(encoded)
+	if err != nil || !bytes.Equal(decoded, []byte{0xff, 0xff}) {
+		t.Fatalf("I2P base64 round trip = %x, %v", decoded, err)
 	}
 }
 
@@ -287,199 +318,86 @@ func TestProbeSAM_NothingListening(t *testing.T) {
 }
 
 func TestProbeSAM_Listening(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	go func() {
-		conn, err := ln.Accept()
-		if err == nil {
-			_ = conn.Close()
-		}
-	}()
-	if !probeSAM(ln.Addr().String()) {
-		t.Error("probeSAM should succeed when a listener is present")
+	if !probeSAM(fakeSAMListener(t)) {
+		t.Error("probeSAM should succeed when a SAMv3 listener answers HELLO")
 	}
 }
 
-// ─── samField / samSend / samReadLine ──────────────────────────────────────
+// ─── SAMv3 session ─────────────────────────────────────────────────────────
 
-func TestSamField_ExtractsValue(t *testing.T) {
-	line := "SESSION STATUS RESULT=OK DESTINATION=abc123XYZ"
-	if got := samField(line, "RESULT"); got != "OK" {
-		t.Errorf("samField(RESULT) = %q; want OK", got)
-	}
-	if got := samField(line, "DESTINATION"); got != "abc123XYZ" {
-		t.Errorf("samField(DESTINATION) = %q; want abc123XYZ", got)
-	}
-}
-
-func TestSamField_MissingKey(t *testing.T) {
-	line := "SESSION STATUS RESULT=OK"
-	if got := samField(line, "NOPE"); got != "" {
-		t.Errorf("samField for missing key = %q; want empty", got)
-	}
-}
-
-func TestSamSendAndReadLine_RoundTrip(t *testing.T) {
-	server, client := net.Pipe()
-	defer func() { _ = server.Close() }()
-	defer func() { _ = client.Close() }()
-
-	go func() {
-		r := bufio.NewReader(server)
-		line, _ := r.ReadString('\n')
-		_, _ = server.Write([]byte("ECHO " + line))
-	}()
-
-	rw := bufio.NewReadWriter(bufio.NewReader(client), bufio.NewWriter(client))
-	if err := samSend(rw, "HELLO VERSION MIN=3.0 MAX=3.3\n"); err != nil {
-		t.Fatalf("samSend: %v", err)
-	}
-	line, err := samReadLine(rw)
-	if err != nil {
-		t.Fatalf("samReadLine: %v", err)
-	}
-	if !strings.Contains(line, "HELLO VERSION MIN=3.0 MAX=3.3") {
-		t.Errorf("round-trip line = %q, missing expected content", line)
-	}
-}
-
-// ─── samCreateSession against a fake SAM bridge ─────────────────────────────
-
-// fakeSAMServer speaks just enough SAMv3 to exercise samCreateSession's
-// success path: HELLO -> RESULT=OK, SESSION CREATE -> RESULT=OK plus a
-// DESTINATION, STREAM FORWARD -> RESULT=OK.
 func fakeSAMServer(t *testing.T, conn net.Conn) {
 	t.Helper()
-	r := bufio.NewReader(conn)
-	for i := 0; i < 3; i++ {
-		line, err := r.ReadString('\n')
+	defer func() { _ = conn.Close() }()
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
 		if err != nil {
 			return
 		}
 		switch {
-		case strings.HasPrefix(line, "HELLO"):
+		case strings.HasPrefix(line, "HELLO VERSION MIN=3.1 MAX=3.3"):
 			_, _ = conn.Write([]byte("HELLO REPLY RESULT=OK VERSION=3.3\n"))
-		case strings.HasPrefix(line, "SESSION CREATE"):
-			_, _ = conn.Write([]byte("SESSION STATUS RESULT=OK DESTINATION=fakeDestinationBlobValue\n"))
-		case strings.HasPrefix(line, "STREAM FORWARD"):
+		case strings.HasPrefix(line, "DEST GENERATE SIGNATURE_TYPE=7"):
+			_, _ = fmt.Fprintf(conn, "DEST REPLY RESULT=OK PUB=fake PRIV=%s\n", fakeI2PPriv())
+		case strings.HasPrefix(line, "SESSION CREATE STYLE=STREAM"):
+			_, _ = conn.Write([]byte("SESSION STATUS RESULT=OK\n"))
+		case strings.HasPrefix(line, "STREAM FORWARD "):
+			if !strings.Contains(line, "SILENT=true") {
+				_, _ = conn.Write([]byte("STREAM STATUS RESULT=I2P_ERROR\n"))
+				continue
+			}
 			_, _ = conn.Write([]byte("STREAM STATUS RESULT=OK\n"))
+		case strings.HasPrefix(line, "QUIT"):
+			return
 		}
 	}
 }
 
-func TestSamCreateSession_Success(t *testing.T) {
-	server, client := net.Pipe()
-	defer func() { _ = server.Close() }()
-
-	go fakeSAMServer(t, server)
-
-	tmp := t.TempDir()
-	destPath := filepath.Join(tmp, "sam-dest.dat")
-	cfg := Config{
-		InboundLength: 3, OutboundLength: 3,
-		InboundQuantity: 5, OutboundQuantity: 5,
-		SignatureType: 7,
-	}
-
-	done := make(chan struct{})
-	var addr string
-	var err error
-	go func() {
-		addr, err = samCreateSession(client, destPath, cfg, 12345)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("samCreateSession timed out")
-	}
-
+func TestStartSAMSessionPersistsKeyAndUsesSeparateSilentForward(t *testing.T) {
+	address := fakeSAMListener(t)
+	path := filepath.Join(t.TempDir(), "i2p", "site", "site-keys.dat")
+	var state string
+	control, forward, gotAddress, err := startSAMSession(context.Background(), address, path, Config{BootstrapTimeout: 2 * time.Second}, 12345, func(value any) { state = value.(string) }, func(string) {})
 	if err != nil {
-		t.Fatalf("samCreateSession: %v", err)
+		t.Fatalf("startSAMSession: %v", err)
 	}
-	want := b32Address([]byte("fakeDestinationBlobValue"))
-	if addr != want {
-		t.Errorf("addr = %q; want %q", addr, want)
+	defer func() { _ = control.Close() }()
+	defer func() { _ = forward.Close() }()
+	if state != "building" {
+		t.Errorf("state = %q, want building until stream forward succeeds", state)
 	}
-
-	persisted, err := os.ReadFile(destPath)
+	if !strings.HasSuffix(gotAddress, ".b32.i2p") {
+		t.Errorf("address = %q", gotAddress)
+	}
+	contents, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("expected destination to be persisted: %v", err)
+		t.Fatalf("read persisted key: %v", err)
 	}
-	if string(persisted) != "fakeDestinationBlobValue" {
-		t.Errorf("persisted destination = %q; want fakeDestinationBlobValue", persisted)
+	if string(contents) != fakeI2PPriv() {
+		t.Fatal("persisted key differs from generated SAM PRIV")
 	}
-}
-
-func TestSamCreateSession_ReusesPersistedDestination(t *testing.T) {
-	server, client := net.Pipe()
-	defer func() { _ = server.Close() }()
-
-	tmp := t.TempDir()
-	destPath := filepath.Join(tmp, "sam-dest.dat")
-	if err := os.WriteFile(destPath, []byte("already-persisted-dest"), 0o600); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	var sawDestInCreate bool
-	go func() {
-		r := bufio.NewReader(server)
-		for i := 0; i < 3; i++ {
-			line, err := r.ReadString('\n')
-			if err != nil {
-				return
-			}
-			switch {
-			case strings.HasPrefix(line, "HELLO"):
-				_, _ = server.Write([]byte("HELLO REPLY RESULT=OK VERSION=3.3\n"))
-			case strings.HasPrefix(line, "SESSION CREATE"):
-				sawDestInCreate = strings.Contains(line, "DESTINATION=already-persisted-dest")
-				_, _ = server.Write([]byte("SESSION STATUS RESULT=OK DESTINATION=already-persisted-dest\n"))
-			case strings.HasPrefix(line, "STREAM FORWARD"):
-				_, _ = server.Write([]byte("STREAM STATUS RESULT=OK\n"))
-			}
-		}
-	}()
-
-	cfg := Config{InboundLength: 3, OutboundLength: 3, InboundQuantity: 5, OutboundQuantity: 5, SignatureType: 7}
-	done := make(chan struct{})
-	var err error
-	go func() {
-		_, err = samCreateSession(client, destPath, cfg, 12345)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("samCreateSession timed out")
-	}
-	if err != nil {
-		t.Fatalf("samCreateSession: %v", err)
-	}
-	if !sawDestInCreate {
-		t.Error("expected SESSION CREATE to reuse the persisted destination, not TRANSIENT")
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("key permissions = %04o, want 0600", info.Mode().Perm())
 	}
 }
 
-func TestSamCreateSession_HelloFailure(t *testing.T) {
-	server, client := net.Pipe()
-	defer func() { _ = server.Close() }()
-
-	go func() {
-		r := bufio.NewReader(server)
-		_, _ = r.ReadString('\n')
-		_, _ = server.Write([]byte("HELLO REPLY RESULT=NOVERSION\n"))
-	}()
-
-	tmp := t.TempDir()
-	cfg := Config{InboundLength: 3, OutboundLength: 3, InboundQuantity: 5, OutboundQuantity: 5, SignatureType: 7}
-	_, err := samCreateSession(client, filepath.Join(tmp, "d"), cfg, 1234)
-	if err == nil {
-		t.Error("expected error on SAM HELLO failure")
+func TestStartSAMSessionRejectsCorruptPersistedKeyWithoutRegenerating(t *testing.T) {
+	address := fakeSAMListener(t)
+	path := filepath.Join(t.TempDir(), "site-keys.dat")
+	if err := os.WriteFile(path, []byte("corrupt-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err := startSAMSession(context.Background(), address, path, Config{BootstrapTimeout: time.Second}, 12345, func(any) {}, func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "invalid persisted I2P destination key") {
+		t.Fatalf("error = %v", err)
+	}
+	contents, readErr := os.ReadFile(path)
+	if readErr != nil || string(contents) != "corrupt-key" {
+		t.Fatal("corrupt key was replaced")
 	}
 }
 
