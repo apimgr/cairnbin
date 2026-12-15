@@ -144,7 +144,11 @@ func FromEnv() {
 		SetAppMode(envMode)
 	}
 	if v := os.Getenv("DEBUG"); v != "" {
-		SetDebugEnabled(config.IsTruthy(v))
+		if config.IsTruthy(v) || config.IsFalsy(v) {
+			SetDebugEnabled(config.ParseBoolOrDefault("DEBUG", v, IsDebug()))
+		} else {
+			config.ParseBoolOrDefault("DEBUG", v, IsDebug())
+		}
 	}
 }
 
@@ -169,7 +173,11 @@ func ApplyModeAndDebug(cliMode string, cliDebug bool, cliDebugSet ...bool) {
 	}
 
 	if debugEnv := os.Getenv("DEBUG"); debugEnv != "" {
-		SetDebugEnabled(config.IsTruthy(debugEnv))
+		if config.IsTruthy(debugEnv) || config.IsFalsy(debugEnv) {
+			SetDebugEnabled(config.ParseBoolOrDefault("DEBUG", debugEnv, IsDebug()))
+		} else {
+			config.ParseBoolOrDefault("DEBUG", debugEnv, IsDebug())
+		}
 	}
 	if len(cliDebugSet) > 0 && cliDebugSet[0] {
 		SetDebugEnabled(cliDebug)

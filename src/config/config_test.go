@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"log"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1182,33 +1183,23 @@ func TestParseBool(t *testing.T) {
 	}
 }
 
-// TestMustParseBool verifies that MustParseBool returns the correct boolean
-// for valid inputs and panics on unrecognised values (demonstrating that it
-// propagates the ParseBool error by panicking rather than returning it).
-func TestMustParseBool(t *testing.T) {
-	t.Run("truthy yes returns true", func(t *testing.T) {
-		if got := config.MustParseBool("yes", false); !got {
-			t.Error("MustParseBool('yes', false) must return true")
-		}
-	})
-	t.Run("falsy no returns false", func(t *testing.T) {
-		if got := config.MustParseBool("no", true); got {
-			t.Error("MustParseBool('no', true) must return false")
-		}
-	})
-	t.Run("empty string returns default true", func(t *testing.T) {
-		if got := config.MustParseBool("", true); !got {
-			t.Error("MustParseBool('', true) must return default true")
-		}
-	})
-	t.Run("invalid value panics", func(t *testing.T) {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Error("MustParseBool with invalid input must panic")
-			}
-		}()
-		config.MustParseBool("notabool", false)
-	})
+// TestParseBoolOrDefault ensures invalid configuration is ignored and warned once.
+func TestParseBoolOrDefault(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	if got := config.ParseBoolOrDefault("test.parse_bool_default", "yeah", false); !got {
+		t.Fatal("truthy configuration value should be accepted")
+	}
+	if got := config.ParseBoolOrDefault("test.parse_bool_default", "invalid", true); !got {
+		t.Fatal("invalid configuration should fall back to the lower-layer value")
+	}
+	config.ParseBoolOrDefault("test.parse_bool_default", "still-invalid", false)
+	if got := strings.Count(output.String(), "invalid boolean, ignoring this layer"); got != 1 {
+		t.Fatalf("warning count = %d, want 1: %s", got, output.String())
+	}
 }
 
 // TestIsTruthyFalsy verifies the boolean predicate helpers.

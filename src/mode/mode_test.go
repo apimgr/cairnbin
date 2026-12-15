@@ -270,6 +270,7 @@ func TestApplyModeAndDebug(t *testing.T) {
 		{"cli mode debug defaults debug on", "debug", false, "", "", false, mode.Debug, true},
 		{"cli mode debug beaten by explicit DEBUG=false", "debug", false, "", "false", true, mode.Debug, false},
 		{"env MODE=debug beaten by explicit DEBUG=false", "", false, "debug", "false", true, mode.Debug, false},
+		{"invalid DEBUG falls back to debug mode default", "", false, "debug", "invalid", true, mode.Debug, true},
 		{"env MODE=debug defaults debug on when DEBUG unset", "", false, "debug", "", false, mode.Debug, true},
 		{"cli --debug beats explicit DEBUG=false", "debug", true, "", "false", true, mode.Debug, true},
 		{"env DEBUG=true with production mode", "production", false, "", "true", true, mode.Production, true},
@@ -301,6 +302,16 @@ func TestApplyModeAndDebug(t *testing.T) {
 		}
 		if mode.IsDebugEnabled() {
 			t.Error("explicit --debug=false must override the debug mode default")
+		}
+	})
+	t.Run("invalid DEBUG does not become an explicit override", func(t *testing.T) {
+		resetMode(t)
+		t.Setenv("MODE", "")
+		t.Setenv("DEBUG", "invalid")
+		mode.ApplyModeAndDebug("production", false)
+		mode.SetAppMode("debug")
+		if !mode.IsDebugEnabled() {
+			t.Error("invalid DEBUG must not suppress the debug mode default")
 		}
 	})
 }

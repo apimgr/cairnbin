@@ -2,8 +2,12 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 )
+
+var invalidBoolWarningOnce sync.Map
 
 // truthyValues lists every accepted truthy token (case-insensitive) per PART 5.
 var truthyValues = map[string]bool{
@@ -43,12 +47,15 @@ func ParseBool(s string, defaultVal bool) (bool, error) {
 	return false, fmt.Errorf("invalid boolean value: %q", s)
 }
 
-// MustParseBool parses a string into a boolean and panics on an invalid value.
-// Use only during initialization where invalid config should halt startup.
-func MustParseBool(s string, defaultVal bool) bool {
+// ParseBoolOrDefault parses a configuration value without making malformed
+// input fatal. Invalid values are ignored in favor of the next lower layer.
+func ParseBoolOrDefault(name, s string, defaultVal bool) bool {
 	val, err := ParseBool(s, defaultVal)
 	if err != nil {
-		panic(err)
+		if _, loaded := invalidBoolWarningOnce.LoadOrStore(name, struct{}{}); !loaded {
+			slog.Warn("invalid boolean, ignoring this layer", "setting", name, "value", s, "default", defaultVal)
+		}
+		return defaultVal
 	}
 	return val
 }

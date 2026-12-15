@@ -3913,9 +3913,11 @@ func applyInitOnlyEnvironment(c *Config, source string) {
 		c.setFieldSource("server.notifications.email.from.email", source)
 	}
 	if value := os.Getenv("I2P_ENABLED"); value != "" {
-		if enabled, err := ParseBool(value, c.Server.I2P.Enabled); err == nil {
-			c.Server.I2P.Enabled = enabled
+		if IsTruthy(value) || IsFalsy(value) {
+			c.Server.I2P.Enabled = ParseBoolOrDefault("I2P_ENABLED", value, c.Server.I2P.Enabled)
 			c.setFieldSource("server.i2p.enabled", source)
+		} else {
+			ParseBoolOrDefault("I2P_ENABLED", value, c.Server.I2P.Enabled)
 		}
 	}
 }
