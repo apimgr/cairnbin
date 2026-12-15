@@ -28,7 +28,6 @@ type cssPolicyIssue struct {
 }
 
 var (
-	cssTemplateValue = regexp.MustCompile(`\{\{[^}]+\}\}`)
 	cssClassName     = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_-]*)`)
 	cssIDSelector    = regexp.MustCompile(`#([a-zA-Z_][a-zA-Z0-9_-]*)`)
 	cssHexColor      = regexp.MustCompile(`(?i)#[0-9a-f]{3,8}(?:\b|$)`)
@@ -38,18 +37,21 @@ var (
 )
 
 func TestCSSArchitectureAndTokenPolicy(t *testing.T) {
-	files := []string{"common.css.tmpl", "components.css.tmpl", "public.css.tmpl"}
+	files := []string{"common.css", "components.css", "public.css"}
 	allowedClasses := cssCatalogClasses(t)
 	for _, name := range files {
 		raw, err := staticFS.ReadFile("static/css/" + name)
 		if err != nil {
 			t.Fatalf("read embedded stylesheet %s: %v", name, err)
 		}
-		source := string(cssTemplateValue.ReplaceAll(raw, []byte("#345678")))
+		source := string(raw)
+		if strings.Contains(source, "{{") || strings.Contains(source, "}}") {
+			t.Errorf("%s must not contain template actions", name)
+		}
 		firstLayer := map[string]string{
-			"common.css.tmpl":     "@layer reset, tokens, base, components, pages, utilities;\n",
-			"components.css.tmpl": "@layer components {\n",
-			"public.css.tmpl":     "@layer pages {\n",
+			"common.css":     "@layer reset, tokens, base, components, pages, utilities;\n",
+			"components.css": "@layer components {\n",
+			"public.css":     "@layer pages {\n",
 		}[name]
 		if !strings.HasPrefix(source, firstLayer) {
 			t.Errorf("%s must begin with %s", name, strings.TrimSpace(firstLayer))
@@ -62,7 +64,7 @@ func TestCSSArchitectureAndTokenPolicy(t *testing.T) {
 }
 
 func TestCodeBlockContainsHorizontalOverflow(t *testing.T) {
-	raw, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	raw, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatalf("read embedded component stylesheet: %v", err)
 	}
@@ -92,7 +94,7 @@ func TestSubmitBusyStateUsesCSSCustomProperty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded app.js: %v", err)
 	}
-	css, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	css, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatalf("read embedded component stylesheet: %v", err)
 	}
@@ -141,11 +143,11 @@ func TestNamedSubmitControlsAreButtons(t *testing.T) {
 }
 
 func TestTextCenterSetsClusterJustification(t *testing.T) {
-	common, err := staticFS.ReadFile("static/css/common.css.tmpl")
+	common, err := staticFS.ReadFile("static/css/common.css")
 	if err != nil {
 		t.Fatalf("read embedded common stylesheet: %v", err)
 	}
-	components, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	components, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatalf("read embedded component stylesheet: %v", err)
 	}
@@ -164,12 +166,12 @@ func TestTemplateClassesHaveStylesOrAreHooks(t *testing.T) {
 	classAttr := regexp.MustCompile(`\bclass\s*=\s*"([^"]*)"`)
 	goAction := regexp.MustCompile(`\{\{.*?\}\}`)
 	styles := strings.Builder{}
-	for _, name := range []string{"common.css.tmpl", "components.css.tmpl", "public.css.tmpl"} {
+	for _, name := range []string{"common.css", "components.css", "public.css"} {
 		raw, err := staticFS.ReadFile("static/css/" + name)
 		if err != nil {
 			t.Fatalf("read embedded stylesheet %s: %v", name, err)
 		}
-		styles.WriteString(cssTemplateValue.ReplaceAllString(string(raw), ""))
+		styles.WriteString(string(raw))
 	}
 	styled := make(map[string]bool)
 	for _, match := range cssClassName.FindAllStringSubmatch(styles.String(), -1) {
@@ -222,10 +224,10 @@ func inspectCSSPolicy(name, source string, allowedClasses map[string]bool) []css
 		line := 1 + strings.Count(source[:min(offset, len(source))], "\n")
 		issues = append(issues, cssPolicyIssue{file: name, line: line, message: message})
 	}
-	if name == "common.css.tmpl" && !strings.HasPrefix(source, "@layer reset, tokens, base, components, pages, utilities;\n") {
+	if name == "common.css" && !strings.HasPrefix(source, "@layer reset, tokens, base, components, pages, utilities;\n") {
 		add(0, "common.css must begin with the single cascade layer-order statement")
 	}
-	if name == "common.css.tmpl" && strings.Count(source, "@layer reset, tokens, base, components, pages, utilities;") != 1 {
+	if name == "common.css" && strings.Count(source, "@layer reset, tokens, base, components, pages, utilities;") != 1 {
 		add(0, "common.css must declare cascade layer order exactly once")
 	}
 	input := parse.NewInput(bytes.NewBufferString(source))
@@ -314,9 +316,9 @@ func cssImportantAllowed(scopes []cssPolicyScope) bool {
 
 func cssExpectedLayer(file string) string {
 	switch file {
-	case "common.css.tmpl":
+	case "common.css":
 		return "reset, tokens, base or utilities"
-	case "components.css.tmpl":
+	case "components.css":
 		return "components"
 	default:
 		return "pages"
@@ -325,11 +327,11 @@ func cssExpectedLayer(file string) string {
 
 func cssLayerAllowed(file, layer string) bool {
 	switch file {
-	case "common.css.tmpl":
+	case "common.css":
 		return layer == "reset" || layer == "tokens" || layer == "base" || layer == "utilities"
-	case "components.css.tmpl":
+	case "components.css":
 		return layer == "components"
-	case "public.css.tmpl":
+	case "public.css":
 		return layer == "pages"
 	default:
 		return false
@@ -346,7 +348,7 @@ func checkCSSSelector(file, selector string, offset int, allowedClasses map[stri
 			add(offset, "class ."+name+" is not in the AI.md/IDEA.md component or utility catalog")
 		}
 	}
-	if file != "components.css.tmpl" {
+	if file != "components.css" {
 		return
 	}
 	for _, part := range splitCSSSelectorList(selector) {
@@ -653,9 +655,9 @@ func sectionAfterHeading(document, heading string) string {
 // TestCSSPolicy enforces PART 16: no !important outside print styles and
 // logical properties instead of physical left/right ones (RTL support).
 func TestCSSPolicy(t *testing.T) {
-	files, err := filepath.Glob("static/css/*.tmpl")
+	files, err := filepath.Glob("static/css/*.css")
 	if err != nil || len(files) == 0 {
-		t.Fatalf("no css templates found: %v", err)
+		t.Fatalf("no project stylesheets found: %v", err)
 	}
 	physical := regexp.MustCompile(`^\s*(margin|padding|border)-(left|right)\s*:|^\s*(left|right)\s*:|text-align:\s*(left|right)`)
 	minimumWidth := regexp.MustCompile(`^@media \(min-width: ([0-9]+)px\) \{$`)
@@ -702,11 +704,11 @@ func TestCSSPolicy(t *testing.T) {
 }
 
 func TestPageShellContainerWidthsUseSharedTokens(t *testing.T) {
-	components, err := os.ReadFile("static/css/components.css.tmpl")
+	components, err := os.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, err := os.ReadFile("static/css/public.css.tmpl")
+	public, err := os.ReadFile("static/css/public.css")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,6 +35,11 @@ func TestRuntimeCSSContainsOnlyChangedRuntimeTokens(t *testing.T) {
 	if !strings.Contains(css, "--toast-duration-warning: 5000ms") || strings.Contains(css, "--color-primary:") {
 		t.Errorf("runtime CSS lacks required or contains unrelated tokens: %s", css)
 	}
+	for _, forbidden := range []string{"--color-accent-gradient", "--color-accent-primary", "--color-accent-hover", "--accent:", "linear-gradient"} {
+		if strings.Contains(css, forbidden) {
+			t.Errorf("runtime CSS contains forbidden token or gradient %q: %s", forbidden, css)
+		}
+	}
 }
 
 func TestRuntimeCSSUsesConfigurationVersionedNetworkCache(t *testing.T) {

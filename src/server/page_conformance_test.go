@@ -249,7 +249,7 @@ func TestSingleLinkNavigationStaysVisibleWithoutDrawer(t *testing.T) {
 	if len(nodesByClass(doc, "nav-toggle")) != 0 || len(nodesByClass(doc, "nav-panel")) != 0 || len(nodesByClass(doc, "nav-overlay")) != 0 {
 		t.Fatal("single-link navigation must not render a hamburger, drawer or overlay")
 	}
-	css, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	css, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatalf("read component stylesheet: %v", err)
 	}
@@ -415,7 +415,7 @@ func assertChromeStylesConform(t *testing.T) {
 	t.Helper()
 	var styles strings.Builder
 	for _, stylesheet := range []string{"common", "components", "public"} {
-		data, err := staticFS.ReadFile("static/css/" + stylesheet + ".css.tmpl")
+		data, err := staticFS.ReadFile("static/css/" + stylesheet + ".css")
 		if err != nil {
 			t.Fatalf("read %s stylesheet: %v", stylesheet, err)
 		}

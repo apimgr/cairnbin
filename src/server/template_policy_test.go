@@ -233,7 +233,7 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 	if !strings.Contains(head, `name="api-base" content="{{.APIBase}}"`) {
 		t.Error("head template is missing the configured API base for update detection")
 	}
-	styles := read("static/css/components.css.tmpl")
+	styles := read("static/css/components.css")
 	if !strings.Contains(styles, `.banner-dock {`+"\n"+`  position: fixed;`) {
 		t.Error("banner dock must be fixed to the bottom of the viewport")
 	}
@@ -311,11 +311,11 @@ func TestTemplatesAccessibilityBasics(t *testing.T) {
 }
 
 // TestCSSFollowsMobileFirstPolicy enforces the PART 16 stylesheet rules on the
-// three embedded CSS templates: mobile-first (no max-width media queries),
+// three embedded CSS files: mobile-first (no max-width media queries),
 // only the spec breakpoints, !important only inside print styles, and the
 // CSS Variable Reference custom properties defined once in common.css.
 func TestCSSFollowsMobileFirstPolicy(t *testing.T) {
-	files := []string{"static/css/common.css.tmpl", "static/css/components.css.tmpl", "static/css/public.css.tmpl"}
+	files := []string{"static/css/common.css", "static/css/components.css", "static/css/public.css"}
 	maxWidth := regexp.MustCompile(`@media[^{]*\(max-width`)
 	minWidth := regexp.MustCompile(`@media[^{]*\(min-width:\s*(\d+)px\)`)
 	allowed := map[string]bool{"768": true, "1024": true, "1280": true}
@@ -346,18 +346,19 @@ func TestCSSFollowsMobileFirstPolicy(t *testing.T) {
 		}
 	}
 
-	common, err := os.ReadFile("static/css/common.css.tmpl")
+	common, err := os.ReadFile("static/css/common.css")
 	if err != nil {
-		t.Fatalf("read common.css.tmpl: %v", err)
+		t.Fatalf("read common.css: %v", err)
 	}
 	for _, v := range []string{
-		"--color-info-bg", "--color-secondary", "--color-accent:", "--color-on-error", "--color-backdrop", "--color-backdrop-subtle",
+		"--color-info-bg", "--color-secondary", "--color-accent:", "--color-on-error", "--color-overlay",
 		"--z-modal", "--z-toast", "--focus-ring", "--focus-ring-offset",
 		"--radius-base", "--shadow-xl", "--transition-spring", "--font-serif",
-		"--font-weight-bold", "--line-height-relaxed", "--space-24",
+		"--font-weight-bold", "--line-height-relaxed", "--space-24", "--container-xs",
+		"--container-aside-xl", "--size-field-short", "--size-dock-reserve",
 	} {
 		if !strings.Contains(string(common), v) {
-			t.Errorf("common.css.tmpl: CSS Variable Reference property %s missing", v)
+			t.Errorf("common.css: CSS Variable Reference property %s missing", v)
 		}
 	}
 }

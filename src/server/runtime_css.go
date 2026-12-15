@@ -114,7 +114,7 @@ func accessibleAccent(color, background rgbColor, lighten bool) rgbColor {
 
 func writeAccentTokens(css *strings.Builder, selector string, color rgbColor, alpha float64) {
 	red, green, blue := int(math.Round(color[0])), int(math.Round(color[1])), int(math.Round(color[2]))
-	fmt.Fprintf(css, "  %s {\n    --color-primary: #%02x%02x%02x;\n    --color-primary-bg: rgba(%d, %d, %d, %.2f);\n    --color-accent-primary: var(--color-primary);\n    --color-accent-hover: var(--color-primary);\n    --accent: var(--color-primary);\n    --color-accent-gradient: linear-gradient(135deg, var(--color-primary) 0%%, var(--color-accent-secondary) 100%%);\n  }\n", selector, red, green, blue, red, green, blue, alpha)
+	fmt.Fprintf(css, "  %s {\n    --color-primary: #%02x%02x%02x;\n    --color-primary-bg: rgba(%d, %d, %d, %.2f);\n  }\n", selector, red, green, blue, red, green, blue, alpha)
 }
 
 func contrastRatio(left, right rgbColor) float64 {

@@ -111,11 +111,11 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 	if !strings.Contains(main, `<div class="cluster">`) {
 		t.Fatal("homepage actions must use the shared cluster component")
 	}
-	css, err := staticFS.ReadFile("static/css/components.css.tmpl")
+	css, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatalf("read shared component stylesheet: %v", err)
 	}
-	common, err := staticFS.ReadFile("static/css/common.css.tmpl")
+	common, err := staticFS.ReadFile("static/css/common.css")
 	if err != nil {
 		t.Fatalf("read shared utility stylesheet: %v", err)
 	}

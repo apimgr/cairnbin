@@ -4,118 +4,144 @@
 {{end}}
 
 {{define "content"}}
-    <section>
-      <div class="container container-sm">
-        <header class="page-header">
-          <h1 class="page-title">{{if .OwnedOnly}}{{t .Lang "nav.manage_my_paste"}}{{else}}{{t .Lang "recent.title"}}{{end}}</h1>
-          <p class="page-lead">{{if .OwnedOnly}}{{t .Lang "recent.owner_description"}}{{else}}{{t .Lang "recent.description"}}{{end}}</p>
-        </header>
+    <div class="container container-lg">
+      <header class="page-header">
+        <h1 class="page-title">{{if .OwnedOnly}}{{t .Lang "nav.manage_my_paste"}}{{else}}{{t .Lang "recent.title"}}{{end}}</h1>
+        <p class="page-lead">{{if .OwnedOnly}}{{t .Lang "recent.owner_description"}}{{else}}{{t .Lang "recent.description"}}{{end}}</p>
+      </header>
 
-        <p><a class="btn btn-secondary" href="{{if .OwnedOnly}}{{path "/pastes"}}{{else}}{{path "/pastes"}}?scope=owned{{end}}">{{if .OwnedOnly}}{{t .Lang "recent.title"}}{{else}}{{t .Lang "nav.manage_my_paste"}}{{end}}</a></p>
+      <p><a class="btn btn-secondary" href="{{if .OwnedOnly}}{{path "/pastes"}}{{else}}{{path "/pastes"}}?scope=owned{{end}}">{{if .OwnedOnly}}{{t .Lang "recent.title"}}{{else}}{{t .Lang "nav.manage_my_paste"}}{{end}}</a></p>
 
-        <form method="get" action="{{ path .CurrentPath }}" class="grid">
-          {{if .OwnedOnly}}<input type="hidden" name="scope" value="owned">{{end}}
-          <div class="form-group">
-            <label class="form-group-label visually-hidden" for="recent-search">{{t .Lang "recent.search_label"}}</label>
-            <input type="text" id="recent-search" name="search" class="input" placeholder="{{t .Lang "recent.search_placeholder"}}" value="{{.Search}}">
-          </div>
-          <div class="form-group">
-            <label class="form-group-label visually-hidden" for="recent-type">{{t .Lang "recent.type_label"}}</label>
-            <select id="recent-type" name="type" class="input">
-              <option value="" {{if not .Type}}selected{{end}}>{{t .Lang "recent.type_all"}}</option>
-              <option value="text" {{if eq .Type "text"}}selected{{end}}>{{t .Lang "recent.type_text"}}</option>
-              <option value="image" {{if eq .Type "image"}}selected{{end}}>{{t .Lang "recent.type_image"}}</option>
-              <option value="audio" {{if eq .Type "audio"}}selected{{end}}>{{t .Lang "recent.type_audio"}}</option>
-              <option value="video" {{if eq .Type "video"}}selected{{end}}>{{t .Lang "recent.type_video"}}</option>
-              <option value="file" {{if eq .Type "file"}}selected{{end}}>{{t .Lang "recent.type_file"}}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-group-label visually-hidden" for="recent-sort">{{t .Lang "recent.sort_label"}}</label>
-            <select id="recent-sort" name="sort" class="input">
-              <option value="date" {{if eq .Sort "date"}}selected{{end}}>{{t .Lang "recent.sort_date"}}</option>
-              <option value="name" {{if eq .Sort "name"}}selected{{end}}>{{t .Lang "recent.sort_name"}}</option>
-              <option value="views" {{if eq .Sort "views"}}selected{{end}}>{{t .Lang "recent.sort_views"}}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-group-label visually-hidden" for="recent-order">{{t .Lang "recent.order_label"}}</label>
-            <select id="recent-order" name="order" class="input">
-              <option value="desc" {{if eq .Order "desc"}}selected{{end}}>{{t .Lang "recent.order_desc"}}</option>
-              <option value="asc" {{if eq .Order "asc"}}selected{{end}}>{{t .Lang "recent.order_asc"}}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-group-label visually-hidden" for="recent-limit">{{t .Lang "recent.limit_label"}}</label>
-            <select id="recent-limit" name="limit" class="input">
-              <option value="20" {{if eq .Limit 20}}selected{{end}}>20</option>
-              <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
-              <option value="100" {{if eq .Limit 100}}selected{{end}}>100</option>
-              <option value="250" {{if eq .Limit 250}}selected{{end}}>250</option>
-            </select>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary">{{t .Lang "recent.search_button"}}</button>
-            {{if or .Search .Type (ne .Sort "date") (ne .Order "desc") (ne .Limit 20)}}
-            <a href="{{ path .CurrentPath }}{{if .OwnedOnly}}?scope=owned{{end}}" class="btn btn-secondary">{{t .Lang "recent.clear_filters"}}</a>
-            {{end}}
-          </div>
-        </form>
+      <form method="get" action="{{ path .CurrentPath }}" class="search-form" role="search">
+        {{if .OwnedOnly}}<input type="hidden" name="scope" value="owned">{{end}}
+        <div class="search-form-row">
+          <label class="visually-hidden" for="recent-search">{{t .Lang "recent.search_label"}}</label>
+          <input type="search" id="recent-search" name="search" class="input search-form-input" enterkeyhint="search" placeholder="{{t .Lang "recent.search_placeholder"}}" value="{{.Search}}">
+          <button type="submit" class="btn btn-primary" data-loading-text="{{t .Lang "recent.search_button"}}">{{t .Lang "recent.search_button"}}</button>
+        </div>
 
-        {{if .Pastes}}
-        <div class="stack">
-          {{range .Pastes}}
-          <article class="section-card stack">
-            <h2><a href="{{path (printf "/pastes/%s" .ID)}}">{{.Title}}</a></h2>
-            <div class="cluster">
-              <span class="badge badge-neutral">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span>
-              <span class="text-muted">{{formatCount $.Lang .Views}} {{t $.Lang "recent.views"}}</span>
-              <time class="text-muted" datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time>
+        <details class="filter-bar-toggle">
+          <summary class="btn btn-secondary">{{tf .Lang "recent.filters_count" "count" .ActiveFilterCount}}</summary>
+          <div class="filter-bar">
+            <div class="filter-bar-field">
+              <label class="form-group-label" for="recent-type">{{t .Lang "recent.type_label"}}</label>
+              <select id="recent-type" name="type" class="input">
+                <option value="" {{if not .Type}}selected{{end}}>{{t .Lang "recent.type_all"}}</option>
+                <option value="text" {{if eq .Type "text"}}selected{{end}}>{{t .Lang "recent.type_text"}}</option>
+                <option value="image" {{if eq .Type "image"}}selected{{end}}>{{t .Lang "recent.type_image"}}</option>
+                <option value="audio" {{if eq .Type "audio"}}selected{{end}}>{{t .Lang "recent.type_audio"}}</option>
+                <option value="video" {{if eq .Type "video"}}selected{{end}}>{{t .Lang "recent.type_video"}}</option>
+                <option value="file" {{if eq .Type "file"}}selected{{end}}>{{t .Lang "recent.type_file"}}</option>
+              </select>
             </div>
-            {{if $.OwnedOnly}}
-            <div class="cluster">
-              <a class="btn btn-danger" href="{{path (printf "/pastes/%s/delete" .ID)}}">{{t $.Lang "common.delete"}}</a>
+            <a class="btn btn-ghost" href="{{ path .CurrentPath }}{{if .OwnedOnly}}?scope=owned{{end}}">{{t .Lang "recent.clear_filters"}}</a>
+          </div>
+          <div class="cluster">
+            <div class="filter-bar-field">
+              <label class="form-group-label" for="recent-sort">{{t .Lang "recent.sort_label"}}</label>
+              <select id="recent-sort" name="sort" class="input">
+                <option value="date" {{if eq .Sort "date"}}selected{{end}}>{{t .Lang "recent.sort_date"}}</option>
+                <option value="name" {{if eq .Sort "name"}}selected{{end}}>{{t .Lang "recent.sort_name"}}</option>
+                <option value="views" {{if eq .Sort "views"}}selected{{end}}>{{t .Lang "recent.sort_views"}}</option>
+              </select>
             </div>
-            {{end}}
-          </article>
-          {{end}}
-        </div>
+            <div class="filter-bar-field">
+              <label class="form-group-label" for="recent-order">{{t .Lang "recent.order_label"}}</label>
+              <select id="recent-order" name="order" class="input">
+                <option value="desc" {{if eq .Order "desc"}}selected{{end}}>{{t .Lang "recent.order_desc"}}</option>
+                <option value="asc" {{if eq .Order "asc"}}selected{{end}}>{{t .Lang "recent.order_asc"}}</option>
+              </select>
+            </div>
+            <div class="filter-bar-field">
+              <label class="form-group-label" for="recent-limit">{{t .Lang "recent.limit_label"}}</label>
+              <select id="recent-limit" name="limit" class="input">
+                <option value="20" {{if eq .Limit 20}}selected{{end}}>20</option>
+                <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
+                <option value="100" {{if eq .Limit 100}}selected{{end}}>100</option>
+                <option value="250" {{if eq .Limit 250}}selected{{end}}>250</option>
+              </select>
+            </div>
+          </div>
+        </details>
+      </form>
 
-        <nav class="cluster mt-8" aria-label="{{if .OwnedOnly}}{{t .Lang "nav.manage_my_paste"}}{{else}}{{t .Lang "recent.title"}}{{end}}">
-          {{if .HasPrev}}
-          <a class="btn btn-secondary" href="{{ path .CurrentPath }}?page={{.PrevPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}{{if .OwnedOnly}}&amp;scope=owned{{end}}">{{t .Lang "recent.previous"}}</a>
-          {{else}}
-          <span class="btn btn-secondary" aria-disabled="true">{{t .Lang "recent.previous"}}</span>
-          {{end}}
-          <span class="text-muted">{{tf .Lang "common.page_x_of_y" "current" (formatCount .Lang .Page) "total" (formatCount .Lang .Pages)}}</span>
-          {{if .HasNext}}
-          <a class="btn btn-secondary" href="{{ path .CurrentPath }}?page={{.NextPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}{{if .OwnedOnly}}&amp;scope=owned{{end}}">{{t .Lang "recent.next"}}</a>
-          {{else}}
-          <span class="btn btn-secondary" aria-disabled="true">{{t .Lang "recent.next"}}</span>
-          {{end}}
-        </nav>
-        {{else if or .Search .Type}}
-        <div class="empty-state">
-          <div class="empty-state-icon" aria-hidden="true">🔍</div>
-          <h3 class="empty-state-title">{{t .Lang "recent.no_results_title"}}</h3>
-          <p class="empty-state-message">{{t .Lang "recent.no_results_desc"}}</p>
-          <a href="{{ path .CurrentPath }}{{if .OwnedOnly}}?scope=owned{{end}}" class="btn btn-primary">{{t .Lang "recent.clear_filters"}}</a>
-        </div>
-        {{else if .OwnedOnly}}
-        <div class="empty-state">
-          <div class="empty-state-icon" aria-hidden="true">📋</div>
-          <h3 class="empty-state-title">{{t .Lang "recent.owner_empty_title"}}</h3>
-          <p class="empty-state-message">{{t .Lang "recent.owner_empty_desc"}}</p>
-          <a href="{{path "/create"}}" class="btn btn-primary">{{t .Lang "recent.create_paste"}}</a>
-        </div>
-        {{else}}
-        <div class="empty-state">
-          <div class="empty-state-icon" aria-hidden="true">📋</div>
-          <h3 class="empty-state-title">{{t .Lang "recent.empty_title"}}</h3>
-          <p class="empty-state-message">{{t .Lang "recent.empty_desc"}}</p>
-          <a href="{{ path "/create" }}" class="btn btn-primary">{{t .Lang "recent.create_paste"}}</a>
-        </div>
+      <p class="text-muted" role="status">{{tf .Lang "a11y.search_results" "count" (formatCount .Lang .Total)}}</p>
+
+      {{if or .Search .Type}}
+      <ul class="tag-list">
+        {{if .Search}}
+        <li class="tag tag--removable">
+          <a class="tag-link" href="{{ path .CurrentPath }}?type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}&amp;limit={{.Limit}}{{if .OwnedOnly}}&amp;scope=owned{{end}}" aria-label="{{tf .Lang "recent.remove_search_filter" "query" .Search}}">{{tf .Lang "recent.search_filter_tag" "query" .Search}} <span aria-hidden="true">×</span></a>
+        </li>
         {{end}}
+        {{if .Type}}
+        <li class="tag tag--removable">
+          <a class="tag-link" href="{{ path .CurrentPath }}?search={{.Search | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}&amp;limit={{.Limit}}{{if .OwnedOnly}}&amp;scope=owned{{end}}" aria-label="{{tf .Lang "recent.remove_type_filter" "type" (t .Lang (printf "recent.type_%s" .Type))}}">{{tf .Lang "recent.type_filter_tag" "type" (t .Lang (printf "recent.type_%s" .Type))}} <span aria-hidden="true">×</span></a>
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+
+      {{if .Pastes}}
+      <ol class="result-list result-list--grid">
+        {{range .Pastes}}
+        <li class="result-item">
+          <h2 class="result-title"><a href="{{path (printf "/pastes/%s" .ID)}}">{{.Title}}</a></h2>
+          <p class="result-meta"><span class="badge badge-neutral">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span> · {{formatCount $.Lang .Views}} {{t $.Lang "recent.views"}} · <time datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time></p>
+          {{if $.OwnedOnly}}
+          <div class="result-actions">
+            <a class="btn btn-danger" href="{{path (printf "/pastes/%s/delete" .ID)}}">{{t $.Lang "common.delete"}}</a>
+          </div>
+          {{end}}
+        </li>
+        {{end}}
+      </ol>
+
+      {{if gt .Pages 1}}
+      <nav class="pagination" aria-label="{{if .OwnedOnly}}{{t .Lang "nav.manage_my_paste"}}{{else}}{{t .Lang "recent.title"}}{{end}}">
+        {{if .HasPrev}}
+        <a class="pagination-link" href="{{ path .CurrentPath }}?page={{.PrevPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}{{if .OwnedOnly}}&amp;scope=owned{{end}}" rel="prev">{{t .Lang "recent.previous"}}</a>
+        {{else}}
+        <span class="pagination-link" aria-disabled="true">{{t .Lang "recent.previous"}}</span>
+        {{end}}
+        {{range .PageLinks}}
+          {{if .Ellipsis}}
+          <span aria-hidden="true">…</span>
+          {{else if .Current}}
+          <span class="pagination-link" aria-current="page">{{.Number}}</span>
+          {{else}}
+          <a class="pagination-link" href="{{ path $.CurrentPath }}?page={{.Number}}&amp;limit={{$.Limit}}&amp;search={{$.Search | urlquery}}&amp;type={{$.Type | urlquery}}&amp;sort={{$.Sort | urlquery}}&amp;order={{$.Order | urlquery}}{{if $.OwnedOnly}}&amp;scope=owned{{end}}">{{.Number}}</a>
+          {{end}}
+        {{end}}
+        <p class="pagination-info text-muted">{{tf .Lang "common.page_x_of_y" "current" (formatCount .Lang .Page) "total" (formatCount .Lang .Pages)}}</p>
+        {{if .HasNext}}
+        <a class="pagination-link" href="{{ path .CurrentPath }}?page={{.NextPage}}&amp;limit={{.Limit}}&amp;search={{.Search | urlquery}}&amp;type={{.Type | urlquery}}&amp;sort={{.Sort | urlquery}}&amp;order={{.Order | urlquery}}{{if .OwnedOnly}}&amp;scope=owned{{end}}" rel="next">{{t .Lang "recent.next"}}</a>
+        {{else}}
+        <span class="pagination-link" aria-disabled="true">{{t .Lang "recent.next"}}</span>
+        {{end}}
+      </nav>
+      {{end}}
+      {{else if or .Search .Type}}
+      <div class="empty-state">
+        <div class="empty-state-icon" aria-hidden="true">🔍</div>
+        <h2 class="empty-state-title">{{t .Lang "recent.no_results_title"}}</h2>
+        <p class="empty-state-message">{{t .Lang "recent.no_results_desc"}}</p>
+        <a href="{{ path .CurrentPath }}{{if .OwnedOnly}}?scope=owned{{end}}" class="btn btn-secondary">{{t .Lang "recent.clear_filters"}}</a>
       </div>
-    </section>
+      {{else if .OwnedOnly}}
+      <div class="empty-state">
+        <div class="empty-state-icon" aria-hidden="true">📋</div>
+        <h2 class="empty-state-title">{{t .Lang "recent.owner_empty_title"}}</h2>
+        <p class="empty-state-message">{{t .Lang "recent.owner_empty_desc"}}</p>
+        <a href="{{path "/create"}}" class="btn btn-primary">{{t .Lang "recent.create_paste"}}</a>
+      </div>
+      {{else}}
+      <div class="empty-state">
+        <div class="empty-state-icon" aria-hidden="true">📋</div>
+        <h2 class="empty-state-title">{{t .Lang "recent.empty_title"}}</h2>
+        <p class="empty-state-message">{{t .Lang "recent.empty_desc"}}</p>
+        <a href="{{ path "/create" }}" class="btn btn-primary">{{t .Lang "recent.create_paste"}}</a>
+      </div>
+      {{end}}
+    </div>
 {{end}}

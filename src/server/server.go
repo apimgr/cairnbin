@@ -2159,18 +2159,9 @@ func (s *Server) setupRoutes() {
 	registerE2ETestRoutes(r)
 
 	// ── Static assets & PWA ──────────────────────────────────────────────────
-	// common.css / components.css / public.css are rendered server-side from
-	// the canonical ThemePalette (src/common/theme/colors.go) rather than
-	// served as static files — see theme_css.go. chi matches these exact
-	// routes before the /static/* wildcard below (AI.md 24290-24355,
-	// PART 16 §23602-23605, §23619-23620). Load order (common -> components
-	// -> public) is enforced by <link> order in partial/head.tmpl.
-	r.Get("/static/css/common.css", s.handleCSS("common"))
 	r.Get("/static/css/runtime.css", s.handleRuntimeCSS)
 	r.Handle("/static/css/swagger-theme.css", s.swaggerHandler.ThemeCSSHandler())
 	r.Handle("/static/css/graphql-theme.css", s.graphqlHandler.ThemeCSSHandler())
-	r.Get("/static/css/components.css", s.handleCSS("components"))
-	r.Get("/static/css/public.css", s.handleCSS("public"))
 	staticSub, _ := fs.Sub(staticFS, "static")
 	r.Handle("/static/*", staticCacheHeaders(http.StripPrefix("/static/", http.FileServer(http.FS(staticSub)))))
 	r.Get("/manifest.json", s.handleManifest)
@@ -5066,6 +5057,48 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, resourcePath, http.StatusSeeOther)
 }
 
+type recentPageLink struct {
+	Number   int
+	Current  bool
+	Ellipsis bool
+}
+
+func recentPageLinks(current, pages int) []recentPageLink {
+	if pages <= 7 {
+		links := make([]recentPageLink, 0, pages)
+		for page := 1; page <= pages; page++ {
+			links = append(links, recentPageLink{Number: page, Current: page == current})
+		}
+		return links
+	}
+
+	start := current - 2
+	end := current + 2
+	if start < 2 {
+		end += 2 - start
+		start = 2
+	}
+	if end > pages-1 {
+		start -= end - (pages - 1)
+		end = pages - 1
+	}
+	if start < 2 {
+		start = 2
+	}
+
+	links := []recentPageLink{{Number: 1, Current: current == 1}}
+	if start > 2 {
+		links = append(links, recentPageLink{Ellipsis: true})
+	}
+	for page := start; page <= end; page++ {
+		links = append(links, recentPageLink{Number: page, Current: page == current})
+	}
+	if end < pages-1 {
+		links = append(links, recentPageLink{Ellipsis: true})
+	}
+	return append(links, recentPageLink{Number: pages, Current: current == pages})
+}
+
 func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	ownedOnly := q.Get("scope") == "owned"
@@ -5112,6 +5145,13 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 
 	search := strings.TrimSpace(q.Get("search"))
 	pasteType := strings.TrimSpace(q.Get("type"))
+	activeFilterCount := 0
+	if search != "" {
+		activeFilterCount++
+	}
+	if pasteType != "" {
+		activeFilterCount++
+	}
 
 	sortBy := strings.TrimSpace(q.Get("sort"))
 	if sortBy == "" {
@@ -5158,25 +5198,28 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	if pages < 1 {
 		pages = 1
 	}
+	pageLinks := recentPageLinks(page, pages)
 	data := map[string]interface{}{
-		"SiteTitle":   s.liveCfg().Web.SiteTitle,
-		"Theme":       s.liveCfg().Web.Theme,
-		"BaseURL":     s.baseURL(r),
-		"Pastes":      pastes,
-		"Total":       total,
-		"Page":        page,
-		"Limit":       limit,
-		"Pages":       pages,
-		"HasPrev":     page > 1,
-		"HasNext":     page < pages,
-		"PrevPage":    page - 1,
-		"NextPage":    page + 1,
-		"Search":      search,
-		"Type":        pasteType,
-		"Sort":        sortBy,
-		"Order":       order,
-		"CurrentPath": r.URL.Path,
-		"OwnedOnly":   ownedOnly,
+		"SiteTitle":         s.liveCfg().Web.SiteTitle,
+		"Theme":             s.liveCfg().Web.Theme,
+		"BaseURL":           s.baseURL(r),
+		"Pastes":            pastes,
+		"Total":             total,
+		"Page":              page,
+		"Limit":             limit,
+		"Pages":             pages,
+		"PageLinks":         pageLinks,
+		"HasPrev":           page > 1,
+		"HasNext":           page < pages,
+		"PrevPage":          page - 1,
+		"NextPage":          page + 1,
+		"Search":            search,
+		"Type":              pasteType,
+		"ActiveFilterCount": activeFilterCount,
+		"Sort":              sortBy,
+		"Order":             order,
+		"CurrentPath":       r.URL.Path,
+		"OwnedOnly":         ownedOnly,
 	}
 	if detectClientType(r) == "json" {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
