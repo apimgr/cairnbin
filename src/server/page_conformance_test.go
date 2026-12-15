@@ -954,6 +954,33 @@ func assertHeaderConformance(t *testing.T, name string, root *html.Node) {
 	if len(children) > 4 && (len(children) != 5 || !hasClass(children[len(children)-1], "operator-header-content")) {
 		t.Errorf("%s has unexpected header content after the shared header actions", name)
 	}
+	brands := nodesByClass(root, "site-brand")
+	if len(brands) != 1 {
+		t.Errorf("%s must have exactly one brand element, got %d", name, len(brands))
+	} else {
+		images := nodesByTag(brands[0], "img")
+		brandHasText := false
+		var inspectBrand func(*html.Node)
+		inspectBrand = func(node *html.Node) {
+			if node.Type == html.TextNode && strings.TrimSpace(node.Data) != "" {
+				brandHasText = true
+			}
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				inspectBrand(child)
+			}
+		}
+		inspectBrand(brands[0])
+		if len(images) != 1 || attr(images[0], "alt") == "" || brandHasText {
+			t.Errorf("%s brand must use one named logo or application name as text", name)
+		}
+	}
+	for _, class := range []string{"nav-toggle", "nav-close", "nav-overlay"} {
+		for _, label := range nodesByClass(root, class) {
+			if label.Data == "label" && attr(label, "aria-label") != "" {
+				t.Errorf("%s %s label must not carry aria-label", name, class)
+			}
+		}
+	}
 }
 
 func nextElementSibling(node *html.Node) *html.Node {

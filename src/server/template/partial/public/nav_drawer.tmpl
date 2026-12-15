@@ -4,9 +4,9 @@
 {{define "navdrawer"}}
   {{if .ShowNavDrawer}}
   <nav class="nav-panel" id="nav-panel" data-js-nav-panel aria-label="{{t .Lang "nav.main_navigation"}}">
-    <label for="nav-toggle" class="nav-close" aria-label="{{t .Lang "nav.close_menu"}}">×</label>
+    <label for="nav-toggle" class="nav-close">×</label>
     {{template "navlinklist" .}}
   </nav>
-  <label for="nav-toggle" class="nav-overlay" data-js-nav-overlay aria-label="{{t .Lang "nav.close_menu"}}"></label>
+  <label for="nav-toggle" class="nav-overlay" data-js-nav-overlay></label>
   {{end}}
 {{end}}

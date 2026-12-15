@@ -2,7 +2,6 @@
   <header class="site-header" data-js-nav-header>
     <a href="{{ path "/" }}" class="site-brand" data-js-nav-brand>
       <img src="{{asset .AssetPrefix "/static/branding/logo-50.png"}}" alt="{{.SiteTitle}}" class="icon-xl">
-      <span>{{.SiteTitle}}</span>
     </a>
     {{template "nav" .}}
     {{template "actionsGuest" .}}
