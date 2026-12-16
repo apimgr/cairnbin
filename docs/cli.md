@@ -10,50 +10,33 @@ The `cairnbin-cli` binary is a fully spec-compliant command-line client.
 | `--token TOKEN` | Operator/owner API token (or set `CAIRNBIN_TOKEN` or `TOKEN`) |
 | `--token-file PATH` | Read the API token from a file |
 | `--config NAME` | Config profile name or path (default: `cli.yml`; `.yml` checked before `.yaml`) |
-| `--json` | Output in JSON format |
-| `--output FORMAT` | Select `json`, `yaml`, `table`, `plain`, or `csv`; may follow a command and its positional arguments |
+| `--format FORMAT` | Select `json`, `table`, or `plain`; may follow a command and its positional arguments |
 | `--color MODE` | Color output: `auto`, `on`, or `off` (truthy/falsey aliases are accepted) |
 | `--lang CODE` | Output language code (default: auto-detect from `LANG`) |
 | `--debug` | Enable debug output |
-| `--verbose` | Show extra request diagnostics (also configurable with `output.verbose`) |
 | `--shell {completions,init,help} [SHELL]` | Emit shell completions or init snippet (auto-detects `$SHELL` if omitted) |
 | `--update check\|yes` | Check for or apply CLI updates |
 | `-h, --help` | Show help |
 | `-v, --version` | Show version |
 
-The CLI reads these environment variables; explicit flags override their matching settings where applicable.
+The CLI reads these configuration overrides; explicit flags override their matching settings where applicable.
 
 | Variable | Purpose |
 |----------|---------|
 | `CAIRNBIN_SERVER_PRIMARY` | Project-specific server URL, checked before `DOMAIN` |
 | `DOMAIN`, `PORT` | Server domain or full URL; `PORT` is used only with a domain (`80` selects HTTP) |
 | `CAIRNBIN_TOKEN`, `TOKEN` | API token; `CAIRNBIN_TOKEN` takes precedence and neither is saved to `cli.yml` |
-| `CAIRNBIN_SERVER_API_VERSION` | API version override |
 | `CAIRNBIN_SERVER_TIMEOUT` | Request timeout override |
-| `CAIRNBIN_SERVER_RETRY` | Number of retries to attempt |
-| `CAIRNBIN_SERVER_RETRY_DELAY` | Delay between retries |
-| `CAIRNBIN_UPDATE_AUTO` | Enable automatic CLI updates for non-interactive runs |
-| `CAIRNBIN_DISPLAY_MODE` | Display mode override: `auto`, `tui`, or `gui` |
-| `CAIRNBIN_FORMAT`, `CAIRNBIN_OUTPUT_FORMAT` | Output format (`CAIRNBIN_FORMAT` takes precedence) |
+| `CAIRNBIN_OUTPUT_FORMAT` | Output format (`json`, `table`, or `plain`) |
 | `CAIRNBIN_OUTPUT_COLOR` | Color mode: `auto`, or a truthy/falsey value |
-| `CAIRNBIN_OUTPUT_PAGER` | Pager mode or command |
-| `CAIRNBIN_OUTPUT_VERBOSE`, `CAIRNBIN_OUTPUT_QUIET` | Verbose diagnostics and quiet output defaults |
+| `CAIRNBIN_OUTPUT_EMOJI` | Force emojis on or off with a truthy or falsey value |
 | `CAIRNBIN_DEBUG` | Enable debug output |
-| `CAIRNBIN_LANG`, `CAIRNBIN_DEFAULTS_LANG` | Output language preference |
-| `CAIRNBIN_DEFAULTS_OUTPUT` | Default output format for commands |
-| `CAIRNBIN_PUBLIC`, `CAIRNBIN_EXPIRE`, `CAIRNBIN_SYNTAX`, `CAIRNBIN_LIMIT` | Default paste visibility, expiry, syntax, and list limit |
-| `CAIRNBIN_TUI_THEME` | TUI theme |
-| `CAIRNBIN_TUI_ENABLED`, `CAIRNBIN_TUI_MOUSE`, `CAIRNBIN_TUI_UNICODE` | Enable the TUI and configure mouse and Unicode support |
-| `CAIRNBIN_LOGGING_LEVEL`, `CAIRNBIN_LOGGING_FILE`, `CAIRNBIN_LOGGING_MAX_SIZE`, `CAIRNBIN_LOGGING_MAX_FILES` | CLI log level, location, rotation size, and retained-file count |
-| `CAIRNBIN_CACHE_ENABLED`, `CAIRNBIN_CACHE_TTL`, `CAIRNBIN_CACHE_MAX_SIZE` | Enable response caching and set its lifetime and size |
-| `CLI_CONFIG` | Explicit path to the CLI configuration file |
 | `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` | Unix home and configuration, data, and cache directory roots |
 | `APPDATA`, `LOCALAPPDATA` | Windows configuration, data, cache, and log directory roots |
-| `LC_ALL`, `LANG`, `LANGUAGE` | Locale fallback when `--lang` and `defaults.lang` are unset or `auto` |
+| `LC_ALL`, `LANG` | Locale fallback when `--lang` and `defaults.lang` are unset or `auto` |
 | `NO_COLOR`, `TERM` | Disable color or indicate a `dumb` terminal |
 | `SHELL` | Default shell for `--shell completions` and `--shell init` |
 | `TMPDIR` | Temporary directory used for CLI update downloads |
-| `PAGER` | Fallback pager command when no configured pager is set |
 
 Response caching and rotating logs can also be configured in `cli.yml` under `cache.*` and `logging.*`.
 
@@ -106,8 +89,7 @@ cairnbin-cli create [file] [flags]
 | `--file PATH` | Read content from this file, even when the value could be treated as literal text |
 | `--text TEXT` | Use this literal text as content, even when it names an existing file |
 | `--link` | Treat the content or positional argument as an absolute HTTP or HTTPS link paste |
-| `--output FORMAT` | Select `json`, `yaml`, `table`, `plain`, or `csv` output |
-| `--json` | Alias for `--output json` |
+| `--format FORMAT` | Select `json`, `table`, or `plain` output |
 
 Without `--file` or `--text`, an existing positional file is read as content;
 otherwise positional arguments are joined as literal text. With no positional
@@ -205,14 +187,14 @@ cairnbin-cli --shell help
 Fetch and print the raw content of a paste.
 
 ```bash
-cairnbin-cli get <id> [--output FORMAT]
+cairnbin-cli get <id> [--format FORMAT]
 ```
 
 **Example:**
 
 ```bash
 cairnbin-cli get abc12345
-cairnbin-cli get abc12345 --output json
+cairnbin-cli get abc12345 --format json
 ```
 
 ### delete
@@ -234,7 +216,7 @@ cairnbin-cli delete abc12345 own_AbCdEfGh12345678ijklMNOP87654321
 List recent public pastes.
 
 ```bash
-cairnbin-cli list [--limit N] [--page N] [--output FORMAT]
+cairnbin-cli list [--limit N] [--page N] [--format FORMAT]
 ```
 
 **Example:**

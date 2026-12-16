@@ -9,9 +9,9 @@ Requires Docker (no local Go toolchain needed).
 ```bash
 git clone https://github.com/apimgr/cairnbin
 cd cairnbin
-make dev          # quick development build
+make build        # debug binaries for local development
 make test         # run unit tests
-make local        # production build (current platform)
+make release      # production binaries for all supported platforms
 ```
 
 ## Branch and PR Workflow
@@ -20,7 +20,7 @@ make local        # production build (current platform)
 2. Create a feature branch from `main`: `git checkout -b feature/my-feature`
 3. Make your changes
 4. Ensure tests pass: `make test`
-5. Ensure build succeeds: `make local`
+5. Ensure build succeeds: `make build`
 6. Open a pull request against `main`
 
 Direct pushes to `main` are not permitted. All changes require a pull request.

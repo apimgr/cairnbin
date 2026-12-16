@@ -215,6 +215,7 @@ only on first run; `DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`.
 | `CAIRNBIN_OUTPUT_COLOR` | Automatic | Command-scoped color override (truthy or falsey; `TERM=dumb` remains disabled except for explicit `--color=on`) |
 | `CAIRNBIN_OUTPUT_EMOJI` | Automatic | Command-scoped emoji override (`true` or `false`; `TERM=dumb` remains disabled) |
 | `_DAEMON_CHILD` | unset | Internal: set by `--daemon` to mark the child process |
+| `PROJECT_TMP_DIR` | `${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin` | Optional override for the stable project temp root used for temporary update and maintenance runs |
 
 The server's `--debug` flag accepts explicit boolean values. An explicit
 `--debug=false` overrides `MODE=debug` or `--mode debug` and keeps debug
@@ -243,27 +244,14 @@ Platform default paths:
 | `CAIRNBIN_TOKEN` | unset | Operator/owner API token; takes precedence over `TOKEN`, then `cli.yml` `auth.token` |
 | `TOKEN` | unset | Generic API token fallback after `CAIRNBIN_TOKEN`; never saved to `cli.yml` |
 | `CAIRNBIN_SERVER_TIMEOUT` | `cli.yml` value | Server request timeout override |
-| `CAIRNBIN_SERVER_RETRY` | `cli.yml` value | Retry count override |
-| `CAIRNBIN_SERVER_RETRY_DELAY` | `cli.yml` value | Retry delay override |
-| `CAIRNBIN_SERVER_API_VERSION` | `cli.yml` value | API version override |
 | `CAIRNBIN_OUTPUT_FORMAT` | `cli.yml` value | Output format override (`json`, `table`, `plain`) |
 | `CAIRNBIN_OUTPUT_COLOR` | `auto` | Color output override (`auto`, or a truthy/falsey value) |
+| `CAIRNBIN_OUTPUT_EMOJI` | Automatic | Emoji output override (truthy or falsey) |
 | `CAIRNBIN_DEBUG` | `cli.yml` value | Debug output override (truthy/falsy) |
-| `CAIRNBIN_FORMAT` | `cli.yml` value | Preferred output-format override; takes precedence over `CAIRNBIN_OUTPUT_FORMAT` |
-| `CAIRNBIN_OUTPUT_PAGER`, `CAIRNBIN_OUTPUT_VERBOSE`, `CAIRNBIN_OUTPUT_QUIET` | `cli.yml` values | Pager selection and output verbosity defaults |
-| `CAIRNBIN_DISPLAY_MODE` | `auto` | Display mode (`auto`, `tui`, `gui`) |
-| `CAIRNBIN_UPDATE_AUTO` | `cli.yml` value | Enable automatic CLI updates for non-interactive runs |
-| `CAIRNBIN_DEFAULTS_LANG`, `CAIRNBIN_DEFAULTS_OUTPUT` | `cli.yml` values | Default language and command output format |
-| `CAIRNBIN_PUBLIC`, `CAIRNBIN_EXPIRE`, `CAIRNBIN_SYNTAX`, `CAIRNBIN_LIMIT` | `cli.yml` values | Default paste visibility, expiry, syntax, and list limit |
-| `CAIRNBIN_TUI_ENABLED`, `CAIRNBIN_TUI_THEME`, `CAIRNBIN_TUI_MOUSE`, `CAIRNBIN_TUI_UNICODE` | `cli.yml` values | TUI availability, theme, mouse, and Unicode settings |
-| `CAIRNBIN_LOGGING_LEVEL`, `CAIRNBIN_LOGGING_FILE`, `CAIRNBIN_LOGGING_MAX_SIZE`, `CAIRNBIN_LOGGING_MAX_FILES` | `cli.yml` values | CLI logging and log rotation |
-| `CAIRNBIN_CACHE_ENABLED`, `CAIRNBIN_CACHE_TTL`, `CAIRNBIN_CACHE_MAX_SIZE` | `cli.yml` values | Response-cache behavior |
-| `CAIRNBIN_LANG` | `auto` | Output language preference |
 | `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` | Platform defaults | Unix home and client config, data, and cache directories |
 | `APPDATA`, `LOCALAPPDATA` | Platform defaults | Windows client config, data, cache, and log directories |
-| `LC_ALL`, `LANG`, `LANGUAGE` | Platform locale | Locale fallback when no explicit client language is selected |
-| `PAGER`, `SHELL`, `TMPDIR`, `TERM` | Platform values | Pager fallback, shell detection, update temp files, and terminal capability detection |
-| `CLI_CONFIG` | Platform default | Path to the client `cli.yml` configuration file |
+| `LC_ALL`, `LANG` | Platform locale | Locale fallback when no explicit client language is selected |
+| `SHELL`, `TMPDIR`, `TERM` | Platform values | Shell detection, update temp files, and terminal capability detection |
 | `NO_COLOR` | unset | Set to any value to disable ANSI color output |
 
 See the [CLI Reference](docs/cli.md#global-flags) for environment-variable precedence and full client behavior.
