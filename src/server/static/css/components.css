@@ -1483,8 +1483,17 @@ textarea:user-invalid {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(var(--grid-min, 12rem), 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: var(--space-3);
+}
+
+.auto-refresh {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.status-icon {
+  margin-inline-end: var(--space-2);
 }
 
 /* md */

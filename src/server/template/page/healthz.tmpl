@@ -1,9 +1,10 @@
 {{define "meta" -}}
 <title>{{tf .Lang "pagemeta.health_title" "site" .SiteTitle}}</title>
+<meta http-equiv="refresh" content="30">
 {{end}}
 
 {{define "content"}}
-    <div class="container container-lg">
+    <div class="container container-lg health-page">
 
       <header class="page-header">
         <h1 class="page-title">{{.Health.Project.Name}}</h1>
@@ -15,37 +16,44 @@
       <h2 id="health-status-heading">{{t .Lang "health.status"}}</h2>
       {{if eq .Health.Status "healthy"}}
       <div class="status-banner status-ok">
-        <span>✅</span>
-        <span>{{t .Lang "health.all_operational"}}</span>
+        <span class="status-icon" aria-hidden="true">✅</span>
+        <span class="status-text">{{t .Lang "health.all_operational"}}</span>
       </div>
       {{else if eq .Health.Status "degraded"}}
       <div class="status-banner status-warning">
-        <span>⚠️</span>
-        <span>{{t .Lang "health.degraded"}}</span>
+        <span class="status-icon" aria-hidden="true">⚠️</span>
+        <span class="status-text">{{t .Lang "health.degraded"}}</span>
       </div>
       {{else if eq .Health.Status "restart_required"}}
       <div class="status-banner status-warning">
-        <span>🔄</span>
-        <span>{{t .Lang "health.restart_required"}}</span>
+        <span class="status-icon" aria-hidden="true">🔄</span>
+        <span class="status-text">{{t .Lang "health.restart_required"}}</span>
       </div>
       {{else if eq .Health.Status "maintenance"}}
       <div class="status-banner status-error">
-        <span>🚧</span>
-        <span>{{t .Lang "health.maintenance"}}</span>
+        <span class="status-icon" aria-hidden="true">🚧</span>
+        <span class="status-text">{{t .Lang "health.maintenance"}}</span>
       </div>
       {{else if eq .Health.Status "shutting_down"}}
       <div class="status-banner status-error">
-        <span>🛑</span>
-        <span>{{t .Lang "health.shutting_down"}}</span>
+        <span class="status-icon" aria-hidden="true">🛑</span>
+        <span class="status-text">{{t .Lang "health.shutting_down"}}</span>
       </div>
       {{else}}
       <div class="status-banner status-error">
-        <span>❌</span>
-        <span>{{t .Lang "health.unhealthy"}}</span>
+        <span class="status-icon" aria-hidden="true">❌</span>
+        <span class="status-text">{{t .Lang "health.unhealthy"}}</span>
       </div>
       {{end}}
-      {{range .Health.DegradedReasons}}
-      <p class="status status-warning">{{healthDegradedReasonLabel $.Lang .}}</p>
+      {{if .Health.DegradedReasons}}
+      <div>
+        <h3>{{t .Lang "health.degraded_reasons_title"}}</h3>
+        <ul>
+          {{range .Health.DegradedReasons}}
+          <li>{{healthDegradedReasonLabel $.Lang .}}</li>
+          {{end}}
+        </ul>
+      </div>
       {{end}}
       </section>
 
@@ -172,66 +180,68 @@
             </thead>
             <tbody>
               <tr>
-                <td>{{t .Lang "health.database"}}</td>
+                <td>{{t .Lang "health.check.database"}}</td>
                 <td>
                   {{if eq .Health.Checks.Database "ok"}}
-                  <span class="status status-ok">{{t .Lang "health.ok"}}</span>
+                  <span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>
+                  {{else if eq .Health.Checks.Database "degraded"}}
+                  <span class="status status-warning"><span aria-hidden="true">⚠️</span> {{t .Lang "health.degraded"}}</span>
                   {{else}}
-                  <span class="status status-error">{{t .Lang "health.error"}}</span>
+                  <span class="status status-error"><span aria-hidden="true">❌</span> {{t .Lang "health.error"}}</span>
                   {{end}}
                 </td>
               </tr>
               <tr>
-                <td>{{t .Lang "health.cache"}}</td>
+                <td>{{t .Lang "health.check.cache"}}</td>
                 <td>
                   {{if eq .Health.Checks.Cache "ok"}}
-                  <span class="status status-ok">{{t .Lang "health.ok"}}</span>
+                  <span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>
                   {{else}}
-                  <span class="status status-error">{{t .Lang "health.error"}}</span>
+                  <span class="status status-error"><span aria-hidden="true">❌</span> {{t .Lang "health.error"}}</span>
                   {{end}}
                 </td>
               </tr>
               <tr>
-                <td>{{t .Lang "health.disk"}}</td>
+                <td>{{t .Lang "health.check.disk"}}</td>
                 <td>
                   {{if eq .Health.Checks.Disk "ok"}}
-                  <span class="status status-ok">{{t .Lang "health.ok"}}</span>
+                  <span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>
                   {{else}}
-                  <span class="status status-error">{{t .Lang "health.error"}}</span>
+                  <span class="status status-error"><span aria-hidden="true">❌</span> {{t .Lang "health.error"}}</span>
                   {{end}}
                 </td>
               </tr>
               <tr>
-                <td>{{t .Lang "health.scheduler"}}</td>
+                <td>{{t .Lang "health.check.scheduler"}}</td>
                 <td>
                   {{if eq .Health.Checks.Scheduler "ok"}}
-                  <span class="status status-ok">{{t .Lang "health.ok"}}</span>
+                  <span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>
                   {{else}}
-                  <span class="status status-error">{{t .Lang "health.error"}}</span>
+                  <span class="status status-error"><span aria-hidden="true">❌</span> {{t .Lang "health.error"}}</span>
                   {{end}}
                 </td>
               </tr>
               {{if .Health.Checks.Tor}}
               <tr>
-                <td>{{t .Lang "health.tor_hidden"}}</td>
-                <td>{{if eq .Health.Checks.Tor "ok"}}<span class="status status-ok">{{t .Lang "health.ok"}}</span>{{else}}<span class="status status-warning">{{t .Lang "health.degraded"}}</span>{{end}}</td>
+                <td>🧅 {{t .Lang "health.tor_hidden"}}</td>
+                <td>{{if eq .Health.Checks.Tor "ok"}}<span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>{{else}}<span class="status status-warning"><span aria-hidden="true">⚠️</span> {{t .Lang "health.degraded"}}</span>{{end}}</td>
               </tr>
               {{end}}
               {{if .Health.Checks.I2P}}
               <tr>
-                <td>{{t .Lang "health.i2p_eepsite"}}</td>
-                <td>{{if eq .Health.Checks.I2P "ok"}}<span class="status status-ok">{{t .Lang "health.ok"}}</span>{{else}}<span class="status status-warning">{{t .Lang "health.degraded"}}</span>{{end}}</td>
+                <td>🔗 {{t .Lang "health.i2p_eepsite"}}</td>
+                <td>{{if eq .Health.Checks.I2P "ok"}}<span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>{{else}}<span class="status status-warning"><span aria-hidden="true">⚠️</span> {{t .Lang "health.degraded"}}</span>{{end}}</td>
               </tr>
               {{end}}
               {{range .Health.Checks.Datasets}}
               <tr>
                 <td>{{healthCheckLabel $.Lang .Key}}</td>
-                <td>{{if eq .Status "ok"}}<span class="status status-ok">{{t $.Lang "health.ok"}}</span>{{else if eq .Status "degraded"}}<span class="status status-warning">{{t $.Lang "health.degraded"}}</span>{{else}}<span class="status status-error">{{t $.Lang "health.error"}}</span>{{end}}</td>
+                <td>{{if eq .Status "ok"}}<span class="status status-ok"><span aria-hidden="true">✅</span> {{t $.Lang "health.ok"}}</span>{{else if eq .Status "degraded"}}<span class="status status-warning"><span aria-hidden="true">⚠️</span> {{t $.Lang "health.degraded"}}</span>{{else}}<span class="status status-error"><span aria-hidden="true">❌</span> {{t $.Lang "health.error"}}</span>{{end}}</td>
               </tr>
               {{end}}
               <tr>
-                <td>{{t .Lang "health.configuration"}}</td>
-                <td>{{if eq .Health.Checks.Config "ok"}}<span class="status status-ok">{{t .Lang "health.ok"}}</span>{{else}}<span class="status status-error">{{t .Lang "health.error"}}</span>{{end}}</td>
+                <td>⚙️ {{t .Lang "health.configuration"}}</td>
+                <td>{{if eq .Health.Checks.Config "ok"}}<span class="status status-ok"><span aria-hidden="true">✅</span> {{t .Lang "health.ok"}}</span>{{else}}<span class="status status-error"><span aria-hidden="true">❌</span> {{t .Lang "health.error"}}</span>{{end}}</td>
               </tr>
             </tbody>
           </table>
@@ -240,18 +250,23 @@
 
       <!-- 7. Stats -->
       <section class="section-card" aria-labelledby="health-statistics-heading">
-        <h2 id="health-statistics-heading">{{t .Lang "health.section.stats"}}</h2>
-        <dl class="info-list">
-          <dt>{{t .Lang "health.total_requests"}}</dt>
+        <h2 id="health-statistics-heading">📈 {{t .Lang "health.section.stats"}}</h2>
+        <dl class="info-list stats-grid">
+          <dt>📥 {{t .Lang "health.total_requests"}}</dt>
           <dd>{{healthFormatCount .Lang .Health.Stats.RequestsTotal}}</dd>
 
-          <dt>{{t .Lang "health.requests_24h"}}</dt>
+          <dt>📅 {{t .Lang "health.requests_24h"}}</dt>
           <dd>{{healthFormatCount .Lang .Health.Stats.Requests24h}}</dd>
 
-          <dt>{{t .Lang "health.active_connections"}}</dt>
+          <dt>🔌 {{t .Lang "health.active_connections"}}</dt>
           <dd>{{healthFormatCount .Lang .Health.Stats.ActiveConns}}</dd>
         </dl>
       </section>
+
+      <div class="text-muted">
+        <p>{{t .Lang "health.last_checked"}} <time datetime="{{fmtISOTime .Health.Timestamp}}">{{healthFormatTimestamp .Lang .Health.Timestamp}}</time></p>
+        <p class="auto-refresh">{{t .Lang "health.auto_refresh_prefix"}}<span id="countdown">30</span>{{t .Lang "health.auto_refresh_suffix"}}</p>
+      </div>
 
     </div>
 {{end}}

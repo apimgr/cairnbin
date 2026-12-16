@@ -145,6 +145,8 @@
       "checks": "コンポーネントの状態",
       "stats": "サーバー統計"
     },
+    "check": {"database": "🗄️ データベース","cache": "💾 キャッシュ","disk": "💿 ディスク","scheduler": "⏱️ スケジューラー","geoip_country": "🌍 GeoIP 国","cve_nvd": "🛡️ CVE データ","unknown": "チェック: {key}"},
+    "check_kind": {"blocklist": "🛡️ ブロックリスト: {id}","data": "📄 データ: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 証明書: {id}"},
     "feature_active": "有効",
     "overlay_disabled": "無効",
     "title": "システム状態",
@@ -165,7 +167,7 @@
     "component_status": "コンポーネント状態",
     "server_statistics": "サーバー統計",
     "total_requests": "総リクエスト数",
-    "requests_24h": "リクエスト数 (24時間)",
+    "requests_24h": "リクエスト（24時間）",
     "active_connections": "アクティブ接続",
     "last_checked": "最終確認:",
     "reason": "理由",
@@ -183,6 +185,8 @@
       "file_write": "ファイル書き込みエラー"
     },
     "auto_refresh": "{seconds}秒後に自動更新",
+    "auto_refresh_prefix": "自動更新まで ",
+    "auto_refresh_suffix": " 秒",
     "ok": "OK",
     "connected": "接続済み",
     "disconnected": "切断",
@@ -206,10 +210,8 @@
     "timestamp": "タイムスタンプ",
     "tor_hidden": "Tor 秘匿サービス",
     "configuration": "設定",
-    "degraded_reason": {
-      "server_token_invalid": "オペレータートークンが無効です",
-      "secrets_unreadable": "シークレットファイルを読み取れませんでした"
-    }
+    "degraded_reasons_title": "状態低下の理由",
+    "degraded_reasons": {"server_token_invalid": "オペレータートークンが無効です","secrets_unreadable": "シークレットファイルを読み込めません","config_conflict": "設定エイリアスが競合しています","config_migration_failed": "旧設定値を移行できませんでした"}
   },
   "status_values": {
     "online": "オンライン",

@@ -1413,40 +1413,26 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 }
 
 func healthCheckLabel(lang, key string) string {
-	translation := i18n.Translate(lang, "health.check."+key)
-	if translation != "health.check."+key {
-		return translation
+	keyName := "health.check." + key
+	if label := i18n.Translate(lang, keyName); label != keyName {
+		return label
 	}
 	kind, id, found := strings.Cut(key, "_")
-	if !found {
-		return strings.ReplaceAll(key, "_", " ")
+	if found && id != "" {
+		kindKey := "health.check_kind." + kind
+		if label := i18n.Translate(lang, kindKey); label != kindKey {
+			return i18n.TranslateFormat(lang, kindKey, i18n.Args("id", id))
+		}
 	}
-	label := strings.ReplaceAll(id, "_", " ")
-	switch kind {
-	case "blocklist":
-		return "Blocklist: " + label
-	case "geoip":
-		return "GeoIP: " + label
-	case "data":
-		return "Data: " + label
-	default:
-		return strings.ReplaceAll(key, "_", " ")
-	}
+	return i18n.TranslateFormat(lang, "health.check.unknown", i18n.Args("key", key))
 }
 
 func healthDegradedReasonLabel(lang, reason string) string {
-	key := "health.degraded_reason." + reason
+	key := "health.degraded_reasons." + reason
 	if translated := i18n.Translate(lang, key); translated != key {
 		return translated
 	}
-	switch reason {
-	case "server_token_invalid":
-		return "Operator token is invalid"
-	case "secrets_unreadable":
-		return "Secrets file could not be read"
-	default:
-		return strings.ReplaceAll(reason, "_", " ")
-	}
+	return i18n.Translate(lang, "health.configuration")
 }
 
 func healthOverlayStatusLabel(lang, status string) string {

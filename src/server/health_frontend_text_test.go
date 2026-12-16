@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
 )
 
@@ -20,6 +21,63 @@ func TestSelfHealingHealthResponseKeepsNullableFields(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("self-healing JSON missing %s in %s", want, body)
 		}
+	}
+}
+
+func TestHealthCheckLabelsUseLocalizedFiniteAndDynamicKeys(t *testing.T) {
+	tests := []struct {
+		lang, key, want string
+	}{
+		{"en", "database", "🗄️ Database"},
+		{"en", "geoip_country", "🌍 GeoIP country"},
+		{"en", "blocklist_ads", "🛡️ Blocklist: ads"},
+		{"es", "data_nvd", "📄 Datos: nvd"},
+		{"fr", "certificates_tls", "🔐 Certificats : tls"},
+		{"en", "unregistered_key", "Check: unregistered_key"},
+	}
+	for _, test := range tests {
+		if got := healthCheckLabel(test.lang, test.key); got != test.want {
+			t.Errorf("healthCheckLabel(%q, %q) = %q, want %q", test.lang, test.key, got, test.want)
+		}
+	}
+}
+
+func TestHealthLabelsExistInEveryLocale(t *testing.T) {
+	keys := []string{
+		"health.check.database",
+		"health.check.cache",
+		"health.check.disk",
+		"health.check.scheduler",
+		"health.check.geoip_country",
+		"health.check.cve_nvd",
+		"health.check.unknown",
+		"health.check_kind.blocklist",
+		"health.check_kind.data",
+		"health.check_kind.geoip",
+		"health.check_kind.certificates",
+		"health.degraded_reasons_title",
+		"health.degraded_reasons.server_token_invalid",
+		"health.degraded_reasons.secrets_unreadable",
+		"health.degraded_reasons.config_conflict",
+		"health.degraded_reasons.config_migration_failed",
+		"health.auto_refresh_prefix",
+		"health.auto_refresh_suffix",
+	}
+	for _, lang := range i18n.SupportedCodes() {
+		for _, key := range keys {
+			if got := i18n.Translate(lang, key); got == key {
+				t.Errorf("locale %s has missing translation for %s", lang, key)
+			}
+		}
+		if got := healthCheckLabel(lang, "blocklist_ads"); strings.Contains(got, "{") || got == i18n.Translate(lang, "health.check.unknown") {
+			t.Errorf("locale %s has incomplete dynamic check label: %q", lang, got)
+		}
+	}
+}
+
+func TestHealthDegradedReasonUsesCurrentLocaleKeys(t *testing.T) {
+	if got := healthDegradedReasonLabel("en", "config_migration_failed"); got != "Legacy configuration value could not be migrated" {
+		t.Fatalf("migration degraded reason = %q", got)
 	}
 }
 

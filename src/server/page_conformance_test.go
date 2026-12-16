@@ -108,6 +108,9 @@ func TestRegisteredPagesConform(t *testing.T) {
 		}
 		pageHTML[path] = response.Body.String()
 		assertPageConformance(t, path, response.Body.String())
+		if path == "/server/healthz" {
+			assertHealthPageRenderingContract(t, response.Body.String())
+		}
 	}
 	for _, viewer := range []struct {
 		path     string
@@ -543,6 +546,65 @@ func assertPageConformance(t *testing.T, name, source string) {
 	assertHeaderConformance(t, name, doc)
 	assertBodyConformance(t, name, doc)
 	assertPageShell(t, name, doc)
+}
+
+func assertHealthPageRenderingContract(t *testing.T, source string) {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		t.Fatalf("parse health page: %v", err)
+	}
+	if strings.Contains(source, "health.check.unknown") {
+		t.Error("health page rendered the unknown check translation key")
+	}
+	if nodes := nodesByClass(doc, "stats-grid"); len(nodes) != 1 || attr(nodes[0], "class") != "info-list stats-grid" {
+		t.Error("health page must use one dl.info-list.stats-grid statistics list")
+	} else if got := len(nodesByTag(nodes[0], "dt")); got != 3 {
+		t.Errorf("health statistics list has %d labels, want 3", got)
+	}
+	if !strings.Contains(source, "Requests (24 hours)") || !strings.Contains(source, "📥 Total Requests") || !strings.Contains(source, "🔌 Active Connections") {
+		t.Error("health statistics labels do not match the rendering contract")
+	}
+	if !strings.Contains(source, `class="auto-refresh"`) || !strings.Contains(source, `id="countdown"`) || !strings.Contains(source, "Last checked:") {
+		t.Error("health page is missing the refresh line or last-checked line")
+	}
+	times := nodesByTag(doc, "time")
+	if len(times) == 0 {
+		t.Error("health page is missing a time element for the last-checked timestamp")
+	} else if attr(times[0], "datetime") == "" {
+		t.Error("health page last-checked time has no datetime attribute")
+	}
+	tables := nodesByClass(doc, "data-table")
+	if len(tables) != 1 {
+		t.Fatalf("health page has %d component tables, want 1", len(tables))
+	}
+	rows := nodesByTag(tables[0], "tr")
+	if len(rows) < 2 {
+		t.Fatal("health component table has no data rows")
+	}
+	for _, row := range rows[1:] {
+		cells := nodesByTag(row, "td")
+		if len(cells) != 2 {
+			t.Errorf("health component table row has %d cells, want 2", len(cells))
+			continue
+		}
+		badges := nodesByTag(cells[1], "span")
+		if len(badges) == 0 || !hasClass(badges[0], "status") {
+			t.Errorf("health check row has no status badge: %q", nodeText(cells[1]))
+			continue
+		}
+		statusClass := false
+		for _, class := range []string{"status-ok", "status-warning", "status-error"} {
+			statusClass = statusClass || hasClass(badges[0], class)
+		}
+		if !statusClass {
+			t.Errorf("health status badge has no status class: %q", attr(badges[0], "class"))
+		}
+		badgeText := nodeText(badges[0])
+		if !strings.ContainsAny(badgeText, "✅⚠️❌") {
+			t.Errorf("health status badge has no status icon: %q", badgeText)
+		}
+	}
 }
 
 func nodeByID(root *html.Node, id string) *html.Node {

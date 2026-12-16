@@ -145,6 +145,8 @@
       "checks": "État des composants",
       "stats": "Statistiques du serveur"
     },
+    "check": {"database": "🗄️ Base de données","cache": "💾 Cache","disk": "💿 Disque","scheduler": "⏱️ Planificateur","geoip_country": "🌍 Pays GeoIP","cve_nvd": "🛡️ Données CVE","unknown": "Vérification : {key}"},
+    "check_kind": {"blocklist": "🛡️ Liste de blocage : {id}","data": "📄 Données : {id}","geoip": "🌍 GeoIP : {id}","certificates": "🔐 Certificats : {id}"},
     "feature_active": "Actif",
     "overlay_disabled": "Désactivé",
     "title": "État du système",
@@ -165,7 +167,7 @@
     "component_status": "Statut des composants",
     "server_statistics": "Statistiques du serveur",
     "total_requests": "Requêtes totales",
-    "requests_24h": "Requêtes (24h)",
+    "requests_24h": "Requêtes (24 heures)",
     "active_connections": "Connexions actives",
     "last_checked": "Dernière vérification :",
     "reason": "Raison",
@@ -183,6 +185,8 @@
       "file_write": "Échec d’écriture de fichiers"
     },
     "auto_refresh": "Actualisation auto dans {seconds}s",
+    "auto_refresh_prefix": "Actualisation automatique dans ",
+    "auto_refresh_suffix": " s",
     "ok": "OK",
     "connected": "Connecté",
     "disconnected": "Déconnecté",
@@ -206,10 +210,8 @@
     "timestamp": "Horodatage",
     "tor_hidden": "Service caché Tor",
     "configuration": "Configuration",
-    "degraded_reason": {
-      "server_token_invalid": "Le jeton opérateur est invalide",
-      "secrets_unreadable": "Le fichier des secrets est illisible"
-    }
+    "degraded_reasons_title": "Causes de l’état dégradé",
+    "degraded_reasons": {"server_token_invalid": "Le jeton opérateur est invalide","secrets_unreadable": "Le fichier de secrets est illisible","config_conflict": "Alias de configuration en conflit","config_migration_failed": "Une ancienne valeur de configuration n’a pas pu être migrée"}
   },
   "status_values": {
     "online": "En ligne",

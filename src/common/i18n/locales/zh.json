@@ -145,6 +145,8 @@
       "checks": "组件状态",
       "stats": "服务器统计"
     },
+    "check": {"database": "🗄️ 数据库","cache": "💾 缓存","disk": "💿 磁盘","scheduler": "⏱️ 调度器","geoip_country": "🌍 GeoIP 国家","cve_nvd": "🛡️ CVE 数据","unknown": "检查：{key}"},
+    "check_kind": {"blocklist": "🛡️ 阻止列表：{id}","data": "📄 数据：{id}","geoip": "🌍 GeoIP：{id}","certificates": "🔐 证书：{id}"},
     "feature_active": "启用",
     "overlay_disabled": "已禁用",
     "title": "系统状态",
@@ -165,7 +167,7 @@
     "component_status": "组件状态",
     "server_statistics": "服务器统计",
     "total_requests": "总请求数",
-    "requests_24h": "请求数（24小时）",
+    "requests_24h": "请求（24 小时）",
     "active_connections": "活跃连接",
     "last_checked": "最后检查：",
     "reason": "原因",
@@ -183,6 +185,8 @@
       "file_write": "文件写入失败"
     },
     "auto_refresh": "{seconds}秒后自动刷新",
+    "auto_refresh_prefix": "自动刷新倒计时 ",
+    "auto_refresh_suffix": " 秒",
     "ok": "正常",
     "connected": "已连接",
     "disconnected": "已断开",
@@ -206,10 +210,8 @@
     "timestamp": "时间戳",
     "tor_hidden": "Tor 隐藏服务",
     "configuration": "配置",
-    "degraded_reason": {
-      "server_token_invalid": "管理员令牌无效",
-      "secrets_unreadable": "无法读取机密文件"
-    }
+    "degraded_reasons_title": "状态降级原因",
+    "degraded_reasons": {"server_token_invalid": "操作员令牌无效","secrets_unreadable": "无法读取密钥文件","config_conflict": "配置别名冲突","config_migration_failed": "无法迁移旧配置值"}
   },
   "status_values": {
     "online": "在线",

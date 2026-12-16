@@ -28,12 +28,12 @@ type cssPolicyIssue struct {
 }
 
 var (
-	cssClassName     = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_-]*)`)
-	cssIDSelector    = regexp.MustCompile(`#([a-zA-Z_][a-zA-Z0-9_-]*)`)
-	cssHexColor      = regexp.MustCompile(`(?i)#[0-9a-f]{3,8}(?:\b|$)`)
-	cssColorFunc     = regexp.MustCompile(`(?i)\b(?:rgb|rgba|hsl|hsla|oklch|color)\s*\(`)
-	cssLengthValue   = regexp.MustCompile(`(?:^|\s)(?:-?\d+(?:\.\d+)?)(?:px|rem|em|vh|vw|%|ms|s)\b`)
-	cssTypeSelector  = regexp.MustCompile(`(?:^|[\s>+~])([a-zA-Z][a-zA-Z0-9_-]*)(?:$|[\s>+~.#:[\]])`)
+	cssClassName    = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_-]*)`)
+	cssIDSelector   = regexp.MustCompile(`#([a-zA-Z_][a-zA-Z0-9_-]*)`)
+	cssHexColor     = regexp.MustCompile(`(?i)#[0-9a-f]{3,8}(?:\b|$)`)
+	cssColorFunc    = regexp.MustCompile(`(?i)\b(?:rgb|rgba|hsl|hsla|oklch|color)\s*\(`)
+	cssLengthValue  = regexp.MustCompile(`(?:^|\s)(?:-?\d+(?:\.\d+)?)(?:px|rem|em|vh|vw|%|ms|s)\b`)
+	cssTypeSelector = regexp.MustCompile(`(?:^|[\s>+~])([a-zA-Z][a-zA-Z0-9_-]*)(?:$|[\s>+~.#:[\]])`)
 )
 
 func TestCSSArchitectureAndTokenPolicy(t *testing.T) {
@@ -593,6 +593,7 @@ func cssCatalogClasses(t *testing.T) map[string]bool {
 	for _, name := range []string{"no-print", "print-include", "print-only"} {
 		classes[name] = true
 	}
+	classes["status-icon"] = true
 	classes["page-title"] = true
 	for base, variants := range map[string][]string{
 		"btn":         {"primary", "secondary", "danger", "ghost", "icon"},

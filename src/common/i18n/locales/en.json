@@ -306,6 +306,8 @@
       "checks": "Component Status",
       "stats": "Server Statistics"
     },
+    "check": {"database": "🗄️ Database","cache": "💾 Cache","disk": "💿 Disk","scheduler": "⏱️ Scheduler","geoip_country": "🌍 GeoIP country","cve_nvd": "🛡️ CVE data","unknown": "Check: {key}"},
+    "check_kind": {"blocklist": "🛡️ Blocklist: {id}","data": "📄 Data: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 Certificates: {id}"},
     "feature_active": "Active",
     "overlay_disabled": "Disabled",
     "title": "System Status",
@@ -342,7 +344,7 @@
     "scheduler": "Scheduler",
     "server_statistics": "Server Statistics",
     "total_requests": "Total Requests",
-    "requests_24h": "Requests (24h)",
+    "requests_24h": "Requests (24 hours)",
     "active_connections": "Active Connections",
     "last_checked": "Last checked:",
     "reason": "Reason",
@@ -360,6 +362,8 @@
       "file_write": "File system write failure"
     },
     "auto_refresh": "Auto-refresh in {seconds}s",
+    "auto_refresh_prefix": "Auto-refreshing in ",
+    "auto_refresh_suffix": "s",
     "ok": "OK",
     "error": "Error",
     "connected": "Connected",
@@ -367,10 +371,8 @@
     "production": "Production",
     "development": "Development",
     "configuration": "Configuration",
-    "degraded_reason": {
-      "server_token_invalid": "Operator token is invalid",
-      "secrets_unreadable": "Secrets file could not be read"
-    }
+    "degraded_reasons_title": "Degraded status reasons",
+    "degraded_reasons": {"server_token_invalid": "Operator token is invalid","secrets_unreadable": "Secrets file could not be read","config_conflict": "Conflicting configuration aliases","config_migration_failed": "Legacy configuration value could not be migrated"}
   },
   "status_values": {
     "online": "Online",

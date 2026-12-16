@@ -145,6 +145,8 @@
       "checks": "Komponentenstatus",
       "stats": "Serverstatistiken"
     },
+    "check": {"database": "🗄️ Datenbank","cache": "💾 Cache","disk": "💿 Speicherplatz","scheduler": "⏱️ Scheduler","geoip_country": "🌍 GeoIP-Land","cve_nvd": "🛡️ CVE-Daten","unknown": "Prüfung: {key}"},
+    "check_kind": {"blocklist": "🛡️ Sperrliste: {id}","data": "📄 Daten: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 Zertifikate: {id}"},
     "feature_active": "Aktiv",
     "overlay_disabled": "Deaktiviert",
     "title": "Systemstatus",
@@ -165,7 +167,7 @@
     "component_status": "Komponentenstatus",
     "server_statistics": "Serverstatistiken",
     "total_requests": "Gesamtanfragen",
-    "requests_24h": "Anfragen (24h)",
+    "requests_24h": "Anfragen (24 Stunden)",
     "active_connections": "Aktive Verbindungen",
     "last_checked": "Zuletzt geprüft:",
     "reason": "Grund",
@@ -183,6 +185,8 @@
       "file_write": "Dateischreibfehler"
     },
     "auto_refresh": "Automatische Aktualisierung in {seconds}s",
+    "auto_refresh_prefix": "Automatische Aktualisierung in ",
+    "auto_refresh_suffix": " s",
     "ok": "OK",
     "connected": "Verbunden",
     "disconnected": "Getrennt",
@@ -206,10 +210,8 @@
     "timestamp": "Zeitstempel",
     "tor_hidden": "Tor Hidden Service",
     "configuration": "Konfiguration",
-    "degraded_reason": {
-      "server_token_invalid": "Ungültiger Betreiber-Token",
-      "secrets_unreadable": "Geheimnisdatei konnte nicht gelesen werden"
-    }
+    "degraded_reasons_title": "Gründe für den beeinträchtigten Status",
+    "degraded_reasons": {"server_token_invalid": "Ungültiges Betreiber-Token","secrets_unreadable": "Secrets-Datei konnte nicht gelesen werden","config_conflict": "Widersprüchliche alte Konfigurationsschlüssel","config_migration_failed": "Alter Konfigurationswert konnte nicht migriert werden"}
   },
   "status_values": {
     "online": "Online",

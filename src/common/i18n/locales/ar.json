@@ -306,6 +306,8 @@
       "checks": "حالة المكونات",
       "stats": "إحصائيات الخادم"
     },
+    "check": {"database": "🗄️ قاعدة البيانات","cache": "💾 ذاكرة التخزين المؤقت","disk": "💿 القرص","scheduler": "⏱️ المجدول","geoip_country": "🌍 بلد GeoIP","cve_nvd": "🛡️ بيانات CVE","unknown": "فحص: {key}"},
+    "check_kind": {"blocklist": "🛡️ قائمة الحظر: {id}","data": "📄 بيانات: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 الشهادات: {id}"},
     "feature_active": "نشط",
     "overlay_disabled": "معطّل",
     "title": "حالة النظام",
@@ -360,6 +362,8 @@
       "file_write": "تعذرت كتابة الملفات"
     },
     "auto_refresh": "تحديث تلقائي خلال {seconds} ثانية",
+    "auto_refresh_prefix": "إعادة التحديث خلال ",
+    "auto_refresh_suffix": " ثانية",
     "ok": "جيد",
     "error": "خطأ",
     "connected": "متصل",
@@ -367,10 +371,8 @@
     "production": "إنتاج",
     "development": "تطوير",
     "configuration": "الإعدادات",
-    "degraded_reason": {
-      "server_token_invalid": "رمز المشغل غير صالح",
-      "secrets_unreadable": "تعذر قراءة ملف الأسرار"
-    }
+    "degraded_reasons_title": "أسباب تدهور الحالة",
+    "degraded_reasons": {"server_token_invalid": "رمز المشغّل غير صالح","secrets_unreadable": "تعذرت قراءة ملف الأسرار","config_conflict": "تعارض في أسماء إعدادات قديمة","config_migration_failed": "تعذرت ترحلة قيمة إعداد قديمة"}
   },
   "status_values": {
     "online": "متصل",

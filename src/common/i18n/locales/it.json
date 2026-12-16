@@ -306,6 +306,8 @@
       "checks": "Stato componenti",
       "stats": "Statistiche del server"
     },
+    "check": {"database": "🗄️ Database","cache": "💾 Cache","disk": "💿 Disco","scheduler": "⏱️ Pianificatore","geoip_country": "🌍 Paese GeoIP","cve_nvd": "🛡️ Dati CVE","unknown": "Controllo: {key}"},
+    "check_kind": {"blocklist": "🛡️ Lista di blocco: {id}","data": "📄 Dati: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 Certificati: {id}"},
     "feature_active": "Attivo",
     "overlay_disabled": "Disabilitato",
     "title": "stato del sistema",
@@ -360,6 +362,8 @@
       "file_write": "Errore di scrittura dei file"
     },
     "auto_refresh": "aggiornamento automatico in {seconds}s",
+    "auto_refresh_prefix": "Aggiornamento automatico tra ",
+    "auto_refresh_suffix": " s",
     "ok": "OK",
     "error": "errore",
     "connected": "connesso",
@@ -367,10 +371,8 @@
     "production": "Produzione",
     "development": "Sviluppo",
     "configuration": "Configurazione",
-    "degraded_reason": {
-      "server_token_invalid": "Il token operatore non è valido",
-      "secrets_unreadable": "Impossibile leggere il file dei segreti"
-    }
+    "degraded_reasons_title": "Motivi dello stato degradato",
+    "degraded_reasons": {"server_token_invalid": "Il token operatore non è valido","secrets_unreadable": "Impossibile leggere il file dei segreti","config_conflict": "Alias di configurazione in conflitto","config_migration_failed": "Impossibile migrare un valore di configurazione precedente"}
   },
   "status_values": {
     "online": "in linea",
