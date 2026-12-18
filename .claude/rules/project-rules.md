@@ -9,6 +9,7 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep one self-contained static binary with embedded assets and documented platform paths.
 - ALWAYS use internal_org/internal_name for stable on-disk paths and service identifiers.
+- Use IDEA.md `app_name` for the human-facing display name; keep it distinct from the stable lowercase project and internal names.
 - Keep root `CLAUDE.md`, `AGENTS.md`, and `.claude/CLAUDE.md` as short loaders; root `AGENTS.md` is an exact real-file copy of root `CLAUDE.md`.
 - ALWAYS keep LICENSE.md and third-party license attribution aligned with embedded dependencies.
 - Verify third-party content permissions and item provenance before embedding; attribution alone does not grant redistribution rights.

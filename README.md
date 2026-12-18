@@ -10,7 +10,8 @@ A full-stack Go application for creating and sharing text snippets anonymously. 
 provides selected compatible routes for pastebin.com, microbin, lenpaste, stikked,
 hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche; this is not
 full API parity. See the compatibility documentation for the supported route subset. It
-runs as a self-contained static binary with local SQLite by default or optional remote libSQL/Turso.
+runs as a self-contained static binary with local SQLite by default or an optional
+remote libSQL/Turso, PostgreSQL, MySQL/MariaDB, or MSSQL database.
 
 ## Official Site
 
@@ -58,7 +59,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Operator email notifications with SMTP auto-detection (no email attempted without working SMTP), including database outage and low-disk alerts; signed webhook notifications are available for configured contact roles
 - Cookie-consent banner and privacy/terms pages
 - Cross-platform service management (systemd, OpenRC, SysVinit, runit, launchd, rc.d, Windows Service)
-- Self-contained static binary with local SQLite by default or optional remote libSQL/Turso
+- Self-contained static binary with local SQLite by default or optional remote libSQL/Turso, PostgreSQL, MySQL/MariaDB, or MSSQL
 
 ### Scheduler maintenance
 
@@ -183,10 +184,10 @@ cairnbin-cli list --limit 20
 ## Configuration
 
 The server reads `/etc/apimgr/cairnbin/server.yml` on Linux (created automatically on
-first run). Supported CLI flags and every-start environment variables override
-matching configuration values. `DB_TYPE`, `DB_HOST`, `DB_TOKEN`,
-`DATABASE_URL`, and the `CACHE_*` connection variables seed saved connections
-only on first run; `DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`.
+first run). Deployment-scoped environment variables override matching settings
+at every start. Identity, database, cache, mail, and I2P environment variables
+seed saved configuration only on first run; `DATABASE_DRIVER` is a deprecated
+alias for `DB_TYPE`.
 
 ### Server (`cairnbin`) Environment Variables
 
@@ -204,9 +205,13 @@ only on first run; `DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`.
 | `MODE` | `production` | Application mode (`production`, `development`, or `debug`) |
 | `DEBUG` | `false` | Enable development diagnostics and debug endpoints |
 | `TZ` | `America/New_York` | Process timezone |
-| `DB_TYPE` | `sqlite` (first run only) | Initial database driver when `DATABASE_URL` is unset (`sqlite` or `libsql`) |
+| `DB_TYPE` | `sqlite` (first run only) | Initial database driver when `DATABASE_URL` is unset: `sqlite`, `libsql`, `postgres`, `mysql`, or `mssql` (aliases are documented in the configuration reference) |
 | `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE` | Initial database driver; `DB_TYPE` takes precedence when both are set |
 | `DB_HOST` | Unset (first run only) | Initial database host or SQLite file path when `DATABASE_URL` is unset |
+| `DB_PORT` | Driver default (first run only) | Initial remote database port |
+| `DB_NAME` | `{project_name}` (first run only) | Initial remote database name |
+| `DB_USER` | `{project_name}` (first run only) | Initial remote database username |
+| `DB_PASSWORD` | Unset (first run only) | Initial remote database password; stored in `secrets.yml` |
 | `DB_TOKEN` | Unset (first run only) | Initial libSQL token; stored in `secrets.yml` |
 | `DATABASE_URL` | Unset (local SQLite path is used) | Initial database connection string; its scheme selects the driver |
 | `DATABASE_DIR` | `{data_dir}/db` | Directory holding the SQLite database |

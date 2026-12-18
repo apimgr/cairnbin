@@ -28,6 +28,7 @@ Role: Efficient loader for AI.md
 3. Preserve existing features; when a rule moves a feature, move and keep its behavior.
 4. Check the final compliance checklist and add tests for observable requirements.
 5. Never leave stubs, TODOs, or commented-out code in committed changes.
+6. Before every change, inventory the whole topic across code, tests, docs, config, i18n, templates, examples, workflows, Makefile, checklists, and `.claude/rules/`; read every match, update every place stating the rule, then search again and account for remaining matches.
 
 ## Binary Terminology
 

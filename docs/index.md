@@ -4,7 +4,8 @@ A full-stack Go application for creating and sharing text snippets anonymously. 
 provides documented compatibility routes for pastebin.com, microbin, lenpaste, stikked,
 hastebin/haste-server, dpaste, 0x0.st, sprunge.us, ix.io, and termbin/fiche. Unsupported
 account-specific operations are listed in the compatibility inventory. It runs as a
-self-contained static binary with local SQLite by default or optional remote libSQL/Turso.
+self-contained static binary with local SQLite by default or an optional remote
+libSQL/Turso, PostgreSQL, MySQL/MariaDB, or MSSQL database.
 
 ## Official Site
 
@@ -40,7 +41,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Tor hidden-service support and I2P eepsite support; both start asynchronously, and I2P uses the computed container default unless explicitly configured
 - Optional operator email notifications when SMTP is configured and signed webhook notifications for configured contact roles
 - Cross-platform service management and checksum-verified self-updates
-- Self-contained static binary with local SQLite by default or optional remote libSQL/Turso
+- Self-contained static binary with local SQLite by default or optional remote libSQL/Turso, PostgreSQL, MySQL/MariaDB, or MSSQL
 
 ## Quick Start
 

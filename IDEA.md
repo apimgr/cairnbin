@@ -1,6 +1,6 @@
 ## Project description
 
-Cairnbin is a full-stack Go web application for creating and sharing text snippets anonymously. It supports selected compatible routes for pastebin.com, MicroBin, Lenpaste (fork: forkmgr/lcomrade-lenpaste), Stikked, Hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and Termbin/fiche (raw TCP, enabled by default). Clients using the listed implemented routes work without modification; this project does not claim full API parity with those services. Users submit text or upload a file and receive a short shareable URL. No user accounts. Fully public. Deployed as a single self-contained static binary with local SQLite by default and optional remote libSQL/Turso. The companion CLI (`cairnbin-cli`) provides full API access from the terminal.
+Cairnbin is a full-stack Go web application for creating and sharing text snippets anonymously. It supports selected compatible routes for pastebin.com, MicroBin, Lenpaste (fork: forkmgr/lcomrade-lenpaste), Stikked, Hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and Termbin/fiche (raw TCP, enabled by default). Clients using the listed implemented routes work without modification; this project does not claim full API parity with those services. Users submit text or upload a file and receive a short shareable URL. No user accounts. Fully public. Deployed as a single self-contained static binary with local SQLite by default or one optional remote SQL database (libSQL/Turso, PostgreSQL, MySQL/MariaDB, or MSSQL). The companion CLI (`cairnbin-cli`) provides full API access from the terminal.
 
 ## Project variables
 
@@ -540,7 +540,7 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 
 | Boundary | Trust | Notes |
 |----------|-------|-------|
-| SQLite or libSQL/Turso | Trusted — local SQLite or configured remote database | Remote database connectivity is required only when libSQL/Turso is configured |
+| SQLite or remote SQL database (libSQL/Turso, PostgreSQL, MySQL/MariaDB, MSSQL) | Trusted — local SQLite or the operator-configured remote database | Remote database connectivity is required only when a remote driver is configured |
 | Incoming HTTP requests | **Untrusted** | Paste size capped at HTTP layer before reading |
 | Paste content | **Untrusted** | Plain text is HTML-escaped in all web views; MIME-detected binary content is base64-stored with its detected media type; user content is never executed as markup |
 | Multipart file uploads | **Untrusted** | MIME is detected from file bytes; text remains text, binary is base64-stored with its detected media type; filename supplies the title and syntax-language hint |
@@ -598,7 +598,7 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 - **Self-update uses atomic `os.Rename` after SHA-256 verification:** intentional — prevents a partially-written binary from replacing the running binary; aborts the update on checksum mismatch before `os.Rename` is called.
 - **Paste content not encrypted at rest:** intentional for a public service; operators requiring encryption should use full-disk encryption at the host level.
 - **`Access-Control-Allow-Origin: *` on all responses:** intentional — public API designed for cross-origin browser use.
-- **Single server instance, no cluster:** intentional — single-binary deployment with local SQLite by default or configured remote libSQL/Turso; no horizontal scaling or node election.
+- **Single server instance, no cluster:** intentional — single-binary deployment with local SQLite by default or one configured remote SQL database; no horizontal scaling or node election.
 - **GeoIP loaded from local database file, not queried per-request to an external API:** intentional — avoids network latency on every request, preserves availability when CDN is unreachable, and prevents data leakage of client IPs to third parties.
 - **Container runs as root:** intentional — the container binds on port 80 (< 1024), which requires root or `CAP_NET_BIND_SERVICE`. Per PART 26, the exception applies; no non-root user is created in the runtime stage. Operators who wish to use an unprivileged port should set `PORT` and map externally, then add a non-root USER in a derived image.
 - **`!important` in the `@media (prefers-reduced-motion: reduce)` block (`common.css.tmpl`):** intentional and spec-sanctioned. The general PART 16 rule restricts `!important` to print styles, but the same PART supplies the reduced-motion override as canonical CSS that itself uses `!important` (AI.md lines 22061-22068). The declarations must win over every per-component animation/transition rule to honor the user's motion preference, which is only guaranteed with `!important`; this is the WCAG 2.1 AA "animation-from-interactions" technique. The exception is limited to `animation-duration`, `animation-iteration-count`, `transition-duration`, and `scroll-behavior` inside that single media query.
@@ -607,7 +607,7 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 ### Data sources
 
 - **User-submitted content** — every paste originates from an anonymous request; there is no seeded, curated, or imported paste corpus
-- **SQLite or libSQL/Turso database** — stores pastes, owner tokens, and server state; SQLite is local and created on first run, while libSQL/Turso is an optional remote database — see PART 10
+- **SQLite or remote SQL database** — stores pastes, owner tokens, and server state; SQLite is local and created on first run, while libSQL/Turso, PostgreSQL, MySQL/MariaDB, and MSSQL are optional remote databases — see PART 10
 - **ip-location-db ASN, Country, and DB-IP City databases** — downloaded from GitHub Release assets by `geoip_update`, refreshed weekly, and fail-open when unavailable — see PART 19
 - **IP/CIDR/domain/country blocklists** — operator-managed IP and domain sources are loaded from an operator-configured URL or local file and refreshed daily by `blocklist_update`; domain matches use the request Origin or Referer, submitted email domains, and URL fields, never the request Host or reverse DNS
 - **CVE feed** — refreshed by the `cve_update` scheduled task — see PART 19
@@ -616,13 +616,13 @@ stored ID exactly as issued. Paste slugs, titles, and URLs are not identifiers.
 
 ### JavaScript features
 
-| Feature | User action | Why HTML and CSS cannot provide it |
-|---------|-------------|------------------------------------|
-| Live server-build detection and safe reload | A visitor keeps the page open while the server updates; the page reports connectivity or a new build and reloads only when the visitor accepts or has no unsaved form. | Detecting network recovery, polling the build stamp, preserving dirty-form state, and coordinating a reload with a waiting service worker require browser APIs and request handling. |
-| Create-form feedback | A visitor selects paste options and receives immediate link-mode feedback while editing. | The hint depends on the live values of multiple form fields; the server-rendered form remains fully usable without it. |
-| Paste-editor Tab indentation | A visitor presses Tab inside the paste-content editor to insert indentation. | A textarea cannot insert text at its current selection while preserving the caret without a browser event handler. |
-| Accessible inline field feedback | A visitor leaves an invalid field or submits an invalid form and receives the browser's validation message beside the field. | HTML validates fields but cannot place the validation message into the shared inline error element or focus the first invalid field after native submit blocking. |
-| Preferences language selector enhancement | A visitor changes the language select on `/server/preferences` and the form submits immediately. | HTML has no native submit-on-select-change behavior; the regular submit button remains available without JavaScript. |
-| API documentation viewers | A visitor opens an operation in the OpenAPI viewer or submits a GraphQL query and sees the response. | The viewer must fetch the OpenAPI schema and issue a user-triggered GraphQL request, then render the result in the current page. |
-| Announcement dismissal enhancement | A visitor dismisses a site announcement without leaving the current page. | The browser must submit the server-owned POST form in the background and remove the server-confirmed banner from the current document; the ordinary form redirect remains the no-JavaScript path. |
-| Health-page auto-refresh | A visitor can pause or resume the health page's 30-second refresh; visitors who prefer reduced motion start paused. | A timed refresh needs browser-side countdown and pause controls; the same-URL Refresh link remains available without JavaScript. |
+| Feature | File | Page or component | User action | Why HTML and CSS cannot provide it |
+|---------|------|------------------|-------------|------------------------------------|
+| Live server-build detection and safe reload | `static/js/app.js` | All pages | A visitor keeps the page open while the server updates; the page reports connectivity or a new build and reloads only when the visitor accepts or has no unsaved form. | Detecting network recovery, polling the build stamp, preserving dirty-form state, and coordinating a reload with a waiting service worker require browser APIs and request handling. |
+| Create-form feedback | `static/js/app.js` | Create page | A visitor selects paste options and receives immediate link-mode feedback while editing. | The hint depends on the live values of multiple form fields; the server-rendered form remains fully usable without it. |
+| Paste-editor Tab indentation | `static/js/app.js` | Create page | A visitor presses Tab inside the paste-content editor to insert indentation. | A textarea cannot insert text at its current selection while preserving the caret without a browser event handler. |
+| Accessible inline field feedback | `static/js/app.js` | Pages with forms | A visitor leaves an invalid field or submits an invalid form and receives the browser's validation message beside the field. | HTML validates fields but cannot place the validation message into the shared inline error element or focus the first invalid field after native submit blocking. |
+| Preferences language selector enhancement | `static/js/app.js` | Preferences page | A visitor changes the language select on `/server/preferences` and the form submits immediately. | HTML has no native submit-on-select-change behavior; the regular submit button remains available without JavaScript. |
+| API documentation viewers | `static/js/docs-swagger.js`, `static/js/docs-graphql.js` | OpenAPI and GraphQL documentation pages | A visitor opens an operation in the OpenAPI viewer or submits a GraphQL query and sees the response. | The viewer must fetch the OpenAPI schema and issue a user-triggered GraphQL request, then render the result in the current page. |
+| Announcement dismissal enhancement | `static/js/app.js` | Pages with site announcements | A visitor dismisses a site announcement without leaving the current page. | The browser must submit the server-owned POST form in the background and remove the server-confirmed banner from the current document; the ordinary form redirect remains the no-JavaScript path. |
+| Health-page auto-refresh | `static/js/pages/healthz.js` | Health page (`/server/healthz`) | A visitor can pause or resume the health page's 30-second refresh; visitors who prefer reduced motion start paused. | A timed refresh needs browser-side countdown and pause controls; the same-URL Refresh link remains available without JavaScript. |

@@ -10,6 +10,7 @@
 - Return the request ID in `X-Request-ID` only; JSON error envelopes never contain a request-ID field, and log entries carry the same ID.
 - ALWAYS keep project API routes in IDEA.md `### API routes` and project page/form actions in `### Page routes`; one method/path belongs in exactly one inventory.
 - ALWAYS match both IDEA.md route inventories with the template routes in AI.md and the registered handlers.
+- Build an IDEA.md-only route only when IDEA.md supplies its full contract (method/path, auth, fields/limits, response/status, persistence, failure behavior, and audit event); otherwise omit it and record the missing contract in TODO.AI.md.
 - Parse the methoded AI.md route tables by their column headers; do not infer routes from prose or methodless tables.
 - ALWAYS apply specified content negotiation, status codes, error shapes, CORS, and auth behavior.
 - Keep public endpoints public only where specified; enforce ownership/operator token rules on protected actions.

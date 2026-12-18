@@ -9,6 +9,7 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS embed templates, CSS, JS, images, fonts, and shipped locale assets.
 - ALWAYS support the exact server CLI flags, commands, output streams, exit codes, and NO_COLOR behavior in PART 8.
+- The client has one canonical `--format` flag with `json`, `table`, and `plain`; `--output` is reserved for server maintenance export file paths, and the client prints no startup banner.
 - The server maintenance command set is exactly `backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help`; do not expose removed maintenance shortcuts.
 - Never create or check server PID files on Windows or inside application containers; Windows uses the SCM and containers use runtime supervision.
 - ALWAYS build static binaries for the required eight OS/architecture targets.

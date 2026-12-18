@@ -5,7 +5,7 @@
 ## CRITICAL - NEVER DO
 - NEVER render user-controlled content as executable HTML or Markdown.
 - NEVER rely on JavaScript for core workflows; all features must work without it.
-- NEVER add JavaScript outside the closed PART 16 list and IDEA.md project inventory; do not write consent state, load translations, build markup with `innerHTML`, or exceed the 1,500-line `app.js` budget.
+- NEVER add JavaScript outside the permitted shared helpers, page-specific files, API-tool files, and IDEA.md project inventory; do not write consent state, load translations, build markup with `innerHTML`, or exceed the 1,500-line `app.js` budget.
 - ALWAYS use server-rendered Go templates, mobile-first responsive layouts, semantic HTML, and WCAG 2.1 AA practices.
 
 ## CRITICAL - ALWAYS DO
@@ -22,6 +22,8 @@
 - No public-origin fallback may produce an absolute URL with an empty host; ordinary page links fall back to the bare path.
 - Preserve mounted-base-path correctness for links, assets, forms, and the PWA.
 - Use `docs-{tool}.js` only for the documented API-tool startup exception; keep templates, tokens, and user-facing behavior aligned with IDEA.md.
+- Page and component scripts must use the documented `page-{name}.js` and `component-{name}.js` names, stay under the static JavaScript directory, and load only on pages that need them; they remain progressive enhancements.
+- The application display name comes from IDEA.md `app_name` and is the default for `branding.title`; do not substitute the lowercase project slug when a display name is supplied.
 
 ## KEY RULES SUMMARY
 - Use the CSS architecture and component conventions in PART 16.

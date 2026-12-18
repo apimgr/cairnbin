@@ -71,7 +71,7 @@ Every-start variables override files and are never stored. Init-only variables a
 | Init-only variable | Seeds |
 |--------------------|-------|
 | `APPLICATION_NAME`, `APPLICATION_TAGLINE` | `branding.title`, `branding.tagline` |
-| `DB_TYPE`, `DB_HOST`, `DB_TOKEN`, `DATABASE_URL` | Saved database connection (`DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`) |
+| `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_TOKEN`, `DATABASE_URL` | Saved database connection (`DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`; credentials are stored in `secrets.yml`) |
 | `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | Saved cache connection |
 | `I2P_ENABLED` | `i2p.enabled` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS`, `SMTP_PASSWORD`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | SMTP settings; password goes to `secrets.yml` |
@@ -238,12 +238,21 @@ Other settings hot-reload after a configuration file change.
 | `db.cache.path` | `string` | &#96;{data_dir}/db/cache.db&#96; | Yes | Local SQLite mirror file kept beside a remote primary database |
 | `db.cache.sync_interval` | `string` | &#96;30s&#96; | Yes | How often the mirror pulls changes from the remote |
 | `db.driver` | `string` | &#96;sqlite&#96; | Yes | `sqlite`, `libsql`, `postgres`, `mysql` (`mariadb`) or `mssql`; empty keeps the SQLite default (MongoDB is only a project-specific block, never `db.driver`) |
+| `db.host` | `string` | &#96;localhost&#96; | Yes | Remote database host or IP; SQLite uses `db.url` |
+| `db.name` | `string` | &#96;{project_name}&#96; | Yes | Remote database name |
+| `db.password` | `string` | &#96;""&#96; | Yes | Remote database password (secret, kept in `secrets.yml`) |
+| `db.port` | `int` | &#96;""&#96; | Yes | Remote database port; empty uses the driver default |
+| `db.sslmode` | `string` | &#96;""&#96; | Yes | `disable`, `prefer`, `require`, `verify-ca` or `verify-full`; empty enables TLS only when requested by the connection string |
+| `db.ssl_ca` | `string` | &#96;""&#96; | Yes | Private CA certificate path under `{config_dir}/ssl/` |
+| `db.ssl_cert` | `string` | &#96;""&#96; | Yes | Client certificate path under `{config_dir}/ssl/` (mutual TLS) |
+| `db.ssl_key` | `string` | &#96;""&#96; | Yes | Client key path under `{config_dir}/ssl/` (mutual TLS) |
+| `db.token` | `string` | &#96;""&#96; | Yes | libSQL auth token (secret, kept in `secrets.yml`; "Secrets File") |
+| `db.username` | `string` | &#96;{project_name}&#96; | Yes | Remote database user |
+| `db.url` | `string` | &#96;""&#96; | Yes | Full database connection string; credentials are stored in `secrets.yml`; empty uses SQLite at `{db_dir}/server.db` |
 | `db.pool.max_idle` | `int` | &#96;5&#96; | Yes | Max idle connections |
 | `db.pool.max_idle_time` | `string` | &#96;1m&#96; | Yes | Max idle time before close |
 | `db.pool.max_lifetime` | `string` | &#96;5m&#96; | Yes | Max connection lifetime |
 | `db.pool.max_open` | `int` | &#96;25&#96; | Yes | Max open connections |
-| `db.token` | `string` | &#96;""&#96; | Yes | libSQL auth token (secret, kept in `secrets.yml`; "Secrets File") |
-| `db.url` | `string` | &#96;""&#96; | Yes | Full connection URL; empty uses SQLite at `{db_dir}/server.db`; when set it wins over host, port, name, username and password; `${DATABASE_URL}` ties it to the environment |
 | `debug.block_profile_rate` | `int` | &#96;1&#96; | No | Block profile rate (0 = off) |
 | `debug.log_bodies` | `bool` | &#96;false&#96; | No | Log request and response bodies in debug mode |
 | `debug.log_cache` | `bool` | &#96;true&#96; | No | Log cache operations in debug mode |
@@ -792,9 +801,9 @@ is skipped (with a `backup.skipped_disk_full` audit event) when free
 space is less than 2x the last backup size or disk usage exceeds
 `maintenance.cleanup.disk_threshold` (default 90%).
 
-`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. It stores a local SQLite database as `server.db`; with libSQL/Turso, it stores the always-on local mirror snapshot as `server.db`. The remote database itself is never copied; the backup logs one informational line naming its driver. `app_secrets.json` contains the application-secret rows needed to restore cryptographic state even when no database snapshot is included. On restore, `server.db` seeds a remote database only if every remote table is empty; populated remote data is left untouched, while the exported app-secret rows are restored. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target installation's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
+`--maintenance backup` archives `server.yml`, `server.d/`, `secrets.yml`, `assets/`, `template/`, and `theme/`. With SQLite, it stores the local database as `server.db`. With any remote driver (libSQL/Turso, PostgreSQL, MySQL/MariaDB, or MSSQL), the remote database and its derived local SQLite mirror are not copied; the backup records the normalized driver as `source_driver` and exports application-secret rows to `app_secrets.json`. On restore to a remote database, those rows are applied only when its application-secret rows are absent, and existing remote data is left untouched. A SQLite backup may seed an empty remote database; `source_driver` only controls this seeding decision and never skips validation. The archived copy of `secrets.yml` has `server.token` blanked; restore preserves the target installation's token or generates and prints one if none exists. The source file is unchanged. Add `--include-ssl` for the full `{config_dir}/ssl/` directory and `--include-data` for `{data_dir}/` (excluding `db/` and the backup directory).
 
-The individual files referenced by `cache.tls_ca`, `cache.tls_cert`, and `cache.tls_key` are always included from `{config_dir}/ssl/`, whether or not `--include-ssl` is set. When `ssl.cert` or `ssl.key` points outside that directory, only the referenced file is included under `ssl-external/`; restore places it in `{config_dir}/ssl/external/`, keeps the key owner-only, and rewrites the restored setting to that path. Files inside `{config_dir}/ssl/` are covered by `--include-ssl` instead.
+The individual files referenced by `db.ssl_ca`, `db.ssl_cert`, `db.ssl_key`, `cache.tls_ca`, `cache.tls_cert`, `cache.tls_key`, and the syslog TLS file keys are always included from `{config_dir}/ssl/`, whether or not `--include-ssl` is set. When `ssl.cert` or `ssl.key` points outside that directory, only the referenced file is included under `ssl-external/`; restore places it in `{config_dir}/ssl/external/`, keeps the key owner-only, and rewrites the restored setting to that path. Files inside `{config_dir}/ssl/` are covered by `--include-ssl` instead.
 
 Encrypted archives use the authenticated `BKUP1` header: it records the salt,
 Argon2id memory/iteration/parallelism values as big-endian 32-bit integers,
@@ -902,9 +911,11 @@ remain empty rather than substituting `localhost`.
 
 | Variable | Description |
 |----------|-------------|
-| `DB_TYPE` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`) |
+| `DB_TYPE` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`, `postgres`, `mysql`, `mssql`; see aliases below) |
 | `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE`; `DB_TYPE` wins when both are set |
 | `DB_HOST` | First-run database host or SQLite file path when `DATABASE_URL` is unset |
+| `DB_PORT`, `DB_NAME`, `DB_USER` | First-run remote database port, name, and username |
+| `DB_PASSWORD` | First-run database password, stored in `secrets.yml` |
 | `DB_TOKEN` | First-run libSQL token, stored in `secrets.yml` |
 | `DATABASE_URL` | First-run database connection string; its scheme selects the driver |
 | `CACHE_URL` | First-run cache connection string; its scheme selects the type |

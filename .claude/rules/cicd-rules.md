@@ -11,6 +11,7 @@
 - ALWAYS run secret scanning and language vulnerability scanning; critical/high findings fail builds.
 - ALWAYS pin actions by full SHA and use Renovate for dependency updates.
 - ALWAYS verify the real provider CI run after a push and fix failures before completion.
+- Wait for provider CI with one bounded, rate-limit-safe wait; do not poll status APIs in a tight loop.
 - Go workflows use casjaysdev/go:latest directly without build-image preflight or build-toolchain workflow.
 - Tagged releases include SHA-256 and SHA-512 manifests covering every other asset, release notes for the actual change set, and a machine-readable SBOM; never fake signatures or attestations.
 - Each provider's blocking gates must match actual project tests and build outputs; image scans inspect the image built in that same pipeline.

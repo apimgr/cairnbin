@@ -37,7 +37,7 @@ src/
   client/           — CLI, TUI, GUI, and client setup
   common/           — shared i18n, HTTP, URL, theme, terminal, and display code
   config/           — configuration parsing, defaults, and migration
-  database/         — SQLite and libSQL storage
+  database/         — SQLite and remote SQL storage (libSQL, PostgreSQL, MySQL/MariaDB, MSSQL)
   data/             — embedded reference data
   handler/          — reusable HTTP handlers
   model/            — shared data models
@@ -96,6 +96,18 @@ make test
 
 Go build and test commands run inside the project Docker toolchain image;
 use the Makefile targets instead of running `go` directly on the local machine.
+
+## OpenAPI and GraphQL snapshots
+
+`src/swagger/openapi.json` and `src/graphql/schema.graphql` are committed source
+snapshots embedded in the binaries. Builds, tests, and CI generate candidates
+under the project temporary root and compare them with the snapshots; they do
+not rewrite the checkout. After an intentional API contract change, run
+`scripts/update-api-snapshots.sh` inside the `casjaysdev/go:latest` toolchain
+container, then review and commit both generated files with the API change.
+The update script writes candidates to the project temporary root before
+promoting them; `scripts/check-api-snapshots.sh` performs the read-only drift
+check used by the build and provider workflows.
 
 ## Scheduler Tasks
 

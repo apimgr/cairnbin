@@ -16,6 +16,7 @@
 - Cache metadata is warmed at startup and after configuration, blocklist, or GeoIP refreshes with the exact PART 9 keys and TTLs; never cache private rule contents.
 - Use canonical `metrics.root.enabled` for the metrics root alias and canonical service auth keys (`metrics.allow_unauthenticated`, `metrics.{prometheus,grafana,loki}.token`).
 - Keep scheduled backup/update/GeoIP/CVE tasks and CLI maintenance behavior aligned with their PARTs.
+- Run the built-in `cookie_key_rotation` task daily; rotate the signing key when its stored age reaches 90 days, retaining the previous key for the documented seven-day verification window.
 - When no public origin resolves, do not send email containing absolute links; log one warning. OAuth sign-in for the affected provider is unavailable with an admin notice, while the server continues starting.
 - Test every hard-coded remote source URL before release with HEAD and ranged GET fallback; fail on 404/410 and explicitly report no-network skips.
 - At runtime, 404/410 is permanent: retain last-good data, report source health (blocklists remain fail-open degraded), and emit one logger WARN per source per day. Timeouts, 5xx and 429 remain transient.

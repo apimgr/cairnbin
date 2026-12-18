@@ -7,10 +7,12 @@
 - NEVER purge data during uninstall without interactive confirmation.
 - ALWAYS use platform-native service definitions for systemd, launchd, and Windows SCM.
 - Prefer a dedicated service account and privilege drop whenever supported; permanent root is allowed only for the documented product exception.
+- On Unix, create a lowercase `{internal_name}` service account with matching UID/GID in the documented safe range; reuse only a compatible system account and fail rather than taking over a human account.
 
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep lifecycle commands and service templates consistent across supported platforms.
 - Keep privilege escalation explicit and report failures with actionable errors.
+- Detect runit, s6, systemd, OpenRC, and SysVinit in the exact precedence defined by PART 23; never misclassify OpenRC as SysVinit.
 
 ## KEY RULES SUMMARY
 - Service management must not run implicitly during ordinary startup.

@@ -11,6 +11,8 @@
 - ALWAYS follow the per-setting precedence and reload behavior specified in PART 5; do not assume a universal override order.
 - ALWAYS validate configuration and apply documented sane defaults for invalid values.
 - ALWAYS use exact documented server.* configuration keys and environment variable names.
+- Use `app_name` from IDEA.md as the display-name default for `branding.title`; `project_name` is the fallback only when `app_name` is absent.
+- Database drivers are SQLite, libSQL/Turso, PostgreSQL, MySQL/MariaDB, and MSSQL. Connection values from `DATABASE_URL` or `DB_*` seed files only on first run; credentials are kept in `secrets.yml`, and database TLS files resolve under `config_dir/ssl/`.
 - Metrics auth uses `metrics.allow_unauthenticated` and service tokens at `metrics.prometheus.token`, `metrics.grafana.token`, and `metrics.loki.token`; legacy `metrics.auth.*` keys migrate without overriding canonical values.
 - Keep canonical `server.yml`, `server.d/` drop-ins, and `secrets.yml` permissions at the PART 5 values; secrets remain encrypted at rest and unavailable through APIs.
 - Filesystem directory flags preserve absolute paths and use `SafeDirPath`; URL prefixes and resource names use their separate validation contracts.
