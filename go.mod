@@ -12,7 +12,7 @@ require (
 	github.com/chromedp/chromedp v0.15.1
 	github.com/cretz/bine v0.2.0
 	github.com/go-acme/lego/v4 v4.35.2
-	github.com/go-chi/chi/v5 v5.0.11
+	github.com/go-chi/chi/v5 v5.3.0
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/gogpu/gg v0.52.3
 	github.com/gogpu/gogpu v0.53.0
