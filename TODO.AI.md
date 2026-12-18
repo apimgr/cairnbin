@@ -1,5 +1,5 @@
 # Remaining work
 
-- [ ] RTD not configured: create the ReadTheDocs project and repository
-  integration from the RTD dashboard when the project owner sets up RTD. This
-  is an owner follow-up; it is not a build or test gate (AI.md PART 29).
+- [ ] docs host not configured: enable GitHub Pages in repository settings and
+  set `DOCS_PAGES=true`, or create the Read the Docs project and repository
+  integration. This is an owner follow-up, not a build or test gate (AI.md PART 29).
