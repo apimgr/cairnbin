@@ -369,6 +369,26 @@ Interactive API docs (Swagger UI) at `https://pste.us/server/docs/swagger`. The 
 
 Endpoint: `https://pste.us/api/v1/server/graphql` (unversioned alias: `https://pste.us/api/graphql`). Interactive GraphiQL UI: `https://pste.us/server/docs/graphql`.
 
+GraphQL is a public, read-only view of the eligible GET routes. It never accepts
+owner, operator, or service credentials. A REST failure returns a GraphQL error
+with the REST error code and HTTP status in `extensions`; a REST redirect is
+reported as an error and is not followed. Public responses use
+`Cache-Control: public, max-age=60`.
+
+| Query field | REST GET | Result |
+|-------------|----------|--------|
+| `api`, `apiV1` | `/api`, `/api/v1` | API discovery metadata |
+| `autodiscover` | `/api/autodiscover` | Client discovery metadata |
+| `homepage` | `/api/v1/homepage` | Localized homepage content model |
+| `pastes` | `/api/v1/pastes` | Public paste list; pagination and search arguments are available |
+| `paste`, `pasteRaw` | `/api/v1/pastes/{id}`, `/api/v1/pastes/{id}/raw` | Paste data or literal content; link reads from `paste` return a redirect error |
+| `health` | `/api/v1/server/healthz` | Health payload; dynamic `checks` and `stats` are key-sorted entry lists |
+| `serverVersion` | `/api/v1/server/version` | Version and build metadata |
+| `apiV1ServerAbout`, `apiV1ServerDpo`, `apiV1ServerHelp`, `apiV1ServerHelpMcp`, `apiV1ServerPrivacy`, `apiV1ServerSecurity`, `apiV1ServerSecurityPolicy`, `apiV1ServerSecurityThanks`, `apiV1ServerTerms` | Corresponding `/api/v1/server/*` GET routes | Public server information and documentation data |
+
+The complete typed schema is generated from the route annotations and is
+available in the repository at `src/graphql/schema.graphql`.
+
 ```graphql
 # Get a paste
 query {
@@ -377,7 +397,7 @@ query {
     title
     content
     language
-    views
+    viewCount
     createdAt
   }
 }

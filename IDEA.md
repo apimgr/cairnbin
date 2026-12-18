@@ -59,7 +59,7 @@ tagline: Selected route compatibility for pastebin.com, MicroBin, Lenpaste, Stik
 - Two-tier operator token: the server operator token allows deleting any paste unconditionally and is stored in `secrets.yml`
 - i18n: 8 supported locales (en, es, fr, de, it, zh, ar, ja); automatic language selection via `Accept-Language` header; RTL layout for Arabic (`dir="rtl"` on `<html>`); fallback to English when locale unknown
 - Tor hidden service: auto-enabled when the `tor` binary is present; the site is reachable at a persistent v3 `.onion` address; non-fatal when Tor is absent — see PART 31.1 for HOW
-- I2P eepsite: enabled by the computed default in containers and disabled elsewhere; `server.i2p.enabled`, `I2P_ENABLED`, or `--i2p` explicitly overrides that default. When active and a provider is available the site is reachable at a persistent `.b32.i2p` address; startup is asynchronous and provider failure never stops clearnet — see PART 31.2 for HOW
+- I2P eepsite: enabled by the computed default in application containers and disabled elsewhere; the canonical setting is `i2p.enabled`, with `I2P_ENABLED` used only to seed it on first run. When active and a provider is available the site is reachable at a persistent `.b32.i2p` address; provider failure never stops clearnet — see PART 31.2 for HOW
 - GeoIP: always-on local ASN, country, and city classification with optional request-country and operator-authored content restrictions; missing data fails open — see PART 19 for HOW
 - Internal metrics: Prometheus exposition (`cairnbin_` namespace), Grafana dashboard JSON, and read-only Loki delivery status; bearer-token protected and never exposed publicly — see PART 20 for HOW
 - Built-in task scheduler (no external cron): the PART 18 mandated task set plus a project-specific `expire-pastes` task that removes expired and burned pastes
@@ -351,45 +351,45 @@ Compat endpoints are the one place where concrete paths, field names, status cod
 
 The routes below are the Cairnbin paste API and the external wire-compatible API surface. `{api_version}` resolves to `v1`. Compatibility routes retain their protocol-specific authentication and response formats.
 
-| Method | Path | Authentication | Purpose; request and response summary |
-|--------|------|----------------|---------------------------------------|
-| GET | `/api` | None | API discovery summary; returns service name, version, and API base URL. |
-| GET | `/api/{api_version}` | None | Versioned API discovery summary; returns the same service metadata for the selected API version. |
-| GET | `/api/{api_version}/pastes` | None; `scope=owned` requires owner Bearer token | List recent public pastes or the authenticated owner's non-expired pastes; accepts pagination, search, type, sort, order, and scope query parameters; returns paste records and pagination metadata. |
-| POST | `/api/{api_version}/pastes` | None; optional owner Bearer token links the paste to that owner | Create a paste from JSON or multipart input; returns the paste record and owner token. |
-| GET | `/api/{api_version}/pastes/{id}` | None for public pastes; owner Bearer token for owned unlisted pastes | Retrieve one paste as JSON; returns its public fields and content. |
-| DELETE | `/api/{api_version}/pastes/{id}` | Paste owner token or operator Bearer token | Delete a paste before expiry; returns the deletion result. |
-| GET | `/api/{api_version}/pastes/{id}/raw` | None | Retrieve literal paste content; returns raw bytes and the detected content type. |
-| GET | `/api/{api_version}/cli/binaries/{filename}` | None by default; optional operator Bearer token | Stream the published CLI binary for the requested platform. |
-| GET | `/api/{api_version}/server/auth/check` | Bearer token | Identify whether a presented token is an operator or owner token without returning the token or updating its activity; returns the token class. |
-| GET | `/api/{api_version}/server/contact` | None | Return public contact-form metadata and available verification options. |
-| POST | `/api/{api_version}/server/contact` | None; anti-spam verification may be required by configuration | Submit a contact message; returns the submission result without exposing operator-only contact data. |
-| POST | `/api/{api_version}/server/reports/{name}` | None | Submit a named security or abuse report; accepts the report fields and returns an acknowledgement. |
-| POST | `/api/api_post.php` | Pastebin protocol fields; no account required | Create a paste using the pastebin.com public API form fields; returns the pastebin-compatible URL or error response. |
-| GET | `/api/api_raw.php` | None | Retrieve a paste using pastebin.com API query fields; returns raw paste text or the protocol error response. |
-| POST | `/api/api_login.php` | None | Pastebin-compatible login stub; returns the anonymous protocol response. |
-| POST | `/upload` | None; compatibility delete token is returned | Exact method/path selector for a MicroBin-compatible multipart upload; returns HTTP 302 to `/upload/{id}`. Program requests use this declared compatibility route; browser requests use normal frontend handling. |
-| POST | `/api/v1/new` | None | Create a Lenpaste-compatible paste from the target fields and return `id`, `createTime`, and `deleteTime`. |
-| GET | `/api/v1/get` | None | Retrieve the Lenpaste paste record by query ID; supports the target `openOneUse` behavior. |
-| GET | `/api/v1/getServerInfo` | None | Return the Lenpaste-compatible server information JSON. |
-| POST | `/api/v1/pasta` | None; compat delete token is returned for deletion | Create a MicroBin-compatible paste from JSON, form, or multipart input; returns the protocol response. This fixed target path does not move with Cairnbin's configured API version. |
-| GET | `/api/v1/pasta` | None | List pastes using the MicroBin-compatible response format selected by `Accept`. |
-| GET | `/api/v1/pasta/{id}` | None | Retrieve a MicroBin-compatible paste using the response format selected by `Accept`. |
-| DELETE | `/api/v1/pasta/{id}` | Compat delete token | Delete a MicroBin-compatible paste; returns the protocol result. |
-| POST | `/api/create` | None; supplied `apikey` is ignored | Create a stikked-compatible paste from form fields; returns a view URL or `Error: <message>`, newline-terminated with `application/json; charset=utf-8`. |
-| GET | `/api/paste/{id}` | None | Unsupported; returns Cairnbin's normal API not-found response because the target response includes deployment-specific fields, rendered content and reply metadata absent from the shared paste model. |
-| GET | `/view/raw/{id}` | None | Retrieve literal content using the stikked-compatible raw route. |
-| POST | `/documents` | None | Create a hastebin-compatible paste from a raw body or multipart `data` field; accepts empty content and returns a 10-character JSON key. |
-| GET | `/documents/{id}` | None | Retrieve a hastebin-compatible paste by key; returns JSON content and key. |
-| HEAD | `/documents/{id}` | None | Return the Haste-compatible document headers without a response body. |
-| GET | `/raw/{id}` | None | Return literal content through the compatibility raw route shared by Pastebin, MicroBin, Haste and curl-upload clients; see the collision table for target-specific error-shape limits. |
-| POST | `/api/v2/` | None | Create a paste from the documented fields; returns HTTP 201 and the URL in both `Location` and the response body. |
-| DELETE | `/api/delete/{id}` | None | Unsupported: requires dpaste account authentication and ownership; returns Cairnbin's normal API not-found response. |
-| GET | `/api/item_detail/{id}` | None | Get public paste metadata in dpaste's keyed JSON format. |
-| GET | `/api/user_items/{user_id}` | None | Unsupported: requires dpaste user accounts; returns Cairnbin's normal API not-found response. |
-| GET | `/api/user_items_detail/{user_id}` | None | Unsupported: requires dpaste user accounts; returns Cairnbin's normal API not-found response. |
-| POST | `/` | None | Dispatch curl-upload compatibility requests by multipart `file`, form `sprunge`, or form `f:1`; returns a raw-content URL and the 0x0.st token header when applicable. |
-| TCP | `:9999` | None | Accept a raw TCP stream, store it as a paste after the client half-closes, and return the paste URL followed by a newline. |
+| Method | Path | Authentication | Purpose; request and response summary | GraphQL field |
+|--------|------|----------------|-------------------------------------- |----------------|
+| GET | `/api` | None | API discovery summary; returns service metadata, endpoint maps, and examples.  api |
+| GET | `/api/{api_version}` | None | Versioned API discovery summary; returns the same service metadata for the selected API version.  apiV1 |
+| GET | `/api/{api_version}/pastes` | None; `scope=owned` requires owner Bearer token | List recent public pastes or the authenticated owner's non-expired pastes; accepts pagination, search, type, sort, order, and scope query parameters; returns paste records and pagination metadata.  pastes |
+| POST | `/api/{api_version}/pastes` | None; optional owner Bearer token links the paste to that owner | Create a paste from JSON or multipart input; returns the paste record and owner token.  - |
+| GET | `/api/{api_version}/pastes/{id}` | None for public pastes; owner Bearer token for owned unlisted pastes | Retrieve one paste as JSON; returns its public fields and content.  paste |
+| DELETE | `/api/{api_version}/pastes/{id}` | Paste owner token or operator Bearer token | Delete a paste before expiry; returns the deletion result.  - |
+| GET | `/api/{api_version}/pastes/{id}/raw` | None | Retrieve literal paste content; returns raw bytes and the detected content type.  pasteRaw |
+| GET | `/api/{api_version}/cli/binaries/{filename}` | None by default; optional operator Bearer token | Stream the published CLI binary for the requested platform.  - (Binary) |
+| GET | `/api/{api_version}/server/auth/check` | Bearer token | Identify whether a presented token is an operator or owner token without returning the token or updating its activity; returns the token class.  - (Authenticated) |
+| GET | `/api/{api_version}/server/contact` | None | Return public contact-form metadata and available verification options.  - (Stateful) |
+| POST | `/api/{api_version}/server/contact` | None; anti-spam verification may be required by configuration | Submit a contact message; returns the submission result without exposing operator-only contact data.  - |
+| POST | `/api/{api_version}/server/reports/{name}` | None | Submit a named security or abuse report; accepts the report fields and returns an acknowledgement.  - |
+| POST | `/api/api_post.php` | Pastebin protocol fields; no account required | Create a paste using the pastebin.com public API form fields; returns the pastebin-compatible URL or error response.  - |
+| GET | `/api/api_raw.php` | None | Retrieve a paste using pastebin.com API query fields; returns raw paste text or the protocol error response.  - (Compatibility) |
+| POST | `/api/api_login.php` | None | Pastebin-compatible login stub; returns the anonymous protocol response.  - |
+| POST | `/upload` | None; compatibility delete token is returned | Exact method/path selector for a MicroBin-compatible multipart upload; returns HTTP 302 to `/upload/{id}`. Program requests use this declared compatibility route; browser requests use normal frontend handling.  - |
+| POST | `/api/v1/new` | None | Create a Lenpaste-compatible paste from the target fields and return `id`, `createTime`, and `deleteTime`.  - |
+| GET | `/api/v1/get` | None | Retrieve the Lenpaste paste record by query ID; supports the target `openOneUse` behavior.  - (Compatibility) |
+| GET | `/api/v1/getServerInfo` | None | Return the Lenpaste-compatible server information JSON.  - (Compatibility) |
+| POST | `/api/v1/pasta` | None; compat delete token is returned for deletion | Create a MicroBin-compatible paste from JSON, form, or multipart input; returns the protocol response. This fixed target path does not move with Cairnbin's configured API version.  - |
+| GET | `/api/v1/pasta` | None | List pastes using the MicroBin-compatible response format selected by `Accept`.  - (Compatibility) |
+| GET | `/api/v1/pasta/{id}` | None | Retrieve a MicroBin-compatible paste using the response format selected by `Accept`.  - (Compatibility) |
+| DELETE | `/api/v1/pasta/{id}` | Compat delete token | Delete a MicroBin-compatible paste; returns the protocol result.  - |
+| POST | `/api/create` | None; supplied `apikey` is ignored | Create a stikked-compatible paste from form fields; returns a view URL or `Error: <message>`, newline-terminated with `application/json; charset=utf-8`.  - |
+| GET | `/api/paste/{id}` | None | Unsupported; returns Cairnbin's normal API not-found response because the target response includes deployment-specific fields, rendered content and reply metadata absent from the shared paste model.  - (Compatibility) |
+| GET | `/view/raw/{id}` | None | Retrieve literal content using the stikked-compatible raw route.  - (Compatibility) |
+| POST | `/documents` | None | Create a hastebin-compatible paste from a raw body or multipart `data` field; accepts empty content and returns a 10-character JSON key.  - |
+| GET | `/documents/{id}` | None | Retrieve a hastebin-compatible paste by key; returns JSON content and key.  - (Compatibility) |
+| HEAD | `/documents/{id}` | None | Return the Haste-compatible document headers without a response body.  - |
+| GET | `/raw/{id}` | None | Return literal content through the compatibility raw route shared by Pastebin, MicroBin, Haste and curl-upload clients; see the collision table for target-specific error-shape limits.  - (Compatibility) |
+| POST | `/api/v2/` | None | Create a paste from the documented fields; returns HTTP 201 and the URL in both `Location` and the response body.  - |
+| DELETE | `/api/delete/{id}` | None | Unsupported: requires dpaste account authentication and ownership; returns Cairnbin's normal API not-found response.  - |
+| GET | `/api/item_detail/{id}` | None | Get public paste metadata in dpaste's keyed JSON format.  - (Compatibility) |
+| GET | `/api/user_items/{user_id}` | None | Unsupported: requires dpaste user accounts; returns Cairnbin's normal API not-found response.  - (Compatibility) |
+| GET | `/api/user_items_detail/{user_id}` | None | Unsupported: requires dpaste user accounts; returns Cairnbin's normal API not-found response.  - (Compatibility) |
+| POST | `/` | None | Dispatch curl-upload compatibility requests by multipart `file`, form `sprunge`, or form `f:1`; returns a raw-content URL and the 0x0.st token header when applicable.  - |
+| TCP | `:9999` | None | Accept a raw TCP stream, store it as a paste after the client half-closes, and return the paste URL followed by a newline.  - |
 
 The legacy owner-token browser name remains usable during the configured cookie lifetime after startup so existing visitors can move to the current name without losing paste ownership.
 ### Page routes
@@ -487,7 +487,7 @@ Yes. Rate limiting is always on: anonymous requests use per-IP counters, valid B
 Yes, when the `tor` binary is present the server auto-enables a persistent `.onion` hidden service address, shown on `/server/help`. `/api/autodiscover` includes it only when `server.tor.expose: true` (default false).
 
 **Can I access it over I2P?**
-In containers by default, and elsewhere only when the operator opts in (`server.i2p.enabled` / `I2P_ENABLED` / `--i2p`). When enabled and a provider (i2pd or a local SAM bridge) is available, a persistent `.b32.i2p` eepsite address is shown on `/server/help`. `/api/autodiscover` includes it only when `server.i2p.expose: true` (default false).
+In application containers by default, and elsewhere only when the operator opts in through `i2p.enabled`. `I2P_ENABLED` seeds that setting only on first run. When enabled and a provider (i2pd or a local SAM bridge) is available, a persistent `.b32.i2p` eepsite address is shown on `/server/help`. `/api/autodiscover` includes it only when `i2p.expose: true` (default false).
 
 ### Roles & permissions
 
