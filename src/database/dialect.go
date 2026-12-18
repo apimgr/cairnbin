@@ -112,6 +112,7 @@ var insertUpsert = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+([a-zA-Z0-9_]+)\
 var insertDoNothing = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+([a-zA-Z0-9_]+)\s*\((.*?)\)\s*VALUES\s*\((.*?)\)\s*ON\s+CONFLICT\s*\((.*?)\)\s*DO\s+NOTHING\s*$`)
 var strftimeColumn = regexp.MustCompile(`(?i)strftime\('%s',\s*([a-zA-Z_][a-zA-Z0-9_]*)\)`)
 var sqliteTypeofText = regexp.MustCompile(`(?i)typeof\(([a-zA-Z_][a-zA-Z0-9_]*)\)\s*=\s*'text'`)
+var mysqlTextDefault = regexp.MustCompile(`(?i)\bTEXT(\s+NOT NULL)?\s+DEFAULT\s+('(?:''|[^'])*')`)
 var textTypeDeclaration = regexp.MustCompile(`(?i)^(?:NOT\b|PRIMARY\b|UNIQUE\b|DEFAULT\b|,|\)|$)`)
 var mysqlBoundedTextColumn = regexp.MustCompile(`(?i)\b(id|owner_id|public_id|token_hash|token_prefix|token_suffix|resource_type|resource_id|tracking_id|nonce|key|task_id|ip|actor_ip|filename|fingerprint|name|target_type|target_id|category|status)\s+TEXT\b`)
 var mssqlBoundedTextColumn = regexp.MustCompile(`(?i)\b(id|owner_id|public_id|token_hash|token_prefix|token_suffix|tracking_id|nonce|key|task_id|ip|actor_ip|filename|fingerprint|category|status)\s+NVARCHAR\(MAX\)`)
@@ -151,6 +152,9 @@ func adaptSchemaStatement(statement, driver string) string {
 		}
 		if match := createIndex.FindStringSubmatch(statement); match != nil {
 			unique := strings.TrimSpace(match[1])
+			if unique != "" {
+				unique += " "
+			}
 			index, table := databaseObjectName(match[2], driver), databaseObjectName(match[3], driver)
 			return fmt.Sprintf("IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'%s' AND object_id = OBJECT_ID(N'dbo.%s')) CREATE %sINDEX %s ON %s%s", index, table, unique, index, table, match[4])
 		}
@@ -209,10 +213,10 @@ func adaptSQLDialect(query, driver string) string {
 		query = strings.ReplaceAll(query, "strftime('%s','now')", "EXTRACT(EPOCH FROM NOW())::bigint")
 	case "mysql":
 		query = strings.ReplaceAll(query, `ESCAPE '\'`, `ESCAPE '\\'`)
+		query = mysqlTextDefault.ReplaceAllString(query, "TEXT$1 DEFAULT (CONCAT($2))")
 		query = mysqlBoundedTextColumn.ReplaceAllString(query, "$1 VARCHAR(191)")
 		query = sqliteAutoID.ReplaceAllString(query, "BIGINT AUTO_INCREMENT PRIMARY KEY")
 		query = strings.ReplaceAll(query, " BLOB", " LONGBLOB")
-		query = strings.ReplaceAll(query, " DATETIME", " DATETIME(6)")
 		query = regexp.MustCompile(`(?i)\b(is_link|revoked|cve_requested|visible|enabled|success)\s+INTEGER\b`).ReplaceAllString(query, "$1 BOOLEAN")
 		query = strings.ReplaceAll(query, "strftime('%s', 'now')", "UNIX_TIMESTAMP(UTC_TIMESTAMP())")
 		query = strings.ReplaceAll(query, "strftime('%s','now')", "UNIX_TIMESTAMP(UTC_TIMESTAMP())")
@@ -228,7 +232,7 @@ func adaptSQLDialect(query, driver string) string {
 		query = mssqlCompositeTextColumn.ReplaceAllString(query, "$1 NVARCHAR(300)")
 		query = sqliteAutoID.ReplaceAllString(query, "BIGINT IDENTITY(1,1) PRIMARY KEY")
 		query = strings.ReplaceAll(query, " BLOB", " VARBINARY(MAX)")
-		query = strings.ReplaceAll(query, " DATETIME", " DATETIME2")
+		query = regexp.MustCompile(`(?i)\bDATETIME\b`).ReplaceAllString(query, "DATETIME2")
 		query = regexp.MustCompile(`(?i)\b(is_link|revoked|cve_requested|visible|enabled|success)\s+INTEGER\b`).ReplaceAllString(query, "$1 BIT")
 		query = strings.ReplaceAll(query, "strftime('%s', 'now')", "DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME())")
 		query = strings.ReplaceAll(query, "strftime('%s','now')", "DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME())")
@@ -355,10 +359,35 @@ func isSQLIdentifierByte(value byte) bool {
 }
 
 func rewriteDatabaseQuery(query, driver string, args []any) (string, []any) {
+	if normalizeDriver(driver) == "pgx" {
+		args = normalizePostgresBooleanArgs(args)
+	}
 	if normalizeDriver(driver) == "sqlserver" {
 		query, args = adaptMSSQLLimit(query, args)
 	}
 	return rewriteDatabaseIdentifiers(query, driver), args
+}
+
+func normalizePostgresBooleanArgs(args []any) []any {
+	var normalized []any
+	for index, argument := range args {
+		value, ok := argument.(bool)
+		if !ok {
+			continue
+		}
+		if normalized == nil {
+			normalized = append([]any(nil), args...)
+		}
+		if value {
+			normalized[index] = int64(1)
+		} else {
+			normalized[index] = int64(0)
+		}
+	}
+	if normalized != nil {
+		return normalized
+	}
+	return args
 }
 
 func adaptRemoteRowIDBatchDelete(query, driver string) string {

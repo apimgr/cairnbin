@@ -73,6 +73,7 @@ func rewriteDatabaseIdentifiers(query, driver string) string {
 	query = adaptSQLDialect(query, driver)
 	var out strings.Builder
 	out.Grow(len(query) + 32)
+	previousIdentifier := ""
 	for i := 0; i < len(query); {
 		if query[i] == '\'' {
 			start := i
@@ -139,13 +140,29 @@ func rewriteDatabaseIdentifiers(query, driver string) string {
 			for i < len(query) && isSQLIdentifierPart(query[i]) {
 				i++
 			}
-			out.WriteString(databaseObjectName(query[start:i], driver))
+			identifier := query[start:i]
+			identifierDriver := normalizeDriver(driver)
+			if (identifierDriver == "mysql" || identifierDriver == "sqlserver") && strings.EqualFold(identifier, "key") && !mysqlKeyKeyword(previousIdentifier) {
+				out.WriteString(quoteIdentifierForDriver(identifier, driver))
+			} else {
+				out.WriteString(databaseObjectName(identifier, driver))
+			}
+			previousIdentifier = identifier
 			continue
 		}
 		out.WriteByte(query[i])
 		i++
 	}
 	return bindParameters(out.String(), driver)
+}
+
+func mysqlKeyKeyword(previous string) bool {
+	switch strings.ToUpper(previous) {
+	case "DUPLICATE", "FOREIGN", "PRIMARY", "UNIQUE":
+		return true
+	default:
+		return false
+	}
 }
 
 func isSQLIdentifierStart(c byte) bool {

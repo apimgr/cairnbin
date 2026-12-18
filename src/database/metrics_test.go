@@ -56,3 +56,19 @@ AND owner_id IN (SELECT id FROM srv_owners)`
 		t.Fatalf("libSQL index rewrite = %q, want %q", got, want)
 	}
 }
+
+func TestRewriteMySQLKeyColumnWithoutQuotingKeyClauses(t *testing.T) {
+	query := "CREATE TABLE app_secrets (key TEXT PRIMARY KEY, value TEXT); INSERT INTO server_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+	want := "CREATE TABLE srv_app_secrets (`key` VARCHAR(191) PRIMARY KEY, value TEXT); INSERT INTO srv_server_state(`key`,value) VALUES(?,?) ON CONFLICT(`key`) DO UPDATE SET value=excluded.value"
+	if got := rewriteDatabaseIdentifiers(query, "mysql"); got != want {
+		t.Fatalf("MySQL key column adaptation = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteMSSQLKeyColumn(t *testing.T) {
+	query := "CREATE TABLE app_secrets (key TEXT PRIMARY KEY, value TEXT)"
+	want := "CREATE TABLE srv_app_secrets ([key] TEXT PRIMARY KEY, value TEXT)"
+	if got := rewriteDatabaseIdentifiers(query, "sqlserver"); got != want {
+		t.Fatalf("SQL Server key column adaptation = %q, want %q", got, want)
+	}
+}

@@ -95,6 +95,9 @@ func ensureSchedulerColumn(ctx context.Context, db *sql.DB, table, column, decla
 }
 
 func migrateSchedulerTimestamp(ctx context.Context, db *sql.DB, table, column, driver string) error {
+	if !schedulerTimestampConversionUsesDynamicTypes(driver) {
+		return nil
+	}
 	columns, err := sqliteTableColumns(ctx, db, table, driver)
 	if err != nil {
 		return err
@@ -107,6 +110,16 @@ func migrateSchedulerTimestamp(ctx context.Context, db *sql.DB, table, column, d
 		return fmt.Errorf("schema migration table %s statement %q: %w", table, statement, err)
 	}
 	return nil
+}
+
+// Only SQLite-compatible stores can retain legacy text in integer-affinity timestamp columns.
+func schedulerTimestampConversionUsesDynamicTypes(driver string) bool {
+	switch normalizeDriver(driver) {
+	case "sqlite", "libsql":
+		return true
+	default:
+		return false
+	}
 }
 
 func sqliteTableColumns(ctx context.Context, db *sql.DB, table, driver string) (map[string]bool, error) {

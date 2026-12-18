@@ -162,6 +162,9 @@ func TestRemoteIdentifierAndSchemaAdaptation(t *testing.T) {
 	if got := adaptSchemaStatement("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT)", "sqlserver"); !strings.Contains(got, "OBJECT_ID(N'dbo.events'") || !strings.Contains(got, "IDENTITY(1,1)") {
 		t.Errorf("MSSQL table adaptation = %q", got)
 	}
+	if got := adaptSchemaStatement("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_id ON events(id)", "sqlserver"); !strings.Contains(got, "CREATE UNIQUE INDEX idx_events_id ON events(id)") {
+		t.Errorf("MSSQL unique index adaptation = %q", got)
+	}
 }
 
 func TestDialectUpsertAdaptation(t *testing.T) {
@@ -266,7 +269,7 @@ func TestRemoteMirrorIdentifierQuoting(t *testing.T) {
 func TestRemoteTextTypesKeepLargeContentAndBoundIndexKeys(t *testing.T) {
 	statement := "CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, actor_ip TEXT, category TEXT, status TEXT, name TEXT, content TEXT NOT NULL DEFAULT 'text')"
 	mysql := adaptSchemaStatement(statement, "mysql")
-	if !strings.Contains(mysql, "id VARCHAR(191) PRIMARY KEY") || !strings.Contains(mysql, "owner_id VARCHAR(191) NOT NULL") || !strings.Contains(mysql, "actor_ip VARCHAR(191)") || !strings.Contains(mysql, "category VARCHAR(191)") || !strings.Contains(mysql, "status VARCHAR(191)") || !strings.Contains(mysql, "content TEXT NOT NULL") {
+	if !strings.Contains(mysql, "id VARCHAR(191) PRIMARY KEY") || !strings.Contains(mysql, "owner_id VARCHAR(191) NOT NULL") || !strings.Contains(mysql, "actor_ip VARCHAR(191)") || !strings.Contains(mysql, "category VARCHAR(191)") || !strings.Contains(mysql, "status VARCHAR(191)") || !strings.Contains(mysql, "content TEXT NOT NULL DEFAULT (CONCAT('text'))") {
 		t.Fatalf("MySQL text type adaptation = %s", mysql)
 	}
 	mssql := adaptSchemaStatement(statement, "sqlserver")
@@ -293,6 +296,30 @@ func TestMSSQLLimitAndBatchDeleteAdaptation(t *testing.T) {
 	}
 	if got := adaptSQLDialect("DELETE FROM pastes WHERE rowid IN (SELECT rowid FROM pastes WHERE expires_at <= ? LIMIT 500)", "pgx"); !strings.Contains(got, "ctid IN (SELECT ctid FROM pastes WHERE expires_at <= ? LIMIT 500)") {
 		t.Fatalf("PostgreSQL batch delete = %q", got)
+	}
+}
+
+func TestPostgresBooleanArgumentsMatchIntegerSchemaColumns(t *testing.T) {
+	input := []any{true, false, "unchanged"}
+	_, adapted := rewriteDatabaseQuery("UPDATE pastes SET is_link = ? WHERE id = ?", "postgres", input)
+	if len(adapted) != 3 || adapted[0] != int64(1) || adapted[1] != int64(0) || adapted[2] != "unchanged" {
+		t.Fatalf("PostgreSQL arguments = %#v", adapted)
+	}
+	if input[0] != true || input[1] != false {
+		t.Fatalf("PostgreSQL argument adaptation mutated its input: %#v", input)
+	}
+	_, otherDriver := rewriteDatabaseQuery("UPDATE pastes SET is_link = ?", "mysql", []any{true})
+	if value, ok := otherDriver[0].(bool); !ok || !value {
+		t.Fatalf("MySQL boolean argument = %#v, want true bool", otherDriver[0])
+	}
+}
+
+func TestMSSQLSchemaAdaptationIsIdempotentForDateTime(t *testing.T) {
+	statement := "CREATE TABLE events (created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+	first := adaptSQLDialect(statement, "sqlserver")
+	second := adaptSQLDialect(first, "sqlserver")
+	if first != second || !strings.Contains(first, "created_at DATETIME2") {
+		t.Fatalf("SQL Server datetime adaptation changed on repeat: first=%q second=%q", first, second)
 	}
 }
 

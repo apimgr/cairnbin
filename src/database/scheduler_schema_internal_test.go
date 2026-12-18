@@ -7,6 +7,27 @@ import (
 	"testing"
 )
 
+func TestSchedulerTimestampConversionIsLimitedToSQLiteCompatibleDrivers(t *testing.T) {
+	for _, test := range []struct {
+		driver string
+		want   bool
+	}{
+		{driver: "sqlite", want: true},
+		{driver: "sqlite3", want: true},
+		{driver: "libsql", want: true},
+		{driver: "turso", want: true},
+		{driver: "postgres", want: false},
+		{driver: "mysql", want: false},
+		{driver: "mssql", want: false},
+	} {
+		t.Run(test.driver, func(t *testing.T) {
+			if got := schedulerTimestampConversionUsesDynamicTypes(test.driver); got != test.want {
+				t.Fatalf("schedulerTimestampConversionUsesDynamicTypes(%q) = %t, want %t", test.driver, got, test.want)
+			}
+		})
+	}
+}
+
 func TestSchedulerSchemaMigrationRenamesColumnsAndPreservesLegacyHistoryKey(t *testing.T) {
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "scheduler-legacy.db")+"?_foreign_keys=on")
 	if err != nil {
