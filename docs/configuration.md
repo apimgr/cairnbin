@@ -538,8 +538,8 @@ Other settings hot-reload after a configuration file change.
 | `url_detection.learning` | `bool` | &#96;true&#96; | No | Enable smart domain learning |
 | `url_detection.live_reload` | `bool` | &#96;true&#96; | No | Allow live reload without restart |
 | `url_detection.log_changes` | `bool` | &#96;true&#96; | No | Log domain changes to application log |
-| `url_detection.min_samples` | `int` | &#96;3&#96; | No | Trusted-proxy requests before a learned host counts |
-| `url_detection.sample_window` | `string` | &#96;5m&#96; | No | Time window for pattern analysis (duration) |
+| `url_detection.min_samples` | `int` | &#96;3&#96; | No | Trusted-proxy requests before a learned host counts; accepted range 1-1000, otherwise the default is used |
+| `url_detection.sample_window` | `string` | &#96;5m&#96; | No | Time window for pattern analysis; accepted range 1m-24h, otherwise the default is used |
 | `web.announcements.enabled` | `bool` | &#96;true&#96; | No | Show announcement banners |
 | `web.announcements.messages` | `list` | &#96;[]&#96; | No | List of announcement messages |
 | `web.cors` | `string` | &#96;"*"&#96; | No | `*` (default: origin resolution continues), `fqdn`, `remote`, an origin list or a mix; empty = no CORS |
