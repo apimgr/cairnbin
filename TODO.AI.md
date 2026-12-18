@@ -1,6 +1,5 @@
 # Remaining work
 
-- [ ] Connect this project to ReadTheDocs, enable builds from this repository,
-  and verify the published documentation URL. The configured project URLs
-  return 404, and this environment has no ReadTheDocs account connection or
-  API token to import the repository and enable hosted builds.
+- [ ] RTD not configured: create the ReadTheDocs project and repository
+  integration from the RTD dashboard when the project owner sets up RTD. This
+  is an owner follow-up; it is not a build or test gate (AI.md PART 29).
