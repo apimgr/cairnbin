@@ -11,7 +11,7 @@
 #   cd "$TEMP_DIR" && docker compose up --abort-on-container-exit
 #   rm -rf "$TEMP_DIR"
 
-name: cairnbin
+name: ${TEST_RUN_NAME:?set by the test script}
 
 x-logging: &default-logging
   options:
@@ -23,7 +23,7 @@ services:
   cairnbin:
     image: ghcr.io/apimgr/cairnbin:devel
     pull_policy: always
-    container_name: cairnbin-app
+    container_name: ${TEST_RUN_NAME:?}-app
     hostname: cairnbin
     restart: "no"
     logging: *default-logging
@@ -42,7 +42,7 @@ services:
       - ./volumes/config:/config:z
       - ./volumes/data:/data:z
     ports:
-      - "172.17.0.1:64581:80"
+      - "172.17.0.1:${TEST_HOST_PORT:?set by the test script}:80"
     healthcheck:
       test: ['CMD', '/usr/local/bin/cairnbin', '--status']
       interval: 10s
@@ -58,7 +58,7 @@ services:
   cairnbin-e2e-browser:
     image: chromedp/headless-shell:latest
     pull_policy: always
-    container_name: cairnbin-e2e-browser
+    container_name: ${TEST_RUN_NAME:?}-e2e-browser
     restart: "no"
     logging: *default-logging
     networks:
@@ -67,7 +67,7 @@ services:
   cairnbin-cache:
     image: valkey/valkey:alpine
     pull_policy: always
-    container_name: cairnbin-cache
+    container_name: ${TEST_RUN_NAME:?}-cache
     restart: "no"
     logging: *default-logging
     tmpfs:
@@ -83,5 +83,5 @@ services:
 
 networks:
   cairnbin:
-    name: cairnbin
+    name: ${TEST_RUN_NAME:?}
     external: false

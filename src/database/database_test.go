@@ -1109,14 +1109,15 @@ func TestRevokeAPIToken(t *testing.T) {
 // TestListAPITokens creates 2 tokens, revokes one, and asserts only 1 is returned.
 func TestListAPITokens(t *testing.T) {
 	db := newTestDB(t)
+	ownerDB := db.(database.OwnerDB)
 
 	_, _, hashHex1, prefix1 := makeToken(t)
 	_, _, hashHex2, prefix2 := makeToken(t)
 
-	if err := db.CreateAPIToken(hashHex1, prefix1, "paste", "paste-001", nil); err != nil {
+	if err := ownerDB.CreateOwnerWithPrimaryToken("list-owner-one", hashHex1, prefix1, "test", "encrypted-one"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateAPIToken(hashHex2, prefix2, "paste", "paste-002", nil); err != nil {
+	if err := ownerDB.CreateOwnerWithPrimaryToken("list-owner-two", hashHex2, prefix2, "test", "encrypted-two"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.RevokeAPIToken(prefix1, "cleanup"); err != nil {

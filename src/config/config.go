@@ -34,6 +34,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/schedule"
 	"github.com/apimgr/cairnbin/src/common/secretbox"
+	"github.com/apimgr/cairnbin/src/dbconfig"
 	"github.com/apimgr/cairnbin/src/logging"
 	"github.com/apimgr/cairnbin/src/paths"
 	"github.com/apimgr/cairnbin/src/updater"
@@ -557,6 +558,7 @@ type LimitsConfig struct {
 // always trusted without config. Add public proxy IPs here only.
 type TrustedProxiesConfig struct {
 	Additional []string `yaml:"additional"`
+	IPHeader   string   `yaml:"ip_header"`
 }
 
 // URLDetectionConfig controls the domain-learning subsystem (PART 12).
@@ -859,22 +861,205 @@ type AuditEventCategories struct {
 
 // DatabaseConfig selects and configures the storage backend.
 type DatabaseConfig struct {
-	// Type selects the storage backend: "sqlite" (+ "sqlite2"/"sqlite3" aliases)
-	// or "libsql" (+ "turso" alias) for remote Turso/libsql (AI.md PART 5/10).
+	// Type selects one of the local or remote SQL database engines.
 	Type string `yaml:"driver"`
-	// Path is the database connection string: a SQLite file path, or a
-	// libsql:// URL for remote Turso/libsql (AI.md PART 5/10).
+	// Path is a SQLite path or a remote database URL/native connection string.
 	Path string `yaml:"url"`
 	// Token is the libSQL/Turso auth token. The database URL never carries it.
 	// Ignored by the sqlite driver.
 	Token string `yaml:"token"`
-	// SSLCA is retained for configuration compatibility; libSQL uses the host
-	// system trust store and cannot apply a per-connection CA.
-	TLSCA string              `yaml:"ssl_ca"`
-	Cache DatabaseCacheConfig `yaml:"cache"`
+	// Host is the server hostname, IP address, or supported Unix socket.
+	Host string `yaml:"host"`
+	// Port overrides the driver's default server port.
+	Port int `yaml:"port"`
+	// Name is the remote database name.
+	Name string `yaml:"name"`
+	// Username authenticates to a remote SQL database.
+	Username string `yaml:"username"`
+	// Password authenticates to a remote SQL database and is stored in secrets.yml.
+	Password string `yaml:"password"`
+	// SSLMode selects the database TLS mode.
+	SSLMode string `yaml:"sslmode"`
+	// TLSCA is the database server CA certificate path under config_dir/ssl.
+	TLSCA string `yaml:"ssl_ca"`
+	// TLSCert is the database client certificate path under config_dir/ssl.
+	TLSCert string `yaml:"ssl_cert"`
+	// TLSKey is the database client key path under config_dir/ssl.
+	TLSKey string              `yaml:"ssl_key"`
+	Cache  DatabaseCacheConfig `yaml:"cache"`
 	// Pool holds the connection pool settings applied to every database handle
 	// (AI.md PART 10 "Pool Configuration").
 	Pool DatabasePoolConfig `yaml:"pool"`
+}
+
+// DatabaseConnectionString resolves database TLS file paths under the
+// configuration directory and builds the configured driver's connection.
+func (cfg *Config) DatabaseConnectionString() string {
+	if cfg == nil {
+		return ""
+	}
+	database := cfg.Server.Database
+	sslDir := filepath.Join(filepath.Dir(cfg.configPath), "ssl")
+	if strings.TrimSpace(database.Path) != "" {
+		urlForParsing, encodeErr := dbconfig.EncodeRawURLUserInfo(database.Path)
+		if encodeErr != nil {
+			urlForParsing = database.Path
+		}
+		if parsed, err := url.Parse(urlForParsing); err == nil && parsed.Scheme != "" {
+			query := parsed.Query()
+			changed := false
+			postgres := parsed.Scheme == "postgres" || parsed.Scheme == "postgresql"
+			ca, cert, key := query.Get("ssl_ca"), query.Get("ssl_cert"), query.Get("ssl_key")
+			if query.Get("sslrootcert") != "" {
+				ca = query.Get("sslrootcert")
+			}
+			if query.Get("sslcert") != "" {
+				cert = query.Get("sslcert")
+			}
+			if query.Get("sslkey") != "" {
+				key = query.Get("sslkey")
+			}
+			if ca == "" && database.TLSCA != "" {
+				caKey := "ssl_ca"
+				if postgres {
+					caKey = "sslrootcert"
+				}
+				query.Set(caKey, database.TLSCA)
+				changed = true
+			}
+			if cert == "" && key == "" && (database.TLSCert != "" || database.TLSKey != "") {
+				certKey, keyKey := "ssl_cert", "ssl_key"
+				if postgres {
+					certKey, keyKey = "sslcert", "sslkey"
+				}
+				query.Set(certKey, database.TLSCert)
+				query.Set(keyKey, database.TLSKey)
+				changed = true
+			}
+			keys := []string{"ssl_ca", "ssl_cert", "ssl_key"}
+			if postgres {
+				keys = []string{"sslrootcert", "sslcert", "sslkey", "ssl_ca", "ssl_cert", "ssl_key"}
+			}
+			for _, key := range keys {
+				value := query.Get(key)
+				if value != "" && !filepath.IsAbs(value) {
+					query.Set(key, filepath.Join(sslDir, value))
+					changed = true
+				}
+			}
+			if changed {
+				parsed.RawQuery = query.Encode()
+				return parsed.String()
+			}
+		}
+		return database.Path
+	}
+	for _, path := range []*string{&database.TLSCA, &database.TLSCert, &database.TLSKey} {
+		if strings.TrimSpace(*path) != "" && !filepath.IsAbs(*path) {
+			*path = filepath.Join(sslDir, *path)
+		}
+	}
+	return database.ConnectionString()
+}
+
+// DatabaseTLSFiles resolves the configured database TLS files below config_dir/ssl.
+
+func (cfg *Config) DatabaseTLSFiles() dbconfig.RemoteTLSFiles {
+	if cfg == nil {
+		return dbconfig.RemoteTLSFiles{}
+	}
+	sslDir := filepath.Join(filepath.Dir(cfg.configPath), "ssl")
+	resolve := func(path string) string {
+		if strings.TrimSpace(path) == "" || filepath.IsAbs(path) {
+			return path
+		}
+		return filepath.Join(sslDir, path)
+	}
+	return dbconfig.RemoteTLSFiles{CA: resolve(cfg.Server.Database.TLSCA), Cert: resolve(cfg.Server.Database.TLSCert), Key: resolve(cfg.Server.Database.TLSKey)}
+}
+
+// ConnectionString returns the saved URL or builds the driver's connection
+// string from the separate database settings.
+func (c DatabaseConfig) ConnectionString() string {
+	if strings.TrimSpace(c.Path) != "" {
+		return c.Path
+	}
+	if strings.TrimSpace(c.Host) == "" || !isSQLDatabaseDriver(c.Type) {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(c.Host), "unix://") {
+		socket := strings.TrimPrefix(c.Host, "unix://")
+		switch strings.ToLower(c.Type) {
+		case "postgres", "postgresql", "pgsql", "pgx":
+			settings := []string{"host=" + quoteLibPQValue(socket), "dbname=" + quoteLibPQValue(c.Name), "user=" + quoteLibPQValue(c.Username), "password=" + quoteLibPQValue(c.Password)}
+			if c.Port > 0 {
+				settings = append(settings, "port="+strconv.Itoa(c.Port))
+			}
+			if strings.TrimSpace(c.SSLMode) != "" {
+				settings = append(settings, "sslmode="+quoteLibPQValue(c.SSLMode))
+			}
+			if c.TLSCA != "" {
+				settings = append(settings, "sslrootcert="+quoteLibPQValue(c.TLSCA))
+			}
+			if c.TLSCert != "" {
+				settings = append(settings, "sslcert="+quoteLibPQValue(c.TLSCert), "sslkey="+quoteLibPQValue(c.TLSKey))
+			}
+			return strings.Join(settings, " ")
+		case "mysql", "mariadb":
+			u := &url.URL{Scheme: "mysql+unix", Host: "localhost", User: url.UserPassword(c.Username, c.Password), Path: "/" + c.Name}
+			query := url.Values{"parseTime": {"true"}, "socket": {socket}}
+			if strings.TrimSpace(c.SSLMode) != "" {
+				query.Set("sslmode", c.SSLMode)
+			}
+			if c.TLSCA != "" {
+				query.Set("ssl_ca", c.TLSCA)
+			}
+			if c.TLSCert != "" {
+				query.Set("ssl_cert", c.TLSCert)
+			}
+			if c.TLSKey != "" {
+				query.Set("ssl_key", c.TLSKey)
+			}
+			u.RawQuery = query.Encode()
+			return u.String()
+		}
+	}
+	connection := buildDatabaseURL(c.Type, c.Host, c.Port, c.Name, c.Username, c.Password, c.SSLMode)
+	if strings.HasPrefix(strings.ToLower(c.Host), "unix://") || connection == "" {
+		return connection
+	}
+	u, err := url.Parse(connection)
+	if err != nil {
+		return connection
+	}
+	query := u.Query()
+	files := map[string]string{"ssl_ca": c.TLSCA, "ssl_cert": c.TLSCert, "ssl_key": c.TLSKey}
+	if u.Scheme == "postgres" || u.Scheme == "postgresql" {
+		files["sslrootcert"], files["sslcert"], files["sslkey"] = files["ssl_ca"], files["ssl_cert"], files["ssl_key"]
+		delete(files, "ssl_ca")
+		delete(files, "ssl_cert")
+		delete(files, "ssl_key")
+	}
+	for key, value := range files {
+		if strings.TrimSpace(value) != "" {
+			query.Set(key, value)
+		}
+	}
+	if c.SSLMode == "" && c.TLSCA != "" && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		query.Set("sslmode", "verify-full")
+	}
+	if u.Scheme == "sqlserver" && (c.TLSCA != "" || c.TLSCert != "" || c.TLSKey != "") && query.Get("encrypt") == "" {
+		query.Set("encrypt", "true")
+		query.Set("TrustServerCertificate", strconv.FormatBool(c.TLSCA == ""))
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+func quoteLibPQValue(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `'`, `\'`)
+	return `'` + value + `'`
 }
 
 // DatabaseCacheConfig configures the always-on SQLite mirror for remote databases.
@@ -885,13 +1070,12 @@ type DatabaseCacheConfig struct {
 }
 
 // DatabasePoolConfig configures the sql.DB connection pool (AI.md PART 10).
-// SQLite runs a single writer plus readers, so the defaults are the
-// "Development" row of the pool sizing table; libsql/remote deployments raise
-// them in server.yml.
+// SQLite and remote SQL handles use the project defaults of 25 open and 5 idle
+// connections; SQLite's write handle remains a dedicated single connection.
 type DatabasePoolConfig struct {
-	// MaxOpen is the maximum number of open connections (default 5).
+	// MaxOpen is the maximum number of open connections (default 25).
 	MaxOpen int `yaml:"max_open"`
-	// MaxIdle is the maximum number of idle connections (default 2).
+	// MaxIdle is the maximum number of idle connections (default 5).
 	MaxIdle int `yaml:"max_idle"`
 	// MaxLifetime is the maximum lifetime of a connection (default 5m).
 	MaxLifetime time.Duration `yaml:"max_lifetime"`
@@ -2028,7 +2212,9 @@ func DefaultConfig() *Config {
 				},
 			},
 			Scheduler: SchedulerConfig{
-				Tasks: map[string]SchedulerTask{},
+				Tasks: map[string]SchedulerTask{
+					"cookie_key_rotation": {Schedule: "20 3 * * *"},
+				},
 			},
 			Metrics: MetricsConfig{
 				Enabled:        true,
@@ -2099,7 +2285,7 @@ func DefaultConfig() *Config {
 			I2P: I2PConfig{
 				Enabled:          paths.IsContainer(),
 				Binary:           "",
-				SAMAddress:       "127.0.0.1:7656",
+				SAMAddress:       "",
 				VirtualPort:      80,
 				InboundLength:    3,
 				OutboundLength:   3,
@@ -2259,7 +2445,7 @@ func DefaultConfig() *Config {
 			Database: DatabaseConfig{
 				Type: "sqlite",
 				Pool: DatabasePoolConfig{
-					MaxOpen: 5, MaxIdle: 2, MaxLifetime: 5 * time.Minute, MaxIdleTime: time.Minute,
+					MaxOpen: 25, MaxIdle: 5, MaxLifetime: 5 * time.Minute, MaxIdleTime: time.Minute,
 				},
 				Cache: DatabaseCacheConfig{SyncInterval: "30s", MaxAge: "1h"},
 			},
@@ -2272,6 +2458,7 @@ func DefaultConfig() *Config {
 			},
 			TrustedProxies: TrustedProxiesConfig{
 				Additional: []string{},
+				IPHeader:   "auto",
 			},
 			URLDetection: URLDetectionConfig{
 				Learning:     true,
@@ -2475,7 +2662,7 @@ type CLIOptions struct {
 	Port, Address, Mode, Config, Data, Log, Cache, Backup, PID, BaseURL string
 	Color, Lang, Shell, Service, Maintenance, Update                    string
 	ShowVersion, ShowStatus, ShowHelp                                   bool
-	Daemon, Debug, DebugSet, I2P, I2PSet, Yes                           bool
+	Daemon, Debug, DebugSet, Yes                                        bool
 	ColorSet                                                            bool
 	IncludeSSL, IncludeData                                             bool
 	ShellArg, MaintenanceArg                                            string
@@ -2519,7 +2706,6 @@ func Load(args []string) (*ServerConfig, error) {
 	fs.BoolVar(&o.ShowStatus, "status", false, "Show server status and health")
 	fs.BoolVar(&o.Daemon, "daemon", false, "Run as daemon (detach from terminal)")
 	fs.BoolVar(&o.Debug, "debug", false, "Enable debug mode")
-	fs.BoolVar(&o.I2P, "i2p", false, "Set I2P eepsite state")
 	fs.StringVar(&o.Port, "port", "", "Listen port")
 	fs.StringVar(&o.Address, "address", "", "Listen address")
 	fs.StringVar(&o.Mode, "mode", "", "Application mode")
@@ -2554,9 +2740,6 @@ func Load(args []string) (*ServerConfig, error) {
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "debug" {
 			o.DebugSet = true
-		}
-		if f.Name == "i2p" {
-			o.I2PSet = true
 		}
 		if f.Name == "color" {
 			o.ColorSet = true
@@ -2824,6 +3007,10 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	legacyDatabaseDriver := strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))
 	databaseHost := strings.TrimSpace(os.Getenv("DB_HOST"))
 	databaseToken := os.Getenv("DB_TOKEN")
+	databasePort := strings.TrimSpace(os.Getenv("DB_PORT"))
+	databaseName := strings.TrimSpace(os.Getenv("DB_NAME"))
+	databaseUser := os.Getenv("DB_USER")
+	databasePassword := os.Getenv("DB_PASSWORD")
 	cacheURL := strings.TrimSpace(os.Getenv("CACHE_URL"))
 	cacheType := strings.TrimSpace(os.Getenv("CACHE_TYPE"))
 	cacheHost := strings.TrimSpace(os.Getenv("CACHE_HOST"))
@@ -2831,12 +3018,6 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	cacheDB := strings.TrimSpace(os.Getenv("CACHE_DB"))
 	cacheUser := os.Getenv("CACHE_USER")
 	cachePassword := os.Getenv("CACHE_PASSWORD")
-	ignoredDatabaseVars := []string{}
-	for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
-		if strings.TrimSpace(os.Getenv(name)) != "" {
-			ignoredDatabaseVars = append(ignoredDatabaseVars, name)
-		}
-	}
 	if databaseType != "" && legacyDatabaseDriver != "" && !strings.EqualFold(databaseType, legacyDatabaseDriver) {
 		log.Printf("config: DATABASE_DRIVER is ignored because DB_TYPE takes precedence")
 	}
@@ -2848,8 +3029,8 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	for name, value := range map[string]string{
 		"DB_TYPE": os.Getenv("DB_TYPE"), "DATABASE_DRIVER": legacyDatabaseDriver,
 		"DB_HOST": databaseHost, "DB_TOKEN": databaseToken,
-		"DB_PORT": os.Getenv("DB_PORT"), "DB_NAME": os.Getenv("DB_NAME"),
-		"DB_USER": os.Getenv("DB_USER"), "DB_PASSWORD": os.Getenv("DB_PASSWORD"),
+		"DB_PORT": databasePort, "DB_NAME": databaseName,
+		"DB_USER": databaseUser, "DB_PASSWORD": databasePassword,
 	} {
 		if strings.TrimSpace(value) != "" {
 			databaseEnvNames = append(databaseEnvNames, name)
@@ -2857,7 +3038,7 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	}
 	sort.Strings(databaseEnvNames)
 	if databaseURL != "" {
-		parsed, err := url.Parse(databaseURL)
+		parsed, err := parseDatabaseConnectionURL(databaseURL)
 		if err == nil && (strings.EqualFold(parsed.Scheme, "libsql") || strings.EqualFold(parsed.Scheme, "libsqls") || strings.EqualFold(parsed.Scheme, "turso")) {
 			filtered := databaseEnvNames[:0]
 			for _, name := range databaseEnvNames {
@@ -2896,9 +3077,6 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	if setDatabaseURL && len(databaseEnvNames) > 0 {
 		log.Printf("config: DATABASE_URL takes precedence; ignoring %s", strings.Join(databaseEnvNames, ", "))
 	}
-	if !setDatabaseURL && len(ignoredDatabaseVars) > 0 {
-		log.Printf("config: %s are ignored because SQLite and libSQL do not use them", strings.Join(ignoredDatabaseVars, ", "))
-	}
 	cacheEnvNames := make([]string, 0, 6)
 	for name, value := range map[string]string{
 		"CACHE_TYPE": cacheType, "CACHE_HOST": cacheHost, "CACHE_PORT": cachePort,
@@ -2929,7 +3107,7 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 		if urlHasCredential(cleanURL) {
 			cfg.fieldSources["server.database.url"] = "secrets.yml"
 		}
-		if parsed, err := url.Parse(databaseURL); err == nil {
+		if parsed, err := parseDatabaseConnectionURL(databaseURL); err == nil {
 			switch strings.ToLower(parsed.Scheme) {
 			case "libsql", "libsqls", "turso":
 				if databaseType != "" && !strings.EqualFold(databaseType, "libsql") && !strings.EqualFold(databaseType, "turso") {
@@ -2945,10 +3123,45 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 					log.Printf("config: DATABASE_URL scheme selects SQLite; DB_TYPE and DATABASE_DRIVER are ignored")
 				}
 				cfg.Server.Database.Type = "sqlite"
+			case "postgres", "postgresql":
+				if databaseType != "" && normalizeConfiguredDatabaseType(databaseType) != "pgx" {
+					log.Printf("config: DATABASE_URL scheme selects PostgreSQL; DB_TYPE and DATABASE_DRIVER are ignored")
+				}
+				cfg.Server.Database.Type = "pgx"
+			case "mysql", "mariadb":
+				if databaseType != "" && normalizeConfiguredDatabaseType(databaseType) != "mysql" {
+					log.Printf("config: DATABASE_URL scheme selects MySQL; DB_TYPE and DATABASE_DRIVER are ignored")
+				}
+				cfg.Server.Database.Type = "mysql"
+			case "sqlserver", "mssql":
+				if databaseType != "" && normalizeConfiguredDatabaseType(databaseType) != "sqlserver" {
+					log.Printf("config: DATABASE_URL scheme selects SQL Server; DB_TYPE and DATABASE_DRIVER are ignored")
+				}
+				cfg.Server.Database.Type = "sqlserver"
 			}
 		}
 	} else {
 		seedDatabaseHost(cfg, databaseType, databaseHost)
+		if isSQLDatabaseDriver(cfg.Server.Database.Type) && databaseHost != "" {
+			cfg.Server.Database.Port, _ = strconv.Atoi(databasePort)
+			cfg.Server.Database.Name = databaseName
+			cfg.Server.Database.Username = databaseUser
+			cfg.Server.Database.Password = databasePassword
+			for field, source := range map[string]string{
+				"host": cfg.configPath, "port": cfg.configPath, "name": cfg.configPath,
+				"username": cfg.configPath,
+				"password": "secrets.yml",
+			} {
+				if cfg.fieldSources == nil {
+					cfg.fieldSources = make(map[string]string)
+				}
+				cfg.fieldSources["server.database."+field] = source
+			}
+			cfg.setFieldSource("server.database.host", cfg.configPath)
+			cfg.setFieldSource("server.database.ssl_ca", cfg.configPath)
+			cfg.setFieldSource("server.database.ssl_cert", cfg.configPath)
+			cfg.setFieldSource("server.database.ssl_key", cfg.configPath)
+		}
 		if databaseToken != "" {
 			if strings.EqualFold(cfg.Server.Database.Type, "libsql") || strings.EqualFold(cfg.Server.Database.Type, "turso") {
 				if cfg.Server.Database.Token == "" {
@@ -3014,6 +3227,95 @@ func seedDatabaseEnvironment(cfg *Config, firstRun bool) {
 	}
 }
 
+func isSQLDatabaseDriver(driver string) bool {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "postgres", "postgresql", "pgsql", "pgx", "mysql", "mariadb", "mssql", "sqlserver":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeConfiguredDatabaseType(driver string) string {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "sqlite", "sqlite2", "sqlite3", "":
+		return "sqlite"
+	case "libsql", "turso":
+		return "libsql"
+	case "postgres", "pgsql", "postgresql", "pgx":
+		return "pgx"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "mssql", "sqlserver":
+		return "sqlserver"
+	default:
+		return ""
+	}
+}
+
+func buildDatabaseURL(driver, host string, port int, name, username, password, sslmode string) string {
+	scheme := strings.ToLower(strings.TrimSpace(driver))
+	switch scheme {
+	case "postgres", "postgresql", "pgsql", "pgx":
+		scheme = "postgresql"
+	case "mysql", "mariadb":
+		scheme = "mysql"
+	case "mssql", "sqlserver":
+		scheme = "sqlserver"
+	}
+	if !strings.Contains(host, "://") {
+		host = scheme + "://" + host
+	}
+	u, err := url.Parse(host)
+	if err != nil {
+		return ""
+	}
+	if username != "" {
+		u.User = url.UserPassword(username, password)
+	}
+	query := u.Query()
+	if name != "" {
+		if scheme == "sqlserver" {
+			query.Set("database", name)
+		} else {
+			u.Path = "/" + strings.TrimPrefix(name, "/")
+		}
+	}
+	if port > 0 && u.Port() == "" {
+		u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
+	}
+	if sslmode != "" {
+		switch scheme {
+		case "mysql":
+			switch strings.ToLower(sslmode) {
+			case "disable":
+				query.Set("tls", "false")
+			case "prefer":
+				query.Set("tls", "preferred")
+			case "require":
+				query.Set("tls", "skip-verify")
+			case "verify-full", "verify-ca":
+				query.Set("tls", "true")
+			}
+		case "sqlserver":
+			switch strings.ToLower(sslmode) {
+			case "disable":
+				query.Set("encrypt", "disable")
+			case "require":
+				query.Set("encrypt", "true")
+				query.Set("TrustServerCertificate", "true")
+			case "verify-full", "verify-ca":
+				query.Set("encrypt", "true")
+				query.Set("TrustServerCertificate", "false")
+			}
+		default:
+			query.Set("sslmode", sslmode)
+		}
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
 func seedDatabaseHost(cfg *Config, databaseType, databaseHost string) {
 	databaseType = strings.ToLower(strings.TrimSpace(databaseType))
 	switch databaseType {
@@ -3050,9 +3352,13 @@ func seedDatabaseHost(cfg *Config, databaseType, databaseHost string) {
 		cfg.Server.Database.Path = ""
 		return
 	}
-	if databaseType != "libsql" {
-		log.Printf("config: DB_HOST must be an absolute SQLite file path or a libSQL hostname")
+	if databaseType != "libsql" && !isSQLDatabaseDriver(databaseType) {
+		log.Printf("config: DB_HOST is not valid for database driver %s", databaseType)
 		cfg.Server.Database.Path = ""
+		return
+	}
+	if isSQLDatabaseDriver(databaseType) {
+		cfg.Server.Database.Host = databaseHost
 		return
 	}
 	if !strings.Contains(databaseHost, "://") {
@@ -3968,6 +4274,13 @@ func validateLogFile(name string, c *LogFileConfig, def LogFileConfig, formats .
 // must always start with sane defaults even if the config file is malformed (PART 12).
 func Validate(cfg *Config) {
 	d := DefaultConfig()
+	ipHeader := strings.TrimSpace(cfg.Server.TrustedProxies.IPHeader)
+	if !validProxyIPHeader(ipHeader) {
+		log.Printf("[config] WARNING: invalid proxy.ip_header %q, using default %q", cfg.Server.TrustedProxies.IPHeader, d.Server.TrustedProxies.IPHeader)
+		cfg.Server.TrustedProxies.IPHeader = d.Server.TrustedProxies.IPHeader
+	} else {
+		cfg.Server.TrustedProxies.IPHeader = ipHeader
+	}
 	validateGeoIPContentRestrictions(&cfg.Server.GeoIP)
 	validateLocalizedBranding(&cfg.Server.Branding, cfg.Server.I18n)
 	if accent := strings.TrimSpace(cfg.Web.UI.Accent); accent != "" && !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(accent) {
@@ -4038,17 +4351,33 @@ func Validate(cfg *Config) {
 		cfg.Server.Security.Reports.RetentionDays = d.Server.Security.Reports.RetentionDays
 	}
 
-	// Database driver aliases normalize to their canonical form (AI.md 7722):
-	// sqlite/sqlite2/sqlite3 -> sqlite; libsql/turso -> libsql.
+	// Database aliases normalize to the actual database/sql driver name.
 	switch strings.ToLower(strings.TrimSpace(cfg.Server.Database.Type)) {
 	case "", "sqlite", "sqlite2", "sqlite3":
 		cfg.Server.Database.Type = "sqlite"
 	case "libsql", "turso":
 		cfg.Server.Database.Type = "libsql"
+	case "postgres", "pgsql", "postgresql", "pgx":
+		cfg.Server.Database.Type = "pgx"
+	case "mysql", "mariadb":
+		cfg.Server.Database.Type = "mysql"
+	case "mssql", "sqlserver":
+		cfg.Server.Database.Type = "sqlserver"
 	default:
 		log.Printf("[config] WARNING: invalid db.driver %q, using default %q",
 			cfg.Server.Database.Type, d.Server.Database.Type)
 		cfg.Server.Database.Type = d.Server.Database.Type
+	}
+	if isSQLDatabaseDriver(cfg.Server.Database.Type) {
+		if strings.TrimSpace(cfg.Server.Database.Host) == "" {
+			cfg.Server.Database.Host = "localhost"
+		}
+		if strings.TrimSpace(cfg.Server.Database.Name) == "" {
+			cfg.Server.Database.Name = projectName
+		}
+		if strings.TrimSpace(cfg.Server.Database.Username) == "" {
+			cfg.Server.Database.Username = projectName
+		}
 	}
 
 	// Database pool: a non-positive value is invalid, so warn and substitute the
@@ -4418,6 +4747,21 @@ func Validate(cfg *Config) {
 		log.Printf("[config] WARNING: invalid web.footer.custom_html (%v), using default branding", err)
 		cfg.Web.Footer.CustomHTML = d.Web.Footer.CustomHTML
 	}
+}
+
+func validProxyIPHeader(name string) bool {
+	if strings.EqualFold(name, "auto") {
+		return true
+	}
+	if len(name) < 1 || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateLocalizedBranding(branding *BrandingConfig, settings I18nConfig) {
@@ -5294,6 +5638,7 @@ func configSecretPaths() [][]string {
 		{"db", "url"},
 		{"cache", "url"},
 		{"db", "token"},
+		{"db", "password"},
 		{"page", "contact", "captcha_secret_key"},
 		{"ssl", "letsencrypt", "dns_credentials"},
 		{"data", "cve", "api_key"},
@@ -5329,6 +5674,13 @@ func canonicalWebhookPaths(root *yaml.Node) [][]string {
 }
 
 func urlHasCredential(raw string) bool {
+	nativePassword := regexp.MustCompile(`(?i)(^|[;\s])(?:password|pwd)\s*=\s*(?:\{[^}]*\}|'[^']*'|[^\s;]+)`)
+	if nativePassword.MatchString(strings.TrimSpace(raw)) {
+		return true
+	}
+	if dbconfig.HasURLPassword(raw) {
+		return true
+	}
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return false
@@ -5349,6 +5701,14 @@ func urlHasCredential(raw string) bool {
 		}
 	}
 	return false
+}
+
+func parseDatabaseConnectionURL(raw string) (*url.URL, error) {
+	encoded, err := dbconfig.EncodeRawURLUserInfo(raw)
+	if err != nil {
+		return nil, err
+	}
+	return url.Parse(encoded)
 }
 
 func normalizeLibSQLURL(raw string) (string, string) {
@@ -6844,7 +7204,7 @@ func migrateSchedulerTaskKeys(doc map[string]any) bool {
 var builtInScheduleIDs = map[string]bool{
 	"ssl_renewal": true, "blocklist_update": true, "cve_update": true,
 	"token_cleanup":   true,
-	"keyserver_retry": true, "log_rotation": true, "security_cleanup": true, "disk_check": true,
+	"keyserver_retry": true, "log_rotation": true, "security_cleanup": true, "cookie_key_rotation": true, "disk_check": true,
 	"database_check": true, "backup_daily": true, "backup_hourly": true,
 	"healthcheck_self": true, "ip_block_cleanup": true,
 	"geoip_update": true, "tor_health": true, "i2p_health": true,

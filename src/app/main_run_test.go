@@ -309,19 +309,6 @@ func TestRunHelp(t *testing.T) {
 	}
 }
 
-func TestApplyI2PFlagHonorsExplicitFalse(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Server.I2P.Enabled = true
-	applyI2PFlag(cfg, true, false)
-	if cfg.Server.I2P.Enabled {
-		t.Fatal("explicit --i2p=false did not disable I2P")
-	}
-	applyI2PFlag(cfg, false, false)
-	if cfg.Server.I2P.Enabled {
-		t.Fatal("unset --i2p flag unexpectedly changed I2P state")
-	}
-}
-
 // TestRunVersion covers the --version and -v paths.
 func TestRunVersion(t *testing.T) {
 	for _, args := range [][]string{

@@ -180,7 +180,7 @@ func TestDetectMode_AllSupportedConfigFlags(t *testing.T) {
 		"--token=abc",
 		"--debug",
 		"--color=auto",
-		"--json",
+		"--format=json",
 		"--lang=en",
 	}
 	for _, flag := range flags {
@@ -291,7 +291,7 @@ func TestCmdUpdate_YesAction_NoDownloadNeeded(t *testing.T) {
 func TestCLIConfig_AllFieldsSerialized(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	cfg := cliConfig{}
 	cfg.Server.Primary = "https://test.example.com"
@@ -320,7 +320,6 @@ func TestCLIConfig_AllFieldsSerialized(t *testing.T) {
 	cfg.Defaults.Public = "public"
 	cfg.Defaults.Expire = "1d"
 	cfg.Defaults.Syntax = "go"
-	cfg.Defaults.Output = "raw"
 	cfg.Defaults.Limit = 100
 
 	if err := saveCLIConfig(cfg); err != nil {

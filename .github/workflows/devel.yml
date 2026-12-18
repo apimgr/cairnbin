@@ -80,18 +80,22 @@ jobs:
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-${{ matrix.goos }}-${{ matrix.goarch }}-
 
       - name: Set build info
+        env:
+          OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITHUB_ENV
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $GITHUB_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITHUB_ENV
-          fi
+          SITE="$(bash scripts/validate-official-site.sh)"
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
 
+      - name: Check API snapshot drift
+        run: |
+          export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          bash scripts/check-api-snapshots.sh
       - name: Build server
         env:
           GOOS: ${{ matrix.goos }}
@@ -128,6 +132,9 @@ jobs:
   release:
     needs: [version, build]
     runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
     permissions:
       contents: write
       # GitHub artifact attestations (SBOM, provenance)
@@ -154,7 +161,7 @@ jobs:
 
       # SBOM tooling lives in the build image, never installed on the runner
       - name: Generate SBOM (CycloneDX)
-        run: docker run --rm -v "$PWD":/app -w /app -e GOFLAGS=-buildvcs=false casjaysdev/go:latest cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+        run: GOFLAGS=-buildvcs=false cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
 
       - name: Generate checksums
         run: |

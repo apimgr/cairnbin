@@ -158,7 +158,7 @@ func (c *CachedDB) replayJournalEntry(ctx context.Context, entry mirrorJournalEn
 		return fmt.Errorf("begin mirror replay transaction: %w", err)
 	}
 	defer func() { _ = remoteTx.Rollback() }()
-	remoteQuery := mirrorQueryAdapter{tx: remoteTx}
+	remoteQuery := mirrorQueryAdapter{tx: remoteTx, driver: c.remote.driver}
 	columns, primaryKey, err := tableColumnsAndPrimaryKey(ctx, remoteQuery, table)
 	if err != nil {
 		return fmt.Errorf("inspect remote table %q: %w", table, err)
@@ -236,7 +236,7 @@ func (c *CachedDB) replayJournalEntry(ctx context.Context, entry mirrorJournalEn
 			return err
 		}
 	} else {
-		if err := upsertRow(ctx, remoteTx, table, columns, desiredRow); err != nil {
+		if err := upsertRow(ctx, remoteTx, table, columns, primaryKey, desiredRow); err != nil {
 			_ = remoteTx.Rollback()
 			return err
 		}
@@ -301,11 +301,18 @@ type mirrorRows interface {
 }
 
 type mirrorQueryAdapter struct {
-	tx *instrumentedSQLTx
+	tx     *instrumentedSQLTx
+	driver string
 }
 
 type sqlDBQueryAdapter struct {
-	db *sql.DB
+	db     *sql.DB
+	driver string
+}
+
+type sqlTxQueryAdapter struct {
+	tx     *sql.Tx
+	driver string
 }
 
 func (q sqlDBQueryAdapter) QueryContext(ctx context.Context, query string, args ...any) (mirrorRows, error) {
@@ -314,6 +321,14 @@ func (q sqlDBQueryAdapter) QueryContext(ctx context.Context, query string, args 
 
 func (q sqlDBQueryAdapter) QueryRowContext(ctx context.Context, query string, args ...any) mirrorRow {
 	return q.db.QueryRowContext(ctx, query, args...)
+}
+
+func (q sqlTxQueryAdapter) QueryContext(ctx context.Context, query string, args ...any) (mirrorRows, error) {
+	return q.tx.QueryContext(ctx, query, args...)
+}
+
+func (q sqlTxQueryAdapter) QueryRowContext(ctx context.Context, query string, args ...any) mirrorRow {
+	return q.tx.QueryRowContext(ctx, query, args...)
 }
 
 func (q mirrorQueryAdapter) QueryContext(ctx context.Context, query string, args ...any) (mirrorRows, error) {
@@ -333,6 +348,53 @@ type mirrorExecer interface {
 }
 
 func tableColumnsAndPrimaryKey(ctx context.Context, db mirrorQueryer, table string) ([]string, []string, error) {
+	driver := mirrorQueryDriver(db)
+	if isRemoteDriver(driver) && normalizeDriver(driver) != "libsql" {
+		query := `SELECT c.column_name, COALESCE(k.ordinal_position, 0)
+			FROM information_schema.columns c
+			LEFT JOIN information_schema.key_column_usage k ON k.table_name = c.table_name
+				AND k.table_schema = c.table_schema AND k.column_name = c.column_name AND k.constraint_name IN
+				(SELECT constraint_name FROM information_schema.table_constraints WHERE table_name = c.table_name AND table_schema = c.table_schema AND constraint_type = 'PRIMARY KEY')
+			WHERE c.table_name = ?`
+			if normalizeDriver(driver) == "pgx" {
+				query += ` AND c.table_schema = current_schema()`
+			}
+			if normalizeDriver(driver) == "sqlserver" {
+				query += ` AND c.table_schema = 'dbo'`
+			} else if normalizeDriver(driver) == "mysql" {
+				query += ` AND c.table_schema = DATABASE()`
+			}
+			rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(query, driver), table)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer func() { _ = rows.Close() }()
+			var columns, keys []string
+			keyOrder := make(map[int]string)
+			for rows.Next() {
+				var name string
+				var order int
+				if err := rows.Scan(&name, &order); err != nil {
+					return nil, nil, err
+				}
+				columns = append(columns, name)
+				if order > 0 {
+					keyOrder[order] = name
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return nil, nil, err
+			}
+			for i := 1; i <= len(keyOrder); i++ {
+				if name, ok := keyOrder[i]; ok {
+					keys = append(keys, name)
+				}
+			}
+			if len(keys) == 0 {
+				return nil, nil, fmt.Errorf("table has no primary key")
+			}
+			return columns, keys, nil
+	}
 	rows, err := db.QueryContext(ctx, `PRAGMA table_info(`+quoteIdentifier(table)+`)`)
 	if err != nil {
 		return nil, nil, err
@@ -374,18 +436,59 @@ func tableColumnsAndPrimaryKey(ctx context.Context, db mirrorQueryer, table stri
 	return columns, keys, nil
 }
 
+func mirrorQueryDriver(db mirrorQueryer) string {
+	switch adapter := db.(type) {
+	case mirrorQueryAdapter:
+		return adapter.driver
+	case sqlDBQueryAdapter:
+		return adapter.driver
+	default:
+		return "sqlite"
+	}
+}
+
+func listDatabaseTables(ctx context.Context, db mirrorQueryer, driver string) ([]string, error) {
+	query := `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`
+	if isRemoteDriver(driver) && normalizeDriver(driver) != "libsql" {
+		query = `SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE'`
+		if normalizeDriver(driver) == "pgx" {
+			query += ` AND table_schema = current_schema()`
+		} else if normalizeDriver(driver) == "sqlserver" {
+			query += ` AND table_schema = 'dbo'`
+		} else if normalizeDriver(driver) == "mysql" {
+			query += ` AND table_schema = DATABASE()`
+		}
+		query += ` ORDER BY table_name`
+	}
+	rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(query, driver))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
+	return tables, rows.Err()
+}
+
 func readRowByKey(ctx context.Context, db mirrorQueryer, table string, keyColumns []string, key map[string]any, columns []string) (map[string]any, error) {
-	where, args := keyPredicate(keyColumns, key)
+	driver := mirrorQueryDriver(db)
+	where, args := keyPredicate(keyColumns, key, driver)
 	quoted := make([]string, len(columns))
 	for i, column := range columns {
-		quoted[i] = quoteIdentifier(column)
+		quoted[i] = quoteIdentifierForDriver(column, driver)
 	}
 	values := make([]any, len(columns))
 	dest := make([]any, len(columns))
 	for i := range values {
 		dest[i] = &values[i]
 	}
-	err := db.QueryRowContext(ctx, `SELECT `+strings.Join(quoted, ",")+` FROM `+quoteIdentifier(table)+` WHERE `+where, args...).Scan(dest...)
+	err := db.QueryRowContext(ctx, `SELECT `+strings.Join(quoted, ",")+` FROM `+quoteIdentifierForDriver(table, driver)+` WHERE `+where, args...).Scan(dest...)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -399,11 +502,16 @@ func readRowByKey(ctx context.Context, db mirrorQueryer, table string, keyColumn
 	return row, nil
 }
 
-func upsertRow(ctx context.Context, tx mirrorExecer, table string, columns []string, row map[string]any) error {
+func upsertRow(ctx context.Context, tx mirrorExecer, table string, columns, primaryKey []string, row map[string]any) error {
+	driver := "sqlite"
+	if provider, ok := tx.(interface{ databaseDriver() string }); ok {
+		driver = normalizeDriver(provider.databaseDriver())
+	}
+	quote := func(value string) string { return quoteIdentifierForDriver(value, driver) }
 	quoted := make([]string, len(columns))
 	values := make([]any, len(columns))
 	for i, column := range columns {
-		quoted[i] = quoteIdentifier(column)
+		quoted[i] = quote(column)
 		value := row[column]
 		if tagged, ok := value.(map[string]any); ok {
 			if encoded, ok := tagged["$blob"].(string); ok {
@@ -416,22 +524,78 @@ func upsertRow(ctx context.Context, tx mirrorExecer, table string, columns []str
 		}
 		values[i] = value
 	}
-	statement := `INSERT OR REPLACE INTO ` + quoteIdentifier(table) + ` (` + strings.Join(quoted, ",") + `) VALUES (` + strings.TrimRight(strings.Repeat("?,", len(columns)), ",") + ")"
+	valuesSQL := strings.TrimRight(strings.Repeat("?,", len(columns)), ",")
+	statement := `INSERT OR REPLACE INTO ` + quote(table) + ` (` + strings.Join(quoted, ",") + `) VALUES (` + valuesSQL + ")"
+	if isRemoteDriver(driver) {
+		switch driver {
+		case "pgx":
+			keys := quotedColumnListForDriver(primaryKey, driver)
+			updates := make([]string, 0, len(columns)-len(primaryKey))
+			keySet := make(map[string]bool, len(primaryKey))
+			for _, key := range primaryKey {
+				keySet[key] = true
+			}
+			for _, column := range columns {
+				if !keySet[column] {
+					updates = append(updates, quote(column)+` = EXCLUDED.`+quote(column))
+				}
+			}
+			statement = `INSERT INTO ` + quote(table) + ` (` + strings.Join(quoted, ",") + `) VALUES (` + valuesSQL + `) ON CONFLICT (` + keys + `) `
+			if len(updates) == 0 {
+				statement += `DO NOTHING`
+			} else {
+				statement += `DO UPDATE SET ` + strings.Join(updates, ",")
+			}
+		case "mysql":
+			updates := make([]string, 0, len(columns))
+			for _, column := range columns {
+				updates = append(updates, quote(column)+` = VALUES(`+quote(column)+`)`)
+			}
+			statement = `INSERT INTO ` + quote(table) + ` (` + strings.Join(quoted, ",") + `) VALUES (` + valuesSQL + `) ON DUPLICATE KEY UPDATE ` + strings.Join(updates, ",")
+		case "sqlserver":
+			selects, match, updates, sourceValues := make([]string, len(columns)), make([]string, 0, len(primaryKey)), make([]string, 0, len(columns)-len(primaryKey)), make([]string, len(columns))
+			keySet := make(map[string]bool, len(primaryKey))
+			for _, key := range primaryKey {
+				keySet[key] = true
+			}
+			for i, column := range columns {
+				selects[i] = `? AS ` + quote(column)
+				sourceValues[i] = `source.` + quote(column)
+				if keySet[column] {
+					match = append(match, `target.`+quote(column)+` = source.`+quote(column))
+				} else {
+					updates = append(updates, `target.`+quote(column)+` = source.`+quote(column))
+				}
+			}
+			statement = `MERGE ` + quote(table) + ` AS target USING (SELECT ` + strings.Join(selects, ",") + `) AS source ON ` + strings.Join(match, ` AND `)
+			if len(updates) > 0 {
+				statement += ` WHEN MATCHED THEN UPDATE SET ` + strings.Join(updates, ",")
+			}
+			statement += ` WHEN NOT MATCHED THEN INSERT (` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(sourceValues, ",") + `);`
+			merged := make([]any, len(values))
+			copy(merged, values)
+			values = merged
+		}
+	}
 	_, err := tx.ExecContext(ctx, statement, values...)
 	return err
 }
 
 func deleteByKey(ctx context.Context, tx mirrorExecer, table string, keyColumns []string, key map[string]any) error {
-	where, args := keyPredicate(keyColumns, key)
-	_, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdentifier(table)+` WHERE `+where, args...)
+	driver := "sqlite"
+	if provider, ok := tx.(interface{ databaseDriver() string }); ok {
+		driver = provider.databaseDriver()
+	}
+	where, args := keyPredicate(keyColumns, key, driver)
+	_, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdentifierForDriver(table, driver)+` WHERE `+where, args...)
 	return err
 }
 
-func keyPredicate(columns []string, key map[string]any) (string, []any) {
+func keyPredicate(columns []string, key map[string]any, driver string) (string, []any) {
 	parts := make([]string, len(columns))
 	args := make([]any, len(columns))
 	for i, column := range columns {
-		parts[i] = quoteIdentifier(column) + ` = ?`
+		parts[i] = quoteIdentifierForDriver(column, driver) + ` = ?`
 		args[i] = key[column]
 	}
 	return strings.Join(parts, " AND "), args
@@ -470,18 +634,8 @@ func hasColumn(columns []string, name string) bool {
 	return false
 }
 
-func remoteTableName(table string) string {
-	if strings.HasPrefix(table, "srv_") {
-		return strings.TrimPrefix(table, "srv_")
-	}
-	return "srv_" + table
-}
-
 func remoteTableNameForDriver(table, driver string) string {
-	if !strings.EqualFold(driver, "libsql") {
-		return strings.TrimPrefix(table, "srv_")
-	}
-	return remoteTableName(table)
+	return databaseObjectName(strings.TrimPrefix(table, "srv_"), driver)
 }
 
 func valueOrEmpty(row map[string]any, key string) string {
@@ -717,6 +871,111 @@ func (c *CachedDB) RotateAppSecret(key string, raw []byte) error {
 	return nil
 }
 
+// RotateCookieSigningKeyIfDue keeps the mirror synchronized only after the
+// remote primary commits the rotation. A degraded mirror never creates a
+// divergent key version.
+func (c *CachedDB) RotateCookieSigningKeyIfDue(now time.Time, age, grace time.Duration) (bool, error) {
+	if c.IsDegraded() {
+		return false, fmt.Errorf("cookie key rotation is unavailable while the remote database is unreachable")
+	}
+	rotated, err := c.remote.RotateCookieSigningKeyIfDue(now, age, grace)
+	if err != nil {
+		if isRemoteConnectionError(err) {
+			_ = c.SetDegraded(true)
+			return false, fmt.Errorf("cookie key rotation is unavailable while the remote database is unreachable")
+		}
+		return false, err
+	}
+	if !rotated {
+		return false, nil
+	}
+	current, err := c.remote.EnsureAppSecret("cookie_signing_key")
+	if err != nil {
+		return true, err
+	}
+	previous, found, err := c.remote.PreviousAppSecret("cookie_signing_key", now)
+	if err != nil || !found {
+		return true, fmt.Errorf("cookie key rotation committed but mirror refresh failed")
+	}
+	for key, value := range map[string]string{
+		"cookie_signing_key":          base64.StdEncoding.EncodeToString(current),
+		"cookie_signing_key_previous": base64.StdEncoding.EncodeToString(previous),
+		"cookie_signing_key_previous_until": now.Add(grace).UTC().Format(time.RFC3339Nano),
+	} {
+		sealed, err := c.encryptMirrorSecret(value)
+		if err != nil {
+			return true, err
+		}
+		if err := c.setLocalAppSecret(key, sealed); err != nil {
+			c.invalidateMirrorSecret(key)
+			return true, fmt.Errorf("cookie key rotation committed but mirror refresh failed")
+		}
+	}
+	return true, nil
+}
+
+// PreviousAppSecret reads an unexpired prior key from the remote primary or
+// from its encrypted local mirror during a remote outage.
+func (c *CachedDB) PreviousAppSecret(key string, now time.Time) ([]byte, bool, error) {
+	if !c.IsDegraded() {
+		value, exists, err := c.remote.PreviousAppSecret(key, now)
+		if err == nil {
+			return value, exists, nil
+		}
+		if !isRemoteConnectionError(err) || c.SetDegraded(true) != nil {
+			return nil, false, err
+		}
+	}
+	previous, err := c.localSecretText(key + PreviousSecretSuffix)
+	if err != nil {
+		return nil, false, err
+	}
+	untilText, err := c.localSecretText(key + PreviousSecretSuffix + "_until")
+	if err != nil {
+		return nil, false, err
+	}
+	if previous == "" || untilText == "" {
+		return nil, false, nil
+	}
+	until, err := time.Parse(time.RFC3339Nano, untilText)
+	if err != nil || !now.Before(until) {
+		return nil, false, nil
+	}
+	value, err := base64.StdEncoding.DecodeString(previous)
+	if err != nil {
+		return nil, false, err
+	}
+	return value, true, nil
+}
+
+func (c *CachedDB) localSecretText(key string) (string, error) {
+	ctx, cancel := dbCtx(dbReadTimeout)
+	defer cancel()
+	var stored string
+	err := c.cache.db.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE key=?`, key).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return c.decryptMirrorSecret(stored)
+}
+
+// DeleteExpiredPreviousAppSecrets removes retired key versions from the
+// remote primary and then reconciles the local mirror.
+func (c *CachedDB) DeleteExpiredPreviousAppSecrets(now time.Time) (int64, error) {
+	if c.IsDegraded() {
+		return 0, fmt.Errorf("secret retirement is unavailable while the remote database is unreachable")
+	}
+	deleted, err := c.remote.DeleteExpiredPreviousAppSecrets(now)
+	if err != nil {
+		return 0, err
+	}
+	c.reconcileAfterRemoteWrite()
+	return deleted, nil
+}
+
 func (c *CachedDB) ParkAppSecret(key string, raw []byte) error {
 	if c.IsDegraded() {
 		return fmt.Errorf("secret rotation is unavailable while the remote database is unreachable")
@@ -921,12 +1180,33 @@ func (c *CachedDB) PutServerStateIfAbsent(key, value string) error {
 	return c.remoteWrite(func() error { return c.remote.PutServerStateIfAbsent(key, value) }, func() error { return c.cache.PutServerStateIfAbsent(key, value) })
 }
 
+func (c *CachedDB) SetServerState(key, value string) error {
+	return c.remoteWrite(func() error { return c.remote.SetServerState(key, value) }, func() error { return c.cache.SetServerState(key, value) })
+}
+
 func (c *CachedDB) InsertAuditMirror(timestamp int64, level, category, action, actorIP, targetType, targetID, details string, success bool) error {
 	return c.remoteWrite(func() error {
 		return c.remote.InsertAuditMirror(timestamp, level, category, action, actorIP, targetType, targetID, details, success)
 	}, func() error {
 		return c.cache.InsertAuditMirror(timestamp, level, category, action, actorIP, targetType, targetID, details, success)
 	})
+}
+
+// DeleteAuditMirrorBefore keeps remote and cached audit mirrors on the same
+// configured retention horizon.
+func (c *CachedDB) DeleteAuditMirrorBefore(cutoff time.Time) (int64, error) {
+	if c.IsDegraded() {
+		return c.cache.DeleteAuditMirrorBefore(cutoff)
+	}
+	deleted, err := c.remote.DeleteAuditMirrorBefore(cutoff)
+	if err != nil {
+		if isRemoteConnectionError(err) && c.SetDegraded(true) == nil {
+			return c.cache.DeleteAuditMirrorBefore(cutoff)
+		}
+		return 0, err
+	}
+	c.reconcileAfterRemoteWrite()
+	return deleted, nil
 }
 
 func (c *CachedDB) DeleteExpiredSecurityReports(cutoff time.Time) (int64, error) {

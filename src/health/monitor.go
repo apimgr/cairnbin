@@ -74,6 +74,7 @@ func (m *Monitor) RestoreMaintenance(reason, message string, since time.Time) {
 	m.message = message
 	m.since = since
 	m.attempts = 0
+	m.exhaustionNotified = false
 	m.lastAttempt = time.Time{}
 	m.nextAttempt = time.Now().Add(m.retryInterval)
 	m.mu.Unlock()
@@ -96,7 +97,8 @@ type Checker func() (ok bool, reason, message string)
 // logs) before a disk-related self-healing re-check. It is optional.
 type Cleaner func()
 
-// Notifier is invoked on maintenance transitions. event is "enter" or "exit".
+// Notifier is invoked for maintenance entry, recovery, and retry exhaustion.
+// event is "enter", "exit", or "exhausted".
 type Notifier func(event string, snap Snapshot)
 
 // Monitor implements the maintenance-mode state machine.
@@ -107,6 +109,7 @@ type Monitor struct {
 	message       string
 	since         time.Time
 	attempts      int
+	exhaustionNotified bool
 	lastAttempt   time.Time
 	nextAttempt   time.Time
 	selfHealing   bool
@@ -220,6 +223,7 @@ func (m *Monitor) Enter(reason, message string) {
 	m.message = message
 	m.since = time.Now()
 	m.attempts = 0
+	m.exhaustionNotified = false
 	m.lastAttempt = time.Time{}
 	m.nextAttempt = m.since.Add(m.retryInterval)
 	notify := m.notifier
@@ -322,12 +326,22 @@ func (m *Monitor) tick() {
 		}
 		m.mu.Lock()
 		capped := m.maxAttempts > 0 && m.attempts >= m.maxAttempts
+		var notify Notifier
+		var snapshot Snapshot
 		if !capped {
 			m.attempts++
 			m.lastAttempt = time.Now()
 			m.nextAttempt = m.lastAttempt.Add(m.retryInterval)
+			if m.maxAttempts > 0 && m.attempts >= m.maxAttempts && !m.exhaustionNotified {
+				m.exhaustionNotified = true
+				notify = m.notifier
+				snapshot = m.snapshotLocked()
+			}
 		}
 		m.mu.Unlock()
+		if notify != nil {
+			notify("exhausted", snapshot)
+		}
 	default:
 		// Starting or Normal.
 		if ok {

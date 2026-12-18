@@ -62,6 +62,8 @@ func TestHealthLabelsExistInEveryLocale(t *testing.T) {
 		"health.degraded_reasons.config_migration_failed",
 		"health.auto_refresh_prefix",
 		"health.auto_refresh_suffix",
+		"health.pause_refresh",
+		"health.resume_refresh",
 	}
 	for _, lang := range i18n.SupportedCodes() {
 		for _, key := range keys {

@@ -145,8 +145,21 @@
       "checks": "コンポーネントの状態",
       "stats": "サーバー統計"
     },
-    "check": {"database": "🗄️ データベース","cache": "💾 キャッシュ","disk": "💿 ディスク","scheduler": "⏱️ スケジューラー","geoip_country": "🌍 GeoIP 国","cve_nvd": "🛡️ CVE データ","unknown": "チェック: {key}"},
-    "check_kind": {"blocklist": "🛡️ ブロックリスト: {id}","data": "📄 データ: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 証明書: {id}"},
+    "check": {
+      "database": "🗄️ データベース",
+      "cache": "💾 キャッシュ",
+      "disk": "💿 ディスク",
+      "scheduler": "⏱️ スケジューラー",
+      "geoip_country": "🌍 GeoIP 国",
+      "cve_nvd": "🛡️ CVE データ",
+      "unknown": "チェック: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ ブロックリスト: {id}",
+      "data": "📄 データ: {id}",
+      "geoip": "🌍 GeoIP: {id}",
+      "certificates": "🔐 証明書: {id}"
+    },
     "feature_active": "有効",
     "overlay_disabled": "無効",
     "title": "システム状態",
@@ -187,6 +200,8 @@
     "auto_refresh": "{seconds}秒後に自動更新",
     "auto_refresh_prefix": "自動更新まで ",
     "auto_refresh_suffix": " 秒",
+    "pause_refresh": "一時停止",
+    "resume_refresh": "再開",
     "ok": "OK",
     "connected": "接続済み",
     "disconnected": "切断",
@@ -198,8 +213,17 @@
     "checks": "チェック",
     "component": "コンポーネント",
     "database": "データベース",
-    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
-    "database_locality": {"local": "ローカル", "remote": "リモート"},
+    "database_type": {
+      "sqlite": "SQLite",
+      "libsql": "libSQL",
+      "postgres": "PostgreSQL",
+      "mysql": "MySQL",
+      "mssql": "Microsoft SQL Server"
+    },
+    "database_locality": {
+      "local": "ローカル",
+      "remote": "リモート"
+    },
     "disk": "ディスク",
     "error": "エラー",
     "geoip": "GeoIP",
@@ -211,7 +235,12 @@
     "tor_hidden": "Tor 秘匿サービス",
     "configuration": "設定",
     "degraded_reasons_title": "状態低下の理由",
-    "degraded_reasons": {"server_token_invalid": "オペレータートークンが無効です","secrets_unreadable": "シークレットファイルを読み込めません","config_conflict": "設定エイリアスが競合しています","config_migration_failed": "旧設定値を移行できませんでした"}
+    "degraded_reasons": {
+      "server_token_invalid": "オペレータートークンが無効です",
+      "secrets_unreadable": "シークレットファイルを読み込めません",
+      "config_conflict": "設定エイリアスが競合しています",
+      "config_migration_failed": "旧設定値を移行できませんでした"
+    }
   },
   "status_values": {
     "online": "オンライン",
@@ -1182,7 +1211,7 @@
       "reexec_manual_restart": "更新を適用しました — {binary} を手動で再起動してください",
       "help_tagline": "{binary} {version} - cairnbin 用 CLI",
       "help_head_usage": "使い方:",
-      "help_usage_line": "{binary} [--server URL] [--output 形式] <コマンド> [オプション] [引数]",
+      "help_usage_line": "{binary} [--server URL] [--format 形式] <コマンド> [オプション] [引数]",
       "help_head_commands": "コマンド:",
       "help_cmd_create": "標準入力またはファイルから paste を作成し、URL と削除トークンを表示",
       "help_cmd_get": "paste の生の内容を取得して表示",
@@ -1230,13 +1259,11 @@
       "help_flag_server_default": "サーバーのベース URL (既定: {site})",
       "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "API トークンをファイルから読み取る",
-      "help_flag_json": "機械可読な JSON を出力 (--output json の別名)",
-      "help_flag_output": "出力形式: json, table, plain (既定: plain)",
+      "help_flag_format": "出力形式: json, table, plain (既定: table)",
       "help_flag_color": "色付き出力: auto, on, off (既定: auto。NO_COLOR を尊重)",
       "help_flag_lang": "出力言語 (既定: LANG から自動判定)",
       "help_flag_config": "設定プロファイル名またはパス (既定: cli.yml)",
       "help_flag_debug": "デバッグ出力を有効化",
-      "help_flag_verbose": "追加のリクエスト診断を表示",
       "help_flag_update": "CLI の更新を確認または適用",
       "help_flag_version": "バージョンを表示",
       "help_flag_shell_completions": "シェル補完を出力",
@@ -1387,7 +1414,6 @@
     "base_url": "URLパスのプレフィックス",
     "daemon": "デーモンとして実行（端末から切り離す）",
     "debug": "デバッグモードを有効化",
-    "optional_i2p": "I2Pサイト（コンテナでは既定で有効。無効にするには --i2p=false を指定）",
     "color": "カラー出力",
     "language": "出力言語",
     "service_cmd": "サービス管理",
@@ -2029,7 +2055,11 @@
       },
       "maintenance_recovered": {
         "subject": "メンテナンス復旧 - {app_name}",
-        "body": "オペレーターによる再起動後、サーバーはメンテナンスモードから復旧しました。\n原因: {cause}\n期間: {duration}\n復旧時刻: {recovered_at}\n状態: {status}\n\n{app_url}"
+        "body": "サーバーがメンテナンスモードを終了しました。\n原因: {cause}\n復旧時刻: {recovered_at}\n状態: {status}\n\n{app_url}",
+        "cause_self_healing": "自動復旧",
+        "cause_operator_restart": "運用者による再起動",
+        "status_healthy": "正常",
+        "status_degraded": "低下"
       },
       "update_failed": {
         "subject": "アップデートに失敗しました - {app_name}",
@@ -2038,6 +2068,14 @@
       "update_staged": {
         "subject": "アップデートを準備しました - {app_name}",
         "body": "アップデートを準備しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\nバージョン {version} を準備しました。サービスの再起動時に適用されます。\n{app_url}"
+      },
+      "maintenance_entered": {
+        "subject": "メンテナンス開始 - {app_name}",
+        "body": "サーバーがメンテナンスモードに入りました。\n理由: {reason}\n開始時刻: {since}\nヘルスエンドポイントに復旧方法が表示されます。\n\n{app_url}"
+      },
+      "self_healing_exhausted": {
+        "subject": "運用者の対応が必要 - {app_name}",
+        "body": "自動復旧が最大試行回数に達しました。\n理由: {reason}\n試行回数: {attempts}\n開始時刻: {since}\n運用者による再起動が必要です。\n\n{app_url}"
       }
     }
   },

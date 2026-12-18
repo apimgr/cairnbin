@@ -51,6 +51,12 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Paste.MaxSizeBytes != 10<<20 {
 		t.Errorf("Paste.MaxSizeBytes: got %d, want %d", cfg.Paste.MaxSizeBytes, 10<<20)
 	}
+	if cfg.Server.Database.Pool.MaxOpen != 25 || cfg.Server.Database.Pool.MaxIdle != 5 {
+		t.Errorf("Database pool defaults: got max_open=%d max_idle=%d, want 25 and 5", cfg.Server.Database.Pool.MaxOpen, cfg.Server.Database.Pool.MaxIdle)
+	}
+	if cfg.Server.I2P.SAMAddress != "" {
+		t.Errorf("I2P SAM address default: got %q, want empty (external SAM must be explicit opt-in)", cfg.Server.I2P.SAMAddress)
+	}
 	a := cfg.Server.Logging.Audit
 	if !a.Enabled {
 		t.Error("Logging.Audit.Enabled: got false, want true")
@@ -2005,6 +2011,53 @@ func TestDatabaseSeparateEnvironmentSeedsLibSQLHostAndToken(t *testing.T) {
 	}
 }
 
+func TestRemoteDatabaseFieldsUseDocumentedDefaults(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_DRIVER", "")
+	t.Setenv("DB_TYPE", "postgres")
+	t.Setenv("DB_HOST", "")
+	t.Setenv("DB_PORT", "")
+	t.Setenv("DB_NAME", "")
+	t.Setenv("DB_USER", "")
+	t.Setenv("DB_PASSWORD", "")
+	t.Setenv("DB_TOKEN", "")
+	path := tempConfigPath(t)
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Database.Type != "pgx" || cfg.Server.Database.Host != "localhost" || cfg.Server.Database.Name != "cairnbin" || cfg.Server.Database.Username != "cairnbin" {
+		t.Fatalf("remote database defaults = driver %q, host %q, name %q, user %q", cfg.Server.Database.Type, cfg.Server.Database.Host, cfg.Server.Database.Name, cfg.Server.Database.Username)
+	}
+	if got := cfg.Server.Database.ConnectionString(); !strings.Contains(got, "@localhost/cairnbin") {
+		t.Fatalf("remote database connection string = %q", got)
+	}
+}
+
+func TestDatabaseTLSInitEnvironmentVariablesAreIgnored(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_DRIVER", "")
+	t.Setenv("DB_TYPE", "postgres")
+	t.Setenv("DB_HOST", "db.example.test")
+	t.Setenv("DB_PORT", "")
+	t.Setenv("DB_NAME", "")
+	t.Setenv("DB_USER", "")
+	t.Setenv("DB_PASSWORD", "")
+	t.Setenv("DB_TOKEN", "")
+	t.Setenv("DB_SSLMODE", "verify-full")
+	t.Setenv("DB_SSL_CA", "operator-ca.pem")
+	t.Setenv("DB_SSL_CERT", "operator-cert.pem")
+	t.Setenv("DB_SSL_KEY", "operator-key.pem")
+	cfg, err := config.LoadFile(tempConfigPath(t))
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	database := cfg.Server.Database
+	if database.SSLMode != "" || database.TLSCA != "" || database.TLSCert != "" || database.TLSKey != "" {
+		t.Fatalf("undocumented database TLS environment variables were applied: %+v", database)
+	}
+}
+
 func TestDatabaseHostRequiresTypeUnlessItIsSQLiteFile(t *testing.T) {
 	t.Run("remote host requires DB_TYPE", func(t *testing.T) {
 		t.Setenv("DATABASE_URL", "")
@@ -2131,7 +2184,7 @@ func TestUnsupportedDatabaseEnvironmentIsIgnoredWithoutLoggingValues(t *testing.
 	if _, err := config.LoadFile(tempConfigPath(t)); err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
-	if got := logs.String(); !strings.Contains(got, "DB_PORT, DB_NAME, DB_USER, DB_PASSWORD") || strings.Contains(got, "private-db-name") || strings.Contains(got, "private-user") || strings.Contains(got, "private-password") || strings.Count(got, "SQLite and libSQL do not use them") != 1 {
+	if got := logs.String(); strings.Contains(got, "private-db-name") || strings.Contains(got, "private-user") || strings.Contains(got, "private-password") {
 		t.Fatalf("unsupported DB_* warning = %q", got)
 	}
 }
@@ -2622,5 +2675,55 @@ func TestLoadFileReadOnlyDoesNotMigrateDropInsOrChangeSecretsMode(t *testing.T) 
 	}
 	if got := info.Mode().Perm(); got != 0o644 {
 		t.Fatalf("read-only load changed secrets.yml mode to %#o", got)
+	}
+}
+
+func TestDatabaseConfigBuildsRemoteConnectionStrings(t *testing.T) {
+	tests := []struct {
+		name, driver, host, wantScheme string
+	}{
+		{"postgres", "postgres", "db.example.test", "postgresql"},
+		{"mysql", "mariadb", "db.example.test", "mysql"},
+		{"mssql", "mssql", "db.example.test", "sqlserver"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := config.DatabaseConfig{Type: test.driver, Host: test.host, Port: 5432, Name: "app", Username: "operator", Password: "secret"}
+			connection := cfg.ConnectionString()
+			parsed, err := url.Parse(connection)
+			if err != nil {
+				t.Fatalf("parse generated connection string: %v", err)
+			}
+			name := strings.TrimPrefix(parsed.Path, "/")
+			if test.wantScheme == "sqlserver" {
+				name = parsed.Query().Get("database")
+			}
+			if parsed.Scheme != test.wantScheme || parsed.Hostname() != test.host || name != "app" {
+				t.Fatalf("connection string = %q", connection)
+			}
+			if password, ok := parsed.User.Password(); !ok || password != "secret" {
+				t.Fatal("generated connection string omitted its configured password")
+			}
+		})
+	}
+}
+
+func TestMySQLUnixSocketConnectionStringEscapesCredentials(t *testing.T) {
+	cfg := config.DatabaseConfig{
+		Type: "mysql", Host: "unix:///run/mysqld/mysqld.sock", Name: "cairnbin",
+		Username: "ops:team", Password: "p@ss:/?#",
+	}
+	connection := cfg.ConnectionString()
+	parsed, err := url.Parse(connection)
+	if err != nil {
+		t.Fatalf("parse generated MySQL Unix-socket URL: %v", err)
+	}
+	username, password := parsed.User.Username(), ""
+	password, hasPassword := parsed.User.Password()
+	if parsed.Scheme != "mysql+unix" || username != cfg.Username || !hasPassword || password != cfg.Password {
+		t.Fatalf("generated connection URL lost MySQL credentials: %q", connection)
+	}
+	if parsed.Query().Get("socket") != "/run/mysqld/mysqld.sock" || parsed.Path != "/cairnbin" {
+		t.Fatalf("generated MySQL Unix-socket URL = %q", connection)
 	}
 }

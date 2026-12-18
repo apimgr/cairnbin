@@ -365,8 +365,8 @@ func TestHandler_GET_WithQuery(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
 	}
 	ct := rr.Header().Get("Content-Type")
-	if !strings.HasPrefix(ct, "application/json") {
-		t.Errorf("Content-Type = %q, want application/json prefix", ct)
+	if !strings.HasPrefix(ct, "application/graphql-response+json") {
+		t.Errorf("Content-Type = %q, want GraphQL response media type", ct)
 	}
 }
 
@@ -374,7 +374,7 @@ func TestHandler_GET_WithQuery(t *testing.T) {
 func TestHandler_GET_NoQuery(t *testing.T) {
 	h := New(&mockDB{}, "TestSite")
 
-	req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
+	req := httptest.NewRequest(http.MethodGet, "/server/docs/graphql", nil)
 	rr := httptest.NewRecorder()
 
 	h.ServeHTTP(rr, req)
@@ -392,6 +392,31 @@ func TestHandler_GET_NoQuery(t *testing.T) {
 	}
 	if !strings.Contains(body, "TestSite") {
 		t.Error("response body does not contain site title")
+	}
+}
+
+func TestHandler_GET_APINoQueryReturnsGraphQLError(t *testing.T) {
+	h := New(&mockDB{}, "Test")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/graphql", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusUnprocessableEntity)
+	}
+	if got := rr.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/graphql-response+json") {
+		t.Fatalf("Content-Type = %q, want GraphQL response media type", got)
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := resp["data"]; ok {
+		t.Fatal("queryless response must not contain data")
+	}
+	errs := resp["errors"].([]interface{})
+	extensions := errs[0].(map[string]interface{})["extensions"].(map[string]interface{})
+	if extensions["code"] != "VALIDATION_FAILED" || extensions["status"] != float64(http.StatusUnprocessableEntity) {
+		t.Fatalf("extensions = %#v", extensions)
 	}
 }
 
@@ -432,6 +457,9 @@ func TestHandler_POST_PasteByID(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
 	}
+	if got := rr.Header().Get("Cache-Control"); got != "public, max-age=60" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
 	var resp map[string]interface{}
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("bad JSON: %v", err)
@@ -463,6 +491,37 @@ func TestHandler_POST_PasteNotFound(t *testing.T) {
 	if _, hasErrors := resp["errors"]; !hasErrors {
 		t.Error("expected errors key in response for not-found paste")
 	}
+}
+
+func TestHandler_InvalidFieldDoesNotDefaultToPasteList(t *testing.T) {
+	h := New(&mockDB{pastes: sampleItems()}, "Test")
+	req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"{ unknownField { id } }"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	var response map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil { t.Fatal(err) }
+	if _, ok := response["errors"]; !ok { t.Fatalf("unknown field must produce a GraphQL validation error: %s", rr.Body.String()) }
+	if data, ok := response["data"].(map[string]interface{}); ok && data["pastes"] != nil {
+		t.Fatalf("unknown field unexpectedly executed the pastes resolver: %#v", data)
+	}
+}
+
+func TestHandler_LinkPasteUsesRedirectStatusAsGraphQLError(t *testing.T) {
+	item := samplePaste()
+	item.IsLink = true
+	h := New(&mockDB{paste: item}, "Test")
+	req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"{ paste(id: \"abc12345\") { id } }"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	var response map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil { t.Fatal(err) }
+	errors, ok := response["errors"].([]interface{})
+	if !ok || len(errors) == 0 { t.Fatalf("redirecting REST response must become a GraphQL error: %s", rr.Body.String()) }
+	first := errors[0].(map[string]interface{})
+	extensions := first["extensions"].(map[string]interface{})
+	if extensions["status"] != float64(http.StatusFound) { t.Fatalf("error extensions = %#v, want status %d", extensions, http.StatusFound) }
 }
 
 func TestResolverContentRestrictionsFilterSingleAndListQueries(t *testing.T) {

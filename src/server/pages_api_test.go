@@ -101,6 +101,17 @@ func TestSecurityAndDPOPageAPIs(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Errorf("security thanks without a database: status=%d, want 500", w.Code)
 	}
+	var errorResponse map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &errorResponse); err != nil {
+		t.Fatalf("decode security thanks error: %v", err)
+	}
+	for key, want := range map[string]string{
+		"ok": "false", "error": "SERVER_ERROR", "message": i18n.Translate("en", "errors.server_error"),
+	} {
+		if fmt.Sprint(errorResponse[key]) != want {
+			t.Errorf("security thanks error %s = %v, want %q", key, errorResponse[key], want)
+		}
+	}
 	w = httptest.NewRecorder()
 	s.handleSecurityPolicyAPI(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	if !strings.Contains(w.Body.String(), "# Custom disclosure policy") {

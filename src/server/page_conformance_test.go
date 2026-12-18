@@ -108,6 +108,10 @@ func TestRegisteredPagesConform(t *testing.T) {
 		}
 		pageHTML[path] = response.Body.String()
 		assertPageConformance(t, path, response.Body.String())
+		hasHealthScript := strings.Contains(response.Body.String(), "/static/js/pages/healthz.js")
+		if hasHealthScript != (path == "/server/healthz") {
+			t.Errorf("%s scoped script presence = %t", path, hasHealthScript)
+		}
 		if path == "/server/healthz" {
 			assertHealthPageRenderingContract(t, response.Body.String())
 		}
@@ -565,8 +569,14 @@ func assertHealthPageRenderingContract(t *testing.T, source string) {
 	if !strings.Contains(source, "Requests (24 hours)") || !strings.Contains(source, "📥 Total Requests") || !strings.Contains(source, "🔌 Active Connections") {
 		t.Error("health statistics labels do not match the rendering contract")
 	}
-	if !strings.Contains(source, `class="auto-refresh"`) || !strings.Contains(source, `id="countdown"`) || !strings.Contains(source, "Last checked:") {
-		t.Error("health page is missing the refresh line or last-checked line")
+	if strings.Contains(source, `http-equiv="refresh"`) {
+		t.Error("health page must not use a timed meta refresh")
+	}
+	if !strings.Contains(source, `data-js-health-refresh`) || !strings.Contains(source, `href="/server/healthz"`) || !strings.Contains(source, "Last checked:") {
+		t.Error("health page is missing the same-URL Refresh link or last-checked line")
+	}
+	if strings.Contains(source, `class="auto-refresh"`) || strings.Contains(source, `id="countdown"`) {
+		t.Error("health page must create the auto-refresh line only when JavaScript runs")
 	}
 	times := nodesByTag(doc, "time")
 	if len(times) == 0 {
@@ -690,7 +700,15 @@ func assertBodyConformance(t *testing.T, name string, root *html.Node) {
 	if len(scripts) > 0 {
 		lastScript = strings.Split(attr(scripts[len(scripts)-1], "src"), "?")[0]
 	}
-	if len(scripts) == 0 || !strings.HasSuffix(lastScript, "/static/js/app.js") {
+	if name == "/server/healthz" {
+		previousScript := ""
+		if len(scripts) > 1 {
+			previousScript = strings.Split(attr(scripts[len(scripts)-2], "src"), "?")[0]
+		}
+		if len(scripts) < 2 || !strings.HasSuffix(previousScript, "/static/js/app.js") || !strings.HasSuffix(lastScript, "/static/js/pages/healthz.js") || !hasHTMLAttribute(scripts[len(scripts)-1], "defer", "") {
+			t.Errorf("%s body must emit the deferred healthz.js script after app.js", name)
+		}
+	} else if len(scripts) == 0 || !strings.HasSuffix(lastScript, "/static/js/app.js") {
 		t.Errorf("%s body must end its scripts with the app script", name)
 	}
 	for index < len(children) {

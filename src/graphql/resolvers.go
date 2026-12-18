@@ -156,5 +156,18 @@ func intVar(vars map[string]interface{}, key string, def int) int {
 
 // errList wraps a message in the GraphQL errors array format.
 func errList(msg string) []map[string]interface{} {
-	return []map[string]interface{}{{"message": msg}}
+	code := "INTERNAL_ERROR"
+	status := 500
+	switch {
+	case strings.Contains(strings.ToLower(msg), "required"):
+		code = "VALIDATION_FAILED"
+		status = 422
+	case strings.Contains(strings.ToLower(msg), "not found"):
+		code = "NOT_FOUND"
+		status = 404
+	}
+	return []map[string]interface{}{{
+		"message":   msg,
+		"extensions": map[string]interface{}{"code": code, "status": status},
+	}}
 }

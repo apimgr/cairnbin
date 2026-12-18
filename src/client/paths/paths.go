@@ -25,9 +25,6 @@ var ActiveConfigPath string
 // The CLI always uses user-scope directories regardless of privilege level;
 // it never falls back to system directories like /etc/.
 func ConfigFile() string {
-	if p := os.Getenv("CLI_CONFIG"); p != "" {
-		return p
-	}
 	switch runtime.GOOS {
 	case "windows":
 		return filepath.Join(os.Getenv("APPDATA"), internalOrg, internalName, "cli.yml")

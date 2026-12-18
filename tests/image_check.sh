@@ -73,9 +73,9 @@ while [ "$(date +%s)" -lt "${IMAGE_CHECK_DEADLINE}" ]; do
     printf 'image container exited before health became available\n' >&2
     exit 1
   fi
-  IMAGE_CHECK_HEALTH="$(docker exec "${IMAGE_CHECK_CONTAINER}" curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt 2>/dev/null || true)"
+  IMAGE_CHECK_HEALTH="$(docker exec "${IMAGE_CHECK_CONTAINER}" curl -q -LSsf --connect-timeout 2 --max-time 4 -H 'Accept: application/json' http://127.0.0.1/api/v1/server/healthz 2>/dev/null || true)"
   if [ -n "${IMAGE_CHECK_HEALTH}" ]; then
-    IMAGE_CHECK_TOR_STATUS="$(printf '%s\n' "${IMAGE_CHECK_HEALTH}" | awk -F': ' '$1 == "features.tor" {split($2, fields, " "); print fields[1]; exit}')"
+    IMAGE_CHECK_TOR_STATUS="$(printf '%s\n' "${IMAGE_CHECK_HEALTH}" | tr '\n' ' ' | sed -n 's/.*"tor"[[:space:]]*:[[:space:]]*{[^}]*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
     [ -n "${IMAGE_CHECK_TOR_STATUS}" ] || IMAGE_CHECK_TOR_STATUS="error"
     case "${IMAGE_CHECK_TOR_STATUS}" in
       healthy)

@@ -139,7 +139,6 @@ type BackupOptions struct {
 	ExternalTLSKey       string
 	DatabaseDriver       string
 	DatabasePath         string
-	DatabaseCacheEnabled bool
 	// IncludeData adds {data_dir}/ (except db/ and the backup dir) to the
 	// archive (--include-data).
 	IncludeData bool
@@ -327,13 +326,6 @@ func Backup(opts BackupOptions) error {
 		}
 	} else {
 		log.Printf("INFO: backup excludes remote database driver %s", databaseDriver)
-		if opts.DatabaseCacheEnabled {
-			snapshotPath, err := snapshotDatabase()
-			if err != nil {
-				return fmt.Errorf("snapshot synchronized remote database cache for backup: %w", err)
-			}
-			addFile(snapshotPath, "server.db")
-		}
 	}
 	if opts.Database != nil {
 		exporter, ok := opts.Database.(interface {
@@ -813,7 +805,7 @@ func restoreApplicationSecrets(configDir, dataDir string, records []database.App
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	remoteDatabase := strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Type), "libsql") || strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Type), "turso")
+	remoteDatabase := database.IsRemoteDriver(cfg.Server.Database.Type)
 	if remoteDatabase {
 		if exporter, ok := db.(interface {
 			ExportAppSecrets() ([]database.AppSecretRecord, error)
@@ -877,8 +869,8 @@ func openRestoredDatabase(cfg *config.Config, dataDir string) (database.DB, erro
 		return nil, fmt.Errorf("database configuration is unavailable")
 	}
 	driver := strings.ToLower(strings.TrimSpace(cfg.Server.Database.Type))
-	path := cfg.Server.Database.Path
-	if driver != "libsql" && driver != "turso" {
+	path := cfg.DatabaseConnectionString()
+	if !database.IsRemoteDriver(driver) {
 		if path == "" {
 			path = filepath.Join(dataDir, "db", "server.db")
 		} else {
@@ -893,7 +885,7 @@ func openRestoredDatabase(cfg *config.Config, dataDir string) (database.DB, erro
 		SyncInterval: parseBackupDuration(cfg.Server.Database.Cache.SyncInterval, 30*time.Second),
 		MaxAge:       parseBackupDuration(cfg.Server.Database.Cache.MaxAge, time.Hour),
 	}
-	if driver == "libsql" || driver == "turso" {
+	if database.IsRemoteDriver(driver) {
 		key, err := cfg.EncryptionKey()
 		if err != nil {
 			return nil, fmt.Errorf("database mirror encryption key: %w", err)
@@ -906,10 +898,10 @@ func openRestoredDatabase(cfg *config.Config, dataDir string) (database.DB, erro
 			return nil, fmt.Errorf("create restored database cache directory: %w", err)
 		}
 	}
-	return database.NewDatabaseWithCache(cfg.Server.Database.Type, path, cfg.Server.Database.Token, database.PoolConfig{
+	return database.NewDatabaseWithCacheAndTLS(cfg.Server.Database.Type, path, cfg.Server.Database.Token, database.PoolConfig{
 		MaxOpen: cfg.Server.Database.Pool.MaxOpen, MaxIdle: cfg.Server.Database.Pool.MaxIdle,
 		MaxLifetime: cfg.Server.Database.Pool.MaxLifetime, MaxIdleTime: cfg.Server.Database.Pool.MaxIdleTime,
-	}, cache)
+	}, cache, cfg.DatabaseTLSFiles())
 }
 
 func parseBackupDuration(value string, fallback time.Duration) time.Duration {
@@ -2232,13 +2224,19 @@ func addDataDir(addFile func(src, name string), dataDir, backupDir string) error
 	})
 }
 
-// orgTempDir creates a scratch directory under {tmp}/{org}/{name}-XXXXXX so
-// every temporary path is identifiable and never lands in the bare temp root
-// (PART 28 Temporary Directory Structure).
+// orgTempDir creates an isolated run directory under the canonical project
+// temporary root (PART 28 Temporary Directory Structure).
 func orgTempDir() (string, error) {
-	base := filepath.Join(os.TempDir(), orgName)
-	if err := os.MkdirAll(base, 0o755); err != nil {
+	root, err := paths.ProjectTempRoot(orgName, projectName)
+	if err != nil {
 		return "", err
 	}
-	return os.MkdirTemp(base, projectName+"-")
+	runsDir := filepath.Join(root, "runs")
+	if err := os.MkdirAll(runsDir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(runsDir, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(runsDir, projectName+"-")
 }

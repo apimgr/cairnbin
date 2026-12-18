@@ -7,8 +7,37 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestUpdateTempDirUsesCanonicalProjectRunRoot(t *testing.T) {
+	tmpRoot := t.TempDir()
+	t.Setenv("PROJECT_TMP_DIR", "")
+	t.Setenv("TMPDIR", tmpRoot)
+
+	dir, file, err := updateTempDir()
+	if err != nil {
+		t.Fatalf("updateTempDir: %v", err)
+	}
+	wantRoot := filepath.Join(tmpRoot, "apimgr", "cairnbin", "runs")
+	if filepath.Dir(dir) != wantRoot {
+		t.Fatalf("run directory parent = %q, want %q", filepath.Dir(dir), wantRoot)
+	}
+	if !strings.HasPrefix(filepath.Base(dir), "cairnbin-") {
+		t.Fatalf("run directory name = %q, want cairnbin-*", filepath.Base(dir))
+	}
+	if file != filepath.Join(dir, "cli.update.tmp") {
+		t.Fatalf("update file = %q, want cli.update.tmp inside %q", file, dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat update run directory: %v", err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("update run directory permissions = %04o, want 0700", info.Mode().Perm())
+	}
+}
 
 func TestDownloadAndApplyUpdateVerifiesReplacesAndReexecutes(t *testing.T) {
 	newBinary := []byte("updated cairnbin cli")

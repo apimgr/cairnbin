@@ -327,6 +327,7 @@ func ogImageVariants() map[string][2]int {
 func (s *Server) RefreshBrandingImages() error {
 	cfg := s.liveCfg()
 	fetchCfg := urlutil.DefaultFetchRemoteImageConfig()
+	fetchCfg.UserAgent = "cairnbin/" + s.version
 	ctx, cancel := context.WithTimeout(context.Background(), fetchCfg.Timeout*3)
 	defer cancel()
 
@@ -367,6 +368,7 @@ func (s *Server) brandingCachedPNG(field, variant string, variants map[string][2
 	}
 
 	fetchCfg := urlutil.DefaultFetchRemoteImageConfig()
+	fetchCfg.UserAgent = "cairnbin/" + s.version
 	ctx, cancel := context.WithTimeout(context.Background(), fetchCfg.Timeout)
 	defer cancel()
 	if err := s.refreshBrandingField(ctx, field, configuredValue, variants, fetchCfg); err != nil {

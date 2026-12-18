@@ -72,7 +72,6 @@ type BackupConfig struct {
 	ExternalTLSKey       string
 	DatabaseDriver       string
 	DatabasePath         string
-	DatabaseCacheEnabled bool
 	Database             database.DB
 	// Compliance mirrors server.compliance.enabled (AI.md 28945-28989): when
 	// true and Password is empty, scheduled backups are skipped (not run
@@ -590,8 +589,7 @@ func createDailyIncremental(cfg BackupConfig, snapshotAt time.Time, extension st
 		ConnectionTLSFiles: cfg.ConnectionTLSFiles,
 		ExternalTLSCert:    cfg.ExternalTLSCert, ExternalTLSKey: cfg.ExternalTLSKey,
 		DatabaseDriver: cfg.DatabaseDriver, DatabasePath: cfg.DatabasePath,
-		DatabaseCacheEnabled: cfg.DatabaseCacheEnabled,
-		Database:             cfg.Database,
+		Database: cfg.Database,
 		BaseBackup:           baseName, BaseManifest: baseManifest, BaseSHA256: baseSHA,
 		SnapshotAt: snapshotAt, ComplianceEnabled: cfg.Compliance, Audit: cfg.Audit,
 	}); err != nil {
@@ -690,8 +688,7 @@ func BackupDaily(cfg BackupConfig) func(ctx context.Context) error {
 			ExternalTLSCert:    cfg.ExternalTLSCert,
 			ExternalTLSKey:     cfg.ExternalTLSKey,
 			DatabaseDriver:     cfg.DatabaseDriver, DatabasePath: cfg.DatabasePath,
-			DatabaseCacheEnabled: cfg.DatabaseCacheEnabled,
-			Database:             cfg.Database,
+			Database: cfg.Database,
 			Filename:             fullName,
 			SnapshotAt:           snapshotAt,
 			ComplianceEnabled:    cfg.Compliance,
@@ -808,8 +805,7 @@ func BackupHourly(cfg BackupConfig) func(ctx context.Context) error {
 			ExternalTLSCert:    cfg.ExternalTLSCert,
 			ExternalTLSKey:     cfg.ExternalTLSKey,
 			DatabaseDriver:     cfg.DatabaseDriver, DatabasePath: cfg.DatabasePath,
-			DatabaseCacheEnabled: cfg.DatabaseCacheEnabled,
-			Database:             cfg.Database,
+			Database: cfg.Database,
 			Filename:             tmpName,
 			BaseBackup:           baseName,
 			BaseManifest:         baseManifest,

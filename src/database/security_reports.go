@@ -109,6 +109,22 @@ func (s *SQLiteDB) CreateSecurityReport(r *SecurityReport) error {
 }
 
 func securityReportCreditNameNullable(ctx context.Context, tx WriteTx) (bool, error) {
+	if provider, ok := tx.(interface{ databaseDriver() string }); ok && isRemoteDriver(provider.databaseDriver()) && normalizeDriver(provider.databaseDriver()) != "libsql" {
+		query := `SELECT is_nullable FROM information_schema.columns WHERE table_name = ? AND column_name = 'credit_name'`
+		switch normalizeDriver(provider.databaseDriver()) {
+		case "pgx":
+			query += ` AND table_schema = current_schema()`
+		case "mysql":
+			query += ` AND table_schema = DATABASE()`
+		case "sqlserver":
+			query += ` AND table_schema = 'dbo'`
+		}
+		var nullable string
+		if err := tx.QueryRowContext(ctx, query, databaseObjectName("security_reports", provider.databaseDriver())).Scan(&nullable); err != nil {
+			return false, err
+		}
+		return strings.EqualFold(nullable, "yes"), nil
+	}
 	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(security_reports)`)
 	if err != nil {
 		return false, err
@@ -490,14 +506,11 @@ func (s *SQLiteDB) UpdateSecurityReportStatus(trackingID, status, maintainerComm
 
 // DeleteExpiredSecurityReports removes closed reports at or before cutoff.
 func (s *SQLiteDB) DeleteExpiredSecurityReports(cutoff time.Time) (int64, error) {
-	ctx, cancel := dbCtx(dbWriteTimeout)
+	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
-	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM security_reports WHERE closed_at IS NOT NULL AND closed_at <= ?`, cutoff.UTC())
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return deleteInBatches(ctx, s.db,
+		`DELETE FROM security_reports WHERE rowid IN (SELECT rowid FROM security_reports WHERE closed_at IS NOT NULL AND closed_at <= ? LIMIT 500)`,
+		cutoff.UTC())
 }
 
 // ListDisclosedSecurityReports returns disclosed reports whose researcher opted

@@ -207,7 +207,7 @@ alias for `DB_TYPE`.
 | `TZ` | `America/New_York` | Process timezone |
 | `DB_TYPE` | `sqlite` (first run only) | Initial database driver when `DATABASE_URL` is unset: `sqlite`, `libsql`, `postgres`, `mysql`, or `mssql` (aliases are documented in the configuration reference) |
 | `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE` | Initial database driver; `DB_TYPE` takes precedence when both are set |
-| `DB_HOST` | Unset (first run only) | Initial database host or SQLite file path when `DATABASE_URL` is unset |
+| `DB_HOST` | Unset (first run only) | Initial database host, SQLite file path, or Unix socket when `DATABASE_URL` is unset; sockets require `DB_TYPE=postgres` or `DB_TYPE=mysql` |
 | `DB_PORT` | Driver default (first run only) | Initial remote database port |
 | `DB_NAME` | `{project_name}` (first run only) | Initial remote database name |
 | `DB_USER` | `{project_name}` (first run only) | Initial remote database username |

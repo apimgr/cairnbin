@@ -216,7 +216,7 @@ curl -q -LSsf -H 'Accept: application/json' http://localhost:$(port)/api/v1/past
 curl -q -LSsf -H 'Accept: text/plain' http://localhost:$(port)/api/v1/pastes || fail "List pastes plain text"
 curl -q -LSsf http://localhost:$(port)/api/v1/pastes.txt || fail "List pastes .txt"
 curl -q -LSsf http://localhost:$(port)/api/swagger || fail "Swagger UI"
-curl -q -LSsf http://localhost:$(port)/api/graphql || fail "GraphQL UI"
+curl -q -LSsf http://localhost:$(port)/server/docs/graphql || fail "GraphQL UI"
 curl -q -LSsf http://localhost:$(port)/.well-known/security.txt || fail "security.txt"
 
 echo "=== Open API Smoke Test ==="
@@ -242,7 +242,7 @@ if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
     CLI_SERVER="http://localhost:$(port)"
     check "CLI status" ${PROJECT_NAME}-cli --server "$CLI_SERVER" status
     check "CLI list" ${PROJECT_NAME}-cli --server "$CLI_SERVER" list --limit 10
-    CLI_CREATE=$(printf 'cairnbin Incus CLI integration test\n' | ${PROJECT_NAME}-cli --server "$CLI_SERVER" --output json create)
+    CLI_CREATE=$(printf 'cairnbin Incus CLI integration test\n' | ${PROJECT_NAME}-cli --server "$CLI_SERVER" --format json create)
     CLI_PASTE_ID=$(printf '%s' "$CLI_CREATE" | jq -r '.data.id // empty')
     CLI_OWNER_TOKEN=$(printf '%s' "$CLI_CREATE" | jq -r '.data.owner_token // empty')
     check "CLI create returns paste ID and owner token" test -n "$CLI_PASTE_ID" -a -n "$CLI_OWNER_TOKEN"

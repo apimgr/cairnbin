@@ -183,7 +183,7 @@ func selectChannelCandidate(releases []Release, branch string) *Release {
 				stable = release
 			}
 		case isBetaTag(release.TagName):
-			if beta == nil || compareBetaTags(release.TagName, beta.TagName) > 0 {
+			if beta == nil || compareBetaReleases(*release, *beta) > 0 {
 				beta = release
 			}
 		}
@@ -206,7 +206,7 @@ func selectChannelCandidate(releases []Release, branch string) *Release {
 
 func releaseNewerThanCurrent(candidate Release, currentVersion string, releases []Release, buildEpoch int64) bool {
 	if isDevelTag(candidate.TagName) && isDevelTag(currentVersion) {
-		return buildEpoch > 0 && candidate.PublishedAt.Unix() > buildEpoch
+		return buildEpoch > 0 && candidate.PublishedAt.After(time.Unix(buildEpoch, 0).Add(time.Hour))
 	}
 	if isSameVersion(candidate.TagName, currentVersion) {
 		return false
@@ -217,8 +217,15 @@ func releaseNewerThanCurrent(candidate Release, currentVersion string, releases 
 		}
 	}
 	if candidateTime, ok := betaVersion(candidate.TagName); ok {
-		if current, currentOK := betaVersion(currentVersion); currentOK {
-			return candidateTime.After(current)
+		if currentTime, currentOK := betaVersion(currentVersion); currentOK {
+			if !candidateTime.IsZero() && !currentTime.IsZero() {
+				return candidateTime.After(currentTime)
+			}
+			if _, candidateSemantic := semanticBeta(candidate.TagName); candidateSemantic {
+				if _, currentSemantic := semanticBeta(currentVersion); currentSemantic {
+					return compareBetaTags(candidate.TagName, currentVersion) > 0
+				}
+			}
 		}
 	}
 	var currentRelease *Release
@@ -230,29 +237,48 @@ func releaseNewerThanCurrent(candidate Release, currentVersion string, releases 
 		}
 	}
 	if currentRelease != nil {
+		if candidate.TagName == devel {
+			return !candidate.PublishedAt.IsZero() && candidate.PublishedAt.After(currentRelease.PublishedAt.Add(time.Hour))
+		}
 		return !candidate.PublishedAt.IsZero() && candidate.PublishedAt.After(currentRelease.PublishedAt)
 	}
-	return buildEpoch > 0 && !candidate.PublishedAt.IsZero() && candidate.PublishedAt.Unix() > buildEpoch
+	if buildEpoch == 0 || candidate.PublishedAt.IsZero() {
+		return false
+	}
+	comparisonTime := time.Unix(buildEpoch, 0)
+	if candidate.TagName == devel {
+		comparisonTime = comparisonTime.Add(time.Hour)
+	}
+	return candidate.PublishedAt.After(comparisonTime)
 }
 
 func stableVersion(tag string) ([3]string, bool) {
 	var version [3]string
-	if !strings.HasPrefix(tag, "v") {
-		tag = "v" + tag
-	}
-	if !isStableTag(tag) {
+	tag = stripVersionPrefix(tag)
+	if !isStableVersion(tag) {
 		return version, false
 	}
-	parts := strings.Split(strings.TrimPrefix(tag, "v"), ".")
+	parts := strings.Split(tag, ".")
 	copy(version[:], parts)
 	return version, true
 }
 
 func isStableTag(tag string) bool {
-	if !strings.HasPrefix(tag, "v") {
+	if !strings.HasPrefix(tag, "v") && !strings.HasPrefix(tag, "V") {
 		return false
 	}
-	parts := strings.Split(strings.TrimPrefix(tag, "v"), ".")
+	return isStableVersion(tag[1:])
+}
+
+func stripVersionPrefix(tag string) string {
+	if strings.HasPrefix(tag, "v") || strings.HasPrefix(tag, "V") {
+		return tag[1:]
+	}
+	return tag
+}
+
+func isStableVersion(version string) bool {
+	parts := strings.Split(version, ".")
 	if len(parts) != 3 {
 		return false
 	}
@@ -302,6 +328,36 @@ func isBetaTag(tag string) bool {
 }
 
 func betaVersion(tag string) (time.Time, bool) {
+	if len(tag) == len("20060102150405-beta") && strings.HasSuffix(tag, "-beta") {
+		parsed, err := time.Parse("20060102150405-beta", tag)
+		return parsed.UTC(), err == nil
+	}
+	base := strings.TrimSuffix(tag, "-beta")
+	_, ok := stableVersion(base)
+	return time.Time{}, ok && strings.HasSuffix(tag, "-beta")
+}
+
+func compareBetaTags(left, right string) int {
+	leftTime, leftTimeOK := timestampBeta(left)
+	rightTime, rightTimeOK := timestampBeta(right)
+	if leftTimeOK && rightTimeOK {
+		if leftTime.Before(rightTime) {
+			return -1
+		}
+		if leftTime.After(rightTime) {
+			return 1
+		}
+		return 0
+	}
+	leftVersion, leftVersionOK := semanticBeta(left)
+	rightVersion, rightVersionOK := semanticBeta(right)
+	if !leftVersionOK || !rightVersionOK {
+		return 0
+	}
+	return compareNumericVersions(leftVersion, rightVersion)
+}
+
+func timestampBeta(tag string) (time.Time, bool) {
 	if len(tag) != len("20060102150405-beta") || !strings.HasSuffix(tag, "-beta") {
 		return time.Time{}, false
 	}
@@ -309,16 +365,35 @@ func betaVersion(tag string) (time.Time, bool) {
 	return parsed.UTC(), err == nil
 }
 
-func compareBetaTags(left, right string) int {
-	l, lok := betaVersion(left)
-	r, rok := betaVersion(right)
-	if !lok || !rok {
+func semanticBeta(tag string) ([3]string, bool) {
+	if !strings.HasSuffix(tag, "-beta") {
+		return [3]string{}, false
+	}
+	base := strings.TrimSuffix(tag, "-beta")
+	return stableVersion(base)
+}
+
+func compareBetaReleases(left, right Release) int {
+	leftTimestamp, leftIsTimestamp := timestampBeta(left.TagName)
+	rightTimestamp, rightIsTimestamp := timestampBeta(right.TagName)
+	if leftIsTimestamp && rightIsTimestamp {
+		if leftTimestamp.Before(rightTimestamp) {
+			return -1
+		}
+		if leftTimestamp.After(rightTimestamp) {
+			return 1
+		}
 		return 0
 	}
-	if l.Before(r) {
+	leftVersion, leftIsSemantic := semanticBeta(left.TagName)
+	rightVersion, rightIsSemantic := semanticBeta(right.TagName)
+	if leftIsSemantic && rightIsSemantic {
+		return compareNumericVersions(leftVersion, rightVersion)
+	}
+	if left.PublishedAt.Before(right.PublishedAt) {
 		return -1
 	}
-	if l.After(r) {
+	if left.PublishedAt.After(right.PublishedAt) {
 		return 1
 	}
 	return 0
@@ -329,7 +404,7 @@ func compareBetaTags(left, right string) int {
 // prefix while publishing tag_name as "v1.0.0", so the tag is compared with and
 // without that prefix rather than byte-for-byte.
 func isSameVersion(tag, currentVersion string) bool {
-	return tag == currentVersion || strings.TrimPrefix(tag, "v") == strings.TrimPrefix(currentVersion, "v")
+	return stripVersionPrefix(tag) == stripVersionPrefix(currentVersion)
 }
 
 // isDevelTag reports whether tag is the rolling devel tag, which the devel

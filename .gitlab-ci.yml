@@ -3,12 +3,21 @@
 
 variables:
   PROJECT_NAME: "cairnbin"
+  INTERNAL_NAME: "cairnbin"
   PROJECT_ORG: "apimgr"
   CGO_ENABLED: "0"
   GOOS: linux
   GOARCH: amd64
   # Go CI defaults to casjaysdev/go:latest — a docker/Dockerfile.build only for a genuine custom need, and then FROM casjaysdev/go:latest.
   BUILD_IMAGE: "casjaysdev/go:latest"
+
+cache:
+  key:
+    files:
+      - go.sum
+  paths:
+    - .ci-tmp/apimgr/cairnbin/go/mod/
+    - .ci-tmp/apimgr/cairnbin/go/build/
 
 stages:
   - lint
@@ -28,6 +37,11 @@ stages:
   before_script:
     # NOTE: all tooling (git, bash, govulncheck, cyclonedx-gomod, etc.) is pre-installed
     # in casjaysdev/go:latest — never `apk add` or `go install` inside a CI job.
+    - export TMPDIR="$CI_PROJECT_DIR/.ci-tmp"
+    - export PROJECT_TMP_DIR="$TMPDIR/$PROJECT_ORG/$INTERNAL_NAME"
+    - export GOMODCACHE="$PROJECT_TMP_DIR/go/mod"
+    - export GOCACHE="$PROJECT_TMP_DIR/go/build"
+    - mkdir -p "$GOMODCACHE" "$GOCACHE"
     - export VERSION="${CI_COMMIT_TAG#v}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
     - export BUILD_EPOCH="$(date -u +%s)"
@@ -35,11 +49,7 @@ stages:
     # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
     # Never guess or assume - must be explicitly defined by user
     - |
-      if [ -f site.txt ]; then
-        export OFFICIAL_SITE="$(cat site.txt)"
-      else
-        export OFFICIAL_SITE="${OFFICIAL_SITE:-}"
-      fi
+      export OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
 
 # =============================================================================
@@ -52,6 +62,14 @@ lint:
   script:
     - go vet ./...
     - staticcheck ./...
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+api-snapshot-check:
+  <<: *go-build
+  stage: lint
+  script:
+    - bash scripts/check-api-snapshots.sh
   rules:
     - if: $CI_PIPELINE_SOURCE != "schedule"
 
@@ -69,7 +87,7 @@ build:check:
 secret-scan:
   stage: security
   image:
-    name: trufflesecurity/trufflehog:latest
+    name: trufflesecurity/trufflehog@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452
     entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
@@ -88,6 +106,11 @@ workflow-policy:
     - |
       bad=$(grep -RnE '^[[:space:]]*uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true)
       if [ -n "$bad" ]; then echo "unpinned actions found:"; echo "$bad"; exit 1; fi
+      bad=$(grep -nE '^[[:space:]]*(image:|name:)[[:space:]]*(trufflesecurity/|aquasec/|docker:|docker@|registry\.gitlab\.com/gitlab-org/release-cli)' .gitlab-ci.yml | grep -vE '@sha256:[0-9a-f]{64}' || true)
+      bad="$bad$(grep -nE '^[[:space:]]*-[[:space:]]*docker(:|@)' .gitlab-ci.yml | grep -vE '@sha256:[0-9a-f]{64}' || true)"
+      if [ -n "$bad" ]; then echo "unpinned GitLab images found:"; echo "$bad"; exit 1; fi
+      bad=$(grep -nE 'docker run.*(trufflesecurity/trufflehog|aquasec/trivy|release-cli)' Jenkinsfile | grep -v 'grep -nE' | grep -vE '@sha256:[0-9a-f]{64}' || true)
+      if [ -n "$bad" ]; then echo "unpinned Jenkins images found:"; echo "$bad"; exit 1; fi
 
 vuln-scan:
   stage: security
@@ -102,9 +125,9 @@ vuln-scan:
 
 image-build:
   stage: security
-  image: docker:latest
+  image: docker@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
   services:
-    - docker:dind
+    - docker@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
   script:
     - docker build -t local/scan-target:ci -f docker/Dockerfile .
     - sh tests/image_check.sh local/scan-target:ci
@@ -120,7 +143,7 @@ image-build:
 image-scan:
   stage: security
   image:
-    name: aquasec/trivy:latest
+    name: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     entrypoint: [""]
   needs: [image-build]
   script:
@@ -133,9 +156,10 @@ coverage:
   <<: *go-build
   stage: test
   script:
-    - mkdir -p "/tmp/${CI_PROJECT_NAMESPACE}"
-    - COVDIR=$(mktemp -d "/tmp/${CI_PROJECT_NAMESPACE}/${CI_PROJECT_NAME}-XXXXXX")
-    - go test -v -cover -coverprofile="$COVDIR/coverage.out" ./...
+    - mkdir -p "$PROJECT_TMP_DIR/runs"
+    - COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
+    - trap 'rm -rf "$COVDIR"' EXIT INT TERM
+    - go test -p 1 -v -cover -coverprofile="$COVDIR/coverage.out" ./...
     - PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
     - if [ "$PCT" -lt 60 ]; then echo "coverage ${PCT}% is below the 60% threshold"; exit 1; fi
 
@@ -285,7 +309,7 @@ build:freebsd-arm64:
 
 release:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: registry.gitlab.com/gitlab-org/release-cli@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   needs:
     - build:linux-amd64
     - build:linux-arm64
@@ -525,7 +549,7 @@ sbom:devel:
 
 release:beta:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: registry.gitlab.com/gitlab-org/release-cli@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   needs:
     - build:beta
     - sbom:beta
@@ -586,7 +610,7 @@ release:beta:
 
 release:devel:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: registry.gitlab.com/gitlab-org/release-cli@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   needs:
     - build:devel
     - sbom:devel
@@ -660,13 +684,14 @@ release:devel:
 
 docker:build:
   stage: docker
-  image: docker:latest
+  image: docker@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
   services:
-    - docker:dind
+    - docker@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
   variables:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
+    - export OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -694,6 +719,7 @@ docker:build:
         --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
         --build-arg BUILD_DATE="${BUILD_DATE}" \
         --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
         --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
         --label "org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -746,13 +772,14 @@ docker:build:
 
 docker:devel:
   stage: docker
-  image: docker:latest
+  image: docker@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
   services:
-    - docker:dind
+    - docker@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
   variables:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
+    - export OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -767,6 +794,7 @@ docker:devel:
         --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
         --build-arg BUILD_DATE="${BUILD_DATE}" \
         --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
         --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
         --label "org.opencontainers.image.title=${PROJECT_NAME}" \

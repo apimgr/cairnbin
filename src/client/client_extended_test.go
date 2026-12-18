@@ -20,7 +20,7 @@ import (
 func TestSaveCLIConfigURL_UpdatesServerField(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	// Start with an empty config file
 	if err := os.WriteFile(cfgFile, []byte("server:\n  primary: http://old.example.com\n"), 0o600); err != nil {
@@ -45,7 +45,7 @@ func TestSaveCLIConfigURL_UpdatesServerField(t *testing.T) {
 func TestSaveCLIConfigURL_CreatesNewFile(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "new", "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	if err := saveCLIConfigURL("https://fresh.example.com"); err != nil {
 		t.Fatalf("saveCLIConfigURL: %v", err)
@@ -63,7 +63,7 @@ func TestSaveCLIConfigURL_CreatesNewFile(t *testing.T) {
 func TestSaveCLISetupDoesNotAssociateTokenWithAnotherPrimary(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 	if err := os.WriteFile(cfgFile, []byte("server:\n  primary: https://existing.example.com\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestSaveCLISetupDoesNotAssociateTokenWithAnotherPrimary(t *testing.T) {
 func TestSaveCLISetupSetDefaultReplacesPrimary(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 	if err := os.WriteFile(cfgFile, []byte("server:\n  primary: https://existing.example.com\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +485,7 @@ func TestDetectLocale_FlagWithWhitespace(t *testing.T) {
 func TestSaveCLIConfig_FullRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	original := cliConfig{
 		Debug: true,

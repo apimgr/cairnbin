@@ -164,14 +164,13 @@ func TestVerifyBackupReportsFileChecksumMismatch(t *testing.T) {
 	}
 }
 
-func TestBackupRemoteDatabaseSelectsOnlyEnabledLocalCache(t *testing.T) {
+func TestBackupRemoteDatabaseExcludesLocalCache(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		cache      bool
-		wantServer bool
+		name  string
+		cache bool
 	}{
-		{name: "remote without cache", wantServer: false},
-		{name: "remote with cache", cache: true, wantServer: true},
+		{name: "no local cache"},
+		{name: "local cache exists", cache: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfgDir, dataDir, backupDir := makeTestDirs(t)
@@ -207,13 +206,13 @@ func TestBackupRemoteDatabaseSelectsOnlyEnabledLocalCache(t *testing.T) {
 			}
 			if err := maintenance.Backup(maintenance.BackupOptions{
 				ConfigDir: cfgDir, DataDir: dataDir, BackupDir: backupDir,
-				DatabaseDriver: "libsql", DatabaseCacheEnabled: tc.cache,
+				DatabaseDriver: "libsql",
 				Database: backupDB,
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if tc.cache && cacheDB.syncCalls != 1 {
-				t.Fatalf("remote cache sync calls = %d, want one", cacheDB.syncCalls)
+			if tc.cache && cacheDB.syncCalls != 0 {
+				t.Fatalf("remote cache sync calls = %d, want zero", cacheDB.syncCalls)
 			}
 			archives, err := os.ReadDir(backupDir)
 			if err != nil || len(archives) != 1 {
@@ -232,14 +231,14 @@ func TestBackupRemoteDatabaseSelectsOnlyEnabledLocalCache(t *testing.T) {
 				found = found || file.Path == "server.db"
 				foundSecrets = foundSecrets || file.Path == "app_secrets.json"
 			}
-			if found != tc.wantServer || !foundSecrets {
-				t.Fatalf("manifest server.db=%v app_secrets.json=%v; want %v and true", found, foundSecrets, tc.wantServer)
+			if found || !foundSecrets {
+				t.Fatalf("manifest server.db=%v app_secrets.json=%v; want false and true", found, foundSecrets)
 			}
 		})
 	}
 }
 
-func TestBackupRefusesUnsynchronizedRemoteCache(t *testing.T) {
+func TestBackupDoesNotReadRemoteCache(t *testing.T) {
 	cfgDir, dataDir, backupDir := makeTestDirs(t)
 	baseDB, err := database.NewDatabase("sqlite", filepath.Join(t.TempDir(), "export.db"))
 	if err != nil {
@@ -249,16 +248,33 @@ func TestBackupRefusesUnsynchronizedRemoteCache(t *testing.T) {
 	cacheDB := &backupCacheDB{DB: baseDB, syncErr: errors.New("remote unavailable")}
 	err = maintenance.Backup(maintenance.BackupOptions{
 		ConfigDir: cfgDir, DataDir: dataDir, BackupDir: backupDir,
-		DatabaseDriver: "libsql", DatabaseCacheEnabled: true,
+		DatabaseDriver: "libsql",
 		Database: cacheDB,
 	})
-	if err == nil || !strings.Contains(err.Error(), "remote unavailable") {
-		t.Fatalf("Backup error = %v, want cache synchronization failure", err)
+	if err != nil {
+		t.Fatalf("Backup error = %v", err)
 	}
-	entries, readErr := os.ReadDir(backupDir)
-	if readErr != nil || len(entries) != 0 {
-		t.Fatalf("backup files after failed synchronization = %v, read error = %v", entries, readErr)
+	if cacheDB.syncCalls != 0 {
+		t.Fatalf("remote cache sync calls = %d, want zero", cacheDB.syncCalls)
 	}
+	manifest, err := maintenance.ReadBackupManifest(filepath.Join(backupDir, mustBackupName(t, backupDir)), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range manifest.Files {
+		if file.Path == "server.db" {
+			t.Fatal("remote cache was included as server.db")
+		}
+	}
+}
+
+func mustBackupName(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("backup entries=%v, err=%v", entries, err)
+	}
+	return entries[0].Name()
 }
 
 func TestRestoreIncrementalAppliesLimitsToBaseAndDeltaTogether(t *testing.T) {

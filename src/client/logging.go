@@ -104,13 +104,11 @@ func writePagedOutput(content []byte, mode string) error {
 		_, err := os.Stdout.Write(content)
 		return err
 	}
-	command := strings.Fields(os.Getenv("PAGER"))
-	if len(command) == 0 {
-		if _, err := exec.LookPath("less"); err == nil {
-			command = []string{"less", "-FRX"}
-		} else if _, err := exec.LookPath("more"); err == nil {
-			command = []string{"more"}
-		}
+	var command []string
+	if _, err := exec.LookPath("less"); err == nil {
+		command = []string{"less", "-FRX"}
+	} else if _, err := exec.LookPath("more"); err == nil {
+		command = []string{"more"}
 	}
 	if len(command) == 0 {
 		_, err := os.Stdout.Write(content)

@@ -54,6 +54,11 @@ jobs:
         run: |
           PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$FORGEJO_ENV"
+      - name: Check API snapshot drift
+        run: |
+          export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          bash scripts/check-api-snapshots.sh
       - name: Run tests with coverage
         id: coverage
         run: |
@@ -62,7 +67,7 @@ jobs:
           echo "COVDIR=$COVDIR" >> "$FORGEJO_ENV"
           echo "covdir=$COVDIR" >> "$FORGEJO_OUTPUT"
           mkdir -p "$COVDIR/data"
-          PROJECT_TMP_DIR="$PROJECT_TMP_DIR" TMPDIR="$COVDIR" go test -buildvcs=false -v -cover -timeout 30m ./... -args -test.gocoverdir="$COVDIR/data"
+          PROJECT_TMP_DIR="$PROJECT_TMP_DIR" TMPDIR="$COVDIR" go test -buildvcs=false -p 1 -v -cover -timeout 30m ./... -args -test.gocoverdir="$COVDIR/data"
           go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
       - name: Enforce coverage threshold
         run: |

@@ -1,6 +1,9 @@
+{{define "pageScripts"}}
+<script src="{{asset .AssetPrefix "/static/js/pages/healthz.js"}}" defer></script>
+{{end}}
+
 {{define "meta" -}}
 <title>{{tf .Lang "pagemeta.health_title" "site" .SiteTitle}}</title>
-<meta http-equiv="refresh" content="30">
 {{end}}
 
 {{define "content"}}
@@ -264,8 +267,7 @@
       </section>
 
       <div class="text-muted">
-        <p>{{t .Lang "health.last_checked"}} <time datetime="{{fmtISOTime .Health.Timestamp}}">{{healthFormatTimestamp .Lang .Health.Timestamp}}</time></p>
-        <p class="auto-refresh">{{t .Lang "health.auto_refresh_prefix"}}<span id="countdown">30</span>{{t .Lang "health.auto_refresh_suffix"}}</p>
+        <p>{{t .Lang "health.last_checked"}} <time datetime="{{fmtISOTime .Health.Timestamp}}">{{healthFormatTimestamp .Lang .Health.Timestamp}}</time> <a href="{{.RefreshURL}}" data-js-health-refresh data-refresh-prefix="{{t .Lang "health.auto_refresh_prefix"}}" data-refresh-suffix="{{t .Lang "health.auto_refresh_suffix"}}" data-pause-label="{{t .Lang "health.pause_refresh"}}" data-resume-label="{{t .Lang "health.resume_refresh"}}">{{t .Lang "common.refresh"}}</a></p>
       </div>
 
     </div>

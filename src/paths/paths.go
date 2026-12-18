@@ -2,6 +2,7 @@ package paths
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -15,6 +16,30 @@ import (
 )
 
 const orgName = "apimgr"
+
+// ProjectTempRoot returns the stable per-project temporary root required by
+// AI.md PART 28, honoring the CI override before TMPDIR and the home fallback.
+func ProjectTempRoot(projectOrg, internalName string) (string, error) {
+	root := os.Getenv("PROJECT_TMP_DIR")
+	if root == "" {
+		base := os.Getenv("TMPDIR")
+		if base == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("resolve home directory for temp root: %w", err)
+			}
+			base = filepath.Join(home, ".local", "tmp")
+		}
+		root = filepath.Join(base, projectOrg, internalName)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", fmt.Errorf("create project temp root: %w", err)
+	}
+	if err := os.Chmod(root, 0o700); err != nil {
+		return "", fmt.Errorf("secure project temp root: %w", err)
+	}
+	return root, nil
+}
 
 // Path security errors, per AI.md PART 5 (Path Normalization & Validation).
 var (

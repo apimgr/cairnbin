@@ -27,7 +27,7 @@ func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Durat
 		Token:  token,
 		Lang:   lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {
-			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion)
+			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion, fmt.Sprintf("%s-cli/%s", projectName, Version))
 			if err != nil {
 				return info, err
 			}

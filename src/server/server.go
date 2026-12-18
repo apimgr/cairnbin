@@ -75,6 +75,9 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// deferInitialGeoIPDownloadsForTests isolates server tests from the live database CDN.
+var deferInitialGeoIPDownloadsForTests bool
+
 //go:embed template/layout/*.tmpl template/partial/*.tmpl template/partial/public/*.tmpl template/page/*.tmpl
 var templatesFS embed.FS
 
@@ -85,32 +88,76 @@ var staticFS embed.FS
 type requestStats struct {
 	total      atomic.Int64
 	activeConn atomic.Int64
-	buckets    [24]atomic.Int64
+	buckets    [24]requestHourBucket
 	mu         sync.Mutex
-	lastHour   int
+}
+
+type requestHourBucket struct {
+	Hour  int64 `json:"hour"`
+	Count int64 `json:"count"`
+}
+
+type persistedRequestStats struct {
+	Version int                   `json:"version"`
+	Total   int64                 `json:"total"`
+	Buckets [24]requestHourBucket `json:"buckets"`
+}
+
+type coreHealthSnapshot struct {
+	timestamp     time.Time
+	uptime        string
+	requestsTotal int64
+	requests24h   int64
 }
 
 func (rs *requestStats) inc() {
-	rs.total.Add(1)
-	h := time.Now().Hour()
+	rs.incAt(time.Now())
+}
+
+func (rs *requestStats) incAt(now time.Time) {
+	hour := now.UTC().Unix() / 3600
 	rs.mu.Lock()
-	if h != rs.lastHour {
-		// Zero out stale buckets between lastHour and h.
-		for cur := (rs.lastHour + 1) % 24; cur != (h+1)%24; cur = (cur + 1) % 24 {
-			rs.buckets[cur].Store(0)
-		}
-		rs.lastHour = h
+	idx := int(hour % int64(len(rs.buckets)))
+	if rs.buckets[idx].Hour != hour {
+		rs.buckets[idx] = requestHourBucket{Hour: hour}
 	}
+	rs.buckets[idx].Count++
+	rs.total.Add(1)
 	rs.mu.Unlock()
-	rs.buckets[h].Add(1)
 }
 
 func (rs *requestStats) last24h() int64 {
+	nowHour := time.Now().UTC().Unix() / 3600
 	var sum int64
-	for i := 0; i < 24; i++ {
-		sum += rs.buckets[i].Load()
+	rs.mu.Lock()
+	for _, bucket := range rs.buckets {
+		if bucket.Hour >= nowHour-23 && bucket.Hour <= nowHour {
+			sum += bucket.Count
+		}
 	}
+	rs.mu.Unlock()
 	return sum
+}
+
+func (rs *requestStats) persisted() persistedRequestStats {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return persistedRequestStats{Version: 1, Total: rs.total.Load(), Buckets: rs.buckets}
+}
+
+func (rs *requestStats) restore(state persistedRequestStats, now time.Time) {
+	if state.Version != 1 || state.Total < 0 {
+		return
+	}
+	currentHour := now.UTC().Unix() / 3600
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.total.Store(state.Total)
+	for i, bucket := range state.Buckets {
+		if bucket.Hour >= currentHour-23 && bucket.Hour <= currentHour && bucket.Count >= 0 {
+			rs.buckets[i] = bucket
+		}
+	}
 }
 
 // ─── Health types (PART 13) ──────────────────────────────────────────────────
@@ -366,6 +413,7 @@ type Server struct {
 	startTime              time.Time
 	coreHealthMu           sync.RWMutex
 	coreHealthChecks       ChecksInfo
+	coreHealthSnapshot     coreHealthSnapshot
 	ownerCookieLegacyUntil time.Time
 	ownerCookieStateMu     sync.Mutex
 	ownerCookieStateLoaded bool
@@ -899,6 +947,40 @@ func (s *Server) apiVersion() string {
 
 // New constructs a Server and wires all routes.
 // cfgMgr may be nil (e.g. in tests); when set, hot-reloadable settings are read live.
+func (s *Server) restoreRequestStats() {
+	store, ok := s.db.(database.ServerStateDB)
+	if !ok {
+		return
+	}
+	encoded, found, err := store.GetServerState("health.request_stats")
+	if err != nil {
+		log.Printf("server: request statistics could not be restored: %v", err)
+		return
+	}
+	if !found {
+		return
+	}
+	var persisted persistedRequestStats
+	if err := json.Unmarshal([]byte(encoded), &persisted); err != nil {
+		log.Printf("server: persisted request statistics are invalid; starting counters at zero")
+		return
+	}
+	s.stats.restore(persisted, time.Now())
+}
+
+// PersistRequestStats writes a consistent lifetime and rolling-window snapshot.
+func (s *Server) PersistRequestStats() error {
+	store, ok := s.db.(database.ServerStateDB)
+	if !ok {
+		return fmt.Errorf("database does not support persistent server state")
+	}
+	encoded, err := json.Marshal(s.stats.persisted())
+	if err != nil {
+		return err
+	}
+	return store.SetServerState("health.request_stats", string(encoded))
+}
+
 func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, version, commitID, buildDate, configDir, dataDir string) *Server {
 	s := &Server{
 		ipBlocks:              newIPBlocks(),
@@ -923,7 +1005,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		lastDNSCredentialHash: dnsCredentialHash(cfg),
 		startTime:             time.Now(),
 	}
-	s.stats.lastHour = time.Now().Hour()
+	s.restoreRequestStats()
 	if err := s.loadOwnerCookieMigrationState(); err != nil {
 		log.Printf("server: owner cookie migration state unavailable: %v", err)
 	}
@@ -987,6 +1069,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 	})
 	s.graphqlHandler = graphql.New(db, cfg.Web.SiteTitle)
 	s.graphqlHandler.SetAPIVersion(s.apiVersion())
+	s.graphqlHandler.SetPublicGETHandler(s.router)
 	s.graphqlHandler.SetRuntimeCSSURLResolver(s.runtimeCSSAssetURL)
 	s.graphqlHandler.SetContentRestriction(func(r *http.Request, id string) bool {
 		return s.geoipDB != nil && s.geoipDB.ContentRestricted(r, "paste", id)
@@ -1048,7 +1131,7 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		gcfg := geoip.Config{
 			Dir:            filepath.Join(dataDir, "security", "geoip"),
 			HTTPClient:     s.OutboundHTTPClient(),
-			DeferDownloads: cfg.Server.Tor.UseNetwork,
+			DeferDownloads: cfg.Server.Tor.UseNetwork || deferInitialGeoIPDownloadsForTests,
 			EnableASN:      true, EnableCountry: true, EnableCity: true,
 			DenyCountries:       cfg.Server.GeoIP.DenyCountries,
 			AllowCountries:      cfg.Server.GeoIP.AllowCountries,
@@ -1238,8 +1321,8 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		SelfHealingEnabled: mc.SelfHealing.Enabled,
 		RetryInterval:      retryInterval,
 		MaxAttempts:        mc.SelfHealing.MaxAttempts,
-		NotifyOnEnter:      true,
-		NotifyOnExit:       true,
+		NotifyOnEnter:      mc.Notify.OnEnter,
+		NotifyOnExit:       mc.Notify.OnExit,
 	})
 	s.maintenance.SetChecker(s.criticalCheck)
 	s.maintenance.SetCleaner(s.maintenanceCleanup)
@@ -2066,8 +2149,8 @@ func (s *Server) setupRoutes() {
 	// pre-chain plumbing (real-IP resolution, panic recovery) and project
 	// additions attached to the step they belong with.
 	//
-	// RealIP (custom) — extract real client IP from trusted X-Forwarded-For /
-	//   CF-Connecting-IP / True-Client-IP / X-Client-IP headers (PART 12)
+	// RealIP (custom) — resolve the configured client-IP header through trusted
+	//   proxy hops and normalize it before downstream consumers (PART 12)
 	// Recoverer (chi) — panic recovery
 	//  1. URLNormalize — collapse repeated slashes, then redirect trailing slashes
 	//  2. RequestID — attach/propagate the trace ID before anything can log
@@ -4027,8 +4110,7 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 		tlsCfg, err := sslMgr.GetTLSConfig(domains)
 		if err != nil {
 			s.setTLSHealth(false)
-			log.Printf("warning: ssl: TLS setup failed; HTTPS is disabled for this run and the server is continuing over HTTP: %v", err)
-			// Fall through to plain HTTP so the server still starts.
+			return fmt.Errorf("ssl: TLS setup failed: %w", err)
 		} else if tlsCfg != nil {
 			s.setTLSHealth(true)
 			srv.TLSConfig = tlsCfg
@@ -4064,7 +4146,7 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 			}
 		} else {
 			s.setTLSHealth(false)
-			log.Printf("warning: ssl: TLS setup returned no configuration; HTTPS is disabled for this run and the server is continuing over HTTP")
+			return fmt.Errorf("ssl: TLS setup returned no configuration")
 		}
 	}
 
@@ -4133,13 +4215,11 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	tlsCfg, err := sslMgr.GetTLSConfig(domains)
 	if err != nil {
 		s.setTLSHealth(false)
-		log.Printf("warning: dual-port TLS setup failed; HTTPS is disabled for this run and the server is continuing on HTTP port %s: %v", httpPort, err)
-		return s.runHTTPOnly(ctx, cfg, host, httpPort, sslMgr.GetHTTPHandler(s.router))
+		return fmt.Errorf("dual-port TLS setup failed: %w", err)
 	}
 	if tlsCfg == nil {
 		s.setTLSHealth(false)
-		log.Printf("warning: dual-port TLS setup returned no configuration; HTTPS is disabled for this run and the server is continuing on HTTP port %s", httpPort)
-		return s.runHTTPOnly(ctx, cfg, host, httpPort, sslMgr.GetHTTPHandler(s.router))
+		return fmt.Errorf("dual-port TLS setup returned no configuration")
 	}
 	s.setTLSHealth(true)
 
@@ -4210,51 +4290,6 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 		return httpErr
 	case err := <-errCh:
 		return err
-	}
-}
-
-func (s *Server) runHTTPOnly(ctx context.Context, cfg *config.Config, host, port string, handler http.Handler) error {
-	addr := net.JoinHostPort(host, port)
-	httpSrv := &http.Server{
-		Addr:      addr,
-		Handler:   handler,
-		ConnState: s.httpConnState,
-	}
-	if len(s.preparedListeners) > 1 {
-		for _, extra := range s.preparedListeners[1:] {
-			if extra != nil {
-				_ = extra.Close()
-			}
-		}
-		s.preparedListeners = s.preparedListeners[:1]
-	}
-	listeners, err := s.bindPrivilegedListenersAndDrop(addr)
-	if err != nil {
-		return fmt.Errorf("dual-port HTTP fallback: %w", err)
-	}
-	s.afterPrivilegeDrop(ctx, cfg)
-	s.startManagedNetworkServices(ctx)
-	ln, err := bindListenerAfterDrop(addr, listeners[0])
-	if err != nil {
-		return fmt.Errorf("dual-port HTTP fallback listen %s: %w", addr, err)
-	}
-	errCh := make(chan error, 1)
-	go func() {
-		if serveErr := httpSrv.Serve(ln); serveErr != nil && serveErr != http.ErrServerClosed {
-			errCh <- serveErr
-		}
-	}()
-	s.printStartupBanner()
-	s.serverStarted(cfg, addr)
-	s.signalUpdateReady()
-	select {
-	case <-ctx.Done():
-		s.shuttingDown.Store(true)
-		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return httpSrv.Shutdown(shut)
-	case serveErr := <-errCh:
-		return fmt.Errorf("dual-port HTTP fallback serve %s: %w", addr, serveErr)
 	}
 }
 
@@ -4341,15 +4376,31 @@ func (s *Server) RefreshCoreHealthChecks() {
 	if s.schedHealthFn != nil && !s.schedHealthFn() {
 		checks.Scheduler = "error"
 	}
+	snapshot := coreHealthSnapshot{
+		timestamp:     time.Now().UTC().Truncate(time.Second),
+		uptime:        formatUptime(time.Since(s.startTime)),
+		requestsTotal: s.stats.total.Load(),
+		requests24h:   s.stats.last24h(),
+	}
 	s.coreHealthMu.Lock()
 	s.coreHealthChecks = checks
+	s.coreHealthSnapshot = snapshot
 	s.coreHealthMu.Unlock()
 }
 
 func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	s.coreHealthMu.RLock()
 	checks := s.coreHealthChecks
+	snapshot := s.coreHealthSnapshot
 	s.coreHealthMu.RUnlock()
+	if snapshot.timestamp.IsZero() {
+		snapshot = coreHealthSnapshot{
+			timestamp:     time.Now().UTC().Truncate(time.Second),
+			uptime:        formatUptime(time.Since(s.startTime)),
+			requestsTotal: s.stats.total.Load(),
+			requests24h:   s.stats.last24h(),
+		}
+	}
 	checks.Config = "ok"
 	if checks.Database == "" {
 		checks.Database = "error"
@@ -4451,13 +4502,11 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 	s.pendingRestartMu.Unlock()
 
 	// Health Status Values & HTTP Codes priority (AI.md PART 13): shutting_down
-	// takes precedence over everything, including maintenance/unhealthy — the
-	// server is going away regardless of what the last probe found. restart_required
-	// only applies when the server is otherwise healthy/degraded (not unhealthy,
-	// not in maintenance, not shutting down).
+	// takes precedence over everything, then maintenance, unhealthy, degraded,
+	// restart_required, and healthy.
 	if s.shuttingDown.Load() {
 		status = "shutting_down"
-	} else if status != "unhealthy" && status != "maintenance" && len(pendingKeys) > 0 {
+	} else if status == "healthy" && len(pendingKeys) > 0 {
 		status = "restart_required"
 	}
 	if status != "degraded" {
@@ -4491,11 +4540,11 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 			Commit: s.commitID,
 			Date:   s.buildDate,
 		},
-		Uptime:      formatUptime(time.Since(s.startTime)),
+		Uptime:      snapshot.uptime,
 		Mode:        appMode,
 		DBType:      dbType,
 		DBLocality:  dbLocality,
-		Timestamp:   time.Now().UTC().Truncate(time.Second),
+		Timestamp:   snapshot.timestamp,
 		Maintenance: maint,
 		Features: FeaturesInfo{
 			Tor:      torInfo,
@@ -4506,8 +4555,8 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		},
 		Checks: checks,
 		Stats: StatsInfo{
-			RequestsTotal: s.stats.total.Load(),
-			Requests24h:   s.stats.last24h(),
+			RequestsTotal: snapshot.requestsTotal,
+			Requests24h:   snapshot.requests24h,
 			ActiveConns:   int(s.stats.activeConn.Load()),
 		},
 	}
@@ -4689,6 +4738,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"UptimeDisplay": commonformat.Duration(lang, time.Since(s.startTime)),
 		"SiteTitle":     s.liveCfg().Web.SiteTitle,
 		"Theme":         s.liveCfg().Web.Theme,
+		"RefreshURL":    r.URL.RequestURI(),
 	}, httpStatusForHealth(hr.Status))
 }
 
@@ -8822,54 +8872,8 @@ func (s *Server) buildBlocklists(dir string) *blocklistStore {
 // would make every proxied request look untrusted and break {proto}/{fqdn}
 // detection for TLS-terminating reverse proxies.
 func (s *Server) isTrustedPeer(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(peerAddr(r))
-	if err != nil {
-		host = peerAddr(r)
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	for _, n := range privateNets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	// Same /24 as the configured listen address — reverse-proxy sidecar pattern
-	// where a proxy on the same routable subnet terminates TLS (AI.md PART 12
-	// Trusted Proxies always-trusted list). Only meaningful for a concrete IPv4
-	// listen address; 0.0.0.0/empty/hostname/IPv6-any yield no usable /24 match.
-	if listenIP := net.ParseIP(strings.TrimSpace(s.cfg.Server.Address)); listenIP != nil {
-		if ip4, listen4 := ip.To4(), listenIP.To4(); ip4 != nil && listen4 != nil {
-			mask := net.CIDRMask(24, 32)
-			if ip4.Mask(mask).Equal(listen4.Mask(mask)) {
-				return true
-			}
-		}
-	}
-	// Check server.trusted_proxies.additional entries (IPs and CIDRs).
-	for _, entry := range s.cfg.Server.TrustedProxies.Additional {
-		if strings.Contains(entry, "/") {
-			if _, ipNet, err := net.ParseCIDR(entry); err == nil && ipNet.Contains(ip) {
-				return true
-			}
-		} else if net.ParseIP(entry) != nil && net.ParseIP(entry).Equal(ip) {
-			return true
-		}
-	}
-	// Check DNS-resolved IPs for hostname entries in trusted_proxies.additional
-	// (resolved at startup and refreshed every 5 minutes — PART 12).
-	s.resolvedProxyMu.RLock()
-	for _, ips := range s.resolvedProxyIPs {
-		for _, resolvedIP := range ips {
-			if resolvedIP.Equal(ip) {
-				s.resolvedProxyMu.RUnlock()
-				return true
-			}
-		}
-	}
-	s.resolvedProxyMu.RUnlock()
-	return false
+	ip, ok := normalizeClientIP(peerAddr(r))
+	return ok && s.isTrustedAddr(ip)
 }
 
 // refreshDNSTrustedProxies resolves every hostname-valued entry in
@@ -8912,42 +8916,22 @@ func (s *Server) realIPMiddleware(next http.Handler) http.Handler {
 		// for every downstream X-Forwarded-* consumer (baseURL {proto}/{fqdn},
 		// X-Forwarded-Prefix, domain learning) must judge the connection's
 		// peer, not the client IP substituted below (PART 12).
-		r = r.WithContext(context.WithValue(r.Context(), peerAddrKey, r.RemoteAddr))
-		if s.isTrustedPeer(r) {
-			// Preserve original port if present so RemoteAddr stays host:port.
-			_, port, err := net.SplitHostPort(r.RemoteAddr)
-			if err != nil {
-				port = ""
-			}
-			var realIP string
-			for _, hdr := range []string{
-				"CF-Connecting-IP",
-				"True-Client-IP",
-				"X-Real-IP",
-			} {
-				if v := r.Header.Get(hdr); v != "" {
-					realIP = strings.TrimSpace(v)
-					break
-				}
-			}
-			// X-Forwarded-For may contain a comma-separated list; use the leftmost.
-			if realIP == "" {
-				if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-					parts := strings.SplitN(xff, ",", 2)
-					realIP = strings.TrimSpace(parts[0])
-				}
-			}
-			// X-Client-IP as final fallback (Akamai and some custom proxies).
-			if realIP == "" {
-				if v := r.Header.Get("X-Client-IP"); v != "" {
-					realIP = strings.TrimSpace(v)
-				}
-			}
-			if realIP != "" && net.ParseIP(realIP) != nil {
-				if port != "" {
-					r.RemoteAddr = net.JoinHostPort(realIP, port)
-				} else {
-					r.RemoteAddr = realIP
+		peer := r.RemoteAddr
+		r = r.WithContext(context.WithValue(r.Context(), peerAddrKey, peer))
+		if peerIP, ok := normalizeClientIP(peer); ok {
+			r.RemoteAddr = remoteAddrWithPeerPort(peerIP, peer)
+			if s.isTrustedPeer(r) {
+				cfg := s.liveCfg().Server.TrustedProxies
+				header := strings.TrimSpace(cfg.IPHeader)
+				if header == "" || strings.EqualFold(header, "auto") {
+					for _, candidate := range automaticClientIPHeaders {
+						if resolved, found := headerClientIP(r, candidate, peerIP, s.isTrustedAddr); found {
+							r.RemoteAddr = remoteAddrWithPeerPort(resolved, peer)
+							break
+						}
+					}
+				} else if resolved, found := headerClientIP(r, header, peerIP, s.isTrustedAddr); found {
+					r.RemoteAddr = remoteAddrWithPeerPort(resolved, peer)
 				}
 			}
 		}

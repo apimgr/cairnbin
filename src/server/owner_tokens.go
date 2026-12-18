@@ -128,7 +128,22 @@ func (s *Server) verifyTokenViewCookie(value string) (card, nonce string, expire
 	payload := strings.Join(parts[:3], ".")
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte(payload))
-	if !hmac.Equal(provided, mac.Sum(nil)) {
+	if hmac.Equal(provided, mac.Sum(nil)) {
+		return parts[0], parts[1], expiresAt, true
+	}
+	previousProvider, ok := s.db.(interface {
+		PreviousAppSecret(string, time.Time) ([]byte, bool, error)
+	})
+	if !ok {
+		return "", "", time.Time{}, false
+	}
+	previous, available, err := previousProvider.PreviousAppSecret("cookie_signing_key", now)
+	if err != nil || !available {
+		return "", "", time.Time{}, false
+	}
+	previousMAC := hmac.New(sha256.New, previous)
+	_, _ = previousMAC.Write([]byte(payload))
+	if !hmac.Equal(provided, previousMAC.Sum(nil)) {
 		return "", "", time.Time{}, false
 	}
 	return parts[0], parts[1], expiresAt, true

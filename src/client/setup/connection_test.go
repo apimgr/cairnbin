@@ -13,6 +13,9 @@ func TestTestConnectionWithoutTokenUsesHealthEndpoint(t *testing.T) {
 		if r.URL.Path != "/api/v1/server/healthz" {
 			t.Fatalf("path = %q", r.URL.Path)
 		}
+		if got := r.Header.Get("User-Agent"); got != "cairnbin-cli/1.2.3" {
+			t.Fatalf("User-Agent = %q", got)
+		}
 		if r.Header.Get("Authorization") != "" {
 			t.Fatal("health request unexpectedly included an authorization header")
 		}
@@ -24,7 +27,7 @@ func TestTestConnectionWithoutTokenUsesHealthEndpoint(t *testing.T) {
 	}))
 	defer server.Close()
 
-	info, err := TestConnection(server.URL, "", "v1")
+	info, err := TestConnection(server.URL, "", "v1", "cairnbin-cli/1.2.3")
 	if err != nil {
 		t.Fatalf("TestConnection returned error: %v", err)
 	}
@@ -46,12 +49,15 @@ func TestTestConnectionValidatesToken(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer secret-token" {
 			t.Fatalf("Authorization = %q", r.Header.Get("Authorization"))
 		}
+		if got := r.Header.Get("User-Agent"); got != "cairnbin-cli/1.2.3" {
+			t.Fatalf("User-Agent = %q", got)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true,"data":{"kind":"owner"}}`))
 	}))
 	defer server.Close()
 
-	info, err := TestConnection(server.URL, "secret-token", "v2")
+	info, err := TestConnection(server.URL, "secret-token", "v2", "cairnbin-cli/1.2.3")
 	if err != nil {
 		t.Fatalf("TestConnection returned error: %v", err)
 	}
@@ -71,14 +77,14 @@ func TestTestConnectionRejectsInvalidToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := TestConnection(server.URL, "invalid", "v1")
+	_, err := TestConnection(server.URL, "invalid", "v1", "cairnbin-cli/1.2.3")
 	if err == nil || !strings.Contains(err.Error(), "invalid") {
 		t.Fatalf("error = %v, want invalid-token error", err)
 	}
 }
 
 func TestTestConnectionRejectsURLsWithCredentials(t *testing.T) {
-	if _, err := TestConnection("https://user:secret@example.com", "", "v1"); err == nil {
+	if _, err := TestConnection("https://user:secret@example.com", "", "v1", "cairnbin-cli/1.2.3"); err == nil {
 		t.Fatal("expected URL credentials to be rejected")
 	}
 }

@@ -1,0 +1,419 @@
+scalar Int64
+
+"Available queries to fetch data"
+type Query {
+  "Returns API service metadata and endpoint examples for this API version."
+  apiV1: ApiV1Result
+  "Returns API service metadata and endpoint examples."
+  api: ApiResult
+  "Returns MCP connection and usage help."
+  apiV1ServerHelpMcp: ApiV1ServerHelpMcpResult
+  "Returns paste metadata and content by ID. If the paste is a link (is_link=true), responds with a 302 redirect to the target URL instead of a JSON body — use the /raw endpoint to retrieve the target URL as text without redirecting."
+  paste(id: String!): PasteResult
+  "Returns public help content."
+  apiV1ServerHelp: ApiV1ServerHelpResult
+  "Returns public project and operator-supplied about-page data."
+  apiV1ServerAbout: ApiV1ServerAboutResult
+  "Returns public security acknowledgements."
+  apiV1ServerSecurityThanks: ApiV1ServerSecurityThanksResult
+  "Returns public security contact and disclosure information."
+  apiV1ServerSecurity: ApiV1ServerSecurityResult
+  "Returns recent public pastes by default. Use scope=owned with a valid owner Bearer token to list all of that owner's non-expired pastes, including unlisted pastes."
+  pastes(limit: Int, order: String, page: Int, scope: String, search: String, sort: String, type: String): [PasteListResultItem]
+  "Returns server health status and basic metrics."
+  health: HealthResult
+  "Returns service URLs, optional overlay addresses, and client update metadata."
+  autodiscover: AutodiscoverResult
+  "Returns the public data-protection contact details."
+  apiV1ServerDpo: ApiV1ServerDpoResult
+  "Returns the public privacy statement."
+  apiV1ServerPrivacy: ApiV1ServerPrivacyResult
+  "Returns the public security policy."
+  apiV1ServerSecurityPolicy: ApiV1ServerSecurityPolicyResult
+  "Returns the public terms of service."
+  apiV1ServerTerms: ApiV1ServerTermsResult
+  "Returns the raw paste text as plain text. For links (is_link=true), returns the target URL as plain text without redirecting."
+  pasteRaw(id: String!): String
+  "Returns the server version, commit ID, and build date."
+  serverVersion: ServerVersionResult
+  "Returns the validated homepage content rendered by the HTML homepage."
+  homepage: HomepageResult
+}
+
+
+"API discovery"
+type ApiResult {
+  endpoints: [ApiResultEndpointsEntry]
+  examples: [ApiResultExamplesEntry]
+  name: String
+  version: String
+}
+
+type ApiResultEndpointsEntry {
+  key: String!
+  value: [ApiResultEndpointsValueEntry]
+}
+
+type ApiResultEndpointsValueEntry {
+  key: String!
+  value: String
+}
+
+type ApiResultExamplesEntry {
+  key: String!
+  value: String
+}
+
+"Versioned API discovery"
+type ApiV1Result {
+  endpoints: [ApiV1ResultEndpointsEntry]
+  examples: [ApiV1ResultExamplesEntry]
+  name: String
+  version: String
+}
+
+type ApiV1ResultEndpointsEntry {
+  key: String!
+  value: [ApiV1ResultEndpointsValueEntry]
+}
+
+type ApiV1ResultEndpointsValueEntry {
+  key: String!
+  value: String
+}
+
+type ApiV1ResultExamplesEntry {
+  key: String!
+  value: String
+}
+
+"About page data"
+type ApiV1ServerAboutResult {
+  content: String!
+  format: String!
+  title: String!
+}
+
+"Data protection contact"
+type ApiV1ServerDpoResult {
+  email: String!
+  name: String!
+  privacyUrl: String!
+}
+
+"MCP help"
+type ApiV1ServerHelpMcpResult {
+  aliases: [String]!
+  auth: ApiV1ServerHelpMcpResultAuth!
+  enabled: Boolean!
+  project: String!
+  tools: [ApiV1ServerHelpMcpResultToolsItem]!
+  url: String!
+}
+
+type ApiV1ServerHelpMcpResultAuth {
+  scheme: String!
+}
+
+type ApiV1ServerHelpMcpResultToolsItem {
+  description: String!
+  name: String!
+}
+
+"Help content"
+type ApiV1ServerHelpResult {
+  content: String!
+  docs: ApiV1ServerHelpResultDocs!
+  format: String!
+  pages: [ApiV1ServerHelpResultPagesItem]!
+  title: String!
+  url: String!
+}
+
+type ApiV1ServerHelpResultDocs {
+  graphql: String!
+  swagger: String!
+}
+
+type ApiV1ServerHelpResultPagesItem {
+  path: String!
+  title: String!
+}
+
+"Privacy information"
+type ApiV1ServerPrivacyResult {
+  analytics: Boolean!
+  dataSold: Boolean!
+  deletionAvailable: Boolean!
+  exportAvailable: Boolean!
+  retention: String!
+  storedOnServer: Boolean!
+  thirdParties: [ApiV1ServerPrivacyResultThirdPartiesItem]!
+  url: String!
+}
+
+type ApiV1ServerPrivacyResultThirdPartiesItem {
+  dataSent: String!
+  name: String!
+  policyUrl: String!
+  purpose: String!
+}
+
+"Security policy"
+type ApiV1ServerSecurityPolicyResult {
+  policy: String!
+}
+
+"Security information"
+type ApiV1ServerSecurityResult {
+  contacts: [ApiV1ServerSecurityResultContactsItem]!
+  expires: String!
+  pgp: ApiV1ServerSecurityResultPgp!
+  policyUrl: String!
+  reportUrl: String
+  thanksUrl: String!
+}
+
+type ApiV1ServerSecurityResultContactsItem {
+  type: String!
+  value: String!
+}
+
+type ApiV1ServerSecurityResultPgp {
+  available: Boolean!
+  fingerprint: String
+  url: String
+}
+
+"Security acknowledgements"
+type ApiV1ServerSecurityThanksResult {
+  entries: [ApiV1ServerSecurityThanksResultEntriesItem]!
+}
+
+type ApiV1ServerSecurityThanksResultEntriesItem {
+  credit: String!
+  date: String!
+  severity: String!
+}
+
+"Terms of service"
+type ApiV1ServerTermsResult {
+  content: String!
+  format: String!
+  title: String!
+  url: String!
+}
+
+"Client discovery"
+type AutodiscoverResult {
+  api: AutodiscoverResultApi
+  cliMinVersion: String
+  cliVersions: [AutodiscoverResultCliVersionsEntry]
+  i2p: String
+  name: String
+  onion: String
+  urls: [String]
+  version: String
+}
+
+type AutodiscoverResultApi {
+  currentVersion: String
+}
+
+type AutodiscoverResultCliVersionsEntry {
+  key: String!
+  value: AutodiscoverResultCliVersionsValue
+}
+
+type AutodiscoverResultCliVersionsValue {
+  sha256: String
+  version: String
+}
+
+type HealthCheckEntry {
+  name: String!
+  status: String!
+  message: String!
+}
+
+"Health check"
+type HealthResult {
+  build: HealthResultBuild!
+  checks: [HealthCheckEntry]!
+  dbLocality: String!
+  dbType: String!
+  degradedReasons: [String]
+  features: HealthResultFeatures!
+  goVersion: String!
+  maintenance: HealthResultMaintenance
+  mode: String!
+  pendingRestart: Boolean
+  project: HealthResultProject!
+  restartReason: [String]
+  stats: [HealthStatEntry]!
+  status: String!
+  timestamp: String!
+  uptime: String!
+  version: String!
+}
+
+type HealthResultBuild {
+  commit: String!
+  date: String!
+}
+
+type HealthResultFeatures {
+  cache: HealthResultFeaturesCache!
+  database: HealthResultFeaturesDatabase
+  geoip: String!
+  i2p: HealthResultFeaturesI2p!
+  tor: HealthResultFeaturesTor!
+}
+
+type HealthResultFeaturesCache {
+  fallback: Boolean!
+}
+
+type HealthResultFeaturesDatabase {
+  fallback: Boolean!
+}
+
+type HealthResultFeaturesI2p {
+  enabled: Boolean!
+  hostname: String!
+  provider: String!
+  running: Boolean!
+  state: String!
+  status: String!
+}
+
+type HealthResultFeaturesTor {
+  enabled: Boolean!
+  hostname: String!
+  running: Boolean!
+  state: String!
+  status: String!
+}
+
+type HealthResultMaintenance {
+  message: String!
+  reason: String!
+  selfHealing: HealthResultMaintenanceSelfHealing!
+  since: String!
+}
+
+type HealthResultMaintenanceSelfHealing {
+  attempts: Int!
+  enabled: Boolean!
+  exhausted: Boolean!
+  lastAttempt: String
+  nextAttempt: String
+}
+
+type HealthResultProject {
+  description: String!
+  name: String!
+  tagline: String!
+}
+
+type HealthStatEntry {
+  name: String!
+  value: Int64
+}
+
+"Homepage data"
+type HomepageResult {
+  actions: [HomepageResultActionsItem]!
+  badge: HomepageResultBadge
+  description: String!
+  leadComponent: String
+  sections: [HomepageResultSectionsItem]!
+  stats: [HomepageResultStatsItem]!
+  title: String!
+}
+
+type HomepageResultActionsItem {
+  id: String!
+  label: String!
+  primary: Boolean!
+  url: String!
+}
+
+type HomepageResultBadge {
+  label: String
+  status: String
+}
+
+type HomepageResultSectionsItem {
+  description: String!
+  id: String!
+  items: [HomepageResultSectionsItemItemsItem]!
+  title: String!
+}
+
+type HomepageResultSectionsItemItemsItem {
+  description: String!
+  id: String!
+  label: String!
+  url: String
+}
+
+type HomepageResultStatsItem {
+  id: String!
+  label: String!
+  value: String!
+}
+
+type PasteListResultItem {
+  "Delete after N views (0 = disabled)."
+  burnAfter: Int!
+  contentType: String
+  "ISO-8601 creation timestamp."
+  createdAt: String!
+  "ISO-8601 expiry timestamp; null if the paste never expires."
+  expiresAt: String
+  "Unique paste identifier."
+  id: String!
+  "Chroma syntax-highlighting language; meaningless when is_link is true."
+  language: String!
+  "Optional human-readable title."
+  title: String!
+  "Number of times the paste has been viewed."
+  views: Int!
+}
+
+"A single paste entry."
+type PasteResult {
+  "Delete after N views (0 = disabled)."
+  burnAfterRead: Int!
+  "Paste body text."
+  content: String!
+  "ISO-8601 creation timestamp."
+  createdAt: String!
+  "ISO-8601 expiry timestamp; null if the paste never expires."
+  expiresAt: String
+  "Unique paste identifier."
+  id: String!
+  "If true, content is a redirect target URL, not paste text"
+  isLink: Boolean!
+  "Whether the paste is visible in public listings."
+  isPublic: Boolean!
+  "Chroma syntax-highlighting language; meaningless when is_link is true."
+  language: String!
+  "Optional human-readable title."
+  title: String!
+  "Number of times the paste has been viewed."
+  viewCount: Int!
+}
+
+"Version info"
+type ServerVersionResult {
+  build: ServerVersionResultBuild
+  goVersion: String
+  version: String
+}
+
+type ServerVersionResultBuild {
+  commit: String
+  date: String
+}

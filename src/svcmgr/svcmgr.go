@@ -110,6 +110,7 @@ const (
 	ServiceOpenRC
 	ServiceSysV
 	ServiceRunit
+	ServiceS6
 	ServiceLaunchd
 	ServiceWindows
 	ServiceBSDRC
@@ -123,16 +124,16 @@ func DetectServiceManager() ServiceType {
 		if _, err := os.Stat("/run/systemd/system"); err == nil {
 			return ServiceSystemd
 		}
-		if _, err := os.Stat("/etc/systemd"); err == nil {
-			return ServiceSystemd
-		}
-		// Check for OpenRC (Alpine, Gentoo, Devuan)
 		if _, err := os.Stat("/sbin/openrc-run"); err == nil {
-			return ServiceOpenRC
+			if _, runErr := os.Stat("/run/openrc"); runErr == nil {
+				return ServiceOpenRC
+			}
 		}
-		// Check for runit
-		if _, err := os.Stat("/run/runit"); err == nil {
+		if _, err := os.Stat("/etc/runit"); err == nil || lookPathExists("sv") {
 			return ServiceRunit
+		}
+		if lookPathExists("s6-svc") && s6ScanProcessRunning() {
+			return ServiceS6
 		}
 		// Check for SysVinit — /etc/init.d exists with update-rc.d or chkconfig
 		if _, err := os.Stat("/etc/init.d"); err == nil {
@@ -157,6 +158,35 @@ func DetectServiceManager() ServiceType {
 	default:
 		return ServiceUnknown
 	}
+}
+
+func lookPathExists(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+func s6ScanProcessRunning() bool {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+		if err != nil {
+			continue
+		}
+		args := strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
+		if len(args) > 0 && filepath.Base(args[0]) == "s6-svscan" {
+			return true
+		}
+	}
+	return false
 }
 
 // fileExists reports whether path exists (of any type).
@@ -280,6 +310,8 @@ func Install() error {
 		err = installSysV()
 	case ServiceRunit:
 		err = installRunit()
+	case ServiceS6:
+		err = installS6()
 	case ServiceLaunchd:
 		err = installLaunchd()
 	case ServiceWindows:
@@ -468,6 +500,8 @@ func Uninstall() error {
 		err = uninstallSysV()
 	case ServiceRunit:
 		err = uninstallRunit()
+	case ServiceS6:
+		err = uninstallS6()
 	case ServiceLaunchd:
 		err = uninstallLaunchd()
 	case ServiceWindows:
@@ -847,6 +881,38 @@ func runitLinkPath() string {
 	return filepath.Join("/var/service", appName)
 }
 
+func s6ScanDir() string {
+	entries, err := os.ReadDir("/proc")
+	if err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			if _, err := strconv.Atoi(entry.Name()); err != nil {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+			if err != nil {
+				continue
+			}
+			args := strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
+			if len(args) < 2 || filepath.Base(args[0]) != "s6-svscan" {
+				continue
+			}
+			for _, arg := range args[1:] {
+				if arg != "" && !strings.HasPrefix(arg, "-") {
+					return arg
+				}
+			}
+		}
+	}
+	return "/run/service"
+}
+
+func s6LinkPath() string {
+	return filepath.Join(s6ScanDir(), appName)
+}
+
 // installRunit creates runit service
 func installRunit() error {
 	svDir := fmt.Sprintf("/etc/sv/%s", appName)
@@ -929,6 +995,58 @@ func uninstallRunit() error {
 	}
 
 	fmt.Printf("%s%s\n", ok(), outputText("platform_service_uninstalled", "platform", "Runit"))
+	return nil
+}
+
+func installS6() error {
+	svDir := filepath.Join("/etc/s6/sv", appName)
+	if err := os.MkdirAll(filepath.Join(svDir, "log"), 0o755); err != nil {
+		return fmt.Errorf("create s6 service directory: %w", err)
+	}
+	binaryPath := GetBinaryPath()
+	if err := os.WriteFile(filepath.Join(svDir, "run"), []byte(buildRunitRunScript(binaryPath)), 0o755); err != nil {
+		return fmt.Errorf("write s6 run script: %w", err)
+	}
+	logDir := filepath.Join("/var/log", orgName, appName)
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return fmt.Errorf("create s6 log destination: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(svDir, "log", "run"), []byte(buildS6LogRunScript()), 0o755); err != nil {
+		return fmt.Errorf("write s6 log script: %w", err)
+	}
+	if exePath, err := os.Executable(); err == nil && exePath != binaryPath {
+		if err := copyBinary(exePath, binaryPath); err != nil {
+			return fmt.Errorf("copy binary: %w", err)
+		}
+	}
+	linkPath := s6LinkPath()
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+		return fmt.Errorf("create s6 scan directory: %w", err)
+	}
+	if err := os.Symlink(svDir, linkPath); err != nil {
+		return fmt.Errorf("enable s6 service: %w", err)
+	}
+	if err := exec.Command("s6-svscanctl", "-a", filepath.Dir(linkPath)).Run(); err != nil {
+		return fmt.Errorf("rescan s6 services: %w", err)
+	}
+	return nil
+}
+
+func uninstallS6() error {
+	linkPath := s6LinkPath()
+	if _, err := os.Lstat(linkPath); err == nil {
+		if err := exec.Command("s6-svc", "-d", linkPath).Run(); err != nil {
+			return fmt.Errorf("stop s6 service: %w", err)
+		}
+		if err := os.Remove(linkPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove s6 service link: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect s6 service link: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join("/etc/s6/sv", appName)); err != nil {
+		return fmt.Errorf("remove s6 service directory: %w", err)
+	}
 	return nil
 }
 
@@ -1116,6 +1234,8 @@ func Start() error {
 		return exec.Command("/etc/init.d/"+appName, "start").Run()
 	case ServiceRunit:
 		return exec.Command("sv", "start", appName).Run()
+	case ServiceS6:
+		return exec.Command("s6-svc", "-u", s6LinkPath()).Run()
 	case ServiceLaunchd:
 		plistPath := fmt.Sprintf("/Library/LaunchDaemons/%s.plist", launchdLabel)
 		return exec.Command("launchctl", "load", plistPath).Run()
@@ -1144,6 +1264,8 @@ func Stop() error {
 		return exec.Command("/etc/init.d/"+appName, "stop").Run()
 	case ServiceRunit:
 		return exec.Command("sv", "stop", appName).Run()
+	case ServiceS6:
+		return exec.Command("s6-svc", "-d", s6LinkPath()).Run()
 	case ServiceLaunchd:
 		plistPath := fmt.Sprintf("/Library/LaunchDaemons/%s.plist", launchdLabel)
 		return exec.Command("launchctl", "unload", plistPath).Run()
@@ -1172,6 +1294,8 @@ func Restart() error {
 		return exec.Command("/etc/init.d/"+appName, "restart").Run()
 	case ServiceRunit:
 		return exec.Command("sv", "restart", appName).Run()
+	case ServiceS6:
+		return exec.Command("s6-svc", "-r", s6LinkPath()).Run()
 	case ServiceLaunchd:
 		if err := Stop(); err != nil {
 			return err
@@ -1205,6 +1329,8 @@ func Reload() error {
 		return exec.Command("/etc/init.d/"+appName, "reload").Run()
 	case ServiceRunit:
 		return exec.Command("sv", "hup", appName).Run()
+	case ServiceS6:
+		return Restart()
 	default:
 		// For others, restart is the fallback
 		return Restart()
@@ -1249,6 +1375,14 @@ func Disable() error {
 			return fmt.Errorf("failed to disable runit service: %w", err)
 		}
 		return nil
+	case ServiceS6:
+		if err := exec.Command("s6-svc", "-d", s6LinkPath()).Run(); err != nil {
+			return fmt.Errorf("failed to stop service: %w", err)
+		}
+		if err := os.Remove(s6LinkPath()); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to disable s6 service: %w", err)
+		}
+		return exec.Command("s6-svscanctl", "-a", s6ScanDir()).Run()
 	case ServiceLaunchd:
 		plistPath := fmt.Sprintf("/Library/LaunchDaemons/%s.plist", launchdLabel)
 		if err := exec.Command("launchctl", "unload", plistPath).Run(); err != nil {
@@ -1322,6 +1456,17 @@ func GetStatus() Status {
 		}
 		st.Running = exec.Command("sv", "status", appName).Run() == nil
 		if _, err := os.Lstat(runitLinkPath()); err == nil {
+			st.Enabled = true
+		}
+	case ServiceS6:
+		svcPath := filepath.Join("/etc/s6/sv", appName)
+		if _, err := os.Stat(svcPath); err == nil {
+			st.Installed = true
+		}
+		if out, err := exec.Command("s6-svstat", s6LinkPath()).Output(); err == nil {
+			st.Running = strings.HasPrefix(strings.TrimSpace(string(out)), "up ")
+		}
+		if _, err := os.Lstat(s6LinkPath()); err == nil {
 			st.Enabled = true
 		}
 	case ServiceLaunchd:
@@ -1442,6 +1587,8 @@ func RestartAfterUpdate() (bool, error) {
 		return true, exec.Command("/etc/init.d/"+appName, "restart").Run()
 	case ServiceRunit:
 		return true, exec.Command("sv", "restart", appName).Run()
+	case ServiceS6:
+		return true, exec.Command("s6-svc", "-r", s6LinkPath()).Run()
 	case ServiceLaunchd:
 		return true, exec.Command("launchctl", "kickstart", "-k", "system/"+launchdLabel).Run()
 	case ServiceWindows:

@@ -40,7 +40,7 @@ type authResponse struct {
 }
 
 // TestConnection checks the public health endpoint and, when supplied, the API token.
-func TestConnection(server, token, apiVersion string) (ServerInfo, error) {
+func TestConnection(server, token, apiVersion, userAgent string) (ServerInfo, error) {
 	parsed, err := url.Parse(strings.TrimSpace(server))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery {
 		return ServerInfo{}, errors.New("server URL must be an absolute http:// or https:// URL without credentials")
@@ -55,7 +55,7 @@ func TestConnection(server, token, apiVersion string) (ServerInfo, error) {
 		return ServerInfo{}, fmt.Errorf("create health request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", "cairnbin-cli/setup")
+	request.Header.Set("User-Agent", userAgent)
 	response, err := client.Do(request)
 	if err != nil {
 		return ServerInfo{}, fmt.Errorf("test server connection: %w", err)
@@ -78,7 +78,7 @@ func TestConnection(server, token, apiVersion string) (ServerInfo, error) {
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("User-Agent", "cairnbin-cli/setup")
+	request.Header.Set("User-Agent", userAgent)
 	response, err = client.Do(request)
 	if err != nil {
 		return ServerInfo{}, fmt.Errorf("test API token: %w", err)

@@ -199,12 +199,12 @@ func (s *Server) handleSecurityPolicyAPI(w http.ResponseWriter, r *http.Request)
 // handleSecurityThanksAPI serves the public researcher acknowledgment list.
 func (s *Server) handleSecurityThanksAPI(w http.ResponseWriter, r *http.Request) {
 	if s.db == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"ok": false, "error": "INTERNAL_ERROR"})
+		apiPageError(w, r, http.StatusInternalServerError, "SERVER_ERROR", "errors.server_error")
 		return
 	}
 	reports, err := s.db.ListDisclosedSecurityReports()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"ok": false, "error": "INTERNAL_ERROR"})
+		apiPageError(w, r, http.StatusInternalServerError, "SERVER_ERROR", "errors.server_error")
 		return
 	}
 	entries := make([]map[string]string, 0)

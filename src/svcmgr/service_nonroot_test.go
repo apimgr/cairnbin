@@ -60,12 +60,9 @@ func TestInstall_RootPath_WritesFiles(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root")
 	}
-
-	// Ensure we have systemd paths so DetectServiceManager returns systemd
-	_ = os.MkdirAll("/etc/systemd/system", 0o755)
-	_ = os.MkdirAll("/var/lib/"+orgName+"/"+appName, 0o755)
-	_ = os.MkdirAll("/var/log/"+orgName+"/"+appName, 0o755)
-	_ = os.MkdirAll("/etc/"+orgName+"/"+appName, 0o755)
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		t.Skip("requires a running systemd host")
+	}
 
 	t.Cleanup(func() {
 		_ = os.Remove("/etc/systemd/system/" + appName + ".service")

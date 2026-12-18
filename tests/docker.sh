@@ -133,7 +133,8 @@ fi
 mkdir -p "${DOCKER_PROJECT_TMP_DIR}/runs" "${DOCKER_GO_CACHE}" "${DOCKER_GO_BUILD}"
 DOCKER_RUN_DIR="$(mktemp -d "${DOCKER_PROJECT_TMP_DIR}/runs/${DOCKER_INTERNAL_NAME}-XXXXXX")"
 DOCKER_BIN_DIR="${DOCKER_RUN_DIR}/bin"
-mkdir -p "${DOCKER_BIN_DIR}"
+DOCKER_FIXTURE_DIR="${DOCKER_RUN_DIR}/fixtures/geoip"
+mkdir -p "${DOCKER_BIN_DIR}" "${DOCKER_FIXTURE_DIR}"
 mkdir -p "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/data/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}" \
@@ -144,13 +145,15 @@ __info "Building server and CLI into ${DOCKER_BIN_DIR} with casjaysdev/go:latest
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --name "${DOCKER_PROJECT_NAME}-${DOCKER_BUILD_SUFFIX}" \
   --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
   -v "${DOCKER_PROJECT_DIR}:/app:ro" -v "${DOCKER_GO_CACHE}:/go/mod" \
-  -v "${DOCKER_GO_BUILD}:/go/build" -v "${DOCKER_BIN_DIR}:/go/bin" -w /app \
+  -v "${DOCKER_GO_BUILD}:/go/build" -v "${DOCKER_BIN_DIR}:/go/bin" \
+  -v "${DOCKER_RUN_DIR}/fixtures:/fixtures" -w /app \
   -e GOMODCACHE=/go/mod -e GOCACHE=/go/build \
   -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
   -e BUILD_LDFLAGS="-X main.Version=${DOCKER_VERSION} -X main.CommitID=${DOCKER_COMMIT_ID} -X main.BuildEpoch=${DOCKER_BUILD_EPOCH} -X main.OfficialSite=${DOCKER_OFFICIAL_SITE}" \
   -e BUILD_GCFLAGS='all=-N -l' casjaysdev/go:latest sh -c 'set -e; go mod download; \
   go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin ./src; \
-  if [ -d src/client ]; then go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin-cli ./src/client; fi'
+  if [ -d src/client ]; then go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin-cli ./src/client; fi; \
+  go run ./src/tools/geoipfixture /fixtures/geoip'
 chmod 755 "${DOCKER_BIN_DIR}"
 cat >"${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
 tor:
@@ -178,11 +181,14 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detac
   --publish "${DOCKER_BRIDGE_IP}:${DOCKER_PORT}:80" \
   --env DATABASE_DIR=/data/db/sqlite \
   --volume "${DOCKER_BIN_DIR}:/build:ro" \
+  --volume "${DOCKER_FIXTURE_DIR}:/test-fixtures:ro" \
   --volume "${DOCKER_RUN_DIR}/volumes/config:/config" \
   --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
+docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+  'mkdir -p /data/cairnbin/security/geoip && cp /test-fixtures/*.mmdb /data/cairnbin/security/geoip/ && chown -R 899:899 /data/cairnbin/security/geoip && chmod 600 /data/cairnbin/security/geoip/*.mmdb'
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
@@ -205,7 +211,7 @@ docker exec --detach "${DOCKER_CONTAINER_NAME}" sh -c \
 # Wait for server to become ready (up to 30 s)
 __info "Waiting for server to start..."
 for ((i = 1; i <= 30; i++)); do
-  if curl -q -LSsf "${DOCKER_BASE_URL}/server/healthz" >/dev/null 2>&1; then
+  if curl -q -LSsf --connect-timeout 2 --max-time 4 "${DOCKER_BASE_URL}/server/healthz" >/dev/null 2>&1; then
     break
   fi
   sleep 1
@@ -250,7 +256,7 @@ docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
   --server http://127.0.0.1 list --limit 10 >"${DOCKER_RUN_DIR}/cli-list.txt"
 __pass "CLI list command"
 DOCKER_CLI_CREATE=$(printf 'cairnbin cli integration test\n' | docker exec -i "${DOCKER_CONTAINER_NAME}" \
-  /build/cairnbin-cli --server http://127.0.0.1 --output json create)
+  /build/cairnbin-cli --server http://127.0.0.1 --format json create)
 DOCKER_CLI_ID=$(printf '%s' "${DOCKER_CLI_CREATE}" | grep -o -- '"id": *"[^"]*"' | awk 'NR == 1 { print }' | cut -d'"' -f4)
 DOCKER_CLI_TOKEN=$(printf '%s' "${DOCKER_CLI_CREATE}" | grep -o -- '"owner_token": *"[^"]*"' | awk 'NR == 1 { print }' | cut -d'"' -f4)
 if [[ -z "${DOCKER_CLI_ID}" || -z "${DOCKER_CLI_TOKEN}" ]]; then
@@ -625,8 +631,8 @@ __check_status "lenpaste /api/v1/getServerInfo → 200" GET "${DOCKER_BASE_URL}/
 __info "--- API documentation endpoints ---"
 __check_status "GET /api/swagger → 200" GET "${DOCKER_BASE_URL}/api/swagger" 200
 __check_status "GET /api/v1/server/swagger → 200" GET "${DOCKER_BASE_URL}/api/v1/server/swagger" 200
-__check_status "GET /api/graphql → 200" GET "${DOCKER_BASE_URL}/api/graphql" 200
-__check_status "GET /api/v1/server/graphql → 200" GET "${DOCKER_BASE_URL}/api/v1/server/graphql" 200
+__check_status "GET /api/graphql query → 200" GET "${DOCKER_BASE_URL}/api/graphql?query=%7BapiV1ServerAbout%7Btitle%20content%20format%7D%7D" 200
+__check_status "GET /api/v1/server/graphql query → 200" GET "${DOCKER_BASE_URL}/api/v1/server/graphql?query=%7BapiV1ServerAbout%7Btitle%20content%20format%7D%7D" 200
 __check_status "GET /server/docs/graphql → 200" GET "${DOCKER_BASE_URL}/server/docs/graphql" 200
 
 # ── Static / SEO endpoints ───────────────────────────────────────────────────

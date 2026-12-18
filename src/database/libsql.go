@@ -114,6 +114,7 @@ func newLibSQLDB(url, token string, pool PoolConfig) (*SQLiteDB, error) {
 
 	handle := &instrumentedSQLDB{DB: db, driver: "libsql"}
 	store := &SQLiteDB{db: handle, readDB: handle, driver: "libsql"}
+	handle.anomaly = &store.databaseAnomaly
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err = db.PingContext(checkCtx)
 	checkCancel()
@@ -126,23 +127,4 @@ func newLibSQLDB(url, token string, pool PoolConfig) (*SQLiteDB, error) {
 	}
 	store.schemaReady.Store(true)
 	return store, nil
-}
-
-func newLibSQLDBUninitialized(url, token string, pool PoolConfig) (*SQLiteDB, error) {
-	if err := validateLibSQL(url); err != nil {
-		return nil, err
-	}
-	db, err := openLibSQL(url, token)
-	if err != nil {
-		return nil, fmt.Errorf("open libsql: %w", err)
-	}
-	if pool.MaxOpen <= 0 {
-		pool = DefaultPool()
-	}
-	db.SetMaxOpenConns(pool.MaxOpen)
-	db.SetMaxIdleConns(pool.MaxIdle)
-	db.SetConnMaxLifetime(pool.MaxLifetime)
-	db.SetConnMaxIdleTime(pool.MaxIdleTime)
-	handle := &instrumentedSQLDB{DB: db, driver: "libsql"}
-	return &SQLiteDB{db: handle, readDB: handle, driver: "libsql"}, nil
 }

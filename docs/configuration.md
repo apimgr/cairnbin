@@ -913,7 +913,7 @@ remain empty rather than substituting `localhost`.
 |----------|-------------|
 | `DB_TYPE` | First-run database driver when `DATABASE_URL` is unset (`sqlite`, `libsql`, `postgres`, `mysql`, `mssql`; see aliases below) |
 | `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE`; `DB_TYPE` wins when both are set |
-| `DB_HOST` | First-run database host or SQLite file path when `DATABASE_URL` is unset |
+| `DB_HOST` | First-run database host, SQLite file path, or Unix socket when `DATABASE_URL` is unset; sockets require `DB_TYPE=postgres` or `DB_TYPE=mysql` |
 | `DB_PORT`, `DB_NAME`, `DB_USER` | First-run remote database port, name, and username |
 | `DB_PASSWORD` | First-run database password, stored in `secrets.yml` |
 | `DB_TOKEN` | First-run libSQL token, stored in `secrets.yml` |

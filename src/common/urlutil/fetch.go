@@ -14,10 +14,6 @@ import (
 	"time"
 )
 
-// projectName is the hardcoded internal project name used in the User-Agent
-// header regardless of binary rename (PART 7/8).
-const projectName = "cairnbin"
-
 // FetchRemoteImageConfig controls remote image fetch validation and limits.
 type FetchRemoteImageConfig struct {
 	// MaxSize is the maximum allowed response body size in bytes.
@@ -28,6 +24,8 @@ type FetchRemoteImageConfig struct {
 	AllowedTypes []string
 	// AllowedSchemes is the URL scheme allowlist (https only by default).
 	AllowedSchemes []string
+	// UserAgent identifies the running binary making the request.
+	UserAgent string
 }
 
 // DefaultFetchRemoteImageConfig returns the PART 16 defaults: 10MB max size,
@@ -124,7 +122,10 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
 	if err != nil {
 		return nil, "", fmt.Errorf("creating request: %w", err)
 	}
-	req.Header.Set("User-Agent", fmt.Sprintf("%s-branding/1.0", projectName))
+	if cfg.UserAgent == "" {
+		return nil, "", fmt.Errorf("User-Agent is required")
+	}
+	req.Header.Set("User-Agent", cfg.UserAgent)
 	req.Header.Set("Accept", strings.Join(cfg.AllowedTypes, ", "))
 
 	resp, err := client.Do(req)

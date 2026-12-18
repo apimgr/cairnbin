@@ -145,8 +145,21 @@
       "checks": "组件状态",
       "stats": "服务器统计"
     },
-    "check": {"database": "🗄️ 数据库","cache": "💾 缓存","disk": "💿 磁盘","scheduler": "⏱️ 调度器","geoip_country": "🌍 GeoIP 国家","cve_nvd": "🛡️ CVE 数据","unknown": "检查：{key}"},
-    "check_kind": {"blocklist": "🛡️ 阻止列表：{id}","data": "📄 数据：{id}","geoip": "🌍 GeoIP：{id}","certificates": "🔐 证书：{id}"},
+    "check": {
+      "database": "🗄️ 数据库",
+      "cache": "💾 缓存",
+      "disk": "💿 磁盘",
+      "scheduler": "⏱️ 调度器",
+      "geoip_country": "🌍 GeoIP 国家",
+      "cve_nvd": "🛡️ CVE 数据",
+      "unknown": "检查：{key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ 阻止列表：{id}",
+      "data": "📄 数据：{id}",
+      "geoip": "🌍 GeoIP：{id}",
+      "certificates": "🔐 证书：{id}"
+    },
     "feature_active": "启用",
     "overlay_disabled": "已禁用",
     "title": "系统状态",
@@ -187,6 +200,8 @@
     "auto_refresh": "{seconds}秒后自动刷新",
     "auto_refresh_prefix": "自动刷新倒计时 ",
     "auto_refresh_suffix": " 秒",
+    "pause_refresh": "暂停",
+    "resume_refresh": "继续",
     "ok": "正常",
     "connected": "已连接",
     "disconnected": "已断开",
@@ -198,8 +213,17 @@
     "checks": "检查",
     "component": "组件",
     "database": "数据库",
-    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
-    "database_locality": {"local": "本地", "remote": "远程"},
+    "database_type": {
+      "sqlite": "SQLite",
+      "libsql": "libSQL",
+      "postgres": "PostgreSQL",
+      "mysql": "MySQL",
+      "mssql": "Microsoft SQL Server"
+    },
+    "database_locality": {
+      "local": "本地",
+      "remote": "远程"
+    },
     "disk": "磁盘",
     "error": "错误",
     "geoip": "GeoIP",
@@ -211,7 +235,12 @@
     "tor_hidden": "Tor 隐藏服务",
     "configuration": "配置",
     "degraded_reasons_title": "状态降级原因",
-    "degraded_reasons": {"server_token_invalid": "操作员令牌无效","secrets_unreadable": "无法读取密钥文件","config_conflict": "配置别名冲突","config_migration_failed": "无法迁移旧配置值"}
+    "degraded_reasons": {
+      "server_token_invalid": "操作员令牌无效",
+      "secrets_unreadable": "无法读取密钥文件",
+      "config_conflict": "配置别名冲突",
+      "config_migration_failed": "无法迁移旧配置值"
+    }
   },
   "status_values": {
     "online": "在线",
@@ -1182,7 +1211,7 @@
       "reexec_manual_restart": "更新已应用 — 请手动重启 {binary}",
       "help_tagline": "{binary} {version} - cairnbin 命令行客户端",
       "help_head_usage": "用法：",
-      "help_usage_line": "{binary} [--server URL] [--output 格式] <命令> [参数]",
+      "help_usage_line": "{binary} [--server URL] [--format 格式] <命令> [参数]",
       "help_head_commands": "命令：",
       "help_cmd_create": "从标准输入或文件创建 paste；输出 URL 和删除令牌",
       "help_cmd_get": "获取并输出 paste 原始内容",
@@ -1230,13 +1259,11 @@
       "help_flag_server_default": "服务器基础 URL（默认：{site}）",
       "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "从文件读取 API 令牌",
-      "help_flag_json": "输出机器可读的 JSON（等同 --output json）",
-      "help_flag_output": "输出格式：json、table、plain（默认：plain）",
+      "help_flag_format": "输出格式：json、table、plain（默认：table）",
       "help_flag_color": "彩色输出：auto、on、off（默认：auto；遵循 NO_COLOR）",
       "help_flag_lang": "输出语言（默认：从 LANG 自动检测）",
       "help_flag_config": "配置档名称或路径（默认：cli.yml）",
       "help_flag_debug": "启用调试输出",
-      "help_flag_verbose": "显示额外的请求诊断信息",
       "help_flag_update": "检查或应用 CLI 更新",
       "help_flag_version": "输出版本",
       "help_flag_shell_completions": "输出 shell 补全脚本",
@@ -1387,7 +1414,6 @@
     "base_url": "URL 路径前缀",
     "daemon": "以守护进程运行（与终端分离）",
     "debug": "启用调试模式",
-    "optional_i2p": "I2P 站点（容器中默认启用；使用 --i2p=false 可禁用）",
     "color": "彩色输出",
     "language": "输出语言",
     "service_cmd": "服务管理",
@@ -2029,7 +2055,11 @@
       },
       "maintenance_recovered": {
         "subject": "维护已恢复 - {app_name}",
-        "body": "操作员重启后，服务器已从维护模式恢复。\n原因：{cause}\n持续时间：{duration}\n恢复时间：{recovered_at}\n状态：{status}\n\n{app_url}"
+        "body": "服务器已退出维护模式。\n原因：{cause}\n恢复时间：{recovered_at}\n状态：{status}\n\n{app_url}",
+        "cause_self_healing": "自动恢复",
+        "cause_operator_restart": "运维人员重启",
+        "status_healthy": "健康",
+        "status_degraded": "降级"
       },
       "update_failed": {
         "subject": "更新失败 - {app_name}",
@@ -2038,6 +2068,14 @@
       "update_staged": {
         "subject": "更新已准备 - {app_name}",
         "body": "更新已准备\n\n来自：{app_name}（{fqdn}）\n时间：{timestamp}\n\n版本 {version} 已准备。重启服务后将应用此更新。\n{app_url}"
+      },
+      "maintenance_entered": {
+        "subject": "维护已开始 - {app_name}",
+        "body": "服务器已进入维护模式。\n原因：{reason}\n开始时间：{since}\n健康检查端点提供恢复指导。\n\n{app_url}"
+      },
+      "self_healing_exhausted": {
+        "subject": "需要运维人员处理 - {app_name}",
+        "body": "自动恢复已达到最大尝试次数。\n原因：{reason}\n尝试次数：{attempts}\n开始时间：{since}\n需要运维人员重启服务。\n\n{app_url}"
       }
     }
   },

@@ -3231,6 +3231,115 @@ func TestBuildHealthResponseReadsCachedCoreChecks(t *testing.T) {
 	}
 }
 
+func TestBuildHealthResponseStatusPrecedenceWithPendingRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		database   string
+		wantStatus string
+	}{
+		{name: "healthy", database: "ok", wantStatus: "restart_required"},
+		{name: "degraded", database: "degraded", wantStatus: "degraded"},
+		{name: "unhealthy", database: "error", wantStatus: "unhealthy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newServerWithDB(&config.Config{}, &stubDB{})
+			s.coreHealthChecks = ChecksInfo{Database: tc.database, Cache: "ok", Disk: "ok", Scheduler: "ok"}
+			s.pendingRestartKeys = []string{"server.port"}
+			hr := s.buildHealthResponse("en")
+			if hr.Status != tc.wantStatus {
+				t.Errorf("health status = %q, want %q", hr.Status, tc.wantStatus)
+			}
+			if !hr.PendingRestart {
+				t.Error("pending restart was omitted from health response")
+			}
+		})
+	}
+}
+
+func TestBuildHealthResponseUsesOneCachedVolatileSnapshot(t *testing.T) {
+	s := newServerWithDB(&config.Config{}, &stubDB{})
+	for range 5 {
+		s.stats.inc()
+	}
+	s.RefreshCoreHealthChecks()
+	first := s.buildHealthResponse("en")
+	for range 4 {
+		s.stats.inc()
+	}
+	second := s.buildHealthResponse("en")
+	if first.Timestamp != second.Timestamp || first.Uptime != second.Uptime || first.Stats.RequestsTotal != second.Stats.RequestsTotal || first.Stats.Requests24h != second.Stats.Requests24h {
+		t.Fatalf("health snapshot changed before refresh: first=%+v second=%+v", first, second)
+	}
+}
+
+func TestTLSSetupFailureDoesNotDowngradeToHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		addr string
+		want string
+	}{
+		{addr: "127.0.0.1:18080", want: "ssl: TLS setup failed"},
+		{addr: "127.0.0.1:18080,18443", want: "dual-port TLS setup failed"},
+	} {
+		t.Run(tc.addr, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Server.TLS.Enabled = true
+			s := newServerWithDB(cfg, &stubDB{})
+			s.configDir = t.TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := s.Run(ctx, tc.addr)
+			if err == nil {
+				t.Fatal("TLS setup without a certificate succeeded")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("TLS failure = %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+type requestStatsStateDB struct {
+	*stubDB
+	stateMu sync.Mutex
+	state   string
+}
+
+func (db *requestStatsStateDB) PutServerStateIfAbsent(key, value string) error {
+	return db.SetServerState(key, value)
+}
+
+func (db *requestStatsStateDB) GetServerState(key string) (string, bool, error) {
+	db.stateMu.Lock()
+	defer db.stateMu.Unlock()
+	return db.state, db.state != "", nil
+}
+
+func (db *requestStatsStateDB) SetServerState(key, value string) error {
+	db.stateMu.Lock()
+	defer db.stateMu.Unlock()
+	db.state = value
+	return nil
+}
+
+func TestRequestStatsRestoreAndPersist(t *testing.T) {
+	db := &requestStatsStateDB{stubDB: &stubDB{}}
+	first := newServerWithDB(&config.Config{}, db)
+	for range 3 {
+		first.stats.inc()
+	}
+	if err := first.PersistRequestStats(); err != nil {
+		t.Fatalf("persist request stats: %v", err)
+	}
+	second := newServerWithDB(&config.Config{}, db)
+	second.restoreRequestStats()
+	if got := second.stats.total.Load(); got != 3 {
+		t.Errorf("restored total = %d, want 3", got)
+	}
+	if got := second.stats.last24h(); got != 3 {
+		t.Errorf("restored last-24h count = %d, want 3; persisted state: %s", got, db.state)
+	}
+}
+
 func TestHealthDatasetChecksAreCachedOrderedAndAffectStatus(t *testing.T) {
 	s := newServerWithDB(&config.Config{}, &stubDB{})
 	now := time.Now().UTC()
@@ -5728,14 +5837,39 @@ func TestRealIPMiddleware(t *testing.T) {
 		}
 	})
 
-	t.Run("trusted peer X-Forwarded-For uses leftmost", func(t *testing.T) {
+	t.Run("trusted peer X-Forwarded-For walks right to left", func(t *testing.T) {
 		s := makeServer()
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.RemoteAddr = "127.0.0.1:12345"
 		r.Header.Set("X-Forwarded-For", "13.14.15.16, 17.18.19.20")
 		got := captureAddr(s, r)
-		if !strings.Contains(got, "13.14.15.16") {
-			t.Errorf("X-Forwarded-For: RemoteAddr = %q, want leftmost 13.14.15.16", got)
+		if !strings.Contains(got, "17.18.19.20") {
+			t.Errorf("X-Forwarded-For: RemoteAddr = %q, want rightmost untrusted 17.18.19.20", got)
+		}
+	})
+
+	t.Run("trusted peer honors pinned client IP header", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.Server.TrustedProxies.IPHeader = "X-Real-IP"
+		s := newServerWithDB(cfg, &stubDB{})
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("X-Forwarded-For", "1.2.3.4")
+		r.Header.Set("X-Real-IP", "5.6.7.8")
+		got := captureAddr(s, r)
+		if !strings.Contains(got, "5.6.7.8") {
+			t.Errorf("pinned X-Real-IP: RemoteAddr = %q, want 5.6.7.8", got)
+		}
+	})
+
+	t.Run("Forwarded chain skips trusted hops", func(t *testing.T) {
+		s := makeServer()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("Forwarded", `for=198.51.100.9;proto=https, for=10.0.0.1`)
+		got := captureAddr(s, r)
+		if !strings.Contains(got, "198.51.100.9") {
+			t.Errorf("Forwarded: RemoteAddr = %q, want first untrusted hop 198.51.100.9", got)
 		}
 	})
 
@@ -5768,6 +5902,28 @@ func TestRealIPMiddleware(t *testing.T) {
 		got := captureAddr(s, r)
 		if got != "127.0.0.1:12345" {
 			t.Errorf("no headers: RemoteAddr = %q, want unchanged 127.0.0.1:12345", got)
+		}
+	})
+
+	t.Run("mapped IPv4 peer is normalized", func(t *testing.T) {
+		s := makeServer()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "[::ffff:127.0.0.1]:12345"
+		got := captureAddr(s, r)
+		if got != "127.0.0.1:12345" {
+			t.Errorf("mapped peer RemoteAddr = %q, want normalized IPv4", got)
+		}
+	})
+
+	t.Run("automatic precedence uses X-Forwarded-For first", func(t *testing.T) {
+		s := makeServer()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("X-Forwarded-For", "198.51.100.9")
+		r.Header.Set("CF-Connecting-IP", "203.0.113.8")
+		got := captureAddr(s, r)
+		if !strings.Contains(got, "198.51.100.9") {
+			t.Errorf("automatic header precedence: RemoteAddr = %q, want X-Forwarded-For value", got)
 		}
 	})
 }

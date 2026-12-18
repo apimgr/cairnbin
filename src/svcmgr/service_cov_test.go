@@ -339,8 +339,11 @@ func TestInstallBSDRC_CreatesRcScript(t *testing.T) {
 	script := string(content)
 
 	binaryPath := GetBinaryPath()
-	if !strings.Contains(script, `command="`+binaryPath+`"`) {
-		t.Errorf("rc.d script missing command=%q:\n%s", binaryPath, script)
+	if !strings.Contains(script, `command="/usr/sbin/daemon"`) {
+		t.Errorf("rc.d script must use daemon(8) as supervisor:\n%s", script)
+	}
+	if !strings.Contains(script, `command_args="-P ${pidfile} -r -f `+binaryPath+`"`) {
+		t.Errorf("rc.d script must supervise the foreground server with daemon -r:\n%s", script)
 	}
 	if !strings.Contains(script, "REQUIRE: NETWORKING") {
 		t.Errorf("rc.d script missing REQUIRE: NETWORKING:\n%s", script)

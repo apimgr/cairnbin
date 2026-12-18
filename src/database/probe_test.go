@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,6 +25,56 @@ func TestCheckConnectionProbesReadAndWritePaths(t *testing.T) {
 	}
 	if err := probe.CheckConnection(context.Background()); err != nil {
 		t.Fatalf("CheckConnection: %v", err)
+	}
+}
+
+type sqliteCodeError int
+
+func (e sqliteCodeError) Error() string { return "opaque database error" }
+func (e sqliteCodeError) Code() int     { return int(e) }
+
+func TestDatabaseAnomalyUsesTypedSQLiteCode(t *testing.T) {
+	var anomaly atomic.Pointer[schemaFailure]
+	db := &instrumentedSQLDB{driver: "sqlite", anomaly: &anomaly}
+	db.recordAnomaly(fmt.Errorf("SQLITE_CORRUPT"))
+	if err := db.writeGate(); err != nil {
+		t.Fatalf("message text alone triggered database maintenance: %v", err)
+	}
+	db.recordAnomaly(fmt.Errorf("wrapped: %w", sqliteCodeError(11)))
+	if err := db.writeGate(); err == nil {
+		t.Fatal("typed SQLITE_CORRUPT result code did not block writes")
+	}
+}
+
+func TestDatabaseSchemaAnomalyBlocksWritesUntilIntegrityRecovers(t *testing.T) {
+	db, err := NewDatabase("sqlite", t.TempDir()+"/anomaly.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	store := db.(*SQLiteDB)
+	ctx := context.Background()
+	if _, err := store.db.ExecContext(ctx, `DROP TABLE owners`); err != nil {
+		t.Fatalf("remove required schema table: %v", err)
+	}
+	if err := store.CheckConnection(ctx); err == nil {
+		t.Fatal("integrity check accepted a missing required table")
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO server_state(key,value) VALUES('blocked','yes')`); err == nil {
+		t.Fatal("write succeeded while database anomaly was active")
+	}
+	if _, err := store.db.DB.ExecContext(ctx, `CREATE TABLE owners (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, default_visibility INTEGER NOT NULL DEFAULT 0)`); err != nil {
+		t.Fatalf("restore required schema table: %v", err)
+	}
+	if err := store.CheckConnection(ctx); err != nil {
+		t.Fatalf("integrity check after repair: %v", err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO server_state(key,value) VALUES('recovered','yes')`); err != nil {
+		t.Fatalf("write after database recovery: %v", err)
 	}
 }
 

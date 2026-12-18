@@ -306,8 +306,21 @@
       "checks": "حالة المكونات",
       "stats": "إحصائيات الخادم"
     },
-    "check": {"database": "🗄️ قاعدة البيانات","cache": "💾 ذاكرة التخزين المؤقت","disk": "💿 القرص","scheduler": "⏱️ المجدول","geoip_country": "🌍 بلد GeoIP","cve_nvd": "🛡️ بيانات CVE","unknown": "فحص: {key}"},
-    "check_kind": {"blocklist": "🛡️ قائمة الحظر: {id}","data": "📄 بيانات: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 الشهادات: {id}"},
+    "check": {
+      "database": "🗄️ قاعدة البيانات",
+      "cache": "💾 ذاكرة التخزين المؤقت",
+      "disk": "💿 القرص",
+      "scheduler": "⏱️ المجدول",
+      "geoip_country": "🌍 بلد GeoIP",
+      "cve_nvd": "🛡️ بيانات CVE",
+      "unknown": "فحص: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ قائمة الحظر: {id}",
+      "data": "📄 بيانات: {id}",
+      "geoip": "🌍 GeoIP: {id}",
+      "certificates": "🔐 الشهادات: {id}"
+    },
     "feature_active": "نشط",
     "overlay_disabled": "معطّل",
     "title": "حالة النظام",
@@ -337,8 +350,17 @@
     "component": "المكون",
     "component_status": "حالة المكون",
     "database": "قاعدة البيانات",
-    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
-    "database_locality": {"local": "محلي", "remote": "بعيد"},
+    "database_type": {
+      "sqlite": "SQLite",
+      "libsql": "libSQL",
+      "postgres": "PostgreSQL",
+      "mysql": "MySQL",
+      "mssql": "Microsoft SQL Server"
+    },
+    "database_locality": {
+      "local": "محلي",
+      "remote": "بعيد"
+    },
     "cache": "الذاكرة المؤقتة",
     "disk": "القرص",
     "scheduler": "المجدول",
@@ -364,6 +386,8 @@
     "auto_refresh": "تحديث تلقائي خلال {seconds} ثانية",
     "auto_refresh_prefix": "إعادة التحديث خلال ",
     "auto_refresh_suffix": " ثانية",
+    "pause_refresh": "إيقاف مؤقت",
+    "resume_refresh": "استئناف",
     "ok": "جيد",
     "error": "خطأ",
     "connected": "متصل",
@@ -372,7 +396,12 @@
     "development": "تطوير",
     "configuration": "الإعدادات",
     "degraded_reasons_title": "أسباب تدهور الحالة",
-    "degraded_reasons": {"server_token_invalid": "رمز المشغّل غير صالح","secrets_unreadable": "تعذرت قراءة ملف الأسرار","config_conflict": "تعارض في أسماء إعدادات قديمة","config_migration_failed": "تعذرت ترحلة قيمة إعداد قديمة"}
+    "degraded_reasons": {
+      "server_token_invalid": "رمز المشغّل غير صالح",
+      "secrets_unreadable": "تعذرت قراءة ملف الأسرار",
+      "config_conflict": "تعارض في أسماء إعدادات قديمة",
+      "config_migration_failed": "تعذرت ترحلة قيمة إعداد قديمة"
+    }
   },
   "status_values": {
     "online": "متصل",
@@ -1388,7 +1417,7 @@
       "reexec_manual_restart": "تم تطبيق التحديث — يرجى إعادة تشغيل {binary} يدويًا",
       "help_tagline": "{binary} {version} - واجهة سطر الأوامر لـ cairnbin",
       "help_head_usage": "الاستخدام:",
-      "help_usage_line": "{binary} [--server URL] [--output FORMAT] <command> [flags] [args]",
+      "help_usage_line": "{binary} [--server URL] [--format FORMAT] <command> [flags] [args]",
       "help_head_commands": "الأوامر:",
       "help_cmd_create": "إنشاء لصقة من الإدخال القياسي أو من ملف؛ يطبع الرابط ورمز الحذف",
       "help_cmd_get": "جلب محتوى اللصقة الخام وطباعته",
@@ -1436,13 +1465,11 @@
       "help_flag_server_default": "عنوان الخادم الأساسي (الافتراضي: {site})",
       "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "قراءة رمز واجهة البرمجة من ملف",
-      "help_flag_json": "إخراج JSON قابل للمعالجة (اختصار لـ ‎--output json‎)",
-      "help_flag_output": "صيغة الإخراج: json، table، plain (الافتراضي: plain)",
+      "help_flag_format": "صيغة الإخراج: json، table، plain (الافتراضي: table)",
       "help_flag_color": "إخراج ملوّن: auto، on، off (الافتراضي: auto؛ يحترم NO_COLOR)",
       "help_flag_lang": "لغة الإخراج (الافتراضي: تُكتشف من LANG)",
       "help_flag_config": "اسم أو مسار ملف الإعدادات (الافتراضي: cli.yml)",
       "help_flag_debug": "تفعيل إخراج التصحيح",
-      "help_flag_verbose": "عرض تشخيصات إضافية للطلبات",
       "help_flag_update": "فحص تحديثات الأداة أو تطبيقها",
       "help_flag_version": "طباعة الإصدار",
       "help_flag_shell_completions": "طباعة إكمال الصدفة",
@@ -1593,7 +1620,6 @@
     "base_url": "بادئة مسار URL",
     "daemon": "التشغيل كخدمة منفصلة عن الطرفية",
     "debug": "تمكين وضع التصحيح",
-    "optional_i2p": "موقع I2P (مفعّل افتراضيًا في الحاويات؛ استخدم --i2p=false لتعطيله)",
     "color": "إخراج ملون",
     "language": "لغة الإخراج",
     "service_cmd": "إدارة الخدمة",
@@ -2073,8 +2099,12 @@
         "body": "تم تثبيت التحديث\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتم تحديث {app_name} ويجري إعادة تشغيله.\nالإصدار السابق: {current_version}\nالإصدار الجديد: {new_version}\nالفرع: {branch}\n\nلا يلزم اتخاذ إجراء.\n{app_url}"
       },
       "maintenance_recovered": {
-        "subject": "تم استرداد الصيانة - {app_name}",
-        "body": "تم استرداد الخدمة من وضع الصيانة.\nالسبب: {cause}\nالمدة: {duration}\nوقت الاسترداد: {recovered_at}\nالحالة: {status}\n\n{app_url}"
+        "subject": "اكتملت استعادة الصيانة - {app_name}",
+        "body": "غادر الخادم وضع الصيانة.\nالسبب: {cause}\nوقت الاستعادة: {recovered_at}\nالحالة: {status}\n\n{app_url}",
+        "cause_self_healing": "الاستعادة التلقائية",
+        "cause_operator_restart": "إعادة تشغيل المشغّل",
+        "status_healthy": "سليم",
+        "status_degraded": "متدهور"
       },
       "update_failed": {
         "subject": "فشل التحديث - {app_name}",
@@ -2083,6 +2113,14 @@
       "update_staged": {
         "subject": "تم تجهيز التحديث - {app_name}",
         "body": "تم تجهيز التحديث\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتم تجهيز الإصدار {version}. سيؤدي إعادة تشغيل الخدمة إلى تطبيقه.\n{app_url}"
+      },
+      "maintenance_entered": {
+        "subject": "بدأت الصيانة - {app_name}",
+        "body": "دخل الخادم وضع الصيانة.\nالسبب: {reason}\nمنذ: {since}\nتعرض نقطة الصحة إرشادات الاستعادة.\n\n{app_url}"
+      },
+      "self_healing_exhausted": {
+        "subject": "يلزم تدخل المشغّل - {app_name}",
+        "body": "بلغت الاستعادة التلقائية الحد الأقصى للمحاولات.\nالسبب: {reason}\nالمحاولات: {attempts}\nمنذ: {since}\nيلزم إعادة تشغيل الخادم بواسطة المشغّل.\n\n{app_url}"
       }
     }
   },

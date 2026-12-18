@@ -123,7 +123,7 @@ func TestLoadCLIConfig_DirectoryAtPath_ReturnsError(t *testing.T) {
 	if err := os.Mkdir(cfgPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CLI_CONFIG", cfgPath)
+	setConfigPathForTest(t, cfgPath)
 
 	_, err := loadCLIConfig()
 	if err == nil {
@@ -137,7 +137,7 @@ func TestLoadCLIConfig_DirectoryAtPath_ReturnsError(t *testing.T) {
 func TestSaveCLIConfig_RoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "nested", "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	original := cliConfig{}
 	original.Server.Primary = "https://paste.example.com"
@@ -546,7 +546,7 @@ func TestDetectMode_AllConfigFlags(t *testing.T) {
 		{"--token=mytoken"},
 		{"--debug"},
 		{"--color=yes"},
-		{"--json"},
+		{"--format=json"},
 		{"--lang=en"},
 		{"--server=https://x.com", "--token=tok"},
 	}
@@ -677,27 +677,25 @@ func TestClientURL_TrailingSlashOnServerPreserved(t *testing.T) {
 // cliConfigPath's default-path coverage moved with the function itself to
 // the paths package; see src/client/paths/paths_test.go.
 
-// ─── detectLocale — LANGUAGE env var fallback ─────────────────────────────────
-// Covers the LANGUAGE branch which is reached only when LC_ALL and LANG are
-// both empty or absent.
+// ─── detectLocale — ignores environment variables outside the spec ────────────
 
-func TestDetectLocale_LANGUAGEFallback(t *testing.T) {
+func TestDetectLocale_IgnoresLANGUAGE(t *testing.T) {
 	t.Setenv("LC_ALL", "")
 	t.Setenv("LANG", "")
 	t.Setenv("LANGUAGE", "pt_BR.UTF-8")
 	got := detectLocale("auto", "")
-	if got != "pt" {
-		t.Errorf("detectLocale(auto) with LANGUAGE=pt_BR.UTF-8 = %q; want pt", got)
+	if got != "en" {
+		t.Errorf("detectLocale(auto) with unsupported LANGUAGE variable = %q; want en", got)
 	}
 }
 
-func TestDetectLocale_PosixInLANG_FallsToLANGUAGE(t *testing.T) {
+func TestDetectLocale_PosixInLANGUsesEnglishFallback(t *testing.T) {
 	t.Setenv("LC_ALL", "")
 	t.Setenv("LANG", "POSIX")
 	t.Setenv("LANGUAGE", "nl.UTF-8")
 	got := detectLocale("auto", "")
-	if got != "nl" {
-		t.Errorf("detectLocale with LANG=POSIX, LANGUAGE=nl.UTF-8 = %q; want nl", got)
+	if got != "en" {
+		t.Errorf("detectLocale with LANG=POSIX and unsupported LANGUAGE variable = %q; want en", got)
 	}
 }
 
@@ -722,7 +720,7 @@ func TestSaveCLIConfig_MkdirAllFailure(t *testing.T) {
 	if err := os.WriteFile(blockFile, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CLI_CONFIG", filepath.Join(blockFile, "sub", "cli.yml"))
+	setConfigPathForTest(t, filepath.Join(blockFile, "sub", "cli.yml"))
 
 	err := saveCLIConfig(cliConfig{})
 	if err == nil {

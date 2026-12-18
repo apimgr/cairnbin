@@ -2,7 +2,7 @@
 //
 // Usage:
 //
-//	cairnbin-cli [--server URL] [--output FORMAT] <command> [flags] [args]
+//	cairnbin-cli [--server URL] [--format FORMAT] <command> [flags] [args]
 //
 // Commands:
 //
@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -205,7 +204,6 @@ type cliConfig struct {
 		Public string `yaml:"public"`
 		Expire string `yaml:"expire"`
 		Syntax string `yaml:"syntax"`
-		Output string `yaml:"output,omitempty"`
 		Limit  int    `yaml:"limit"`
 	} `yaml:"defaults"`
 }
@@ -334,7 +332,7 @@ func checkAPIToken(serverURL, token, version string) (valid, determinate bool) {
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("User-Agent", binName()+"/cli")
+	request.Header.Set("User-Agent", fmt.Sprintf("%s-cli/%s", projectName, Version))
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -422,12 +420,11 @@ func argsAreConfigOnly(args []string) bool {
 	// consumes the next arg).
 	configFlags := map[string]bool{
 		"--config": true, "--server": true, "--token": true, "--token-file": true,
-		"--debug": true, "--color": true, "--json": true, "--lang": true,
-		"--output": true,
+		"--debug": true, "--color": true, "--format": true, "--lang": true,
 	}
 	valueFlags := map[string]bool{
 		"--config": true, "--server": true, "--token": true, "--token-file": true,
-		"--output": true, "--color": true, "--lang": true,
+		"--format": true, "--color": true, "--lang": true,
 	}
 
 	for i := 0; i < len(args); i++ {
@@ -596,26 +593,15 @@ func printVersionInfo(serverURL string) {
 	fmt.Println("  " + tf("version_os_arch", "os", runtime.GOOS, "arch", runtime.GOARCH))
 }
 
-// resolveOutputFormat combines the legacy --json boolean alias with the
-// PART 32 "Output Formats" --output flag (json, table, plain) into a single
-// resolved value. An explicit --output wins over --json; an unrecognized
-// --output value falls back to "plain" rather than erroring, matching this
-// codebase's config.ParseBool-style default-on-invalid convention.
-func resolveOutputFormat(asJSON bool, output string) string {
+// resolveOutputFormat accepts only the canonical PART 32 formats.
+func resolveOutputFormat(output string) string {
 	switch strings.ToLower(strings.TrimSpace(output)) {
 	case "json":
 		return "json"
-	case "yaml", "yml":
-		return "yaml"
-	case "csv":
-		return "csv"
 	case "table":
 		return "table"
 	case "plain":
 		return "plain"
-	}
-	if asJSON {
-		return "json"
 	}
 	return "plain"
 }
@@ -775,23 +761,18 @@ func main() {
 
 	server := flag.String("server", OfficialSite, "server base URL")
 	// PART 32 config precedence: CLI flag > env var > cli.yml > compiled default.
-	jsonDefault := envOrDefault("CAIRNBIN_OUTPUT_FORMAT", fileCfg.Output.Format) == "json"
-	asJSON := flag.Bool("json", jsonDefault, "machine-readable JSON output (alias for --output json)")
-	// PART 32 "Output Formats": json, table, plain. --json remains as a
-	// back-compat boolean alias, folded into the resolved format below.
-	outputDefault := firstNonEmpty(fileCfg.Defaults.Output, fileCfg.Output.Format)
-	outputFlag := flag.String("output", envOrDefault("CAIRNBIN_FORMAT", envOrDefault("CAIRNBIN_OUTPUT_FORMAT", firstNonEmpty(outputDefault, "plain"))), "output format: json, yaml, table, plain, csv")
+	outputDefault := fileCfg.Output.Format
+	formatFlag := flag.String("format", envOrDefault("CAIRNBIN_OUTPUT_FORMAT", firstNonEmpty(outputDefault, "plain")), "output format: json, table, plain")
 	colorFlag := flag.String("color", envOrDefault("CAIRNBIN_OUTPUT_COLOR", firstNonEmpty(fileCfg.Output.Color, "auto")), "color output: auto, on, off")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	showHelp := flag.Bool("help", false, "show help and exit")
 	debugDefault, _ := config.ParseBool(envOrDefault("CAIRNBIN_DEBUG", ""), fileCfg.Debug)
 	debugFlag := flag.Bool("debug", debugDefault, "enable debug output")
-	verboseDefault, _ := config.ParseBool(envOrDefault("CAIRNBIN_OUTPUT_VERBOSE", ""), fileCfg.Output.Verbose)
-	verboseFlag := flag.Bool("verbose", verboseDefault, "show extra request diagnostics")
-	quietDefault, _ := config.ParseBool(envOrDefault("CAIRNBIN_OUTPUT_QUIET", ""), fileCfg.Output.Quiet)
+	verbose := fileCfg.Output.Verbose
+	quietDefault := fileCfg.Output.Quiet
 	doUpdate := flag.String("update", "", "check for CLI updates: 'check' or 'yes'")
 	// PART 32: --lang sets the output/UI language; default auto-detects from the LANG env var.
-	langFlag := flag.String("lang", envOrDefault("CAIRNBIN_LANG", "auto"), "output language code (default: auto-detect from LANG)")
+	langFlag := flag.String("lang", firstNonEmpty(fileCfg.Defaults.Lang, "auto"), "output language code (default: auto-detect from LANG)")
 	// PART 32: operator/owner API token. Priority: --token flag → --token-file flag → project token env → TOKEN env → cli.yml.
 	tokenFlag := flag.String("token", "", "operator/owner API token (or set CAIRNBIN_TOKEN or TOKEN)")
 	// PART 32: alternative to --token — read the token from a file instead of the command line.
@@ -852,7 +833,7 @@ func main() {
 		return
 	}
 
-	if *debugFlag || *verboseFlag {
+	if *debugFlag || verbose {
 		log.SetFlags(log.LstdFlags | log.Lshortfile)
 	}
 
@@ -1015,18 +996,9 @@ func main() {
 		}
 	}
 
-	// PART 32 env var mapping ({PROJECT_NAME}_SERVER_TIMEOUT, _RETRY,
-	// _RETRY_DELAY, _API_VERSION) overrides cli.yml before defaults are
-	// resolved, matching the documented CLI flag > env var > cli.yml >
-	// compiled default precedence.
+	// PART 32 permits the server timeout environment override; retry policy
+	// and API version remain config-file settings.
 	fileCfg.Server.Timeout = envOrDefault("CAIRNBIN_SERVER_TIMEOUT", fileCfg.Server.Timeout)
-	fileCfg.Server.RetryDelay = envOrDefault("CAIRNBIN_SERVER_RETRY_DELAY", fileCfg.Server.RetryDelay)
-	fileCfg.Server.APIVersion = envOrDefault("CAIRNBIN_SERVER_API_VERSION", fileCfg.Server.APIVersion)
-	if v := os.Getenv("CAIRNBIN_SERVER_RETRY"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			fileCfg.Server.Retry = n
-		}
-	}
 
 	// Resolve server.timeout/retry/retry_delay/api_version from cli.yml
 	// (PART 32) once, shared by every client instance constructed below.
@@ -1036,9 +1008,7 @@ func main() {
 		resolvedAPIVersion = apiVersion
 	}
 
-	// Resolve the PART 32 "Output Formats" value once. --json is a
-	// back-compat boolean alias for --output json.
-	outputFormat := resolveOutputFormat(*asJSON, *outputFlag)
+	outputFormat := resolveOutputFormat(*formatFlag)
 
 	// Check on every invocation, including TUI/GUI launches, and enforce
 	// cli_min_version before any mode can make requests to the server.
@@ -1056,7 +1026,7 @@ func main() {
 
 	if *doUpdate != "" {
 		quietUpdate := quietDefault || silentAutoUpdate(fileCfg, *doUpdate, term.IsTerminal(int(os.Stdin.Fd())))
-		c := &client{server: strings.TrimRight(*server, "/"), asJSON: *asJSON, outputFormat: outputFormat, lang: locale, token: token, apiVersion: resolvedAPIVersion, timeout: timeout, retry: retry, retryDelay: retryDelay, quiet: quietUpdate, verbose: *verboseFlag}
+		c := &client{server: strings.TrimRight(*server, "/"), outputFormat: outputFormat, lang: locale, token: token, apiVersion: resolvedAPIVersion, timeout: timeout, retry: retry, retryDelay: retryDelay, quiet: quietUpdate, verbose: verbose}
 		c.cmdUpdate(*doUpdate)
 		return
 	}
@@ -1115,20 +1085,14 @@ func main() {
 		os.Exit(exitConnection)
 	}
 
-	c := &client{server: strings.TrimRight(*server, "/"), asJSON: *asJSON, outputFormat: outputFormat, lang: locale, token: token, tokenWasSupplied: tokenWasSupplied, config: &fileCfg, configPath: paths.Resolved(), saveConfig: saveCLIConfig, apiVersion: resolvedAPIVersion, timeout: timeout, retry: retry, retryDelay: retryDelay, quiet: quietDefault, verbose: *verboseFlag, pager: envOrDefault("CAIRNBIN_OUTPUT_PAGER", fileCfg.Output.Pager)}
+	c := &client{server: strings.TrimRight(*server, "/"), outputFormat: outputFormat, lang: locale, token: token, tokenWasSupplied: tokenWasSupplied, config: &fileCfg, configPath: paths.Resolved(), saveConfig: saveCLIConfig, apiVersion: resolvedAPIVersion, timeout: timeout, retry: retry, retryDelay: retryDelay, quiet: quietDefault, verbose: verbose, pager: fileCfg.Output.Pager}
 	cacheTTL := parseDurationOr(fileCfg.Cache.TTL, 5*time.Minute)
 	cacheMaxSize, _ := parseByteSize(fileCfg.Cache.MaxSize)
 	c.cache = responseCacheConfig{enabled: fileCfg.Cache.Enabled, ttl: cacheTTL, maxSize: cacheMaxSize}
-	c.defaults.Public = envOrDefault("CAIRNBIN_PUBLIC", fileCfg.Defaults.Public)
-	c.defaults.Expire = envOrDefault("CAIRNBIN_EXPIRE", fileCfg.Defaults.Expire)
-	c.defaults.Syntax = envOrDefault("CAIRNBIN_SYNTAX", fileCfg.Defaults.Syntax)
-	if limit := envOrDefault("CAIRNBIN_LIMIT", ""); limit != "" {
-		if n, err := strconv.Atoi(limit); err == nil {
-			c.defaults.Limit = n
-		}
-	} else {
-		c.defaults.Limit = fileCfg.Defaults.Limit
-	}
+	c.defaults.Public = fileCfg.Defaults.Public
+	c.defaults.Expire = fileCfg.Defaults.Expire
+	c.defaults.Syntax = fileCfg.Defaults.Syntax
+	c.defaults.Limit = fileCfg.Defaults.Limit
 
 	switch args[0] {
 	case "create":
@@ -1238,7 +1202,7 @@ func runInlineSetup(currentServer, currentToken, apiVersion string) (string, str
 		if err != nil {
 			return "", "", err
 		}
-		info, testErr := setup.TestConnection(serverURL, apiToken, apiVersion)
+		info, testErr := setup.TestConnection(serverURL, apiToken, apiVersion, fmt.Sprintf("%s-cli/%s", projectName, Version))
 		if testErr != nil {
 			_, _ = fmt.Fprintln(os.Stderr, tf("setup_test_failed", "error", testErr))
 			retry, retryErr := confirm(t("setup_retry"), true)
@@ -1284,7 +1248,7 @@ func runTUI(server, lang string, cfg cliConfig, token string, timeout time.Durat
 		Token:      token,
 		Lang:       lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {
-			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion)
+			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion, fmt.Sprintf("%s-cli/%s", projectName, Version))
 			if err != nil {
 				return info, err
 			}
@@ -1309,10 +1273,8 @@ func runTUI(server, lang string, cfg cliConfig, token string, timeout time.Durat
 
 type client struct {
 	server string
-	asJSON bool
-	// outputFormat is the resolved --output value (json, table, or plain;
-	// PART 32 "Output Formats"). --json is a back-compat alias for
-	// --output json and is folded into this field, not read separately
+	// outputFormat is the resolved --format value (json, table, or plain;
+	// PART 32 "Output Formats").
 	// past flag parsing.
 	outputFormat string
 	// lang is the resolved output/UI locale sent as the Accept-Language header (PART 30/32).
@@ -1504,7 +1466,7 @@ func detectLocale(flagVal, configVal string) string {
 	if cv := strings.TrimSpace(configVal); cv != "" && cv != "auto" {
 		return cv
 	}
-	for _, env := range []string{"LC_ALL", "LANG", "LANGUAGE"} {
+	for _, env := range []string{"LC_ALL", "LANG"} {
 		if val := os.Getenv(env); val != "" {
 			// Strip encoding/territory suffixes: "en_US.UTF-8" -> "en".
 			code := val
@@ -1546,16 +1508,15 @@ func (c *client) cmdCreate(args []string) {
 	visibility := fs.String("public", publicDefault, "visibility: public or unlisted")
 	unlisted := fs.Bool("unlisted", false, "alias for --public unlisted")
 	title := fs.String("title", "", "paste title")
-	outputFlag := fs.String("output", c.outputFormat, "output format: json, yaml, table, plain, csv")
-	jsonFlag := fs.Bool("json", false, "alias for --output json")
+	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
 	fileFlag := fs.String("file", "", "force file mode: read the paste from this file")
 	textFlag := fs.String("text", "", "force text mode: use this literal text (never treated as a file name)")
 	asLink := fs.Bool("link", false, "create as a link — content/arg must be an absolute http:// or https:// URL; server issues a 302 redirect instead of rendering")
-	if err := fs.Parse(reorderCommandArgs(args, "--lang", "--syntax", "--expire", "--expiry", "--burn", "--public", "--title", "--output", "--file", "--text")); err != nil {
+	if err := fs.Parse(reorderCommandArgs(args, "--lang", "--syntax", "--expire", "--expiry", "--burn", "--public", "--title", "--format", "--file", "--text")); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_flags", "command", "create", "error", err))
 		os.Exit(exitUsage)
 	}
-	c.outputFormat = resolveOutputFormat(*jsonFlag, *outputFlag)
+	c.outputFormat = resolveOutputFormat(*formatFlag)
 
 	var content []byte
 	var err error
@@ -1708,29 +1669,6 @@ func (c *client) cmdCreate(args []string) {
 		_ = writePagedOutput(output.Bytes(), c.pager)
 		return
 	}
-	if c.outputFormat == "yaml" {
-		output, err := yaml.Marshal(result)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: failed to encode YAML: %v\n", binName(), err)
-			os.Exit(exitGeneral)
-		}
-		_ = writePagedOutput(output, c.pager)
-		return
-	}
-	if c.outputFormat == "csv" {
-		var output bytes.Buffer
-		writer := csv.NewWriter(&output)
-		_ = writer.Write([]string{"id", "link", "owner_token"})
-		token := stringValue(data["owner_token"])
-		if token == "" {
-			token = stringValue(data["delete_token"])
-		}
-		_ = writer.Write([]string{stringValue(data["id"]), stringValue(data["link"]), token})
-		writer.Flush()
-		_ = writePagedOutput(output.Bytes(), c.pager)
-		return
-	}
-
 	link := stringValue(data["link"])
 	token := ownerToken
 	if token == "" {
@@ -1751,9 +1689,8 @@ func (c *client) cmdGet(args []string) {
 	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("get", flag.ContinueOnError)
-	outputFlag := fs.String("output", c.outputFormat, "output format: json, yaml, table, plain, csv")
-	jsonFlag := fs.Bool("json", false, "alias for --output json")
-	if err := fs.Parse(reorderCommandArgs(args, "--output")); err != nil {
+	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
+	if err := fs.Parse(reorderCommandArgs(args, "--format")); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_flags", "command", "get", "error", err))
 		os.Exit(exitUsage)
 	}
@@ -1761,15 +1698,15 @@ func (c *client) cmdGet(args []string) {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), t("get_usage"))
 		os.Exit(exitUsage)
 	}
-	c.outputFormat = resolveOutputFormat(*jsonFlag, *outputFlag)
+	c.outputFormat = resolveOutputFormat(*formatFlag)
 	id := fs.Arg(0)
 
-	// PART 32 "Output Formats": --output json returns the full paste
+	// PART 32 "Output Formats": --format json returns the full paste
 	// metadata via the JSON API; plain/table (table has no meaning for a
 	// single resource, so it degrades to plain) return raw content only,
-	// as documented in the "--output plain" example.
+	// as documented in the "--format plain" example.
 	path := "/api/" + c.apiVer() + "/pastes/" + url.PathEscape(id) + "/raw"
-	if c.outputFormat == "json" || c.outputFormat == "yaml" {
+	if c.outputFormat == "json" {
 		path = "/api/" + c.apiVer() + "/pastes/" + url.PathEscape(id)
 	}
 
@@ -1795,26 +1732,6 @@ func (c *client) cmdGet(args []string) {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_read_response", "command", "get", "error", err))
 		os.Exit(exitGeneral)
 	}
-	switch c.outputFormat {
-	case "yaml":
-		var value interface{}
-		if err := json.Unmarshal(content, &value); err != nil {
-			fmt.Fprintf(os.Stderr, "%s: invalid JSON response: %v\n", binName(), err)
-			os.Exit(exitGeneral)
-		}
-		content, err = yaml.Marshal(value)
-	case "csv":
-		var output bytes.Buffer
-		writer := csv.NewWriter(&output)
-		_ = writer.Write([]string{"content"})
-		_ = writer.Write([]string{string(content)})
-		writer.Flush()
-		content = output.Bytes()
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: failed to format response: %v\n", binName(), err)
-		os.Exit(exitGeneral)
-	}
 	if err := writePagedOutput(content, c.pager); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_read_response", "command", "get", "error", err))
 		os.Exit(exitGeneral)
@@ -1825,9 +1742,8 @@ func (c *client) cmdDelete(args []string) {
 	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
-	outputFlag := fs.String("output", c.outputFormat, "output format: json, yaml, table, plain, csv")
-	jsonFlag := fs.Bool("json", false, "alias for --output json")
-	if err := fs.Parse(reorderCommandArgs(args, "--output")); err != nil {
+	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
+	if err := fs.Parse(reorderCommandArgs(args, "--format")); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_flags", "command", "delete", "error", err))
 		os.Exit(exitUsage)
 	}
@@ -1835,7 +1751,7 @@ func (c *client) cmdDelete(args []string) {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), t("delete_usage"))
 		os.Exit(exitUsage)
 	}
-	c.outputFormat = resolveOutputFormat(*jsonFlag, *outputFlag)
+	c.outputFormat = resolveOutputFormat(*formatFlag)
 	id, token := fs.Arg(0), fs.Arg(1)
 
 	req, err := http.NewRequest(
@@ -1876,29 +1792,6 @@ func (c *client) cmdDelete(args []string) {
 		_, _ = io.Copy(os.Stdout, resp.Body)
 		return
 	}
-	if c.outputFormat == "yaml" {
-		var result interface{}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_decode", "error", err))
-			os.Exit(exitGeneral)
-		}
-		output, err := yaml.Marshal(result)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: failed to encode YAML: %v\n", binName(), err)
-			os.Exit(exitGeneral)
-		}
-		_ = writePagedOutput(output, c.pager)
-		return
-	}
-	if c.outputFormat == "csv" {
-		var output bytes.Buffer
-		writer := csv.NewWriter(&output)
-		_ = writer.Write([]string{"id", "status"})
-		_ = writer.Write([]string{id, "deleted"})
-		writer.Flush()
-		_ = writePagedOutput(output.Bytes(), c.pager)
-		return
-	}
 	if !c.quiet {
 		printCLISuccess(tf("delete_ok", "id", id))
 	}
@@ -1908,19 +1801,18 @@ func (c *client) cmdList(args []string) {
 	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
-	outputFlag := fs.String("output", c.outputFormat, "output format: json, yaml, table, plain, csv")
-	jsonFlag := fs.Bool("json", false, "alias for --output json")
+	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
 	defaultLimit := c.defaults.Limit
 	if defaultLimit < 1 || defaultLimit > 250 {
 		defaultLimit = 20
 	}
 	limit := fs.Int("limit", defaultLimit, "number of pastes to list (max 250)")
 	page := fs.Int("page", 1, "page number")
-	if err := fs.Parse(reorderCommandArgs(args, "--output", "--limit", "--page")); err != nil {
+	if err := fs.Parse(reorderCommandArgs(args, "--format", "--limit", "--page")); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_flags", "command", "list", "error", err))
 		os.Exit(exitUsage)
 	}
-	c.outputFormat = resolveOutputFormat(*jsonFlag, *outputFlag)
+	c.outputFormat = resolveOutputFormat(*formatFlag)
 
 	resp, err := c.get(fmt.Sprintf("/api/%s/pastes?page=%d&limit=%d", c.apiVer(), *page, *limit))
 	if err != nil {
@@ -1958,27 +1850,6 @@ func (c *client) cmdList(args []string) {
 		_ = writePagedOutput(output.Bytes(), c.pager)
 		return
 	}
-	if c.outputFormat == "yaml" {
-		output, err := yaml.Marshal(result)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: failed to encode YAML: %v\n", binName(), err)
-			os.Exit(exitGeneral)
-		}
-		_ = writePagedOutput(output, c.pager)
-		return
-	}
-	if c.outputFormat == "csv" {
-		var output bytes.Buffer
-		writer := csv.NewWriter(&output)
-		_ = writer.Write([]string{"id", "title", "language", "views", "created_at"})
-		for _, paste := range result.Pastes {
-			_ = writer.Write([]string{paste.ID, paste.Title, paste.Language, strconv.Itoa(paste.Views), paste.CreatedAt.Format(time.RFC3339)})
-		}
-		writer.Flush()
-		_ = writePagedOutput(output.Bytes(), c.pager)
-		return
-	}
-
 	if len(result.Pastes) == 0 {
 		if !c.quiet {
 			fmt.Println(t("list_empty"))
@@ -2026,7 +1897,7 @@ func (c *client) cmdList(args []string) {
 
 // renderBorderedTable prints a PART 32 "Output Formats" style box-drawing
 // table (┌─┬─┐ borders) to w. Column widths are sized to the longest cell
-// (header or data) per column, mirroring the AI.md --output table example.
+	// (header or data) per column, mirroring the AI.md --format table example.
 func renderBorderedTable(w io.Writer, headers []string, rows [][]string) {
 	widths := make([]int, len(headers))
 	for i, h := range headers {
@@ -2286,7 +2157,7 @@ func (c *client) downloadAndApplyUpdate(downloadURL, expectedSHA string) error {
 }
 
 func (c *client) downloadAndApplyUpdateAt(downloadURL, expectedSHA, exe string, reexec func(string) error) error {
-	// Download to ${TMPDIR:-/tmp}/apimgr/cairnbin-XXXXXX/cli.update.tmp, verify
+	// Download to ${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin/runs/{run-id}/cli.update.tmp, verify
 	// there, then atomically replace the installed binary (PART 32 step 3–5).
 	tmpDir, tmpFile, err := updateTempDir()
 	if err != nil {
@@ -2339,15 +2210,21 @@ func (c *client) downloadAndApplyUpdateAt(downloadURL, expectedSHA, exe string, 
 	return reexec(exe)
 }
 
-// updateTempDir creates the PART 32 CLI update staging directory
-// (${TMPDIR:-/tmp}/apimgr/cairnbin-XXXXXX/) and returns both the directory and
-// the cli.update.tmp file path inside it. The caller removes the directory.
+// updateTempDir creates the PART 32 CLI update staging directory under the
+// canonical project temp root and returns the directory and file paths.
 func updateTempDir() (dir, file string, err error) {
-	base := filepath.Join(os.TempDir(), "apimgr")
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", "", fmt.Errorf("%s: %w", tf("err_create_temp_base", "base", base), err)
+	projectTempRoot, err := serverpaths.ProjectTempRoot("apimgr", projectName)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", t("err_create_temp_dir"), err)
 	}
-	dir, err = os.MkdirTemp(base, projectName+"-*")
+	runsDir := filepath.Join(projectTempRoot, "runs")
+	if err := os.MkdirAll(runsDir, 0o700); err != nil {
+		return "", "", fmt.Errorf("%s: %w", tf("err_create_temp_base", "base", runsDir), err)
+	}
+	if err := os.Chmod(runsDir, 0o700); err != nil {
+		return "", "", fmt.Errorf("%s: %w", tf("err_create_temp_base", "base", runsDir), err)
+	}
+	dir, err = os.MkdirTemp(runsDir, projectName+"-")
 	if err != nil {
 		return "", "", fmt.Errorf("%s: %w", t("err_create_temp_dir"), err)
 	}
@@ -2507,48 +2384,11 @@ func firstNonEmpty(s, def string) string {
 
 func applyCLIConfigEnv(cfg cliConfig) cliConfig {
 	cfg.Server.Primary = envOrDefault("CAIRNBIN_SERVER_PRIMARY", cfg.Server.Primary)
-	cfg.Server.APIVersion = envOrDefault("CAIRNBIN_SERVER_API_VERSION", cfg.Server.APIVersion)
 	cfg.Server.Timeout = envOrDefault("CAIRNBIN_SERVER_TIMEOUT", cfg.Server.Timeout)
-	cfg.Server.RetryDelay = envOrDefault("CAIRNBIN_SERVER_RETRY_DELAY", cfg.Server.RetryDelay)
-	if value := os.Getenv("CAIRNBIN_SERVER_RETRY"); value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			cfg.Server.Retry = parsed
-		}
-	}
-	applyBoolEnv("CAIRNBIN_UPDATE_AUTO", &cfg.Update.Auto)
-	cfg.Display.Mode = envOrDefault("CAIRNBIN_DISPLAY_MODE", cfg.Display.Mode)
-	cfg.Output.Format = envOrDefault("CAIRNBIN_FORMAT", envOrDefault("CAIRNBIN_OUTPUT_FORMAT", cfg.Output.Format))
+	cfg.Output.Format = envOrDefault("CAIRNBIN_OUTPUT_FORMAT", cfg.Output.Format)
 	cfg.Output.Color = envOrDefault("CAIRNBIN_OUTPUT_COLOR", cfg.Output.Color)
 	cfg.Output.Emoji = envOrDefault("CAIRNBIN_OUTPUT_EMOJI", cfg.Output.Emoji)
-	cfg.Output.Pager = envOrDefault("CAIRNBIN_OUTPUT_PAGER", cfg.Output.Pager)
-	applyBoolEnv("CAIRNBIN_OUTPUT_QUIET", &cfg.Output.Quiet)
-	applyBoolEnv("CAIRNBIN_OUTPUT_VERBOSE", &cfg.Output.Verbose)
-	applyBoolEnv("CAIRNBIN_TUI_ENABLED", &cfg.TUI.Enabled)
-	cfg.TUI.Theme = envOrDefault("CAIRNBIN_TUI_THEME", cfg.TUI.Theme)
-	applyBoolEnv("CAIRNBIN_TUI_MOUSE", &cfg.TUI.Mouse)
-	applyBoolEnv("CAIRNBIN_TUI_UNICODE", &cfg.TUI.Unicode)
-	cfg.Logging.Level = envOrDefault("CAIRNBIN_LOGGING_LEVEL", cfg.Logging.Level)
-	cfg.Logging.File = envOrDefault("CAIRNBIN_LOGGING_FILE", cfg.Logging.File)
-	cfg.Logging.MaxSize = envOrDefault("CAIRNBIN_LOGGING_MAX_SIZE", cfg.Logging.MaxSize)
-	if value := os.Getenv("CAIRNBIN_LOGGING_MAX_FILES"); value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			cfg.Logging.MaxFiles = parsed
-		}
-	}
-	applyBoolEnv("CAIRNBIN_CACHE_ENABLED", &cfg.Cache.Enabled)
-	cfg.Cache.TTL = envOrDefault("CAIRNBIN_CACHE_TTL", cfg.Cache.TTL)
-	cfg.Cache.MaxSize = envOrDefault("CAIRNBIN_CACHE_MAX_SIZE", cfg.Cache.MaxSize)
 	applyBoolEnv("CAIRNBIN_DEBUG", &cfg.Debug)
-	cfg.Defaults.Lang = envOrDefault("CAIRNBIN_LANG", envOrDefault("CAIRNBIN_DEFAULTS_LANG", cfg.Defaults.Lang))
-	cfg.Defaults.Public = envOrDefault("CAIRNBIN_PUBLIC", cfg.Defaults.Public)
-	cfg.Defaults.Expire = envOrDefault("CAIRNBIN_EXPIRE", cfg.Defaults.Expire)
-	cfg.Defaults.Syntax = envOrDefault("CAIRNBIN_SYNTAX", cfg.Defaults.Syntax)
-	cfg.Defaults.Output = envOrDefault("CAIRNBIN_DEFAULTS_OUTPUT", cfg.Defaults.Output)
-	if value := os.Getenv("CAIRNBIN_LIMIT"); value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			cfg.Defaults.Limit = parsed
-		}
-	}
 	return cfg
 }
 
@@ -2672,9 +2512,7 @@ func writeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w)
 
 	_, _ = fmt.Fprintf(w, "%s\n", t("help_head_global_flags"))
-	helpRow(w, "--output FORMAT", t("help_flag_output"))
-	helpRow(w, "--json", t("help_flag_json"))
-	helpRow(w, "--verbose", t("help_flag_verbose"))
+	helpRow(w, "--format FORMAT", t("help_flag_format"))
 	helpRow(w, "--update check|yes", t("help_flag_update"))
 	_, _ = fmt.Fprintln(w)
 

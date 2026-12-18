@@ -117,7 +117,8 @@ func TestInstallBSDRC_WithMockPaths(t *testing.T) {
 		"# KEYWORD: shutdown",
 		". /etc/rc.subr",
 		fmt.Sprintf(`name="%s"`, appName),
-		fmt.Sprintf(`command="%s"`, binaryPath),
+		`command="/usr/sbin/daemon"`,
+		fmt.Sprintf(`command_args="-P ${pidfile} -r -f %s"`, binaryPath),
 		"run_rc_command",
 	}
 
@@ -433,9 +434,10 @@ func TestServiceType_AllValues(t *testing.T) {
 		ServiceOpenRC:  2,
 		ServiceSysV:    3,
 		ServiceRunit:   4,
-		ServiceLaunchd: 5,
-		ServiceWindows: 6,
-		ServiceBSDRC:   7,
+		ServiceS6:      5,
+		ServiceLaunchd: 6,
+		ServiceWindows: 7,
+		ServiceBSDRC:   8,
 	}
 
 	for st, want := range expected {

@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/apimgr/cairnbin/src/model"
 	_ "modernc.org/sqlite"
 )
@@ -170,6 +172,7 @@ type RateLimitDB interface {
 type ServerStateDB interface {
 	PutServerStateIfAbsent(key, value string) error
 	GetServerState(key string) (string, bool, error)
+	SetServerState(key, value string) error
 }
 
 // OwnerDB provides the owner and linked-token lifecycle without expanding the
@@ -269,6 +272,7 @@ type SQLiteDB struct {
 	schemaReady       atomic.Bool
 	schemaMigrationMu sync.Mutex
 	schemaErr         atomic.Pointer[schemaFailure]
+	databaseAnomaly   atomic.Pointer[schemaFailure]
 	activityMu        sync.Mutex
 	activity          map[int64]tokenActivity
 	activityStop      chan struct{}
@@ -321,19 +325,17 @@ type PoolConfig struct {
 	MaxIdleTime time.Duration
 }
 
-// DefaultPool returns the "Development" row of AI.md PART 10's pool sizing
-// table, which is what SQLite (single writer plus readers) wants.
+// DefaultPool returns the default pool sizing from AI.md PART 10.
 func DefaultPool() PoolConfig {
 	return PoolConfig{
-		MaxOpen:     5,
-		MaxIdle:     2,
+		MaxOpen:     25,
+		MaxIdle:     5,
 		MaxLifetime: 5 * time.Minute,
 		MaxIdleTime: time.Minute,
 	}
 }
 
 // NewDatabase creates a database connection using the default pool settings.
-// Currently SQLite only.
 func NewDatabase(dbType, path string) (DB, error) {
 	return NewDatabaseWithPool(dbType, path, DefaultPool())
 }
@@ -349,22 +351,30 @@ func NewDatabaseWithPool(dbType, path string, pool PoolConfig) (DB, error) {
 // it; the libsql driver passes it as a connector option, never in the URL.
 // Driver aliases follow AI.md PART 3: sqlite/sqlite2/sqlite3 and libsql/turso.
 func NewDatabaseWithToken(dbType, path, token string, pool PoolConfig) (DB, error) {
-	db, err := newDatabaseWithToken(dbType, path, token, pool)
+	return NewDatabaseWithTLS(dbType, path, token, pool, RemoteTLSFiles{})
+}
+
+// NewDatabaseWithTLS opens the selected driver using configured database TLS files.
+func NewDatabaseWithTLS(dbType, path, token string, pool PoolConfig, tlsFiles RemoteTLSFiles) (DB, error) {
+	db, err := newDatabaseWithToken(dbType, path, token, pool, tlsFiles)
 	if db == nil && err != nil {
 		db = newUnavailableDB(err, func() (DB, error) {
-			return newDatabaseWithToken(dbType, path, token, pool)
+			return newDatabaseWithToken(dbType, path, token, pool, tlsFiles)
 		})
 	}
 	return db, err
 }
 
-func newDatabaseWithToken(dbType, path, token string, pool PoolConfig) (DB, error) {
+func newDatabaseWithToken(dbType, path, token string, pool PoolConfig, tlsFiles RemoteTLSFiles) (DB, error) {
 	var db *SQLiteDB
 	var err error
-	switch strings.ToLower(strings.TrimSpace(dbType)) {
-	case "libsql", "turso":
+	normalized := normalizeDriver(dbType)
+	switch normalized {
+	case "libsql":
 		db, err = newLibSQLDB(path, token, pool)
-	case "sqlite", "sqlite2", "sqlite3", "":
+	case "pgx", "mysql", "sqlserver":
+		db, err = newRemoteSQLDB(normalized, path, pool, tlsFiles)
+	case "sqlite":
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), "file:") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), "sqlite:") {
 			path, err = ResolveSQLitePath(path, "")
 			if err != nil {
@@ -373,7 +383,7 @@ func newDatabaseWithToken(dbType, path, token string, pool PoolConfig) (DB, erro
 		}
 		db, err = newSQLiteDB(path, pool)
 	default:
-		db, err = newSQLiteDB(path, pool)
+		return nil, fmt.Errorf("unsupported database driver %q", strings.TrimSpace(dbType))
 	}
 	if db == nil {
 		return nil, err
@@ -414,6 +424,8 @@ func newSQLiteDB(path string, pool PoolConfig) (*SQLiteDB, error) {
 	writer := &instrumentedSQLDB{DB: writeDB, driver: "sqlite", retryWrites: true}
 	reader := &instrumentedSQLDB{DB: readDB, driver: "sqlite"}
 	store := &SQLiteDB{db: writer, readDB: reader, driver: "sqlite"}
+	writer.anomaly = &store.databaseAnomaly
+	reader.anomaly = &store.databaseAnomaly
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err = writer.PingContext(checkCtx)
 	if err == nil {
@@ -716,15 +728,34 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	if err := ensureRateLimitPreviousCount(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table rate_limits statement ensureRateLimitPreviousCount: %w", err)
 	}
-	publicUUID := `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',(random() & 3) + 1,1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))`
-	statement := `UPDATE api_tokens SET public_id = ` + publicUUID + ` WHERE public_id = ''`
-	if err := schemaExec(ctx, db, driver, statement); err != nil {
-		return schemaStatementError(statement, err)
+	rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(`SELECT id FROM api_tokens WHERE public_id = ''`, driver))
+	if err != nil {
+		return schemaStatementError(`SELECT id FROM api_tokens WHERE public_id = ''`, err)
+	}
+	var legacyPublicIDs []any
+	for rows.Next() {
+		var id any
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return schemaStatementError(`SELECT id FROM api_tokens WHERE public_id = ''`, err)
+		}
+		legacyPublicIDs = append(legacyPublicIDs, id)
+	}
+	if err := rows.Close(); err != nil {
+		return schemaStatementError(`SELECT id FROM api_tokens WHERE public_id = ''`, err)
+	}
+	if err := rows.Err(); err != nil {
+		return schemaStatementError(`SELECT id FROM api_tokens WHERE public_id = ''`, err)
+	}
+	for _, id := range legacyPublicIDs {
+		if err := schemaExec(ctx, db, driver, `UPDATE api_tokens SET public_id = ? WHERE id = ?`, uuid.NewString(), id); err != nil {
+			return schemaStatementError(`UPDATE api_tokens SET public_id = ? WHERE id = ?`, err)
+		}
 	}
 	if err := migrateLegacyOwners(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table owners/api_tokens/pastes statement migrateLegacyOwners: %w", err)
 	}
-	statement = `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`
+	statement := `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`
 	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return schemaStatementError(statement, err)
 	}
@@ -732,8 +763,15 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	if err := schemaExec(ctx, db, driver, statement); err != nil {
 		return schemaStatementError(statement, err)
 	}
-	for _, statement := range append(secondary, `CREATE INDEX IF NOT EXISTS idx_sched_history_started ON scheduler_history(started_at)`, `CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id)`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id) WHERE public_id <> ''`, `CREATE TRIGGER IF NOT EXISTS trg_api_tokens_public_id AFTER INSERT ON api_tokens WHEN NEW.public_id = '' BEGIN UPDATE api_tokens SET public_id = `+publicUUID+` WHERE id = NEW.id; END`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_name ON api_tokens(owner_id, name) WHERE kind = 'linked' AND name IS NOT NULL`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND owner_id <> ''`) {
-		if err := schemaExec(ctx, db, driver, statement); err != nil {
+	publicUUID := `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',(random() & 3) + 1,1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))`
+	if err := removeObsoletePrimaryIndex(ctx, db, driver); err != nil {
+		return schemaStatementError("DROP obsolete api_tokens primary index", err)
+	}
+	for _, statement := range append(secondary, `CREATE INDEX IF NOT EXISTS idx_sched_history_started ON scheduler_history(started_at)`, `CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id)`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id) WHERE public_id <> ''`, `CREATE TRIGGER IF NOT EXISTS trg_api_tokens_public_id AFTER INSERT ON api_tokens WHEN NEW.public_id = '' BEGIN UPDATE api_tokens SET public_id = `+publicUUID+` WHERE id = NEW.id; END`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_name ON api_tokens(owner_id, name) WHERE kind = 'linked' AND name IS NOT NULL`, `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL`) {
+		if isRemoteDriver(driver) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(statement)), "CREATE TRIGGER ") {
+			continue
+		}
+		if err := applySchemaSecondary(ctx, db, statement, driver); err != nil {
 			return schemaStatementError(statement, err)
 		}
 	}
@@ -759,6 +797,14 @@ func (s *SQLiteDB) GetServerState(key string) (string, bool, error) {
 		return "", false, nil
 	}
 	return value, err == nil, err
+}
+
+// SetServerState persists a non-secret value, replacing the prior value atomically.
+func (s *SQLiteDB) SetServerState(key, value string) error {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO server_state(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP`, key, value)
+	return err
 }
 
 // InsertAuditMirror writes the queryable audit row after the file log is synced.
@@ -789,9 +835,113 @@ func (s *SQLiteDB) InsertAuditMirror(timestamp int64, level, category, action, a
 	return err
 }
 
+// DeleteAuditMirrorBefore removes queryable audit mirror rows older than cutoff.
+func (s *SQLiteDB) DeleteAuditMirrorBefore(cutoff time.Time) (int64, error) {
+	ctx, cancel := dbCtx(dbWriteTimeout)
+	defer cancel()
+	var deleted int64
+	err := s.Write(ctx, func(tx WriteTx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM audit_log WHERE timestamp < ?`, cutoff.UTC().Unix())
+		if err != nil {
+			return err
+		}
+		deleted, err = result.RowsAffected()
+		return err
+	})
+	return deleted, err
+}
+
 func isSecondarySchemaStatement(statement string) bool {
 	statement = strings.ToUpper(strings.TrimSpace(statement))
 	return strings.HasPrefix(statement, "CREATE INDEX ") || strings.HasPrefix(statement, "CREATE UNIQUE INDEX ") || strings.HasPrefix(statement, "CREATE TRIGGER ")
+}
+
+func applySchemaSecondary(ctx context.Context, db *sql.DB, statement, driver string) error {
+	if isRemoteDriver(driver) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(statement)), "CREATE TRIGGER ") {
+		return nil
+	}
+	if normalizeDriver(driver) == "mysql" {
+		match := createIndex.FindStringSubmatch(statement)
+		if match != nil {
+			index, table := databaseObjectName(match[2], driver), databaseObjectName(match[3], driver)
+			if match[2] == "idx_api_tokens_primary" {
+				return ensureMySQLActivePrimaryConstraint(ctx, db, table, index)
+			}
+			var exists int
+			err := db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1`, table, index).Scan(&exists)
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("check database index: %w", err)
+			}
+			statement = regexp.MustCompile(`(?i)\s+IF\s+NOT\s+EXISTS`).ReplaceAllString(statement, "")
+			if where := strings.Index(strings.ToUpper(statement), " WHERE "); where >= 0 {
+				statement = statement[:where]
+			}
+			return schemaExec(ctx, db, driver, statement)
+		}
+	}
+	return schemaExec(ctx, db, driver, statement)
+}
+
+func mysqlActivePrimaryDDL(table, index string) (string, string) {
+	column := databaseObjectName("api_tokens_primary_owner_id", "mysql")
+	return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s VARCHAR(191) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED", table, column),
+		fmt.Sprintf("CREATE UNIQUE INDEX %s ON %s(%s)", index, table, column)
+}
+
+func removeObsoletePrimaryIndex(ctx context.Context, db *sql.DB, driver string) error {
+	driver = normalizeDriver(driver)
+	oldIndex := databaseObjectName("idx_api_tokens_owner_primary", driver)
+	table := databaseObjectName("api_tokens", driver)
+	switch driver {
+	case "mysql":
+		var exists int
+		err := db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1`, table, oldIndex).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = db.ExecContext(ctx, fmt.Sprintf("DROP INDEX %s ON %s", oldIndex, table))
+		return err
+	case "sqlserver":
+		_, err := db.ExecContext(ctx, fmt.Sprintf("IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'%s' AND object_id = OBJECT_ID(N'dbo.%s')) DROP INDEX %s ON dbo.%s", oldIndex, table, oldIndex, table))
+		return err
+	case "pgx", "sqlite", "libsql":
+		_, err := db.ExecContext(ctx, "DROP INDEX IF EXISTS "+oldIndex)
+		return err
+	default:
+		return nil
+	}
+}
+
+func ensureMySQLActivePrimaryConstraint(ctx context.Context, db *sql.DB, table, index string) error {
+	column := databaseObjectName("api_tokens_primary_owner_id", "mysql")
+	var exists int
+	err := db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1`, table, column).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		addColumn, _ := mysqlActivePrimaryDDL(table, index)
+		if _, err = db.ExecContext(ctx, addColumn); err != nil && !isAlreadyExists(err) {
+			return fmt.Errorf("add generated active-primary key: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("check generated active-primary key: %w", err)
+	}
+	err = db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1`, table, index).Scan(&exists)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check active-primary index: %w", err)
+	}
+	_, createIndex := mysqlActivePrimaryDDL(table, index)
+	if _, err := db.ExecContext(ctx, createIndex); err != nil && !isAlreadyExists(err) {
+		return fmt.Errorf("create active-primary index: %w", err)
+	}
+	return nil
 }
 
 func applySchemaColumnAddition(ctx context.Context, db *sql.DB, statement, driver string) error {
@@ -808,6 +958,7 @@ func applySchemaColumnAddition(ctx context.Context, db *sql.DB, statement, drive
 	if columns[column] {
 		return nil
 	}
+	statement = adaptColumnAddition(statement, driver)
 	if err := schemaExec(ctx, db, driver, statement); err != nil && !isAlreadyExists(err) {
 		return schemaStatementError(statement, err)
 	}
@@ -873,19 +1024,42 @@ func normalizeSecurityReportStatuses(ctx context.Context, db *sql.DB, driver str
 
 func backfillSecurityThanks(ctx context.Context, db *sql.DB, driver string) error {
 	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
-		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO security_thanks
-			(tracking_id, credit, handle, visible, severity, disclosed_on, component)
-			SELECT r.tracking_id,
-				CASE WHEN r.credit_preference = 'anon' THEN 'Anonymous Researcher #' || (
-					SELECT COUNT(*) FROM security_reports AS older
-					WHERE older.status = 'disclosed' AND older.credit_preference = 'anon'
-					AND (older.disclosed_at < r.disclosed_at OR (older.disclosed_at = r.disclosed_at AND older.tracking_id <= r.tracking_id))
-				) ELSE r.credit_name END,
-				CASE WHEN r.credit_preference = 'handle' THEN r.credit_name ELSE NULL END,
-				1, r.severity, DATE(COALESCE(r.disclosed_at, r.updated_at)), r.component
+		anonymousCount := `(SELECT COUNT(*) FROM security_reports AS older
+				WHERE older.status = 'disclosed' AND older.credit_preference = 'anon'
+				AND (older.disclosed_at < r.disclosed_at OR (older.disclosed_at = r.disclosed_at AND older.tracking_id <= r.tracking_id)))`
+		anonymousCredit := `'Anonymous Researcher #' || ` + anonymousCount
+		disclosedDate := `DATE(COALESCE(r.disclosed_at, r.updated_at))`
+		switch normalizeDriver(driver) {
+		case "pgx":
+			anonymousCredit = `'Anonymous Researcher #' || CAST(` + anonymousCount + ` AS TEXT)`
+		case "mysql":
+			anonymousCredit = `CONCAT('Anonymous Researcher #', ` + anonymousCount + `)`
+		case "sqlserver":
+			anonymousCredit = `'Anonymous Researcher #' + CAST(` + anonymousCount + ` AS NVARCHAR(20))`
+			disclosedDate = `CAST(COALESCE(r.disclosed_at, r.updated_at) AS DATE)`
+		}
+		selectSQL := `SELECT r.tracking_id AS tracking_id,
+				CASE WHEN r.credit_preference = 'anon' THEN ` + anonymousCredit + ` ELSE r.credit_name END AS credit,
+				CASE WHEN r.credit_preference = 'handle' THEN r.credit_name ELSE NULL END AS handle,
+				1 AS visible, r.severity AS severity, ` + disclosedDate + ` AS disclosed_on, r.component AS component
 			FROM security_reports AS r
-			WHERE r.status = 'disclosed' AND r.credit_preference IN ('name', 'handle', 'anon')
-			ORDER BY r.disclosed_at, r.tracking_id`)
+			WHERE r.status = 'disclosed' AND r.credit_preference IN ('name', 'handle', 'anon')`
+		statement := `INSERT OR IGNORE INTO security_thanks
+			(tracking_id, credit, handle, visible, severity, disclosed_on, component) ` + selectSQL + ` ORDER BY r.disclosed_at, r.tracking_id`
+		switch normalizeDriver(driver) {
+		case "pgx":
+			statement = `INSERT INTO security_thanks (tracking_id, credit, handle, visible, severity, disclosed_on, component) ` + selectSQL + ` ORDER BY r.disclosed_at, r.tracking_id ON CONFLICT (tracking_id) DO NOTHING`
+		case "mysql":
+			statement = `INSERT IGNORE INTO security_thanks (tracking_id, credit, handle, visible, severity, disclosed_on, component) ` + selectSQL + ` ORDER BY r.disclosed_at, r.tracking_id`
+		case "sqlserver":
+			columns := []string{"tracking_id", "credit", "handle", "visible", "severity", "disclosed_on", "component"}
+			source := make([]string, len(columns))
+			for i, column := range columns {
+				source[i] = "source." + column
+			}
+			statement = `MERGE security_thanks AS target USING (` + selectSQL + `) AS source ON target.tracking_id = source.tracking_id WHEN NOT MATCHED THEN INSERT (` + strings.Join(columns, ",") + `) VALUES (` + strings.Join(source, ",") + `);`
+		}
+		_, err := tx.ExecContext(ctx, statement)
 		return err
 	})
 }
@@ -936,38 +1110,16 @@ func schemaStatementError(statement string, cause error) error {
 	return fmt.Errorf("schema migration table %s statement %q: %w", table, strings.Join(fields, " "), cause)
 }
 
-func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB, driver string) (resultErr error) {
-	statement := `PRAGMA table_info(rate_limits)`
-	rows, err := db.QueryContext(ctx, rewriteDatabaseIdentifiers(statement, driver))
+func ensureRateLimitPreviousCount(ctx context.Context, db *sql.DB, driver string) error {
+	columns, err := sqliteTableColumns(ctx, db, "rate_limits", driver)
 	if err != nil {
-		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
+		return err
 	}
-	queryStatement := statement
-	defer func() {
-		if closeErr := rows.Close(); resultErr == nil && closeErr != nil {
-			resultErr = fmt.Errorf("schema migration table rate_limits statement %q: %w", queryStatement, closeErr)
-		}
-	}()
-	for rows.Next() {
-		var cid int
-		var name, columnType string
-		var notNull, primaryKey int
-		var defaultValue sql.NullString
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
-		}
-		if name == "prev_count" {
-			if err := rows.Err(); err != nil {
-				return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
-			}
-			return nil
-		}
+	if columns["prev_count"] {
+		return nil
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
-	}
-	statement = `ALTER TABLE rate_limits ADD COLUMN prev_count INTEGER NOT NULL DEFAULT 0`
-	if err := schemaExec(ctx, db, driver, statement); err != nil {
+	statement := `ALTER TABLE rate_limits ADD COLUMN prev_count INTEGER NOT NULL DEFAULT 0`
+	if err := schemaExec(ctx, db, driver, adaptColumnAddition(statement, driver)); err != nil && !isAlreadyExists(err) {
 		return fmt.Errorf("schema migration table rate_limits statement %q: %w", statement, err)
 	}
 	return nil
@@ -1024,16 +1176,6 @@ func migrateLegacyOwners(ctx context.Context, db *sql.DB, driver string) error {
 		}
 	}
 	return nil
-}
-
-func isAlreadyExists(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "duplicate column") ||
-		strings.Contains(msg, "already exists") ||
-		strings.Contains(msg, "Duplicate column name")
 }
 
 // Close closes the database connection.
@@ -1305,7 +1447,7 @@ func (s *SQLiteDB) CreatePasteWithPrimaryToken(p *model.Paste, tokenHash, tokenP
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id, default_visibility) VALUES (?, ?)`, p.OwnerID, p.Visibility); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, scope, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', 'global', ?, ?, ?, ?, 'owner', ?)`, p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(public_id, owner_id, kind, scope, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, ?, 'primary', 'global', ?, ?, ?, ?, 'owner', ?)`, uuid.NewString(), p.OwnerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, p.OwnerID)
 		return err
 	})
 }
@@ -1523,6 +1665,33 @@ func (s *SQLiteDB) IncrementViewsAndCheckBurn(id string) (views int, burned bool
 	ctx, cancel := dbCtx(dbTxTimeout)
 	defer cancel()
 	err = s.Write(ctx, func(tx WriteTx) error {
+		if normalizeDriver(s.driver) != "sqlite" && normalizeDriver(s.driver) != "libsql" {
+			var currentViews, burnAfter int
+			lockQuery := `SELECT views, burn_after FROM pastes WHERE id = ?`
+			switch normalizeDriver(s.driver) {
+			case "pgx", "mysql":
+				lockQuery += ` FOR UPDATE`
+			case "sqlserver":
+				lockQuery = `SELECT views, burn_after FROM pastes WITH (UPDLOCK, ROWLOCK) WHERE id = ?`
+			}
+			if err := tx.QueryRowContext(ctx, lockQuery, id).Scan(&currentViews, &burnAfter); err != nil {
+				if err == sql.ErrNoRows {
+					return ErrPasteNotFound
+				}
+				return err
+			}
+			views = currentViews + 1
+			if _, err := tx.ExecContext(ctx, `UPDATE pastes SET views = ?, updated_at = ? WHERE id = ?`, views, time.Now(), id); err != nil {
+				return err
+			}
+			if burnAfter > 0 && views >= burnAfter {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM pastes WHERE id = ?`, id); err != nil {
+					return err
+				}
+				burned = true
+			}
+			return nil
+		}
 		var burnAfter int
 		if err := tx.QueryRowContext(ctx,
 			`UPDATE pastes SET views = views + 1, updated_at = ? WHERE id = ? RETURNING views, burn_after`,
@@ -1610,7 +1779,10 @@ func (s *SQLiteDB) DeletePaste(id string) error {
 	if err != nil {
 		return err
 	}
-	n, _ := result.RowsAffected()
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return fmt.Errorf("paste not found")
 	}
@@ -1643,27 +1815,47 @@ func (s *SQLiteDB) DeletePasteByToken(id, deleteTokenHash string) error {
 func (s *SQLiteDB) DeleteExpiredPastes() (int64, error) {
 	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
-	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM pastes WHERE expires_at IS NOT NULL AND expires_at <= ?`,
-		time.Now(),
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return deleteInBatches(ctx, s.db,
+		`DELETE FROM pastes WHERE rowid IN (SELECT rowid FROM pastes WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT 500)`,
+		time.Now())
 }
 
 // DeleteBurnedPastes removes pastes whose view count has reached their burn_after limit.
 func (s *SQLiteDB) DeleteBurnedPastes() (int64, error) {
 	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
-	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM pastes WHERE burn_after > 0 AND views >= burn_after`,
-	)
-	if err != nil {
-		return 0, err
+	return deleteInBatches(ctx, s.db,
+		`DELETE FROM pastes WHERE rowid IN (SELECT rowid FROM pastes WHERE burn_after > 0 AND views >= burn_after LIMIT 500)`)
+}
+
+// deleteInBatches runs bounded cleanup transactions and yields between full
+// batches, as required by AI.md PART 10's SQLite concurrency contract.
+func deleteInBatches(ctx context.Context, db *instrumentedSQLDB, statement string, args ...any) (int64, error) {
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		result, err := db.ExecContext(ctx, statement, args...)
+		if err != nil {
+			return total, err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if deleted < 500 {
+			return total, nil
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return total, ctx.Err()
+		case <-timer.C:
+		}
 	}
-	return result.RowsAffected()
 }
 
 // ── Scheduler operations (PART 18) ──────────────────────────────────────────
@@ -1934,9 +2126,9 @@ func (s *SQLiteDB) CreateAPIToken(tokenHash, tokenPrefix, resourceType, resource
 	defer cancel()
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO api_tokens
-			(token_hash, token_prefix, resource_type, resource_id, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-		tokenHash, tokenPrefix, resourceType, resourceID, now, expiresUnix,
+			(public_id, token_hash, token_prefix, resource_type, resource_id, created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		uuid.NewString(), tokenHash, tokenPrefix, resourceType, resourceID, now, expiresUnix,
 	)
 	return err
 }
@@ -1949,7 +2141,7 @@ func (s *SQLiteDB) CreateOwnerWithPrimaryToken(ownerID, tokenHash, tokenPrefix, 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id) VALUES (?)`, ownerID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, scope, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, 'primary', 'global', ?, ?, ?, ?, 'owner', ?)`, ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(public_id, owner_id, kind, scope, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id) VALUES (?, ?, 'primary', 'global', ?, ?, ?, ?, 'owner', ?)`, uuid.NewString(), ownerID, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID)
 		return err
 	})
 }
@@ -2123,11 +2315,15 @@ func (s *SQLiteDB) CreateLinkedTokenWithScope(ownerID, tokenHash, tokenPrefix, t
 	}
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, scope, name, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id, expires_at) SELECT ?, 'linked', ?, ?, ?, ?, ?, ?, 'owner', ?, ? WHERE (SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > strftime('%s','now'))) < ?`, ownerID, scope, name, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID, expiry, ownerID, maxActive)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(public_id, owner_id, kind, scope, name, token_hash, token_prefix, token_suffix, token_enc, resource_type, resource_id, expires_at) SELECT ?, ?, 'linked', ?, ?, ?, ?, ?, ?, 'owner', ?, ? WHERE (SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > strftime('%s','now'))) < ?`, uuid.NewString(), ownerID, scope, name, tokenHash, tokenPrefix, tokenSuffix, tokenEnc, ownerID, expiry, ownerID, maxActive)
 	if err != nil {
 		return 0, err
 	}
-	if count, _ := res.RowsAffected(); count == 0 {
+	count, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if count == 0 {
 		return 0, fmt.Errorf("linked token limit reached")
 	}
 	return res.LastInsertId()
@@ -2176,7 +2372,10 @@ func (s *SQLiteDB) RotateOwnerToken(ownerID string, id int64, tokenHash, tokenPr
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return fmt.Errorf("token not found")
 	}
@@ -2195,7 +2394,10 @@ func (s *SQLiteDB) UpdateOwnerToken(ownerID string, id int64, name string, expir
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return fmt.Errorf("token not found or linked token limit reached")
 	}
@@ -2210,7 +2412,10 @@ func (s *SQLiteDB) RevokeOwnerToken(ownerID string, id int64) error {
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return fmt.Errorf("token not found")
 	}
@@ -2416,13 +2621,11 @@ func (s *SQLiteDB) ConsumeTokenViewNonce(nonce string, expiresAt time.Time) (boo
 
 // DeleteExpiredTokenViewNonces removes consumed view nonces past their expiry.
 func (s *SQLiteDB) DeleteExpiredTokenViewNonces() (int64, error) {
-	ctx, cancel := dbCtx(dbWriteTimeout)
+	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
-	result, err := s.db.ExecContext(ctx, `DELETE FROM token_view_nonces WHERE expires_at <= ?`, time.Now().Unix())
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return deleteInBatches(ctx, s.db,
+		`DELETE FROM token_view_nonces WHERE rowid IN (SELECT rowid FROM token_view_nonces WHERE expires_at <= ? LIMIT 500)`,
+		time.Now().Unix())
 }
 
 // VerifyAPIToken checks that the token hash matches an active, non-expired row for the
@@ -2561,7 +2764,10 @@ func (s *SQLiteDB) RevokeAPIToken(prefix, reason string) error {
 	if err != nil {
 		return err
 	}
-	n, _ := result.RowsAffected()
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return fmt.Errorf("token not found or already revoked")
 	}
@@ -2731,16 +2937,9 @@ func (s *SQLiteDB) DeleteExpiredAPITokens() (int64, error) {
 	now := time.Now().Unix()
 	ctx, cancel := dbCtx(dbBulkTimeout)
 	defer cancel()
-	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM api_tokens
-		 WHERE owner_id = '' AND (revoked_at IS NOT NULL
-		    OR (expires_at IS NOT NULL AND expires_at <= ?))`,
-		now,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return deleteInBatches(ctx, s.db,
+		`DELETE FROM api_tokens WHERE rowid IN (SELECT rowid FROM api_tokens WHERE owner_id = '' AND (revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= ?)) LIMIT 500)`,
+		now)
 }
 
 // scanTaskState scans a row into a TaskState.

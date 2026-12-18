@@ -7,10 +7,12 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/apimgr/cairnbin/src/common/buildinfo"
 	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/i18n"
+	graphqlgo "github.com/graphql-go/graphql"
 )
 
 // Handler handles both the GraphQL POST API and the GraphiQL browser UI.
@@ -32,7 +34,13 @@ type Handler struct {
 	csrfTokenFn        func(*http.Request) string
 	pageRenderer       func(http.ResponseWriter, *http.Request, string, string, string, string)
 	contentRestriction func(*http.Request, string) bool
+	publicGETHandler http.Handler
 }
+
+// SetPublicGETHandler installs the server's public router for field resolvers.
+// The GraphQL layer calls only eligible annotated GET routes and never forwards
+// cookies or authorization headers.
+func (h *Handler) SetPublicGETHandler(handler http.Handler) { h.publicGETHandler = handler }
 
 // New creates a Handler using the given database and site title.
 func New(db DB, title string) *Handler {
@@ -125,49 +133,95 @@ func (h *Handler) csrfToken(r *http.Request) string {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		// Serve GraphiQL UI unless the client sends a query string (GET query).
 		if q := r.URL.Query().Get("query"); q != "" {
-			h.serveQuery(w, r, q, nil)
+			variables, err := parseGraphQLVariables(r.URL.Query().Get("variables"))
+			if err != nil {
+				writeGraphQLError(w, http.StatusBadRequest, "invalid variables JSON", "INVALID_REQUEST", http.StatusBadRequest, false)
+				return
+			}
+			h.serveQuery(w, r, q, r.URL.Query().Get("operationName"), variables)
 			return
 		}
-		h.serveUI(w, r)
+		if r.URL.Path == "/server/docs/graphql" {
+			h.serveUI(w, r)
+			return
+		}
+		writeGraphQLError(w, http.StatusUnprocessableEntity, "Missing required query parameter: query", "VALIDATION_FAILED", http.StatusUnprocessableEntity, false)
 	case http.MethodPost:
 		h.servePost(w, r)
 	default:
 		w.Header().Set("Allow", "GET, POST")
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{
-			"errors": []map[string]interface{}{{"message": "method not allowed"}},
-		})
+		writeGraphQLError(w, http.StatusMethodNotAllowed, "method not allowed", "METHOD_NOT_ALLOWED", http.StatusMethodNotAllowed, false)
 	}
 }
 
 // servePost decodes a JSON-encoded GraphQL request and executes it.
 func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Query     string                 `json:"query"`
-		Variables map[string]interface{} `json:"variables"`
+		Query         string                 `json:"query"`
+		OperationName string                 `json:"operationName"`
+		Variables     map[string]interface{} `json:"variables"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
-			"errors": []map[string]interface{}{{"message": "invalid JSON: " + err.Error()}},
-		})
+		writeGraphQLError(w, http.StatusBadRequest, "invalid JSON: "+err.Error(), "INVALID_REQUEST", http.StatusBadRequest, false)
 		return
 	}
-	h.serveQuery(w, r, body.Query, body.Variables)
+	if body.Query == "" {
+		writeGraphQLError(w, http.StatusBadRequest, "Missing required query parameter: query", "VALIDATION_FAILED", http.StatusBadRequest, false)
+		return
+	}
+	h.serveQuery(w, r, body.Query, body.OperationName, body.Variables)
 }
 
 // serveQuery executes a query and writes the GraphQL response.
-func (h *Handler) serveQuery(w http.ResponseWriter, r *http.Request, query string, vars map[string]interface{}) {
+func (h *Handler) serveQuery(w http.ResponseWriter, r *http.Request, query, operationName string, vars map[string]interface{}) {
 	var restricted func(string) bool
 	if h.contentRestriction != nil {
 		restricted = func(id string) bool { return h.contentRestriction(r, id) }
 	}
-	data, errs := h.resolver.ResolveLocalizedWithContentRestriction(query, vars, i18n.LangFromRequest(r), restricted)
-	resp := map[string]interface{}{"data": data}
-	if len(errs) > 0 {
+	schema, extensionsFor, err := buildExecutableSchema(h.resolver, i18n.LangFromRequest(r), h.apiVersion, h.publicGETHandler, r, restricted)
+	if err != nil {
+		writeGraphQLError(w, http.StatusInternalServerError, "GraphQL schema is unavailable", "INTERNAL_ERROR", http.StatusInternalServerError, false)
+		return
+	}
+	result := graphqlgo.Do(graphqlgo.Params{Schema: schema, RequestString: query, OperationName: operationName, VariableValues: vars, Context: r.Context()})
+	resp := map[string]interface{}{"data": result.Data}
+	if len(result.Errors) > 0 {
+		errs := make([]map[string]interface{}, 0, len(result.Errors))
+		for _, item := range result.Errors {
+			err := map[string]interface{}{"message": item.Message}
+			extensions := item.Extensions
+			if len(extensions) == 0 && extensionsFor != nil {
+				extensions = extensionsFor(item.Message)
+			}
+			if len(extensions) > 0 {
+				err["extensions"] = extensions
+			}
+			errs = append(errs, err)
+		}
 		resp["errors"] = errs
 	}
+	w.Header().Set("Cache-Control", "public, max-age=60")
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func parseGraphQLVariables(raw string) (map[string]interface{}, error) {
+	if strings.TrimSpace(raw) == "" { return nil, nil }
+	variables := map[string]interface{}{}
+	if err := json.Unmarshal([]byte(raw), &variables); err != nil { return nil, err }
+	return variables, nil
+}
+
+func writeGraphQLError(w http.ResponseWriter, httpStatus int, message, code string, status int, includeData bool) {
+	graphqlError := map[string]interface{}{
+		"message": message,
+		"extensions": map[string]interface{}{"code": code, "status": status},
+	}
+	response := map[string]interface{}{"errors": []map[string]interface{}{graphqlError}}
+	if includeData {
+		response["data"] = nil
+	}
+	writeJSON(w, httpStatus, response)
 }
 
 // serveUI renders the self-contained GraphiQL HTML interface.
@@ -193,7 +247,7 @@ func (h *Handler) renderViewerContent(r *http.Request) string {
 	lang := i18n.LangFromRequest(r)
 	t := func(key string) string { return escapeHTML(i18n.Translate(lang, key)) }
 	endpoint := escapeHTML(prefix + "/api/" + h.apiVersion + "/server/graphql")
-	fallback := `<p>` + t("docs.javascript_fallback") + `</p><form method="get" action="` + endpoint + `"><label class="form-group-label" for="graphql-query-fallback-input">` + t("graphql.query") + `</label><textarea class="input" id="graphql-query-fallback-input" name="query" required>{ pastes(page: 1, limit: 5) { total page limit pastes { id title language created_at } } }</textarea><button class="btn btn-primary" type="submit">` + t("graphql.run") + `</button></form>`
+	fallback := `<p>` + t("docs.javascript_fallback") + `</p><form method="get" action="` + endpoint + `"><label class="form-group-label" for="graphql-query-fallback-input">` + t("graphql.query") + `</label><textarea class="input" id="graphql-query-fallback-input" name="query" required>{ pastes(page: 1, limit: 5) { id title language contentType views burnAfter createdAt } }</textarea><button class="btn btn-primary" type="submit">` + t("graphql.run") + `</button></form>`
 	if httputil.IsTextBrowser(r) {
 		return fallback
 	}
@@ -208,12 +262,12 @@ func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Type", "application/graphql-response+json; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"errors":[{"message":"internal server error"}]}` + "\n"))
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", "application/graphql-response+json; charset=utf-8")
 	w.WriteHeader(code)
 	_, _ = w.Write(buf.Bytes())
 }
@@ -262,7 +316,7 @@ func (h *Handler) renderUI(r *http.Request) string {
           <span>` + t("graphql.query") + `</span>
           <button class="execute-button" type="button" data-action="run-graphql-query">&#9654; ` + t("graphql.run") + `</button>
         </div>
-        <textarea id="query" spellcheck="false" autocomplete="off" placeholder="` + t("graphql.query_placeholder") + `">{ pastes(page: 1, limit: 5) { total page limit pastes { id title language created_at } } }</textarea>
+        <textarea id="query" spellcheck="false" autocomplete="off" placeholder="` + t("graphql.query_placeholder") + `">{ pastes(page: 1, limit: 5) { id title language contentType views burnAfter createdAt } }</textarea>
         <div class="vars-pane">
           <div class="pane-header"><span>` + t("graphql.variables_json") + `</span></div>
           <textarea id="vars" spellcheck="false" placeholder='{"id": "abc123"}'></textarea>

@@ -21,8 +21,6 @@ import (
 	"github.com/apimgr/cairnbin/src/svcmgr"
 )
 
-var projectTempModes = map[string]os.FileMode{}
-
 func TestStartupCreatesServiceAccountBeforeDirectories(t *testing.T) {
 	_, testFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -65,22 +63,6 @@ func TestPrivatePathsAreEnforcedBeforeReadingConfig(t *testing.T) {
 	}
 }
 
-func retainProjectTempAccess() {
-	tempRoot := projectScopedTempRoot()
-	runBase := filepath.Join(tempRoot, "runs")
-	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, runBase} {
-		info, err := os.Stat(dir)
-		if err != nil {
-			continue
-		}
-		mode := info.Mode().Perm() | 0o011
-		if dir == runBase {
-			mode |= 0o022
-		}
-		_ = os.Chmod(dir, mode)
-	}
-}
-
 func appTestTempDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -102,32 +84,31 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	tempRoot := projectScopedTempRootAt("/tmp")
-	if err := os.MkdirAll(filepath.Join(tempRoot, "runs"), 0o700); err != nil {
+	runBase := filepath.Join(tempRoot, "runs")
+	if err := os.MkdirAll(runBase, 0o700); err != nil {
 		os.Exit(1)
 	}
-	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, filepath.Join(tempRoot, "runs")} {
+	projectTempModes := map[string]os.FileMode{}
+	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, runBase} {
 		info, err := os.Stat(dir)
 		if err == nil {
 			projectTempModes[dir] = info.Mode().Perm()
 		}
 	}
-	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, filepath.Join(tempRoot, "runs")} {
+	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, runBase} {
 		info, err := os.Stat(dir)
 		if err == nil {
 			mode := info.Mode().Perm() | 0o011
-			if dir == filepath.Join(tempRoot, "runs") {
-				mode |= 0o022
-			}
 			if err := os.Chmod(dir, mode); err != nil {
 				os.Exit(1)
 			}
 		}
 	}
-	testTempRoot, err := os.MkdirTemp(tempRoot, "app-tests-")
+	testTempRoot, err := os.MkdirTemp(runBase, "app-tests-")
 	if err != nil {
 		os.Exit(1)
 	}
-	if err := os.Chmod(testTempRoot, 0o1733); err != nil {
+	if err := os.Chmod(testTempRoot, 0o711); err != nil {
 		_ = os.RemoveAll(testTempRoot)
 		os.Exit(1)
 	}
@@ -162,40 +143,9 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		t.Fatalf("release test port: %v", err)
 	}
 
-	tempRoot := projectScopedTempRootAt("/tmp")
-	if tempRoot == "" {
-		t.Fatal("resolve project-scoped temp directory")
-	}
-	orgDir := filepath.Dir(tempRoot)
-	orgInfo, err := os.Stat(orgDir)
-	if err != nil {
-		t.Fatalf("stat project-scoped temp organization directory: %v", err)
-	}
-	if err := os.Chmod(orgDir, orgInfo.Mode().Perm()|0o011); err != nil {
-		t.Fatalf("allow the service identity to traverse the project temp organization directory: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(orgDir, orgInfo.Mode().Perm()) })
-	runBase := filepath.Join(tempRoot, "runs")
-	for _, dir := range []string{filepath.Dir(tempRoot), tempRoot, runBase} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("create project-scoped temp directory: %v", err)
-		}
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatalf("stat project-scoped temp directory: %v", err)
-		}
-		mode := info.Mode().Perm()
-		if err := os.Chmod(dir, mode|0o011); err != nil {
-			t.Fatalf("allow the service identity to traverse the project temp directory: %v", err)
-		}
-	}
-	t.Cleanup(retainProjectTempAccess)
-	root, err := os.MkdirTemp(runBase, "cairnbin-run-")
-	if err != nil {
-		t.Fatalf("create app runtime temp dir: %v", err)
-	}
+	root := appTestTempDir(t)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	if err := os.Chmod(root, 0o711); err != nil {
+	if err := os.Chmod(root, 0o755); err != nil {
 		t.Fatalf("allow the service identity to traverse the test root: %v", err)
 	}
 	if err := svcmgr.EnsureServiceAccount(""); err != nil {
@@ -216,6 +166,8 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	if err := os.Chown(root, serviceUID, serviceGID); err != nil {
 		t.Fatalf("assign test root to service user: %v", err)
 	}
+	writeAppGeoIPFixtures(t, root, serviceUID, serviceGID)
+	smtpPort := startAppSMTPFixture(t)
 	configDir := filepath.Join(root, "config")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		t.Fatalf("create test config directory: %v", err)
@@ -231,7 +183,7 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		t.Fatalf("assign child project temp directory to service user: %v", err)
 	}
 	serverConfig := filepath.Join(configDir, "server.yml")
-	if err := os.WriteFile(serverConfig, []byte("server:\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(serverConfig, []byte("server:\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\nnotify:\n  email:\n    smtp_host: 127.0.0.1\n    smtp_port: "+strconv.Itoa(smtpPort)+"\n"), 0o600); err != nil {
 		t.Fatalf("write test server config: %v", err)
 	}
 	if err := os.Chown(serverConfig, serviceUID, serviceGID); err != nil {
@@ -254,6 +206,7 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		"--backup", filepath.Join(root, "backup"),
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRunAppHelperProcess$")
+	cmd.Dir = root
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatalf("open app helper control pipe: %v", err)
@@ -262,11 +215,11 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = &output, &output
 	childEnv := make([]string, 0, len(os.Environ())+4)
 	for _, item := range os.Environ() {
-		if !strings.HasPrefix(item, "TMPDIR=") {
+		if !strings.HasPrefix(item, "TMPDIR=") && !strings.HasPrefix(item, "PROJECT_TMP_DIR=") {
 			childEnv = append(childEnv, item)
 		}
 	}
-	cmd.Env = append(childEnv, "TMPDIR=/tmp",
+	cmd.Env = append(childEnv, "TMPDIR="+childProjectTempDir,
 		"PROJECT_TMP_DIR="+childProjectTempDir,
 		"CAIRNBIN_APP_RUN_HELPER=1",
 		"CAIRNBIN_APP_RUN_ARGS="+strings.Join(args, "\n"),
@@ -301,6 +254,18 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		case err := <-done:
 			t.Fatalf("server stopped before health request: %v\n%s", err, output.String())
 		default:
+			for _, path := range []string{
+				root, filepath.Join(root, "data"), filepath.Join(root, "data", "security"),
+				filepath.Join(root, "data", "security", "geoip"), filepath.Join(root, "log"),
+				filepath.Join(root, "log", "audit.log"), filepath.Join(root, "log", "audit.anchor"),
+			} {
+				info, statErr := os.Stat(path)
+				if statErr != nil {
+					t.Logf("run path %s: %v", path, statErr)
+					continue
+				}
+				t.Logf("run path %s: mode=%#o owner=%+v", path, info.Mode().Perm(), info.Sys())
+			}
 			t.Fatalf("server did not answer health request before timeout: %v\n%s", requestErr, output.String())
 		}
 	}
@@ -323,18 +288,6 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("app.Run did not return after context cancellation")
 	}
-	retainProjectTempAccess()
-}
-
-func projectScopedTempRoot() string {
-	if projectTempDir := os.Getenv("PROJECT_TMP_DIR"); projectTempDir != "" {
-		return projectTempDir
-	}
-	tempRoot := os.Getenv("TMPDIR")
-	if tempRoot == "" {
-		tempRoot = filepath.Join(os.Getenv("HOME"), ".local", "tmp")
-	}
-	return projectScopedTempRootAt(tempRoot)
 }
 
 func projectScopedTempRootAt(tempRoot string) string {

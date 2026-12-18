@@ -33,7 +33,14 @@ func EnsureServiceAccount(username string) error {
 	}
 
 	// Already provisioned — nothing to do.
-	if _, err := user.Lookup(name); err == nil {
+	if existing, err := user.Lookup(name); err == nil {
+		shell, err := serviceAccountShell(name)
+		if err != nil {
+			return fmt.Errorf("verify existing service account %s: %w", name, err)
+		}
+		if err := validateExistingServiceAccount(existing, shell); err != nil {
+			return err
+		}
 		return nil
 	}
 
@@ -58,20 +65,14 @@ func EnsureServiceAccount(username string) error {
 			return fmt.Errorf("service account: %w", err)
 		}
 		idStr := strconv.Itoa(id)
-		homeDir := fmt.Sprintf("/usr/local/etc/%s/%s", orgName, appName)
-		// PART 23: the home directory must exist before the user is created.
-		if err := os.MkdirAll(homeDir, 0o755); err != nil {
-			return fmt.Errorf("service account home %s: %w", homeDir, err)
+		homeDir := paths.GetDataDir(appName)
+		if output, err := exec.Command("pw", "groupadd", "-n", name, "-g", idStr).CombinedOutput(); err != nil {
+			return fmt.Errorf("create service group %s: %w: %s", name, err, strings.TrimSpace(string(output)))
 		}
-		exec.Command("pw", "groupadd", name, "-g", idStr).Run() //nolint:errcheck
-		if err := exec.Command("pw", "useradd", name, "-u", idStr, "-g", idStr,
+		if output, err := exec.Command("pw", "useradd", "-n", name, "-u", idStr, "-g", idStr,
 			"-d", homeDir, "-s", "/usr/sbin/nologin",
-			"-c", appName+" service account").Run(); err != nil {
-			return err
-		}
-		// PART 23: ownership is applied after the account exists.
-		if err := os.Chown(homeDir, id, id); err != nil {
-			return err
+			"-c", appName+" service account").CombinedOutput(); err != nil {
+			return fmt.Errorf("create service user %s: %w: %s", name, err, strings.TrimSpace(string(output)))
 		}
 		return markServiceAccountCreated(name)
 	case "linux":

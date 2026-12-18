@@ -1,3 +1,4 @@
+{{define "pageScripts"}}{{end}}
 {{define "scripts"}}
   {{if not .IsTextBrowser}}
   {{if eq .ViewerTool "swagger"}}
@@ -9,5 +10,6 @@
   <script src="{{asset .AssetPrefix "/static/js/docs-graphql.js"}}"></script>
   {{end}}
   <script src="{{asset .AssetPrefix "/static/js/app.js"}}"{{if .CSPNonce}} nonce="{{.CSPNonce}}"{{end}}></script>
+  {{template "pageScripts" .}}
   {{end}}
 {{end}}

@@ -654,6 +654,16 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 
+// Preferences language selection submits the existing POST form immediately.
+// The submit button remains available when JavaScript is disabled.
+document.addEventListener('DOMContentLoaded', function () {
+    const select = document.getElementById('pref-language');
+    if (!select || !select.form) return;
+    select.addEventListener('change', function () {
+        select.form.requestSubmit();
+    });
+});
+
 // Destructive-action confirmation (PART 16: native <dialog>, never confirm()).
 // A form carrying data-confirm="message" is intercepted on submit, the shared
 // #confirm-dialog is shown with that message, and the form is re-submitted only

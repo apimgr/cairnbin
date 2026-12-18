@@ -36,6 +36,22 @@ func TestCheckForUpdate_StableNewerVersion(t *testing.T) {
 	}
 }
 
+func TestCheckForUpdate_AcceptsUppercaseVStableTag(t *testing.T) {
+	release := updater.Release{TagName: "V1.1.0"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(release)
+	}))
+	defer srv.Close()
+
+	got, err := updater.CheckForUpdateURL(context.Background(), "1.0.0", "stable", 0, srv.URL+"/releases/latest")
+	if err != nil {
+		t.Fatalf("CheckForUpdate error: %v", err)
+	}
+	if got == nil || got.TagName != "V1.1.0" {
+		t.Fatalf("release = %#v, want V1.1.0", got)
+	}
+}
+
 func TestCheckForUpdate_AlreadyUpToDate(t *testing.T) {
 	release := updater.Release{TagName: "v1.0.0"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,10 +118,30 @@ func TestCheckForUpdate_BetaBranch(t *testing.T) {
 	}
 }
 
+func TestCheckForUpdate_SemverBetaTag(t *testing.T) {
+	releases := []updater.Release{
+		{TagName: "V1.5.0-beta", Prerelease: true, PublishedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+		{TagName: "v1.0.0", PublishedAt: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(releases)
+	}))
+	defer srv.Close()
+
+	got, err := updater.CheckForUpdateURL(context.Background(), "v1.0.0", "beta", 0, srv.URL+"/releases")
+	if err != nil {
+		t.Fatalf("CheckForUpdate error: %v", err)
+	}
+	if got == nil || got.TagName != "V1.5.0-beta" {
+		t.Fatalf("release = %#v, want V1.5.0-beta", got)
+	}
+}
+
 func TestCheckForUpdate_DailyBranch(t *testing.T) {
 	releases := []updater.Release{
-		// devel rolling tag
-		{TagName: "devel", Prerelease: false, PublishedAt: time.Unix(1, 0)},
+		// The rolling tag must be published more than one hour after the
+		// running release metadata to be offered as an update.
+		{TagName: "devel", Prerelease: false, PublishedAt: time.Now().UTC()},
 		{TagName: "v1.5.0", Prerelease: false},
 		{TagName: "v1.0.0", Prerelease: false, PublishedAt: time.Unix(0, 0)},
 	}

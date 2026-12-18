@@ -266,6 +266,16 @@ func TestGetTLSConfig_LocalCert_Expired_FallsThrough(t *testing.T) {
 	_, err := m.GetTLSConfig([]string{fqdn})
 	if err == nil {
 		t.Error("expected error when only cert is expired and LE is disabled")
+	} else {
+		for _, want := range []string{
+			"/etc/letsencrypt/live/domain/",
+			filepath.Join(certDir, "letsencrypt", fqdn) + "/",
+			filepath.Join(certDir, "local", fqdn) + "/",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("certificate lookup error %q does not name checked path %q", err, want)
+			}
+		}
 	}
 }
 

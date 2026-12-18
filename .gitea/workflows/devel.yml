@@ -80,6 +80,8 @@ jobs:
             ${{ runner.os }}-go-${{ hashFiles('go.sum') }}-${{ matrix.goos }}-${{ matrix.goarch }}-
 
       - name: Set build info
+        env:
+          OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "VERSION=${{ needs.version.outputs.version }}" >> $GITEA_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
@@ -88,12 +90,14 @@ jobs:
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITEA_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $GITEA_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITEA_ENV
-          fi
+          SITE="$(bash scripts/validate-official-site.sh)"
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITEA_ENV"
 
+      - name: Check API snapshot drift
+        run: |
+          export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          bash scripts/check-api-snapshots.sh
       - name: Build server
         env:
           GOOS: ${{ matrix.goos }}
@@ -131,6 +135,9 @@ jobs:
   release:
     needs: [version, build]
     runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
     permissions:
       contents: write
 
@@ -158,8 +165,7 @@ jobs:
       # SBOM tooling lives in the build image — never install it on the runner
       - name: Generate SBOM (CycloneDX)
         run: |
-          docker run --rm -v "$PWD":/app -w /app -e GOFLAGS=-buildvcs=false casjaysdev/go:latest \
-            cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+          GOFLAGS=-buildvcs=false cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
 
       - name: Generate checksums
         run: |

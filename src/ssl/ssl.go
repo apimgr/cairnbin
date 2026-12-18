@@ -188,7 +188,17 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 		return tlsConfigFromFiles(certPath, keyPath)
 	}
 
-	return nil, fmt.Errorf("ssl: no certificates available for %q and Let's Encrypt not enabled", fqdn)
+	checked := []string{"/etc/letsencrypt/live/domain/"}
+	if fqdn != "" {
+		checked = append(checked, filepath.Join("/etc/letsencrypt/live", fqdn)+"/")
+	}
+	if m.config.CertDir != "" && fqdn != "" {
+		checked = append(checked,
+			filepath.Join(m.config.CertDir, "letsencrypt", fqdn)+"/",
+			filepath.Join(m.config.CertDir, "local", fqdn)+"/",
+		)
+	}
+	return nil, fmt.Errorf("ssl: no valid certificate available for %q; checked %s", fqdn, strings.Join(checked, ", "))
 }
 
 // RenewCertificate renews an app-managed Let's Encrypt certificate when 30 or

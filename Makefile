@@ -48,7 +48,7 @@ GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 build: clean
 	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD)
 	@echo "Building debug binaries, version $(VERSION)..."
-	@$(GO_DOCKER_RUN) -v $(BINDIR):/build-output -e BUILD_LDFLAGS="$(DEBUG_LDFLAGS)" -e BUILD_GCFLAGS="$(DEBUG_GCFLAGS)" casjaysdev/go:latest sh -c 'set -e; go mod tidy; go mod download; \
+	@$(GO_DOCKER_RUN) -v $(BINDIR):/build-output -e BUILD_LDFLAGS="$(DEBUG_LDFLAGS)" -e BUILD_GCFLAGS="$(DEBUG_GCFLAGS)" casjaysdev/go:latest sh -c 'set -e; go mod tidy; go mod download; bash scripts/check-api-snapshots.sh; \
 	GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o /build-output/$(PROJECT_NAME) ./src; \
 	if [ -d src/client ]; then GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o /build-output/$(PROJECT_NAME)-cli ./src/client; fi; \
 	for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do OS=$${platform%/*}; ARCH=$${platform#*/}; EXT=""; [ "$$OS" != windows ] || EXT=.exe; \
@@ -58,6 +58,7 @@ if [ -d src/client ]; then GOOS=$$OS GOARCH=$$ARCH go build -buildvcs=false -gcf
 
 release:
 	@mkdir -p $(RELDIR) $(GO_CACHE) $(GO_BUILD)
+	@$(GO_DOCKER) bash scripts/check-api-snapshots.sh
 	@rm -rf $(RELDIR)/*
 	@echo "Building production binaries, version $(VERSION)..."
 	@$(GO_DOCKER_RUN) -v $(RELDIR):/release-output -e BUILD_LDFLAGS="$(LDFLAGS)" casjaysdev/go:latest sh -c 'set -e; go mod tidy; go mod download; \
@@ -70,6 +71,8 @@ if [ -d src/client ]; then GOOS=$$OS GOARCH=$$ARCH go build -buildvcs=false -tri
 	@echo "Release build complete: $(RELDIR)/"
 
 docker:
+	@mkdir -p $(GO_CACHE) $(GO_BUILD)
+	@$(GO_DOCKER) bash scripts/check-api-snapshots.sh
 	@echo "Building Docker image $(VERSION)..."
 	@docker buildx version >/dev/null 2>&1 || (echo "docker buildx required" && exit 1)
 	@docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
@@ -79,7 +82,8 @@ docker:
 
 test:
 	@mkdir -p $(GO_CACHE) $(GO_BUILD) $(PROJECT_TMP_DIR)/runs
-	@$(GO_DOCKER) sh -c 'set -e; mkdir -p "$$PROJECT_TMP_DIR/runs"; COVDIR=$$(mktemp -d "$$PROJECT_TMP_DIR/runs/$(INTERNAL_NAME)-XXXXXX"); trap '\''rm -rf "$$COVDIR"'\'' EXIT INT TERM; go mod download; go vet ./...; staticcheck ./...; GOMEMLIMIT=4GiB govulncheck ./...; if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi; mkdir -p "$$COVDIR/data"; TMPDIR="$$COVDIR" go test -v -cover ./... -args -test.gocoverdir="$$COVDIR/data"; go tool covdata textfmt -i="$$COVDIR/data" -o="$$COVDIR/coverage.out"; COVERAGE=$$(go tool cover -func="$$COVDIR/coverage.out" | grep "^total:" | awk "{print \$$3}" | sed "s/%//"); echo "Coverage: $$COVERAGE%"; if [ $$(echo "$$COVERAGE < 60" | bc -l) -eq 1 ]; then echo "ERROR: Coverage is $$COVERAGE%, must be >= 60%"; exit 1; fi; echo "Tests complete - Coverage: $$COVERAGE% (>= 60% required) ✓"'
+	@$(GO_DOCKER) bash scripts/check-api-snapshots.sh
+	@$(GO_DOCKER) sh -c 'set -e; mkdir -p "$$PROJECT_TMP_DIR/runs"; COVDIR=$$(mktemp -d "$$PROJECT_TMP_DIR/runs/$(INTERNAL_NAME)-XXXXXX"); trap '\''rm -rf "$$COVDIR"'\'' EXIT INT TERM; go mod download; go vet ./...; staticcheck ./...; GOMEMLIMIT=4GiB govulncheck ./...; if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi; mkdir -p "$$COVDIR/data"; TMPDIR="$$COVDIR" go test -p 1 -v -cover ./... -args -test.gocoverdir="$$COVDIR/data"; go tool covdata textfmt -i="$$COVDIR/data" -o="$$COVDIR/coverage.out"; COVERAGE=$$(go tool cover -func="$$COVDIR/coverage.out" | grep "^total:" | awk "{print \$$3}" | sed "s/%//"); echo "Coverage: $$COVERAGE%"; if [ $$(echo "$$COVERAGE < 60" | bc -l) -eq 1 ]; then echo "ERROR: Coverage is $$COVERAGE%, must be >= 60%"; exit 1; fi; echo "Tests complete - Coverage: $$COVERAGE% (>= 60% required) ✓"'
 	@echo "Running binary checks..."
 	@./tests/run_tests.sh
 

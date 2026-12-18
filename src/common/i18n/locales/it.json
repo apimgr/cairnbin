@@ -306,8 +306,21 @@
       "checks": "Stato componenti",
       "stats": "Statistiche del server"
     },
-    "check": {"database": "🗄️ Database","cache": "💾 Cache","disk": "💿 Disco","scheduler": "⏱️ Pianificatore","geoip_country": "🌍 Paese GeoIP","cve_nvd": "🛡️ Dati CVE","unknown": "Controllo: {key}"},
-    "check_kind": {"blocklist": "🛡️ Lista di blocco: {id}","data": "📄 Dati: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 Certificati: {id}"},
+    "check": {
+      "database": "🗄️ Database",
+      "cache": "💾 Cache",
+      "disk": "💿 Disco",
+      "scheduler": "⏱️ Pianificatore",
+      "geoip_country": "🌍 Paese GeoIP",
+      "cve_nvd": "🛡️ Dati CVE",
+      "unknown": "Controllo: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ Lista di blocco: {id}",
+      "data": "📄 Dati: {id}",
+      "geoip": "🌍 GeoIP: {id}",
+      "certificates": "🔐 Certificati: {id}"
+    },
     "feature_active": "Attivo",
     "overlay_disabled": "Disabilitato",
     "title": "stato del sistema",
@@ -337,8 +350,17 @@
     "component": "Componente",
     "component_status": "stato del componente",
     "database": "banca dati",
-    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
-    "database_locality": {"local": "locale", "remote": "remoto"},
+    "database_type": {
+      "sqlite": "SQLite",
+      "libsql": "libSQL",
+      "postgres": "PostgreSQL",
+      "mysql": "MySQL",
+      "mssql": "Microsoft SQL Server"
+    },
+    "database_locality": {
+      "local": "locale",
+      "remote": "remoto"
+    },
     "cache": "cache",
     "disk": "disco",
     "scheduler": "pianificazione",
@@ -364,6 +386,8 @@
     "auto_refresh": "aggiornamento automatico in {seconds}s",
     "auto_refresh_prefix": "Aggiornamento automatico tra ",
     "auto_refresh_suffix": " s",
+    "pause_refresh": "Pausa",
+    "resume_refresh": "Riprendi",
     "ok": "OK",
     "error": "errore",
     "connected": "connesso",
@@ -372,7 +396,12 @@
     "development": "Sviluppo",
     "configuration": "Configurazione",
     "degraded_reasons_title": "Motivi dello stato degradato",
-    "degraded_reasons": {"server_token_invalid": "Il token operatore non è valido","secrets_unreadable": "Impossibile leggere il file dei segreti","config_conflict": "Alias di configurazione in conflitto","config_migration_failed": "Impossibile migrare un valore di configurazione precedente"}
+    "degraded_reasons": {
+      "server_token_invalid": "Il token operatore non è valido",
+      "secrets_unreadable": "Impossibile leggere il file dei segreti",
+      "config_conflict": "Alias di configurazione in conflitto",
+      "config_migration_failed": "Impossibile migrare un valore di configurazione precedente"
+    }
   },
   "status_values": {
     "online": "in linea",
@@ -1361,7 +1390,7 @@
       "reexec_manual_restart": "aggiornamento applicato: riavviare {binary}",
       "help_tagline": "{binary} {version} - CLI per cairnbin",
       "help_head_usage": "Utilizzo:",
-      "help_usage_line": "{binary} [--URL server] [--FORMATO output] <comando> [flag] [argomenti]",
+      "help_usage_line": "{binary} [--server URL] [--format FORMATO] <comando> [flag] [argomenti]",
       "help_head_commands": "Comandi:",
       "help_cmd_create": "crea incolla da stdin o file; stampa l'URL ed elimina il token",
       "help_cmd_get": "recupera e stampa il contenuto della pasta grezza",
@@ -1409,13 +1438,11 @@
       "help_flag_server_default": "URL di base del server (predefinito: {site})",
       "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "legge il token API dal file",
-      "help_flag_json": "output JSON leggibile dalla macchina (alias per --output json)",
-      "help_flag_output": "formato di output: json, tabella, semplice (impostazione predefinita: semplice)",
+      "help_flag_format": "formato di output: json, tabella, semplice (impostazione predefinita: tabella)",
       "help_flag_color": "Output colore: auto, on, off (impostazione predefinita: auto; rispetta NO_COLOR)",
       "help_flag_lang": "lingua di output (impostazione predefinita: rilevamento automatico da LANG)",
       "help_flag_config": "nome o percorso del profilo di configurazione (impostazione predefinita: cli.yml)",
       "help_flag_debug": "abilita l'output di debug",
-      "help_flag_verbose": "mostra la diagnostica della richiesta aggiuntiva",
       "help_flag_update": "controlla o applica gli aggiornamenti CLI",
       "help_flag_version": "versione stampabile",
       "help_flag_shell_completions": "stampa i completamenti della shell",
@@ -1566,7 +1593,6 @@
     "base_url": "prefisso del percorso URL",
     "daemon": "esegui come demone (scollega dal terminale)",
     "debug": "abilita la modalità debug",
-    "optional_i2p": "Eepsite I2P (attivo per impostazione predefinita nei container; usa --i2p=false per disattivarlo)",
     "color": "uscita a colori",
     "language": "lingua per l'output",
     "service_cmd": "Gestione del servizio",
@@ -2046,8 +2072,12 @@
         "body": "AGGIORNAMENTO INSTALLATO\n\nDa: {app_name} ({fqdn})\nOrario: {timestamp}\n\n{app_name} è stato aggiornato e si sta riavviando.\nVersione precedente: {current_version}\nNuova versione: {new_version}\nFiliale: {branch}\n\nNon è richiesta alcuna azione.\n{app_url}"
       },
       "maintenance_recovered": {
-        "subject": "Manutenzione ripristinata - {app_name}",
-        "body": "Il server è uscito dalla modalità di manutenzione dopo il riavvio dell’operatore.\nCausa: {cause}\nDurata: {duration}\nRipristino: {recovered_at}\nStato: {status}\n\n{app_url}"
+        "subject": "Manutenzione terminata - {app_name}",
+        "body": "Il server è uscito dalla modalità manutenzione.\nCausa: {cause}\nRipristinato il: {recovered_at}\nStato: {status}\n\n{app_url}",
+        "cause_self_healing": "Ripristino automatico",
+        "cause_operator_restart": "Riavvio dell’operatore",
+        "status_healthy": "Integro",
+        "status_degraded": "Degradato"
       },
       "update_failed": {
         "subject": "Aggiornamento non riuscito - {app_name}",
@@ -2056,6 +2086,14 @@
       "update_staged": {
         "subject": "Aggiornamento predisposto - {app_name}",
         "body": "AGGIORNAMENTO PREDISPOSTO\n\nDa: {app_name} ({fqdn})\nOrario: {timestamp}\n\nLa versione {version} è predisposta. Un riavvio del servizio la applicherà.\n{app_url}"
+      },
+      "maintenance_entered": {
+        "subject": "Manutenzione avviata - {app_name}",
+        "body": "Il server è entrato in modalità manutenzione.\nMotivo: {reason}\nDa: {since}\nL’endpoint di stato fornisce indicazioni per il ripristino.\n\n{app_url}"
+      },
+      "self_healing_exhausted": {
+        "subject": "Intervento richiesto - {app_name}",
+        "body": "Il ripristino automatico ha raggiunto il numero massimo di tentativi.\nMotivo: {reason}\nTentativi: {attempts}\nDa: {since}\nÈ necessario un riavvio da parte di un operatore.\n\n{app_url}"
       }
     }
   },

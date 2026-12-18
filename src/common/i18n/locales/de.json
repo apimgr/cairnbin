@@ -145,8 +145,21 @@
       "checks": "Komponentenstatus",
       "stats": "Serverstatistiken"
     },
-    "check": {"database": "🗄️ Datenbank","cache": "💾 Cache","disk": "💿 Speicherplatz","scheduler": "⏱️ Scheduler","geoip_country": "🌍 GeoIP-Land","cve_nvd": "🛡️ CVE-Daten","unknown": "Prüfung: {key}"},
-    "check_kind": {"blocklist": "🛡️ Sperrliste: {id}","data": "📄 Daten: {id}","geoip": "🌍 GeoIP: {id}","certificates": "🔐 Zertifikate: {id}"},
+    "check": {
+      "database": "🗄️ Datenbank",
+      "cache": "💾 Cache",
+      "disk": "💿 Speicherplatz",
+      "scheduler": "⏱️ Scheduler",
+      "geoip_country": "🌍 GeoIP-Land",
+      "cve_nvd": "🛡️ CVE-Daten",
+      "unknown": "Prüfung: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ Sperrliste: {id}",
+      "data": "📄 Daten: {id}",
+      "geoip": "🌍 GeoIP: {id}",
+      "certificates": "🔐 Zertifikate: {id}"
+    },
     "feature_active": "Aktiv",
     "overlay_disabled": "Deaktiviert",
     "title": "Systemstatus",
@@ -187,6 +200,8 @@
     "auto_refresh": "Automatische Aktualisierung in {seconds}s",
     "auto_refresh_prefix": "Automatische Aktualisierung in ",
     "auto_refresh_suffix": " s",
+    "pause_refresh": "Pausieren",
+    "resume_refresh": "Fortsetzen",
     "ok": "OK",
     "connected": "Verbunden",
     "disconnected": "Getrennt",
@@ -198,8 +213,17 @@
     "checks": "Prüfungen",
     "component": "Komponente",
     "database": "Datenbank",
-    "database_type": {"sqlite": "SQLite", "libsql": "libSQL", "postgres": "PostgreSQL", "mysql": "MySQL", "mssql": "Microsoft SQL Server"},
-    "database_locality": {"local": "lokal", "remote": "entfernt"},
+    "database_type": {
+      "sqlite": "SQLite",
+      "libsql": "libSQL",
+      "postgres": "PostgreSQL",
+      "mysql": "MySQL",
+      "mssql": "Microsoft SQL Server"
+    },
+    "database_locality": {
+      "local": "lokal",
+      "remote": "entfernt"
+    },
     "disk": "Festplatte",
     "error": "Fehler",
     "geoip": "GeoIP",
@@ -211,7 +235,12 @@
     "tor_hidden": "Tor Hidden Service",
     "configuration": "Konfiguration",
     "degraded_reasons_title": "Gründe für den beeinträchtigten Status",
-    "degraded_reasons": {"server_token_invalid": "Ungültiges Betreiber-Token","secrets_unreadable": "Secrets-Datei konnte nicht gelesen werden","config_conflict": "Widersprüchliche alte Konfigurationsschlüssel","config_migration_failed": "Alter Konfigurationswert konnte nicht migriert werden"}
+    "degraded_reasons": {
+      "server_token_invalid": "Ungültiges Betreiber-Token",
+      "secrets_unreadable": "Secrets-Datei konnte nicht gelesen werden",
+      "config_conflict": "Widersprüchliche alte Konfigurationsschlüssel",
+      "config_migration_failed": "Alter Konfigurationswert konnte nicht migriert werden"
+    }
   },
   "status_values": {
     "online": "Online",
@@ -1191,7 +1220,7 @@
       "reexec_manual_restart": "Update angewendet — bitte {binary} manuell neu starten",
       "help_tagline": "{binary} {version} - CLI für cairnbin",
       "help_head_usage": "Verwendung:",
-      "help_usage_line": "{binary} [--server URL] [--output FORMAT] <Befehl> [Optionen] [Argumente]",
+      "help_usage_line": "{binary} [--server URL] [--format FORMAT] <Befehl> [Optionen] [Argumente]",
       "help_head_commands": "Befehle:",
       "help_cmd_create": "Paste aus Standardeingabe oder Datei erstellen; gibt URL und Lösch-Token aus",
       "help_cmd_get": "Rohinhalt eines Pastes abrufen und ausgeben",
@@ -1239,13 +1268,11 @@
       "help_flag_server_default": "Basis-URL des Servers (Standard: {site})",
       "help_flag_token": "API token (CAIRNBIN_TOKEN or TOKEN)",
       "help_flag_token_file": "API-Token aus einer Datei lesen",
-      "help_flag_json": "Maschinenlesbare JSON-Ausgabe (Alias für --output json)",
-      "help_flag_output": "Ausgabeformat: json, table, plain (Standard: plain)",
+      "help_flag_format": "Ausgabeformat: json, table, plain (Standard: table)",
       "help_flag_color": "Farbausgabe: auto, on, off (Standard: auto; beachtet NO_COLOR)",
       "help_flag_lang": "Ausgabesprache (Standard: automatisch aus LANG)",
       "help_flag_config": "Name oder Pfad des Konfigurationsprofils (Standard: cli.yml)",
       "help_flag_debug": "Debug-Ausgabe aktivieren",
-      "help_flag_verbose": "Zusätzliche Anfragediagnosen anzeigen",
       "help_flag_update": "CLI-Updates prüfen oder anwenden",
       "help_flag_version": "Version ausgeben",
       "help_flag_shell_completions": "Shell-Vervollständigung ausgeben",
@@ -1396,7 +1423,6 @@
     "base_url": "URL-Pfadpräfix",
     "daemon": "Als Daemon ausführen (vom Terminal getrennt)",
     "debug": "Debug-Modus aktivieren",
-    "optional_i2p": "I2P-Eepsite (in Containern standardmäßig aktiviert; mit --i2p=false deaktivieren)",
     "color": "Farbausgabe",
     "language": "Ausgabesprache",
     "service_cmd": "Dienstverwaltung",
@@ -2038,7 +2064,11 @@
       },
       "maintenance_recovered": {
         "subject": "Wartung beendet - {app_name}",
-        "body": "Der Dienst wurde aus dem Wartungsmodus wiederhergestellt.\nUrsache: {cause}\nDauer: {duration}\nWiederhergestellt um: {recovered_at}\nStatus: {status}\n\n{app_url}"
+        "body": "Der Server hat den Wartungsmodus verlassen.\nUrsache: {cause}\nWiederhergestellt am: {recovered_at}\nStatus: {status}\n\n{app_url}",
+        "cause_self_healing": "Automatische Wiederherstellung",
+        "cause_operator_restart": "Neustart durch Betreiber",
+        "status_healthy": "Gesund",
+        "status_degraded": "Beeinträchtigt"
       },
       "update_failed": {
         "subject": "Update fehlgeschlagen - {app_name}",
@@ -2047,6 +2077,14 @@
       "update_staged": {
         "subject": "Update bereitgestellt - {app_name}",
         "body": "UPDATE BEREITGESTELLT\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nVersion {version} wurde bereitgestellt. Ein Neustart des Dienstes wendet sie an.\n{app_url}"
+      },
+      "maintenance_entered": {
+        "subject": "Wartung begonnen - {app_name}",
+        "body": "Der Server hat den Wartungsmodus aktiviert.\nGrund: {reason}\nSeit: {since}\nDer Gesundheitsendpunkt enthält Hinweise zur Wiederherstellung.\n\n{app_url}"
+      },
+      "self_healing_exhausted": {
+        "subject": "Eingreifen erforderlich - {app_name}",
+        "body": "Die automatische Wiederherstellung hat die maximale Anzahl an Versuchen erreicht.\nGrund: {reason}\nVersuche: {attempts}\nSeit: {since}\nEin Neustart durch einen Betreiber ist erforderlich.\n\n{app_url}"
       }
     }
   },

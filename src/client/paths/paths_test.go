@@ -17,9 +17,9 @@ func TestPrescanConfigFlag(t *testing.T) {
 	}{
 		{"space form", []string{"--config", "dev", "list"}, "dev"},
 		{"equals form", []string{"--config=dev", "list"}, "dev"},
-		{"absent", []string{"list", "--json"}, ""},
+		{"absent", []string{"list", "--format", "json"}, ""},
 		{"trailing without value", []string{"--config"}, ""},
-		{"after other flags", []string{"--json", "--config", "prod"}, "prod"},
+		{"after other flags", []string{"--format", "json", "--config", "prod"}, "prod"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,15 +100,20 @@ func TestResolvedFallback(t *testing.T) {
 	}
 }
 
-// TestConfigFile_WithEnvOverride verifies CLI_CONFIG env var takes priority.
-func TestConfigFile_WithEnvOverride(t *testing.T) {
+// TestConfigFile_IgnoresCLIConfigEnv verifies configuration uses the platform
+// path and does not accept an undocumented environment override.
+func TestConfigFile_IgnoresCLIConfigEnv(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		t.Skip("XDG_CONFIG_HOME applies to Linux/Unix")
+	}
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "my-cli.yml")
-	t.Setenv("CLI_CONFIG", cfgPath)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("CLI_CONFIG", filepath.Join(dir, "my-cli.yml"))
 
 	got := ConfigFile()
-	if got != cfgPath {
-		t.Errorf("ConfigFile() = %q; want %q", got, cfgPath)
+	want := filepath.Join(dir, internalOrg, internalName, "cli.yml")
+	if got != want {
+		t.Errorf("ConfigFile() = %q; want platform path %q", got, want)
 	}
 }
 
@@ -118,7 +123,7 @@ func TestConfigFile_DefaultContainsInternalName(t *testing.T) {
 	t.Setenv("CLI_CONFIG", "")
 	got := ConfigFile()
 	if got == "" {
-		t.Error("ConfigFile() returned empty string without CLI_CONFIG")
+		t.Error("ConfigFile() returned an empty path")
 	}
 	if !strings.Contains(got, internalName) {
 		t.Errorf("default config path %q should contain %q", got, internalName)
@@ -132,7 +137,6 @@ func TestConfigFile_XDGConfigHome(t *testing.T) {
 		t.Skip("XDG_CONFIG_HOME only applies to Linux/Unix")
 	}
 	dir := t.TempDir()
-	t.Setenv("CLI_CONFIG", "")
 	t.Setenv("XDG_CONFIG_HOME", dir)
 
 	got := ConfigFile()
@@ -163,7 +167,6 @@ func TestConfigFile_LinuxWithoutXDG(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux-only test")
 	}
-	t.Setenv("CLI_CONFIG", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 
 	got := ConfigFile()

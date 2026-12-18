@@ -73,12 +73,24 @@ pipeline {
                     env.BUILD_DATE = sh(script: "date -u -d @${env.BUILD_EPOCH} +\"%Y-%m-%dT%H:%M:%SZ\"", returnStdout: true).trim()
                     // OFFICIAL_SITE (optional): site.txt wins; otherwise use Jenkins credentials or leave empty
                     // Never guess or assume - must be explicitly defined by user
-                    env.OFFICIAL_SITE = sh(script: '[ -f site.txt ] && cat site.txt || echo "${OFFICIAL_SITE:-}"', returnStdout: true).trim()
+                    env.OFFICIAL_SITE = sh(script: 'bash scripts/validate-official-site.sh', returnStdout: true).trim()
                     env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
                 }
                 sh 'mkdir -p ${BINDIR} ${RELDIR}'
                 echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
+            }
+        }
+
+        stage('API snapshot drift') {
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    docker run --rm --tmpfs /tmp:rw,nosuid,nodev \
+                        -v "$WORKSPACE:/app" -w /app \
+                        -e PROJECT_TMP_DIR=/tmp/apimgr/cairnbin \
+                        casjaysdev/go:latest bash scripts/check-api-snapshots.sh
+                '''
             }
         }
 
@@ -399,7 +411,7 @@ pipeline {
                         -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
                         -w /app \
                         casjaysdev/go:latest \
-                        go test -v -cover ./...
+                        go test -p 1 -v -cover ./...
                 '''
             }
         }
@@ -414,7 +426,7 @@ pipeline {
                             def scanArgs = timerBuild
                                 ? 'git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail'
                                 : 'git file://. --since-commit HEAD~1 --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail'
-                            sh "docker run --rm -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog:latest ${scanArgs}"
+                            sh "docker run --rm -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452 ${scanArgs}"
                         }
                     }
                 }
@@ -424,6 +436,8 @@ pipeline {
                         sh '''
                             bad=$(grep -RnE '^[[:space:]]*uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true)
                             if [ -n "$bad" ]; then echo "Unpinned workflow actions found:"; echo "$bad"; exit 1; fi
+                            bad=$(grep -nE 'docker run.*(trufflesecurity/trufflehog|aquasec/trivy|release-cli)' Jenkinsfile | grep -v 'grep -nE' | grep -vE '@sha256:[0-9a-f]{64}' || true)
+                            if [ -n "$bad" ]; then echo "Unpinned Jenkins images found:"; echo "$bad"; exit 1; fi
                         '''
                     }
                 }
@@ -447,7 +461,7 @@ pipeline {
                     steps {
                         sh '''
                             docker build -t local/scan-target:ci -f docker/Dockerfile .
-                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
+                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
                         '''
                     }
                     post {

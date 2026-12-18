@@ -22,8 +22,21 @@ env:
   IMAGE_NAME: ${{ forgejo.repository }}
 
 jobs:
-  build-standard:
+  api-snapshot-check:
     runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check API snapshot drift
+        run: bash scripts/check-api-snapshots.sh
+
+  build-standard:
+    needs: api-snapshot-check
+    runs-on: ubuntu-26.04
+    env:
+      OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
     if: forgejo.event_name != 'schedule'
     permissions:
       contents: read
@@ -73,6 +86,8 @@ jobs:
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $FORGEJO_ENV
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
+          SITE="$(bash scripts/validate-official-site.sh)"
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$FORGEJO_ENV"
 
       - name: Determine tags (standard)
         id: tags
@@ -108,6 +123,7 @@ jobs:
             BUILD_DATE=${{ env.BUILD_DATE }}
             BUILD_EPOCH=${{ env.BUILD_EPOCH }}
             COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
           labels: |
             org.opencontainers.image.vendor=apimgr
             org.opencontainers.image.authors=apimgr
@@ -149,7 +165,10 @@ jobs:
           sh tests/image_check.sh "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
 
   build-devel:
+    needs: api-snapshot-check
     runs-on: ubuntu-26.04
+    env:
+      OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
     if: (forgejo.event_name == 'schedule' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'push') && forgejo.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -185,6 +204,8 @@ jobs:
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $FORGEJO_ENV
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
+          SITE="$(bash scripts/validate-official-site.sh)"
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$FORGEJO_ENV"
 
       - name: Build and push (devel)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -199,6 +220,7 @@ jobs:
             BUILD_DATE=${{ env.BUILD_DATE }}
             BUILD_EPOCH=${{ env.BUILD_EPOCH }}
             COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
           labels: |
             org.opencontainers.image.vendor=apimgr
             org.opencontainers.image.authors=apimgr

@@ -6,6 +6,8 @@ import "strings"
 type Route struct {
 	Method      string
 	Path        string
+	OperationID string
+	GraphQLExclude string
 	Tag         string
 	Summary     string
 	Description string
@@ -47,6 +49,7 @@ func Routes(apiVersion string) []Route {
 
 	pasteSchema := map[string]interface{}{
 		"type": "object",
+		"required": []string{"id", "title", "content", "language", "is_link", "is_public", "created_at", "burn_after_read", "view_count"},
 		"properties": map[string]interface{}{
 			"id":              map[string]interface{}{"type": "string", "example": "AbCdEfGh"},
 			"title":           map[string]interface{}{"type": "string", "example": "My Paste"},
@@ -61,16 +64,25 @@ func Routes(apiVersion string) []Route {
 		},
 	}
 
-	pasteListSchema := map[string]interface{}{
-		"type": "object",
+	pasteListItemSchema := map[string]interface{}{
+		"type": "object", "required": []string{"id", "title", "language", "views", "burn_after", "created_at"},
 		"properties": map[string]interface{}{
-			"pastes": map[string]interface{}{
-				"type":  "array",
-				"items": pasteSchema,
-			},
-			"total": map[string]interface{}{"type": "integer", "example": 100},
-			"page":  map[string]interface{}{"type": "integer", "example": 1},
-			"limit": map[string]interface{}{"type": "integer", "example": 20},
+			"id": map[string]interface{}{"type": "string"}, "title": map[string]interface{}{"type": "string"},
+			"language": map[string]interface{}{"type": "string"}, "content_type": map[string]interface{}{"type": "string"},
+			"views": map[string]interface{}{"type": "integer"}, "burn_after": map[string]interface{}{"type": "integer"},
+			"expires_at": map[string]interface{}{"type": "string", "format": "date-time", "nullable": true},
+			"created_at": map[string]interface{}{"type": "string", "format": "date-time"},
+		},
+	}
+	pasteListSchema := map[string]interface{}{
+		"type": "object", "required": []string{"ok", "data", "pagination"},
+		"properties": map[string]interface{}{
+			"ok": map[string]interface{}{"type": "boolean"},
+			"data": map[string]interface{}{"type": "array", "items": pasteListItemSchema},
+			"pagination": map[string]interface{}{"type": "object", "required": []string{"page", "limit", "total", "pages"}, "properties": map[string]interface{}{
+				"page": map[string]interface{}{"type": "integer"}, "limit": map[string]interface{}{"type": "integer"},
+				"total": map[string]interface{}{"type": "integer"}, "pages": map[string]interface{}{"type": "integer"},
+			}},
 		},
 	}
 
@@ -101,10 +113,14 @@ func Routes(apiVersion string) []Route {
 			"ok": map[string]interface{}{"type": "boolean", "enum": []bool{true}},
 			"data": map[string]interface{}{
 				"type":     "object",
-				"required": []string{"title", "description", "sections"},
+				"required": []string{"title", "description", "actions", "stats", "sections"},
 				"properties": map[string]interface{}{
 					"title":       map[string]interface{}{"type": "string"},
 					"description": map[string]interface{}{"type": "string"},
+					"badge": map[string]interface{}{"type": "object", "nullable": true, "properties": map[string]interface{}{"label": map[string]interface{}{"type": "string"}, "status": map[string]interface{}{"type": "string"}}},
+					"lead_component": map[string]interface{}{"type": "string", "nullable": true},
+					"actions": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object", "required": []string{"id", "label", "url", "primary"}, "properties": map[string]interface{}{"id": map[string]interface{}{"type": "string"}, "label": map[string]interface{}{"type": "string"}, "url": map[string]interface{}{"type": "string", "format": "uri-reference"}, "primary": map[string]interface{}{"type": "boolean"}}}},
+					"stats": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object", "required": []string{"id", "label", "value"}, "properties": map[string]interface{}{"id": map[string]interface{}{"type": "string"}, "label": map[string]interface{}{"type": "string"}, "value": map[string]interface{}{"type": "string"}}}},
 					"sections": map[string]interface{}{
 						"type": "array",
 						"items": map[string]interface{}{
@@ -118,11 +134,11 @@ func Routes(apiVersion string) []Route {
 									"type": "array",
 									"items": map[string]interface{}{
 										"type":     "object",
-										"required": []string{"id", "label", "url", "description"},
+								"required": []string{"id", "label", "description"},
 										"properties": map[string]interface{}{
 											"id":          map[string]interface{}{"type": "string"},
 											"label":       map[string]interface{}{"type": "string"},
-											"url":         map[string]interface{}{"type": "string", "format": "uri-reference"},
+											"url":         map[string]interface{}{"type": "string", "format": "uri-reference", "nullable": true},
 											"description": map[string]interface{}{"type": "string"},
 										},
 									},
@@ -135,10 +151,55 @@ func Routes(apiVersion string) []Route {
 		},
 	}
 
+	stringMap := map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "string"}}
+	apiInfoSchema := map[string]interface{}{
+		"type": "object", "required": []string{"ok", "data"},
+		"properties": map[string]interface{}{
+			"ok": map[string]interface{}{"type": "boolean"},
+			"data": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+				"name": map[string]interface{}{"type": "string"}, "version": map[string]interface{}{"type": "string"},
+				"endpoints": map[string]interface{}{"type": "object", "additionalProperties": stringMap}, "examples": stringMap,
+			}},
+		},
+	}
+	autodiscoverSchema := map[string]interface{}{
+		"type": "object", "required": []string{"ok", "data"},
+		"properties": map[string]interface{}{
+			"ok": map[string]interface{}{"type": "boolean"},
+			"data": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+				"name": map[string]interface{}{"type": "string"}, "version": map[string]interface{}{"type": "string"},
+				"api": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"current_version": map[string]interface{}{"type": "string"}}},
+				"urls": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"cli_versions": map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"version": map[string]interface{}{"type": "string"}, "sha256": map[string]interface{}{"type": "string"}}}},
+				"cli_min_version": map[string]interface{}{"type": "string"}, "onion": map[string]interface{}{"type": "string"}, "i2p": map[string]interface{}{"type": "string"},
+			}},
+		},
+	}
+	healthChecksSchema := map[string]interface{}{"type": "object", "x-graphql-health-checks": true, "additionalProperties": map[string]interface{}{"type": "string"}}
+	healthStatsSchema := map[string]interface{}{"type": "object", "x-graphql-health-stats": true, "additionalProperties": map[string]interface{}{"type": "integer", "format": "int64"}}
+	healthSchema := map[string]interface{}{"type": "object", "required": []string{"project", "status", "version", "go_version", "build", "uptime", "mode", "db_type", "db_locality", "timestamp", "features", "checks", "stats"}, "properties": map[string]interface{}{
+		"project": map[string]interface{}{"type": "object", "required": []string{"name", "tagline", "description"}, "properties": map[string]interface{}{"name": map[string]interface{}{"type": "string"}, "tagline": map[string]interface{}{"type": "string"}, "description": map[string]interface{}{"type": "string"}}},
+		"status": map[string]interface{}{"type": "string"}, "degraded_reasons": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}}, "pending_restart": map[string]interface{}{"type": "boolean"}, "restart_reason": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"version": map[string]interface{}{"type": "string"}, "go_version": map[string]interface{}{"type": "string"}, "build": map[string]interface{}{"type": "object", "required": []string{"commit", "date"}, "properties": map[string]interface{}{"commit": map[string]interface{}{"type": "string"}, "date": map[string]interface{}{"type": "string"}}},
+		"uptime": map[string]interface{}{"type": "string"}, "mode": map[string]interface{}{"type": "string"}, "db_type": map[string]interface{}{"type": "string"}, "db_locality": map[string]interface{}{"type": "string"}, "timestamp": map[string]interface{}{"type": "string", "format": "date-time"},
+		"features": map[string]interface{}{"type": "object", "required": []string{"tor", "i2p", "geoip", "cache"}, "properties": map[string]interface{}{
+			"tor": map[string]interface{}{"type": "object", "required": []string{"enabled", "running", "state", "status", "hostname"}, "properties": map[string]interface{}{"enabled": map[string]interface{}{"type": "boolean"}, "running": map[string]interface{}{"type": "boolean"}, "state": map[string]interface{}{"type": "string"}, "status": map[string]interface{}{"type": "string"}, "hostname": map[string]interface{}{"type": "string"}}},
+			"i2p": map[string]interface{}{"type": "object", "required": []string{"enabled", "running", "state", "status", "hostname", "provider"}, "properties": map[string]interface{}{"enabled": map[string]interface{}{"type": "boolean"}, "running": map[string]interface{}{"type": "boolean"}, "state": map[string]interface{}{"type": "string"}, "status": map[string]interface{}{"type": "string"}, "hostname": map[string]interface{}{"type": "string"}, "provider": map[string]interface{}{"type": "string"}}},
+			"geoip": map[string]interface{}{"type": "string"}, "cache": map[string]interface{}{"type": "object", "required": []string{"fallback"}, "properties": map[string]interface{}{"fallback": map[string]interface{}{"type": "boolean"}}},
+			"database": map[string]interface{}{"type": "object", "required": []string{"fallback"}, "properties": map[string]interface{}{"fallback": map[string]interface{}{"type": "boolean"}}},
+		}},
+		"checks": healthChecksSchema, "stats": healthStatsSchema,
+		"maintenance": map[string]interface{}{"type": "object", "required": []string{"reason", "message", "since", "self_healing"}, "properties": map[string]interface{}{"reason": map[string]interface{}{"type": "string"}, "message": map[string]interface{}{"type": "string"}, "since": map[string]interface{}{"type": "string", "format": "date-time"}, "self_healing": map[string]interface{}{"type": "object", "required": []string{"enabled", "exhausted", "attempts"}, "properties": map[string]interface{}{"enabled": map[string]interface{}{"type": "boolean"}, "exhausted": map[string]interface{}{"type": "boolean"}, "attempts": map[string]interface{}{"type": "integer"}, "last_attempt": map[string]interface{}{"type": "string", "format": "date-time", "nullable": true}, "next_attempt": map[string]interface{}{"type": "string", "format": "date-time", "nullable": true}}}}},
+	}}
+
 	routes := []Route{
+		{Method: "GET", Path: "/api", OperationID: "getApi", Tag: "server", Summary: "API discovery", Description: "Returns API service metadata and endpoint examples.", Responses: map[int]ResponseSpec{200: {Description: "API discovery information", ContentType: "application/json", Schema: apiInfoSchema}}},
+		{Method: "GET", Path: apiBase, OperationID: "getApiV1", Tag: "server", Summary: "Versioned API discovery", Description: "Returns API service metadata and endpoint examples for this API version.", Responses: map[int]ResponseSpec{200: {Description: "Versioned API discovery information", ContentType: "application/json", Schema: apiInfoSchema}}},
+		{Method: "GET", Path: "/api/autodiscover", OperationID: "getAutodiscover", Tag: "server", Summary: "Client discovery", Description: "Returns service URLs, optional overlay addresses, and client update metadata.", Responses: map[int]ResponseSpec{200: {Description: "Client discovery information", ContentType: "application/json", Schema: autodiscoverSchema}}},
 		{
 			Method:      "GET",
 			Path:        apiBase + "/homepage",
+			OperationID: "getHomepage",
 			Tag:         "server",
 			Summary:     "Homepage data",
 			Description: "Returns the validated homepage content rendered by the HTML homepage.",
@@ -149,6 +210,7 @@ func Routes(apiVersion string) []Route {
 		{
 			Method:      "GET",
 			Path:        apiBase + "/pastes",
+			OperationID: "listPastes",
 			Tag:         "pastes",
 			Summary:     "List public pastes",
 			Description: "Returns recent public pastes by default. Use scope=owned with a valid owner Bearer token to list all of that owner's non-expired pastes, including unlisted pastes.",
@@ -156,6 +218,10 @@ func Routes(apiVersion string) []Route {
 				{Name: "page", In: "query", Required: false, Description: "Page number (default 1)", Schema: map[string]interface{}{"type": "integer", "default": 1}},
 				{Name: "limit", In: "query", Required: false, Description: "Items per page (1–250, default 250)", Schema: map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 250, "default": 250}},
 				{Name: "scope", In: "query", Required: false, Description: "public (default) or owned; owned requires an owner Bearer token", Schema: map[string]interface{}{"type": "string", "enum": []string{"public", "owned"}, "default": "public"}},
+				{Name: "search", In: "query", Required: false, Description: "Search paste content and metadata", Schema: map[string]interface{}{"type": "string"}},
+				{Name: "type", In: "query", Required: false, Description: "Filter by content type", Schema: map[string]interface{}{"type": "string"}},
+				{Name: "sort", In: "query", Required: false, Description: "Sort field", Schema: map[string]interface{}{"type": "string"}},
+				{Name: "order", In: "query", Required: false, Description: "Sort direction", Schema: map[string]interface{}{"type": "string"}},
 			},
 			Responses: map[int]ResponseSpec{
 				200: {Description: "OK", ContentType: "application/json", Schema: pasteListSchema},
@@ -185,6 +251,7 @@ func Routes(apiVersion string) []Route {
 		{
 			Method:      "GET",
 			Path:        apiBase + "/pastes/{id}",
+			OperationID: "getPaste",
 			Tag:         "pastes",
 			Summary:     "Get paste",
 			Description: "Returns paste metadata and content by ID. If the paste is a link (is_link=true), responds with a 302 redirect to the target URL instead of a JSON body — use the /raw endpoint to retrieve the target URL as text without redirecting.",
@@ -215,6 +282,7 @@ func Routes(apiVersion string) []Route {
 		{
 			Method:      "GET",
 			Path:        apiBase + "/pastes/{id}/raw",
+			OperationID: "getPasteRaw",
 			Tag:         "pastes",
 			Summary:     "Get raw paste content",
 			Description: "Returns the raw paste text as plain text. For links (is_link=true), returns the target URL as plain text without redirecting.",
@@ -229,6 +297,7 @@ func Routes(apiVersion string) []Route {
 		{
 			Method:      "GET",
 			Path:        apiBase + "/server/healthz",
+			OperationID: "getHealth",
 			Tag:         "server",
 			Summary:     "Health check",
 			Description: "Returns server health status and basic metrics.",
@@ -236,20 +305,14 @@ func Routes(apiVersion string) []Route {
 				200: {
 					Description: "OK",
 					ContentType: "application/json",
-					Schema: map[string]interface{}{
-						"type": "object",
-						"properties": map[string]interface{}{
-							"status":  map[string]interface{}{"type": "string", "example": "ok"},
-							"version": map[string]interface{}{"type": "string"},
-							"uptime":  map[string]interface{}{"type": "string"},
-						},
-					},
+					Schema: healthSchema,
 				},
 			},
 		},
 		{
 			Method:      "GET",
 			Path:        apiBase + "/server/healthz.txt",
+			GraphQLExclude: "Health response uses the single health field",
 			Tag:         "server",
 			Summary:     "Health check as plain text",
 			Description: "Returns the server health document as flat key: value lines.",
@@ -260,6 +323,7 @@ func Routes(apiVersion string) []Route {
 		{
 			Method:      "GET",
 			Path:        apiBase + "/server/version",
+			OperationID: "getServerVersion",
 			Tag:         "server",
 			Summary:     "Version info",
 			Description: "Returns the server version, commit ID, and build date.",
@@ -270,9 +334,9 @@ func Routes(apiVersion string) []Route {
 					Schema: map[string]interface{}{
 						"type": "object",
 						"properties": map[string]interface{}{
-							"version":    map[string]interface{}{"type": "string"},
-							"commit":     map[string]interface{}{"type": "string"},
-							"build_date": map[string]interface{}{"type": "string"},
+							"version": map[string]interface{}{"type": "string"},
+							"go_version": map[string]interface{}{"type": "string"},
+							"build": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"commit": map[string]interface{}{"type": "string"}, "date": map[string]interface{}{"type": "string"}}},
 						},
 					},
 				},
@@ -281,6 +345,8 @@ func Routes(apiVersion string) []Route {
 		{
 			Method:      "GET",
 			Path:        apiBase + "/server/swagger",
+			OperationID: "getServerSwagger",
+			GraphQLExclude: "Document",
 			Tag:         "server",
 			Summary:     "OpenAPI specification",
 			Description: "Returns the OpenAPI 3.0.3 JSON specification for this API.",
@@ -668,6 +734,12 @@ func Routes(apiVersion string) []Route {
 	return canonicalRoutes
 }
 
+// LocalizedRoutes returns route metadata with translated summaries,
+// descriptions, parameters, and response schemas.
+func LocalizedRoutes(apiVersion, lang string) []Route {
+	return localizeRoutes(Routes(apiVersion), lang)
+}
+
 func projectRouteAnnotations(apiVersion string) []Route {
 	apiBase := "/api/" + apiVersion
 	definitions := []struct {
@@ -773,6 +845,15 @@ func projectRouteAnnotations(apiVersion string) []Route {
 				})
 			}
 		}
+		if definition.method == "GET" {
+			if schema := projectReadSchema(definition.path, apiBase); schema != nil {
+				route.Responses[200] = ResponseSpec{
+					Description: "Successful response",
+					ContentType: "application/json",
+					Schema:      schema,
+				}
+			}
+		}
 		if definition.path == apiBase+"/server/preferences/tokens/primary" {
 			switch definition.method {
 			case "POST":
@@ -821,6 +902,84 @@ func projectRouteAnnotations(apiVersion string) []Route {
 		routes = append(routes, route)
 	}
 	return routes
+}
+
+func projectReadSchema(path, apiBase string) map[string]interface{} {
+	stringType := func() map[string]interface{} { return map[string]interface{}{"type": "string"} }
+	booleanType := func() map[string]interface{} { return map[string]interface{}{"type": "boolean"} }
+	stringArray := func() map[string]interface{} {
+		return map[string]interface{}{"type": "array", "items": stringType()}
+	}
+	object := func(required []string, properties map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{"type": "object", "required": required, "properties": properties}
+	}
+	array := func(item map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{"type": "array", "items": item}
+	}
+	var data map[string]interface{}
+	switch path {
+	case apiBase + "/server/about":
+		data = object([]string{"title", "content", "format"}, map[string]interface{}{
+			"title": stringType(), "content": stringType(), "format": stringType(),
+		})
+	case apiBase + "/server/dpo":
+		data = object([]string{"name", "email", "privacy_url"}, map[string]interface{}{
+			"name": stringType(), "email": stringType(), "privacy_url": stringType(),
+		})
+	case apiBase + "/server/help":
+		data = object([]string{"title", "content", "format", "url", "pages", "docs"}, map[string]interface{}{
+			"title": stringType(), "content": stringType(), "format": stringType(), "url": stringType(),
+			"pages": array(object([]string{"title", "path"}, map[string]interface{}{"title": stringType(), "path": stringType()})),
+			"docs": object([]string{"swagger", "graphql"}, map[string]interface{}{"swagger": stringType(), "graphql": stringType()}),
+		})
+	case apiBase + "/server/help/mcp":
+		data = object([]string{"enabled", "url", "aliases", "auth", "tools", "project"}, map[string]interface{}{
+			"enabled": booleanType(), "url": stringType(), "aliases": stringArray(),
+			"auth": object([]string{"scheme"}, map[string]interface{}{"scheme": stringType()}),
+			"tools": array(object([]string{"name", "description"}, map[string]interface{}{"name": stringType(), "description": stringType()})),
+			"project": stringType(),
+		})
+	case apiBase + "/server/privacy":
+		data = object([]string{"data_sold", "stored_on_server", "retention", "export_available", "deletion_available", "analytics", "third_parties", "url"}, map[string]interface{}{
+			"data_sold": booleanType(), "stored_on_server": booleanType(), "retention": stringType(),
+			"export_available": booleanType(), "deletion_available": booleanType(), "analytics": booleanType(),
+			"third_parties": array(object([]string{"name", "purpose", "data_sent", "policy_url"}, map[string]interface{}{
+				"name": stringType(), "purpose": stringType(), "data_sent": stringType(), "policy_url": stringType(),
+			})),
+			"url": stringType(),
+		})
+	case apiBase + "/server/security":
+		data = object([]string{"contacts", "expires", "pgp", "policy_url", "thanks_url"}, map[string]interface{}{
+			"contacts": array(object([]string{"type", "value"}, map[string]interface{}{"type": stringType(), "value": stringType()})),
+			"expires": stringType(),
+			"pgp": object([]string{"available"}, map[string]interface{}{
+				"available": booleanType(), "url": stringType(), "fingerprint": stringType(),
+			}),
+			"policy_url": stringType(), "thanks_url": stringType(), "report_url": stringType(),
+		})
+	case apiBase + "/server/security/policy":
+		data = object([]string{"policy"}, map[string]interface{}{"policy": stringType()})
+	case apiBase + "/server/security/thanks":
+		data = object([]string{"entries"}, map[string]interface{}{
+			"entries": array(object([]string{"credit", "date", "severity"}, map[string]interface{}{
+				"credit": stringType(), "date": stringType(), "severity": stringType(),
+			})),
+		})
+	case apiBase + "/server/terms":
+		data = object([]string{"title", "content", "format", "url"}, map[string]interface{}{
+			"title": stringType(), "content": stringType(), "format": stringType(), "url": stringType(),
+		})
+	default:
+		return nil
+	}
+	return map[string]interface{}{
+		"type":     "object",
+		"required": []string{"ok", "data"},
+		"properties": map[string]interface{}{
+			"ok":   booleanType(),
+			"data": data,
+		},
+	}
 }
 
 func mergeRouteAnnotations(existing, generated []Route) []Route {

@@ -546,6 +546,28 @@ func TestExpiryDateUsesFollowingUTCmidnight(t *testing.T) {
 	}
 }
 
+func TestTokenViewCookieSurvivesCookieKeyRotationGrace(t *testing.T) {
+	s, _ := ownerTokenTestServer(t)
+	cookie, _, _, err := s.createTokenViewCookie("primary")
+	if err != nil {
+		t.Fatalf("create token view cookie: %v", err)
+	}
+	rotator, ok := s.db.(interface {
+		RotateCookieSigningKeyIfDue(time.Time, time.Duration, time.Duration) (bool, error)
+	})
+	if !ok {
+		t.Fatal("database does not support cookie key rotation")
+	}
+	now := time.Now().UTC()
+	rotated, err := rotator.RotateCookieSigningKeyIfDue(now, -time.Hour, 7*24*time.Hour)
+	if err != nil || !rotated {
+		t.Fatalf("rotate cookie signing key: rotated=%t err=%v", rotated, err)
+	}
+	if _, _, _, ok := s.verifyTokenViewCookie(cookie); !ok {
+		t.Fatal("token view cookie signed by the previous key was rejected during grace")
+	}
+}
+
 func TestOwnerTokenRevealRespectsBaseURLPrefix(t *testing.T) {
 	s, primary := ownerTokenTestServer(t)
 	s.cfg.Server.BaseURL = "/mounted"

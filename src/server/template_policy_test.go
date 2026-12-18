@@ -52,21 +52,80 @@ func TestTemplatesHaveNoInlineScriptOrStyle(t *testing.T) {
 }
 
 // TestJSHasNoBlockingDialogs forbids alert(), confirm() and prompt() in the
-// single frontend script (PART 16: use native <dialog> and toasts).
+// frontend scripts (PART 16: use native <dialog> and toasts).
 func TestJSHasNoBlockingDialogs(t *testing.T) {
-	data, err := os.ReadFile("static/js/app.js")
-	if err != nil {
-		t.Fatalf("read app.js: %v", err)
+	files := []string{"static/js/app.js", "static/js/pages/healthz.js"}
+	for _, file := range files {
+		data, err := staticFS.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read embedded JavaScript file %s: %v", file, err)
+		}
+		blocking := regexp.MustCompile(`(^|[^.\w])(alert|confirm|prompt)\(`)
+		for i, line := range strings.Split(string(data), "\n") {
+			trim := strings.TrimSpace(line)
+			if strings.HasPrefix(trim, "//") || strings.HasPrefix(trim, "*") {
+				continue
+			}
+			if blocking.MatchString(line) {
+				t.Errorf("%s:%d: blocking dialog call: %s", file, i+1, trim)
+			}
+		}
 	}
-	blocking := regexp.MustCompile(`(^|[^.\w])(alert|confirm|prompt)\(`)
-	for i, line := range strings.Split(string(data), "\n") {
+}
+
+func TestHealthPageScopedJavaScriptContract(t *testing.T) {
+	const scriptPath = "static/js/pages/healthz.js"
+	script, err := staticFS.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("read embedded scoped script: %v", err)
+	}
+	app, err := staticFS.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	if strings.Contains(string(app), "initHealthRefresh") || strings.Contains(string(app), "data-js-health-refresh") {
+		t.Error("health-page refresh behavior must not be in the global app.js")
+	}
+	if !strings.Contains(string(script), "data-js-health-refresh") || !strings.Contains(string(script), "prefers-reduced-motion: reduce") {
+		t.Error("healthz.js must initialize only its health-page marker and respect reduced motion")
+	}
+	nonCommentLines := 0
+	for _, line := range strings.Split(string(script), "\n") {
 		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, "//") || strings.HasPrefix(trim, "*") {
-			continue
+		if trim != "" && !strings.HasPrefix(trim, "//") && !strings.HasPrefix(trim, "/*") && !strings.HasPrefix(trim, "*") {
+			nonCommentLines++
 		}
-		if blocking.MatchString(line) {
-			t.Errorf("app.js:%d: blocking dialog call: %s", i+1, trim)
+	}
+	if nonCommentLines > 300 {
+		t.Errorf("%s has %d non-blank, non-comment lines, limit is 300", scriptPath, nonCommentLines)
+	}
+	for _, forbidden := range []string{"innerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "import(", "import "} {
+		if strings.Contains(string(script), forbidden) {
+			t.Errorf("%s contains forbidden JavaScript construct %q", scriptPath, forbidden)
 		}
+	}
+	page, err := templatesFS.ReadFile("template/page/healthz.tmpl")
+	if err != nil {
+		t.Fatalf("read health page template: %v", err)
+	}
+	partials, err := templatesFS.ReadFile("template/partial/scripts.tmpl")
+	if err != nil {
+		t.Fatalf("read shared scripts partial: %v", err)
+	}
+	idea, err := os.ReadFile("../../IDEA.md")
+	if err != nil {
+		t.Fatalf("read IDEA.md JavaScript inventory: %v", err)
+	}
+	if !strings.Contains(string(page), `"pageScripts"`) || !strings.Contains(string(page), `/static/js/pages/healthz.js`) {
+		t.Error("health page template must request healthz.js through pageScripts")
+	}
+	appTag := strings.Index(string(partials), `/static/js/app.js`)
+	pageScriptTag := strings.Index(string(partials), `{{template "pageScripts" .}}`)
+	if appTag < 0 || pageScriptTag < 0 || pageScriptTag < appTag {
+		t.Error("shared scripts partial must emit pageScripts after app.js")
+	}
+	if !strings.Contains(string(idea), "`static/js/pages/healthz.js` | Health page (`/server/healthz`)") {
+		t.Error("IDEA.md must declare healthz.js and the page it serves")
 	}
 }
 
@@ -99,6 +158,26 @@ func TestFrontendValidationAndToastContracts(t *testing.T) {
 	}
 	if strings.Contains(script, "I18N_FALLBACK") || strings.Contains(script, "loadI18nBundle") {
 		t.Error("app.js must use server-rendered, element-local translations")
+	}
+}
+
+func TestPreferencesLanguageSelectorSubmitsItsForm(t *testing.T) {
+	data, err := os.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	if !strings.Contains(string(data), `document.getElementById('pref-language')`) ||
+		!strings.Contains(string(data), `select.form.requestSubmit()`) {
+		t.Error("preferences language selector must submit its form on change")
+	}
+	template, err := os.ReadFile("template/page/preferences.tmpl")
+	if err != nil {
+		t.Fatalf("read preferences template: %v", err)
+	}
+	markup := string(template)
+	if !strings.Contains(markup, `id="pref-language" name="lang"`) ||
+		!strings.Contains(markup, `type="submit" class="btn btn-primary"`) {
+		t.Error("preferences language selector must keep its no-JavaScript submit button")
 	}
 }
 

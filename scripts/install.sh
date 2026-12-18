@@ -27,14 +27,12 @@ URL="https://github.com/${REPO}/releases/download/${VERSION}/${BINARY}-${PLATFOR
 
 echo "Installing ${BINARY} ${VERSION} for ${PLATFORM}..."
 
-# mktemp: predictable shared paths like /tmp/cairnbin are a symlink/hijack
-# target when this script runs as root (pass 1 security). The mkdir -p is
-# required, not decorative: mktemp creates the final file but NOT the
-# intervening directory, so without it a fresh machine fails with
-# "No such file or directory" before anything is downloaded. This is the
-# project's documented temp-dir convention (AI.md 32750-32751).
-mkdir -p "${TMPDIR:-/tmp}/apimgr"
-TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/apimgr/cairnbin-XXXXXX")"
+# Keep the download in the project's stable temp root; mktemp creates the
+# file with exclusive permissions and avoids shared predictable filenames.
+INSTALL_TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}/apimgr/cairnbin"
+mkdir -p "${INSTALL_TMP_ROOT}/runs"
+TMP_FILE="$(mktemp "${INSTALL_TMP_ROOT}/runs/cairnbin-XXXXXX")"
+trap 'if [[ -e "${TMP_FILE}" ]]; then rm -- "${TMP_FILE}"; fi' EXIT
 
 curl -q -LSsf "${URL}" -o "${TMP_FILE}"
 chmod +x "${TMP_FILE}"

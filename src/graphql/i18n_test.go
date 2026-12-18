@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestSnapshotSDLIsDeterministicAndLocalizedInEnglish(t *testing.T) {
+	first := SnapshotSDL()
+	second := SnapshotSDL()
+	if string(first) != string(second) {
+		t.Fatal("GraphQL schema snapshot generation is not deterministic")
+	}
+	if !strings.Contains(string(first), "type Query {") || !strings.HasSuffix(string(first), "\n") {
+		t.Fatalf("GraphQL snapshot is incomplete: %q", first)
+	}
+}
+
 func TestLocalizedSchemaSDLUsesRequestedLanguage(t *testing.T) {
 	got := localizedSchemaSDL("es")
 	if !strings.Contains(got, "Una entrada de texto.") || !strings.Contains(got, "Identificador único del texto.") {

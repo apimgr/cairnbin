@@ -100,6 +100,18 @@ func (u *unavailableDB) InsertAuditMirror(timestamp int64, level, category, acti
 	return mirror.InsertAuditMirror(timestamp, level, category, action, actorIP, targetType, targetID, details, success)
 }
 
+func (u *unavailableDB) DeleteAuditMirrorBefore(cutoff time.Time) (int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, err
+	}
+	mirror, ok := db.(interface{ DeleteAuditMirrorBefore(time.Time) (int64, error) })
+	if !ok {
+		return 0, fmt.Errorf("active database does not support audit mirror retention")
+	}
+	return mirror.DeleteAuditMirrorBefore(cutoff)
+}
+
 func (u *unavailableDB) LoadTemporaryIPBlocks(now time.Time) ([]model.IPBlock, error) {
 	db, err := u.reconnect()
 	if err != nil {
@@ -393,6 +405,46 @@ func (u *unavailableDB) EnsureAppSecret(key string) ([]byte, error) {
 	return db.EnsureAppSecret(key)
 }
 
+func (u *unavailableDB) RotateCookieSigningKeyIfDue(now time.Time, age, grace time.Duration) (bool, error) {
+	db, err := u.use()
+	if err != nil {
+		return false, err
+	}
+	rotator, ok := db.(interface {
+		RotateCookieSigningKeyIfDue(time.Time, time.Duration, time.Duration) (bool, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("cookie key rotation is unsupported by the active database")
+	}
+	return rotator.RotateCookieSigningKeyIfDue(now, age, grace)
+}
+
+func (u *unavailableDB) PreviousAppSecret(key string, now time.Time) ([]byte, bool, error) {
+	db, err := u.use()
+	if err != nil {
+		return nil, false, err
+	}
+	provider, ok := db.(interface {
+		PreviousAppSecret(string, time.Time) ([]byte, bool, error)
+	})
+	if !ok {
+		return nil, false, fmt.Errorf("previous app secrets are unsupported by the active database")
+	}
+	return provider.PreviousAppSecret(key, now)
+}
+
+func (u *unavailableDB) DeleteExpiredPreviousAppSecrets(now time.Time) (int64, error) {
+	db, err := u.use()
+	if err != nil {
+		return 0, err
+	}
+	cleaner, ok := db.(interface{ DeleteExpiredPreviousAppSecrets(time.Time) (int64, error) })
+	if !ok {
+		return 0, fmt.Errorf("previous app secret cleanup is unsupported by the active database")
+	}
+	return cleaner.DeleteExpiredPreviousAppSecrets(now)
+}
+
 func (u *unavailableDB) CountPastes() (int64, error) {
 	db, err := u.use()
 	if err != nil {
@@ -531,6 +583,18 @@ func (u *unavailableDB) GetServerState(key string) (string, bool, error) {
 		return "", false, fmt.Errorf("active database does not support persistent server state")
 	}
 	return store.GetServerState(key)
+}
+
+func (u *unavailableDB) SetServerState(key, value string) error {
+	db, err := u.use()
+	if err != nil {
+		return err
+	}
+	store, ok := db.(ServerStateDB)
+	if !ok {
+		return fmt.Errorf("active database does not support persistent server state")
+	}
+	return store.SetServerState(key, value)
 }
 
 func (u *unavailableDB) ListAllAPITokens() ([]*APITokenRecord, error) {

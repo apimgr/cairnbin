@@ -3,12 +3,15 @@
 package svcmgr
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"runtime"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 // isElevated reports whether the current process is running as root (UID 0).
@@ -29,7 +32,7 @@ func escalationTools() []string {
 	case "freebsd", "openbsd", "netbsd", "dragonfly":
 		return []string{"doas", "sudo", "su"}
 	default:
-		return []string{"sudo", "su", "pkexec", "doas"}
+		return []string{"sudo", "doas", "pkexec", "su"}
 	}
 }
 
@@ -64,41 +67,98 @@ func userInPrivilegedGroup() bool {
 // probed non-interactively, so they are treated as available whenever the
 // binary itself is present.
 func canEscalate() bool {
-	for _, tool := range escalationTools() {
-		path, err := exec.LookPath(tool)
-		if err != nil {
-			continue
-		}
-		switch tool {
-		case "sudo":
-			cmd := exec.Command(path, "-n", "true")
-			if cmd.Run() == nil {
-				return true
-			}
-			if userInPrivilegedGroup() {
-				return true
-			}
-		case "su", "osascript":
-			return true
-		case "pkexec", "doas":
-			if userInPrivilegedGroup() {
-				return true
-			}
-		}
+	switch runtime.GOOS {
+	case "linux":
+		return elevationToolPermitted("sudo") || elevationToolPermitted("doas") || elevationToolPermitted("pkexec")
+	case "darwin":
+		return userInPrivilegedGroup() || elevationToolPermitted("osascript")
+	case "freebsd", "openbsd", "netbsd", "dragonfly":
+		return elevationToolPermitted("doas") || elevationToolPermitted("sudo")
 	}
 	return false
+}
+
+func elevationToolPermitted(tool string) bool {
+	path, err := exec.LookPath(tool)
+	if err != nil {
+		return false
+	}
+	switch tool {
+	case "sudo":
+		return exec.Command(path, "-n", "true").Run() == nil || userInPrivilegedGroup()
+	case "doas":
+		return exec.Command(path, "-n", "true").Run() == nil ||
+			exec.Command(path, "-C", "/etc/doas.conf", "true").Run() == nil
+	case "pkexec", "osascript":
+		return graphicalSessionAvailable()
+	case "su":
+		return interactiveTerminalAvailable()
+	default:
+		return false
+	}
+}
+
+func graphicalSessionAvailable() bool {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("launchctl", "print", fmt.Sprintf("gui/%d", os.Getuid())).Run() == nil
+	}
+	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+}
+
+func interactiveTerminalAvailable() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+func elevationResponseAccepted(response, prompt string) bool {
+	response = strings.ToLower(strings.TrimSpace(response))
+	if response == "" {
+		return true
+	}
+	start := strings.Index(prompt, "[")
+	if start < 0 || start+1 >= len(prompt) {
+		return response == "y" || response == "yes"
+	}
+	promptRunes := []rune(prompt[start:])
+	if len(promptRunes) < 2 {
+		return response == "y" || response == "yes"
+	}
+	affirmative := strings.ToLower(string(promptRunes[1]))
+	return response == affirmative || response == "y" || response == "yes"
+}
+
+func confirmElevation(action string) bool {
+	terminal := interactiveTerminalAvailable()
+	graphical := graphicalSessionAvailable()
+	if !terminal {
+		return graphical
+	}
+	prompt := outputText("escalate_prompt")
+	fmt.Println(outputText("requires_privileges", action))
+	fmt.Print(prompt)
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && response == "" {
+		return false
+	}
+	return elevationResponseAccepted(response, prompt)
 }
 
 // execElevated re-executes the current process with elevated privileges using
 // the first available tool from escalationTools() (first available). Returns
 // an error if no escalation tool is available or if the re-exec fails.
 func execElevated() error {
+	if !confirmElevation("service operation") {
+		return fmt.Errorf("privilege escalation was not confirmed")
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	args := os.Args[1:]
+	var lastErr error
 	for _, tool := range escalationTools() {
+		if !elevationToolPermitted(tool) {
+			continue
+		}
 		path, err := exec.LookPath(tool)
 		if err != nil {
 			continue
@@ -107,7 +167,14 @@ func execElevated() error {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		return cmd.Run()
+		if err := cmd.Run(); err == nil {
+			return nil
+		} else {
+			lastErr = fmt.Errorf("%s elevation failed: %w", tool, err)
+		}
+	}
+	if lastErr != nil {
+		return lastErr
 	}
 	return os.ErrPermission
 }

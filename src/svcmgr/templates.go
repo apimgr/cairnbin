@@ -96,16 +96,16 @@ func buildSysVScript(binaryPath string) string {
 NAME=%[1]s
 DAEMON=%[3]s
 DAEMON_USER=%[4]s
-PIDFILE=/var/run/%[5]s/%[1]s/%[1]s.pid
+PIDFILE=/var/run/%[5]s-%[1]s.pid
 LOGFILE=/var/log/%[5]s/%[1]s/server.log
 
 case "$1" in
     start)
         echo "Starting $NAME..."
-        mkdir -p $(dirname $PIDFILE) $(dirname $LOGFILE)
-        chown -R $DAEMON_USER:$DAEMON_USER $(dirname $PIDFILE) $(dirname $LOGFILE)
+        mkdir -p $(dirname $LOGFILE)
+        chown -R %[4]s:%[4]s $(dirname $LOGFILE)
         start-stop-daemon --start --quiet --background --make-pidfile \
-            --pidfile $PIDFILE --chuid $DAEMON_USER --exec $DAEMON \
+            --pidfile $PIDFILE --exec $DAEMON \
             --no-close >> $LOGFILE 2>&1
         ;;
     stop)
@@ -128,8 +128,8 @@ case "$1" in
         fi
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|status}"
-        exit 1
+        echo "Usage: $0 {start|stop|restart|status}" >&2
+        exit 2
         ;;
 esac
 exit 0
@@ -150,6 +150,12 @@ exec svlogd -tt /var/log/%s/%s
 `, orgName, appName)
 }
 
+func buildS6LogRunScript() string {
+	return fmt.Sprintf(`#!/bin/sh
+exec s6-log n10 s1000000 /var/log/%s/%s
+`, orgName, appName)
+}
+
 // buildBSDRCScript returns the FreeBSD rc.d script (PART 24).
 func buildBSDRCScript(binaryPath string) string {
 	return fmt.Sprintf(`#!/bin/sh
@@ -162,11 +168,19 @@ func buildBSDRCScript(binaryPath string) string {
 
 name="%[1]s"
 rcvar="%[1]s_enable"
-command="%[2]s"
+pidfile="/var/run/%[3]s-%[1]s.pid"
+command="/usr/sbin/daemon"
+command_args="-P ${pidfile} -r -f %[2]s"
+start_precmd="%[1]s_prestart"
+
+%[1]s_prestart()
+{
+    install -d -m 0755 /var/run/%[3]s/%[1]s /var/log/%[3]s/%[1]s
+}
 
 load_rc_config $name
 run_rc_command "$1"
-`, appName, binaryPath)
+`, appName, binaryPath, orgName)
 }
 
 // buildLaunchdPlist returns the macOS LaunchDaemon plist (PART 24).

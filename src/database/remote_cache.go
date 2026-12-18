@@ -27,8 +27,7 @@ type LocalCacheConfig struct {
 	EncryptionKey []byte
 }
 
-// CachedDB keeps a local SQLite mirror for remote libSQL reads, writes, and
-// degraded operation.
+// CachedDB keeps a local SQLite mirror for every supported remote database.
 type CachedDB struct {
 	*SQLiteDB
 	remote        *SQLiteDB
@@ -55,17 +54,22 @@ var _ TemporaryIPBlockStore = (*CachedDB)(nil)
 // NewDatabaseWithCache opens the configured database and optionally adds its
 // local SQLite read cache. Cache settings are ignored for the SQLite driver.
 func NewDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig) (DB, error) {
-	db, err := newDatabaseWithCache(dbType, path, token, pool, cacheConfig)
+	return NewDatabaseWithCacheAndTLS(dbType, path, token, pool, cacheConfig, RemoteTLSFiles{})
+}
+
+// NewDatabaseWithCacheAndTLS opens the configured database and local cache using database TLS files.
+func NewDatabaseWithCacheAndTLS(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig, tlsFiles RemoteTLSFiles) (DB, error) {
+	db, err := newDatabaseWithCache(dbType, path, token, pool, cacheConfig, tlsFiles)
 	if db == nil && err != nil {
 		db = newUnavailableDB(err, func() (DB, error) {
-			return newDatabaseWithCache(dbType, path, token, pool, cacheConfig)
+			return newDatabaseWithCache(dbType, path, token, pool, cacheConfig, tlsFiles)
 		})
 	}
 	return db, err
 }
 
-func newDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig) (DB, error) {
-	primary, err := newDatabaseWithToken(dbType, path, token, pool)
+func newDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig, tlsFiles RemoteTLSFiles) (DB, error) {
+	primary, err := newDatabaseWithToken(dbType, path, token, pool, tlsFiles)
 	var startupErr error
 	if err != nil {
 		if !isRemoteDatabaseType(dbType) {
@@ -75,11 +79,7 @@ func newDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConf
 			startupErr = err
 		} else {
 			if primary == nil {
-				fallback, fallbackErr := newLibSQLDBUninitialized(path, token, pool)
-				if fallbackErr != nil {
-					return nil, errors.Join(err, fallbackErr)
-				}
-				primary = fallback
+				return nil, err
 			}
 			startupErr = err
 		}
@@ -106,7 +106,7 @@ func newDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConf
 }
 
 func isRemoteDatabaseType(dbType string) bool {
-	return strings.EqualFold(strings.TrimSpace(dbType), "libsql") || strings.EqualFold(strings.TrimSpace(dbType), "turso")
+	return isRemoteDriver(dbType)
 }
 
 func newCachedDB(remote *SQLiteDB, cfg LocalCacheConfig, startBackgroundSync bool) (*CachedDB, error) {
@@ -316,21 +316,9 @@ func (c *CachedDB) syncOnce() (syncErr error) {
 		return fmt.Errorf("begin remote snapshot: %w", err)
 	}
 	defer func() { _ = remoteTx.Rollback() }()
-	tables, err := remoteTx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	tableNames, err := listDatabaseTables(ctx, mirrorQueryAdapter{tx: remoteTx, driver: c.remote.driver}, c.remote.driver)
 	if err != nil {
 		return fmt.Errorf("list remote snapshot tables: %w", err)
-	}
-	var tableNames []string
-	for tables.Next() {
-		var name string
-		if err := tables.Scan(&name); err != nil {
-			_ = tables.Close()
-			return fmt.Errorf("read remote snapshot table name: %w", err)
-		}
-		tableNames = append(tableNames, name)
-	}
-	if err := tables.Close(); err != nil {
-		return fmt.Errorf("finish remote snapshot table list: %w", err)
 	}
 	type snapshotTable struct {
 		name       string
@@ -347,15 +335,15 @@ func (c *CachedDB) syncOnce() (syncErr error) {
 			continue
 		}
 		localName := strings.TrimPrefix(table, "srv_")
-		quoted := quoteIdentifier(table)
-		columns, keyColumns, err := tableColumnsAndPrimaryKey(ctx, mirrorQueryAdapter{tx: remoteTx}, table)
+		quoted := quoteIdentifierForDriver(table, c.remote.driver)
+		columns, keyColumns, err := tableColumnsAndPrimaryKey(ctx, mirrorQueryAdapter{tx: remoteTx, driver: c.remote.driver}, table)
 		if err != nil {
 			return fmt.Errorf("inspect remote snapshot table %q: %w", table, err)
 		}
 		watermark := ""
 		_ = c.cache.db.QueryRowContext(ctx, `SELECT watermark FROM cache_meta WHERE table_name=?`, localName).Scan(&watermark)
 		incremental := !fullSync && watermark != "" && hasColumn(columns, "updated_at") && len(keyColumns) > 0
-		query := `SELECT * FROM ` + quoted
+		query := `SELECT ` + quotedColumnListForDriver(columns, c.remote.driver) + ` FROM ` + quoted
 		var args []any
 		if incremental {
 			query += ` WHERE updated_at >= ?`
@@ -399,7 +387,7 @@ func (c *CachedDB) syncOnce() (syncErr error) {
 			return fmt.Errorf("finish remote snapshot table %q: %w", table, err)
 		}
 		if incremental {
-			keyQuery := `SELECT ` + quotedColumnList(keyColumns) + ` FROM ` + quoted
+			keyQuery := `SELECT ` + quotedColumnListForDriver(keyColumns, c.remote.driver) + ` FROM ` + quoted
 			keyRows, err := remoteTx.QueryContext(ctx, keyQuery)
 			if err != nil {
 				return fmt.Errorf("read remote keys for %q: %w", table, err)
@@ -553,6 +541,26 @@ func (c *CachedDB) SnapshotTo(path string) error {
 
 func quoteIdentifier(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+}
+
+func quoteIdentifierForDriver(value, driver string) string {
+	switch normalizeDriver(driver) {
+	case "mysql":
+		return "`" + strings.ReplaceAll(value, "`", "``") + "`"
+	case "sqlserver":
+		escaped := strings.ReplaceAll(value, "]", "]]" )
+		return "[" + escaped + "]"
+	default:
+		return quoteIdentifier(value)
+	}
+}
+
+func quotedColumnListForDriver(columns []string, driver string) string {
+	quoted := make([]string, len(columns))
+	for i, column := range columns {
+		quoted[i] = quoteIdentifierForDriver(column, driver)
+	}
+	return strings.Join(quoted, ",")
 }
 
 func (c *CachedDB) cacheTableFresh(table string) bool {
@@ -916,8 +924,8 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 	default:
 		return false, fmt.Errorf("restore seeding requires a libSQL database")
 	}
-	if primary.Type() != "libsql" {
-		return false, fmt.Errorf("restore seeding requires a libSQL database")
+	if !isRemoteDriver(primary.Type()) {
+		return false, fmt.Errorf("restore seeding requires a remote database")
 	}
 	if !primary.schemaReady.Load() {
 		if err := ensureSchemaDriver(primary.db.DB, primary.driver); err != nil {
@@ -943,33 +951,18 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 		return false, fmt.Errorf("begin remote restore seed: %w", err)
 	}
 	defer func() { _ = targetTx.Rollback() }()
-	if _, err := targetTx.ExecContext(ctx, `PRAGMA defer_foreign_keys=ON`); err != nil {
-		return false, fmt.Errorf("defer remote restore foreign keys: %w", err)
-	}
-	tables, err := targetTx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	tableNames, err := listDatabaseTables(ctx, mirrorQueryAdapter{tx: targetTx, driver: primary.driver}, primary.driver)
 	if err != nil {
 		return false, fmt.Errorf("list remote restore tables: %w", err)
 	}
-	var tableNames []string
-	for tables.Next() {
-		var name string
-		if err := tables.Scan(&name); err != nil {
-			_ = tables.Close()
-			return false, fmt.Errorf("read remote restore table name: %w", err)
-		}
-		tableNames = append(tableNames, name)
-	}
-	if err := tables.Close(); err != nil {
-		return false, fmt.Errorf("finish remote restore table list: %w", err)
-	}
 	for _, table := range tableNames {
 		var count int64
-		if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(table)).Scan(&count); err != nil {
+		if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifierForDriver(table, primary.driver)).Scan(&count); err != nil {
 			return false, fmt.Errorf("check remote table %q: %w", table, err)
 		}
-		if table == "owners" && count == 1 {
+		if strings.TrimPrefix(table, "srv_") == "owners" && count == 1 {
 			var nonSystemOwners int64
-			if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM owners WHERE id <> 'system'`).Scan(&nonSystemOwners); err != nil {
+			if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifierForDriver(table, primary.driver)+` WHERE id <> 'system'`).Scan(&nonSystemOwners); err != nil {
 				return false, fmt.Errorf("check remote owner state: %w", err)
 			}
 			if nonSystemOwners == 0 {
@@ -981,8 +974,13 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 		}
 	}
 	for _, table := range tableNames {
-		quoted := quoteIdentifier(table)
-		rows, err := sourceTx.QueryContext(ctx, `SELECT * FROM `+quoted)
+		sourceTable := strings.TrimPrefix(table, "srv_")
+		sourceQuoted := quoteIdentifier(sourceTable)
+		sourceColumns, _, err := tableColumnsAndPrimaryKey(ctx, sqlTxQueryAdapter{tx: sourceTx, driver: "sqlite"}, sourceTable)
+		if err != nil {
+			return false, fmt.Errorf("inspect restored table %q: %w", sourceTable, err)
+		}
+		rows, err := sourceTx.QueryContext(ctx, `SELECT `+quotedColumnList(sourceColumns)+` FROM `+sourceQuoted)
 		if err != nil {
 			return false, fmt.Errorf("read restored table %q: %w", table, err)
 		}
@@ -995,11 +993,11 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 			_ = rows.Close()
 			continue
 		}
-		columnList := make([]string, len(columns))
-		for i, column := range columns {
-			columnList[i] = quoteIdentifier(column)
+		_, primaryKey, err := tableColumnsAndPrimaryKey(ctx, mirrorQueryAdapter{tx: targetTx, driver: primary.driver}, table)
+		if err != nil {
+			_ = rows.Close()
+			return false, fmt.Errorf("inspect remote seed table %q: %w", table, err)
 		}
-		insert := `INSERT OR REPLACE INTO ` + quoted + ` (` + strings.Join(columnList, ",") + `) VALUES (` + strings.TrimRight(strings.Repeat("?,", len(columns)), ",") + `)`
 		for rows.Next() {
 			values := make([]any, len(columns))
 			destinations := make([]any, len(columns))
@@ -1010,7 +1008,11 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 				_ = rows.Close()
 				return false, fmt.Errorf("scan restored row from %q: %w", table, err)
 			}
-			if _, err := targetTx.ExecContext(ctx, insert, values...); err != nil {
+			row := make(map[string]any, len(columns))
+			for index, column := range columns {
+				row[column] = values[index]
+			}
+			if err := upsertRow(ctx, targetTx, table, columns, primaryKey, row); err != nil {
 				_ = rows.Close()
 				return false, fmt.Errorf("seed remote table %q: %w", table, err)
 			}

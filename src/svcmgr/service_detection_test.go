@@ -199,9 +199,10 @@ func TestServiceType_Constants(t *testing.T) {
 		{ServiceOpenRC, 2},
 		{ServiceSysV, 3},
 		{ServiceRunit, 4},
-		{ServiceLaunchd, 5},
-		{ServiceWindows, 6},
-		{ServiceBSDRC, 7},
+		{ServiceS6, 5},
+		{ServiceLaunchd, 6},
+		{ServiceWindows, 7},
+		{ServiceBSDRC, 8},
 	}
 
 	for _, tt := range tests {

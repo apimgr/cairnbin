@@ -123,6 +123,34 @@ func TestMaintenanceMiddlewareBlocksWrites(t *testing.T) {
 	}
 }
 
+type databaseAnomalyStub struct {
+	*stubDB
+	err error
+}
+
+func (d databaseAnomalyStub) DatabaseAnomaly() error { return d.err }
+
+func TestDatabaseAnomalyEntersMaintenanceAndRejectsWrites(t *testing.T) {
+	m := health.New(health.Config{SelfHealingEnabled: true})
+	s := &Server{
+		db:         databaseAnomalyStub{stubDB: &stubDB{}, err: errors.New("integrity check failed")},
+		maintenance: m,
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/pastes", nil)
+	response := httptest.NewRecorder()
+	ran := false
+	s.maintenanceMiddleware(okHandler(&ran)).ServeHTTP(response, request)
+	if ran || response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("handler ran=%t status=%d, want rejected with 503", ran, response.Code)
+	}
+	if got := response.Header().Get("X-Maintenance-Reason"); got != health.ReasonDatabaseConnection {
+		t.Fatalf("maintenance reason = %q, want %q", got, health.ReasonDatabaseConnection)
+	}
+	if !m.InMaintenance() {
+		t.Fatal("database anomaly did not enter maintenance mode")
+	}
+}
+
 func TestCriticalCheck(t *testing.T) {
 	t.Run("db failure reports database_connection", func(t *testing.T) {
 		s := &Server{db: &stubDB{pingErr: errors.New("down")}}

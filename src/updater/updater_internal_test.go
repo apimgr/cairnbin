@@ -138,6 +138,12 @@ func TestCrossFormatUpdateRequiresComparableCurrentBuild(t *testing.T) {
 	if releaseNewerThanCurrent(develRelease, "devel", nil, 2_000_000_000) {
 		t.Fatal("a devel build at the release publication time must be current")
 	}
+	if releaseNewerThanCurrent(develRelease, "devel", nil, 2_000_000_000-3600) {
+		t.Fatal("a devel publication exactly one hour after BUILD_EPOCH must not be offered")
+	}
+	if !releaseNewerThanCurrent(develRelease, "devel", nil, 2_000_000_000-3601) {
+		t.Fatal("a devel publication more than one hour after BUILD_EPOCH should be offered")
+	}
 }
 
 // ─── fetchExpectedChecksum ────────────────────────────────────────────────────
@@ -591,6 +597,8 @@ func TestCheckForUpdateURL_DailyRollingTagUsesBuildEpoch(t *testing.T) {
 		{"build postdates release", 3_000_000_000, false},
 		// exactly at the publish instant is not "newer"
 		{"build equals publish", newer.Unix(), false},
+		{"one hour before publish is not enough", newer.Unix() - 3600, false},
+		{"more than one hour before publish", newer.Unix() - 3601, true},
 	}
 
 	for _, tc := range cases {

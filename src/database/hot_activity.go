@@ -161,7 +161,7 @@ func (s *SQLiteDB) flushHotState() {
 			}
 		}
 		if cleanupDue {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM rate_limits WHERE window_start < ?`, now-3600); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM rate_limits WHERE rowid IN (SELECT rowid FROM rate_limits WHERE window_start < ? LIMIT 500)`, now-3600); err != nil {
 				return err
 			}
 		}

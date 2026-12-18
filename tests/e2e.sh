@@ -33,9 +33,15 @@ E2E_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${E2E
 E2E_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
 E2E_PROJECT_TMP_DIR="${E2E_TMP_ROOT}/${E2E_PROJECT_ORG}/${E2E_INTERNAL_NAME}"
 E2E_IMAGE_NAME="${E2E_PROJECT_NAME}:e2e-$$"
-E2E_COMPOSE_PROJECT="${E2E_PROJECT_NAME}-e2e-$$"
-E2E_CONTAINER_NAME="${E2E_PROJECT_NAME}-app"
+E2E_RUN_SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+E2E_COMPOSE_PROJECT="${E2E_PROJECT_NAME}-${E2E_RUN_SUFFIX}"
+TEST_RUN_NAME="${E2E_COMPOSE_PROJECT}"
+export TEST_RUN_NAME
+E2E_CONTAINER_NAME="${TEST_RUN_NAME}-app"
+E2E_BROWSER_CONTAINER_NAME="${TEST_RUN_NAME}-e2e-browser"
+E2E_RUNNER_CONTAINER_NAME="${TEST_RUN_NAME}-runner"
 E2E_PORT="80"
+TEST_HOST_PORT=""
 E2E_BASE_URL=""
 E2E_BROWSER_URL=""
 E2E_SERVER_IP=""
@@ -67,7 +73,7 @@ __cleanup() {
     wait "${E2E_TEST_PID}" 2>/dev/null || true
   fi
   local runner_container
-  runner_container="$(docker ps -q --filter label=cairnbin.e2e.runner=true 2>/dev/null || true)"
+  runner_container="$(docker ps -q --filter "label=cairnbin.e2e.run=${TEST_RUN_NAME}" 2>/dev/null || true)"
   if [[ -n "${runner_container}" ]]; then
     docker stop --time 10 "${runner_container}" >/dev/null 2>&1 || true
   fi
@@ -107,6 +113,31 @@ command -v docker >/dev/null 2>&1 || {
   __fail "docker not found — required for ${E2E_SCRIPT_NAME}"
   exit 1
 }
+
+TEST_HOST_PORT="$(
+  python3 - <<'PY'
+import random
+import socket
+
+for _ in range(1000):
+    candidate = random.randrange(64000, 65000)
+    probe = socket.socket()
+    try:
+        probe.bind(("", candidate))
+    except OSError:
+        probe.close()
+        continue
+    probe.close()
+    print(candidate)
+    break
+else:
+    raise SystemExit("no free host port found in 64000-64999")
+PY
+)" || {
+  __fail "could not select a free test host port"
+  exit 1
+}
+export TEST_HOST_PORT
 
 # ── Temp dir (mandated pattern) ─────────────────────────────────────────────
 mkdir -p "${E2E_PROJECT_TMP_DIR}/runs"
@@ -196,7 +227,7 @@ sed -i.bak \
 # Start the Go integration runner first so its local HTTP and SMTP doubles are
 # resolvable when the app performs its startup SMTP probe.
 __info "Starting the E2E runner and waiting for its local fixtures..."
-E2E_BROWSER_IP="$(docker inspect --format '{{(index .NetworkSettings.Networks "cairnbin").IPAddress}}' cairnbin-e2e-browser)"
+E2E_BROWSER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${E2E_BROWSER_CONTAINER_NAME}")"
 if [[ -z "${E2E_BROWSER_IP}" ]]; then
   __fail "could not resolve the E2E browser address"
   exit 1
@@ -209,8 +240,9 @@ E2E_BROWSER_URL="http://${E2E_BROWSER_IP}:9222"
     E2E_GO_TEST_ARGS=(-run "${E2E_TEST_REGEX}")
   fi
   bash "${HOME}/.codex/hooks/test-lint-run.sh" test -- docker run --rm --no-healthcheck \
-    --name "cairnbin-e2e-runner-$$" --network cairnbin \
-    --label=cairnbin.e2e.runner=true --network-alias=cairnbin-e2e-runner \
+    --name "${E2E_RUNNER_CONTAINER_NAME}" --network "${TEST_RUN_NAME}" \
+    --label=cairnbin.e2e.runner=true --label="cairnbin.e2e.run=${TEST_RUN_NAME}" \
+    --network-alias=cairnbin-e2e-runner \
     -v "${E2E_PROJECT_DIR}:/app" \
     -v "${E2E_PROJECT_TMP_DIR}/go/mod:/go/pkg/mod" \
     -v "${E2E_PROJECT_TMP_DIR}/go/build:/go/build-cache" \
@@ -245,7 +277,7 @@ fi
   cd -- "${E2E_TEMP_DIR}"
   docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin
 )
-E2E_SERVER_IP="$(docker inspect --format '{{(index .NetworkSettings.Networks "cairnbin").IPAddress}}' "${E2E_CONTAINER_NAME}")"
+E2E_SERVER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${E2E_CONTAINER_NAME}")"
 if [[ -z "${E2E_SERVER_IP}" ]]; then
   __fail "could not resolve the server address"
   exit 1
@@ -265,7 +297,7 @@ done
 if [[ "${E2E_READY}" != true ]]; then
   __fail "server did not become healthy"
   docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
-  docker logs cairnbin-e2e-browser >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
+  docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
   exit 1
 fi
 
@@ -276,7 +308,7 @@ if wait "${E2E_TEST_PID}"; then
 else
   __fail "E2E tiers 1–3"
   docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
-  docker logs cairnbin-e2e-browser >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
+  docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
 fi
 E2E_TEST_PID=""
 cat "${E2E_TEMP_DIR}/e2e.log"

@@ -133,10 +133,10 @@ func TestDetectMode_ColorFlag(t *testing.T) {
 	}
 }
 
-func TestDetectMode_JSONFlag(t *testing.T) {
-	got := detectMode([]string{"--json"}, "")
+func TestDetectMode_FormatFlag(t *testing.T) {
+	got := detectMode([]string{"--format=json"}, "")
 	if got != "tui" && got != "plain" {
-		t.Errorf("detectMode([--json]) = %q; want tui or plain", got)
+		t.Errorf("detectMode([--format=json]) = %q; want tui or plain", got)
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -257,6 +258,9 @@ func TestCheckAPITokenOnlyTreats200And401AsDefinitive(t *testing.T) {
 			if r.URL.Path != "/api/v1/server/auth/check" || r.Header.Get("Authorization") == "" {
 				t.Errorf("unexpected token check request: %s", r.URL.Path)
 			}
+			if got, want := r.Header.Get("User-Agent"), fmt.Sprintf("%s-cli/%s", projectName, Version); got != want {
+				t.Errorf("token check User-Agent = %q; want %q", got, want)
+			}
 			w.WriteHeader(status)
 		}))
 		valid, determinate := checkAPIToken(server.URL, "own_abcdefghijklmnopqrstuvwxyzABCDEF", "v1")
@@ -353,7 +357,7 @@ func TestDetectMode_UnknownFlagWithValue(t *testing.T) {
 
 func TestLoadCLIConfig_MissingFile_ReturnsDefaults(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CLI_CONFIG", filepath.Join(dir, "nonexistent.yml"))
+	setConfigPathForTest(t, filepath.Join(dir, "nonexistent.yml"))
 
 	cfg, err := loadCLIConfig()
 	if err != nil {
@@ -371,7 +375,7 @@ func TestLoadCLIConfig_ValidYAML(t *testing.T) {
 	if err := os.WriteFile(cfgFile, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	cfg, err := loadCLIConfig()
 	if err != nil {
@@ -388,7 +392,7 @@ func TestLoadCLIConfig_InvalidYAML_ReturnsError(t *testing.T) {
 	if err := os.WriteFile(cfgFile, []byte(":\t: invalid yaml\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	_, err := loadCLIConfig()
 	if err == nil {
@@ -401,7 +405,7 @@ func TestLoadCLIConfig_InvalidYAML_ReturnsError(t *testing.T) {
 func TestSaveCLIConfig_CreatesFile(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "subdir", "cli.yml")
-	t.Setenv("CLI_CONFIG", cfgFile)
+	setConfigPathForTest(t, cfgFile)
 
 	cfg := cliConfig{}
 	cfg.Server.Primary = "https://paste.example.com"
@@ -602,7 +606,7 @@ func TestCmdList_AsJSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &client{server: srv.URL, asJSON: true}
+	c := &client{server: srv.URL, outputFormat: "json"}
 	c.cmdList([]string{})
 }
 
@@ -642,7 +646,7 @@ func TestCmdCreate_AsJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := &client{server: srv.URL, asJSON: true}
+	c := &client{server: srv.URL, outputFormat: "json"}
 	c.cmdCreate([]string{f})
 }
 
@@ -682,7 +686,7 @@ func TestCmdDelete_AsJSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &client{server: srv.URL, asJSON: true}
+	c := &client{server: srv.URL, outputFormat: "json"}
 	c.cmdDelete([]string{"abc123", "tok"})
 }
 

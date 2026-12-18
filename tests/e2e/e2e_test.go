@@ -2658,6 +2658,63 @@ func TestTier3OptionalTorUnavailable(t *testing.T) {
 	}
 }
 
+func TestTier3HealthRefreshControlRespectsReducedMotion(t *testing.T) {
+	base := baseURL(t)
+	ctx, cancel := browserContext(t)
+	defer cancel()
+	var pressed, label string
+	if err := chromedp.Run(ctx,
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}),
+		chromedp.Navigate(base+"/server/healthz"),
+		chromedp.WaitVisible(".auto-refresh button", chromedp.ByQuery),
+		chromedp.AttributeValue(".auto-refresh button", "aria-pressed", &pressed, nil, chromedp.ByQuery),
+		chromedp.Text(".auto-refresh button", &label, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("load reduced-motion health page: %v", err)
+	}
+	if pressed != "true" || label != "Resume" {
+		t.Fatalf("reduced-motion refresh state = (%q, %q), want paused Resume", pressed, label)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(".auto-refresh button", chromedp.ByQuery),
+		chromedp.AttributeValue(".auto-refresh button", "aria-pressed", &pressed, nil, chromedp.ByQuery),
+		chromedp.Text(".auto-refresh button", &label, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("resume health auto-refresh: %v", err)
+	}
+	if pressed != "false" || label != "Pause" {
+		t.Fatalf("resumed refresh state = (%q, %q), want running Pause", pressed, label)
+	}
+}
+
+func TestTier3HealthRefreshControlCanPause(t *testing.T) {
+	base := baseURL(t)
+	ctx, cancel := browserContext(t)
+	defer cancel()
+	var pressed, label string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(base+"/server/healthz"),
+		chromedp.WaitVisible(".auto-refresh button", chromedp.ByQuery),
+		chromedp.AttributeValue(".auto-refresh button", "aria-pressed", &pressed, nil, chromedp.ByQuery),
+		chromedp.Text(".auto-refresh button", &label, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("load health page: %v", err)
+	}
+	if pressed != "false" || label != "Pause" {
+		t.Fatalf("initial refresh state = (%q, %q), want running Pause", pressed, label)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(".auto-refresh button", chromedp.ByQuery),
+		chromedp.AttributeValue(".auto-refresh button", "aria-pressed", &pressed, nil, chromedp.ByQuery),
+		chromedp.Text(".auto-refresh button", &label, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("pause health auto-refresh: %v", err)
+	}
+	if pressed != "true" || label != "Resume" {
+		t.Fatalf("paused refresh state = (%q, %q), want paused Resume", pressed, label)
+	}
+}
+
 func TestTier3RecentSearchAndSavedSort(t *testing.T) {
 	base := baseURL(t)
 	createPaste(t, base, map[string]interface{}{"content": "browser recent fixture", "title": "e2e-browser-recent-target", "expires_in": "never"})

@@ -7,7 +7,7 @@
 //  1. Model A — a local i2pd binary is found: the server writes a private
 //     router config and empty tunnel files, then manages the i2pd process.
 //  2. Model B — no i2pd binary, but a SAMv3 bridge answers at
-//     Config.SAMAddress (default 127.0.0.1:7656): the server speaks the raw
+//     the explicitly configured Config.SAMAddress: the server speaks the raw
 //     SAMv3 text protocol over net.Conn to create a STREAM session and
 //     forward it to the local backend listener.
 //

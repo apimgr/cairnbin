@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/cairnbin/src/audit"
 	"github.com/apimgr/cairnbin/src/common/email"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/database"
@@ -47,6 +48,9 @@ func (s *Server) criticalCheck() (bool, string, string) {
 // endpoint continue to pass through so operators retain visibility.
 func (s *Server) maintenanceMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if databaseState, ok := s.db.(interface{ DatabaseAnomaly() error }); ok && databaseState.DatabaseAnomaly() != nil && s.maintenance != nil {
+			s.maintenance.Enter(health.ReasonDatabaseConnection, "Database integrity check failed")
+		}
 		if isWriteMethod(r.Method) {
 			if mirror, ok := s.db.(interface{ MirrorStatus() (bool, bool, bool) }); ok {
 				_, syncing, _ := mirror.MirrorStatus()
@@ -192,15 +196,26 @@ func (s *Server) trimOldLogs(dir string, maxAge time.Duration) {
 	}
 }
 
-// maintenanceNotify sends a security_alert email on maintenance enter/exit
-// transitions (PART 20). It is a no-op when email is not configured or no
-// operator contact address is set.
+// maintenanceNotify sends lifecycle maintenance notifications to the configured
+// admin contact (PART 17). It is a no-op when email or that contact is absent.
 func (s *Server) maintenanceNotify(event string, snap health.Snapshot) {
 	if event == "exit" {
 		defer s.clearMaintenanceState()
 	}
+	if event == "exhausted" {
+		s.auditLog(nil, audit.Entry{
+			Event:    "server.self_healing_exhausted",
+			Severity: audit.SeverityWarn,
+			Result:   audit.ResultFailure,
+			Reason:   snap.Reason,
+			Details:  map[string]any{"attempts": snap.Attempts},
+		})
+	}
 	cfg := s.liveCfg()
 	if event == "enter" && !cfg.Server.Maintenance.Notify.OnEnter || event == "exit" && !cfg.Server.Maintenance.Notify.OnExit {
+		return
+	}
+	if event != "enter" && event != "exit" && event != "exhausted" {
 		return
 	}
 	baseURL := cfg.StartupBaseURL()
@@ -212,40 +227,33 @@ func (s *Server) maintenanceNotify(event string, snap health.Snapshot) {
 	if to == "" {
 		return
 	}
-	if event == "exit" {
+	vars := map[string]string{
+		"reason": snap.Reason,
+		"since":  snap.Since.UTC().Format(time.RFC3339),
+	}
+	template := "maintenance_entered"
+	switch event {
+	case "exhausted":
+		template = "self_healing_exhausted"
+		vars["attempts"] = strconv.Itoa(snap.Attempts)
+	case "exit":
+		template = "maintenance_recovered"
+		cause := "self_healing"
 		if previous := s.restartMaintenanceSnapshot(); previous != nil {
-			duration := time.Since(previous.Since).Round(time.Second).String()
-			if err := m.Send(to, "maintenance_recovered", map[string]string{
-				"cause":        previous.Reason,
-				"duration":     duration,
-				"recovered_at": time.Now().UTC().Format(time.RFC3339),
-				"status":       "healthy",
-			}); err != nil {
-				log.Printf("maintenance: recovery notification send failed: %v", err)
-			}
-			return
+			cause = "operator_restart"
+			vars["since"] = previous.Since.UTC().Format(time.RFC3339)
+		}
+		status := "degraded"
+		if ok, _, _ := s.criticalCheck(); ok {
+			status = "healthy"
+		}
+		vars = map[string]string{
+			"cause":        i18n.Translate(cfg.Server.Lang, "email.templates.maintenance_recovered.cause_"+cause),
+			"recovered_at": time.Now().UTC().Format(time.RFC3339),
+			"status":       i18n.Translate(cfg.Server.Lang, "email.templates.maintenance_recovered.status_"+status),
 		}
 	}
-	if !cfg.Server.Notifications.Email.Events.SecurityAlert {
-		return
-	}
-
-	var evt, details string
-	if event == "exit" {
-		evt = "Server recovered from maintenance mode"
-		details = fmt.Sprintf("reason: %s\n  recovered after %d self-healing attempt(s)", snap.Reason, snap.Attempts)
-	} else {
-		evt = "Server entered maintenance mode: " + snap.Message
-		details = fmt.Sprintf("reason: %s\n  self_healing: %t\n  retry_interval: %s",
-			snap.Reason, snap.SelfHealingEnabled, snap.RetryInterval)
-	}
-
-	if err := m.Send(to, "security_alert", map[string]string{
-		"event":     evt,
-		"ip":        "n/a",
-		"details":   details,
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
-	}); err != nil {
-		log.Printf("maintenance: notification send failed: %v", err)
+	if err := m.Send(to, template, vars); err != nil {
+		log.Printf("maintenance: %s notification send failed: %v", event, err)
 	}
 }

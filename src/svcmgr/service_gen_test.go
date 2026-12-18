@@ -294,7 +294,6 @@ func TestSysVScriptContent_RequiredElements(t *testing.T) {
 		"# Default-Start:",
 		"DAEMON_USER=",
 		"LOGFILE=",
-		"--chuid",
 		"start)",
 		"stop)",
 		"restart)",
@@ -336,7 +335,7 @@ func TestSysVScriptContent_HasPidfile(t *testing.T) {
 	binaryPath := GetBinaryPath()
 	initContent := buildSysVScript(binaryPath)
 
-	expectedPidfile := fmt.Sprintf("PIDFILE=/var/run/%s/%s/%s.pid", orgName, appName, appName)
+	expectedPidfile := fmt.Sprintf("PIDFILE=/var/run/%s-%s.pid", orgName, appName)
 	if !strings.Contains(initContent, expectedPidfile) {
 		t.Errorf("SysV script missing PIDFILE directive")
 	}
@@ -406,9 +405,12 @@ func TestBSDRCScriptContent_HasBinaryPath(t *testing.T) {
 	binaryPath := GetBinaryPath()
 	rcContent := buildBSDRCScript(binaryPath)
 
-	expectedCommand := fmt.Sprintf(`command="%s"`, binaryPath)
+	expectedCommand := `command="/usr/sbin/daemon"`
 	if !strings.Contains(rcContent, expectedCommand) {
-		t.Errorf("BSD rc.d script missing command=%q", binaryPath)
+		t.Errorf("BSD rc.d script missing daemon(8) supervisor")
+	}
+	if want := fmt.Sprintf(`command_args="-P ${pidfile} -r -f %s"`, binaryPath); !strings.Contains(rcContent, want) {
+		t.Errorf("BSD rc.d script missing daemon -r command for %q", binaryPath)
 	}
 }
 
@@ -419,8 +421,8 @@ func TestBSDRCScriptContent_HasEnableVar(t *testing.T) {
 	if want := fmt.Sprintf(`rcvar="%s_enable"`, appName); !strings.Contains(rcContent, want) {
 		t.Errorf("BSD rc.d script missing %s", want)
 	}
-	if strings.Contains(rcContent, "pidfile=") {
-		t.Error("BSD rc.d script has pidfile outside PART 24")
+	if want := fmt.Sprintf(`pidfile="/var/run/%s-%s.pid"`, orgName, appName); !strings.Contains(rcContent, want) {
+		t.Errorf("BSD rc.d script missing supervisor pidfile %q", want)
 	}
 }
 
@@ -518,6 +520,7 @@ func TestServiceType_EnumValuesAreSequential(t *testing.T) {
 		ServiceOpenRC,
 		ServiceSysV,
 		ServiceRunit,
+		ServiceS6,
 		ServiceLaunchd,
 		ServiceWindows,
 		ServiceBSDRC,

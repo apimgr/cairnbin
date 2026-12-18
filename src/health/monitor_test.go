@@ -128,6 +128,26 @@ func TestMaxAttemptsCap(t *testing.T) {
 	}
 }
 
+func TestMaxAttemptsNotifiesOnce(t *testing.T) {
+	m := newTestMonitor(true, 1)
+	var exhausted int
+	m.SetNotifier(func(event string, snapshot Snapshot) {
+		if event == "exhausted" {
+			exhausted++
+			if !snapshot.Exhausted || snapshot.Attempts != 1 {
+				t.Errorf("exhaustion snapshot = %+v", snapshot)
+			}
+		}
+	})
+	m.SetChecker(func() (bool, string, string) { return false, ReasonDatabaseConnection, "db down" })
+	m.tick()
+	m.tick()
+	m.tick()
+	if exhausted != 1 {
+		t.Fatalf("exhaustion notifications = %d, want one", exhausted)
+	}
+}
+
 func TestCleanerRunsOnFileWrite(t *testing.T) {
 	m := newTestMonitor(true, 0)
 	var cleaned int

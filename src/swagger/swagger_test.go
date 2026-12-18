@@ -388,9 +388,9 @@ func TestServeSpec_KnownOperationID(t *testing.T) {
 	if !ok {
 		t.Fatal("GET /api/v1/pastes not found in spec")
 	}
-	// operationID("GET", "/api/v1/pastes") → "getApiV1Pastes"
-	if getOp["operationId"] != "getApiV1Pastes" {
-		t.Errorf("operationId: got %v, want %q", getOp["operationId"], "getApiV1Pastes")
+	// listPastes derives the stable GraphQL field name `pastes`.
+	if getOp["operationId"] != "listPastes" {
+		t.Errorf("operationId: got %v, want %q", getOp["operationId"], "listPastes")
 	}
 }
 

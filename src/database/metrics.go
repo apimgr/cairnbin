@@ -3,11 +3,14 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"log"
 	"math/rand"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apimgr/cairnbin/src/metric"
@@ -20,6 +23,7 @@ type instrumentedSQLDB struct {
 	*sql.DB
 	driver      string
 	retryWrites bool
+	anomaly     *atomic.Pointer[schemaFailure]
 }
 
 func schemaWrite(ctx context.Context, db *sql.DB, driver string, fn func(*instrumentedSQLTx) error) error {
@@ -28,6 +32,7 @@ func schemaWrite(ctx context.Context, db *sql.DB, driver string, fn func(*instru
 }
 
 func schemaExec(ctx context.Context, db *sql.DB, driver, statement string, args ...any) error {
+	statement = adaptSchemaStatement(statement, driver)
 	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
 		_, err := tx.ExecContext(ctx, statement, args...)
 		return err
@@ -35,21 +40,22 @@ func schemaExec(ctx context.Context, db *sql.DB, driver, statement string, args 
 }
 
 var databaseObjectNames = map[string]struct{}{
-	"api_tokens": {}, "app_secrets": {}, "audit_log": {}, "backups": {}, "owners": {}, "pastes": {}, "rate_limits": {},
+	"api_tokens": {}, "app_secrets": {}, "audit_log": {}, "backups": {}, "ip_blocks": {}, "owners": {}, "pastes": {}, "rate_limits": {},
 	"scheduler_history": {}, "scheduler_tasks": {}, "security_keypair": {}, "security_reports": {}, "server_state": {},
+	"security_thanks": {}, "token_view_nonces": {},
 	"idx_api_tokens_active": {}, "idx_api_tokens_hash": {}, "idx_api_tokens_owner": {}, "idx_api_tokens_owner_name": {},
-	"idx_api_tokens_owner_primary": {}, "idx_api_tokens_prefix": {}, "idx_api_tokens_public_id": {}, "idx_api_tokens_resource": {},
+	"idx_api_tokens_owner_primary": {}, "idx_api_tokens_primary": {}, "idx_api_tokens_prefix": {}, "idx_api_tokens_public_id": {}, "idx_api_tokens_resource": {},
 	"idx_audit_actor_ip": {}, "idx_audit_category": {}, "idx_audit_target": {}, "idx_audit_timestamp": {}, "idx_backups_created": {},
 	"idx_pastes_burn_after": {}, "idx_pastes_created_at": {}, "idx_pastes_expires_at": {}, "idx_pastes_visibility": {},
 	"idx_rate_limits_window": {}, "idx_sched_history_started": {}, "idx_sched_history_task": {}, "idx_secreports_created": {},
-	"idx_secreports_status": {},
+	"idx_secreports_status": {}, "idx_ip_blocks_expires_at": {}, "idx_token_view_nonces_expiry": {},
+	"trg_api_tokens_public_id": {},
 }
 
-// databaseObjectName is the single SQLite/libSQL table and index name mapping
-// required by AI.md. Remote objects receive the srv_ prefix; SQLite names stay
-// canonical and unprefixed.
+// databaseObjectName maps canonical server object names to the shared remote
+// namespace. SQLite objects stay canonical and unprefixed.
 func databaseObjectName(name, driver string) string {
-	if driver != "libsql" {
+	if !isRemoteDriver(driver) {
 		return name
 	}
 	if _, ok := databaseObjectNames[name]; !ok {
@@ -61,9 +67,10 @@ func databaseObjectName(name, driver string) string {
 // rewriteDatabaseIdentifiers applies databaseObjectName to SQL identifiers,
 // while leaving string literals and comments untouched.
 func rewriteDatabaseIdentifiers(query, driver string) string {
-	if driver != "libsql" || query == "" {
+	if !isRemoteDriver(driver) || query == "" {
 		return query
 	}
+	query = adaptSQLDialect(query, driver)
 	var out strings.Builder
 	out.Grow(len(query) + 32)
 	for i := 0; i < len(query); {
@@ -138,7 +145,7 @@ func rewriteDatabaseIdentifiers(query, driver string) string {
 		out.WriteByte(query[i])
 		i++
 	}
-	return out.String()
+	return bindParameters(out.String(), driver)
 }
 
 func isSQLIdentifierStart(c byte) bool {
@@ -156,7 +163,12 @@ func (db *instrumentedSQLDB) record(query string, started time.Time, err error) 
 
 func (db *instrumentedSQLDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	started := time.Now()
-	query = rewriteDatabaseIdentifiers(query, db.driver)
+	query, args = rewriteDatabaseQuery(query, db.driver, args)
+	if isDatabaseMutation(query) {
+		if err := db.writeGate(); err != nil {
+			return nil, err
+		}
+	}
 	var result sql.Result
 	var err error
 	if db.retryWrites && isWriteStatement(query) {
@@ -169,7 +181,36 @@ func (db *instrumentedSQLDB) ExecContext(ctx context.Context, query string, args
 		result, err = db.DB.ExecContext(ctx, query, args...)
 	}
 	db.record(query, started, err)
+	db.recordAnomaly(err)
 	return result, err
+}
+
+func (db *instrumentedSQLDB) writeGate() error {
+	if db.anomaly != nil {
+		if failure := db.anomaly.Load(); failure != nil {
+			return fmt.Errorf("database is in maintenance mode: %w", failure.err)
+		}
+	}
+	return nil
+}
+
+func (db *instrumentedSQLDB) recordAnomaly(err error) {
+	if err == nil || db.anomaly == nil {
+		return
+	}
+	if isRemoteDriver(db.driver) {
+		if isCriticalRemoteDatabaseError(err, db.driver) {
+			db.anomaly.CompareAndSwap(nil, &schemaFailure{err: errors.New("database engine reported a critical integrity error")})
+		}
+		return
+	}
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) {
+		code := coded.Code() & 0xff
+		if code == 10 || code == 11 || code == 26 {
+			db.anomaly.CompareAndSwap(nil, &schemaFailure{err: fmt.Errorf("database engine reported critical result code %d", code)})
+		}
+	}
 }
 
 func isWriteStatement(query string) bool {
@@ -178,7 +219,20 @@ func isWriteStatement(query string) bool {
 		return false
 	}
 	switch fields[0] {
-	case "INSERT", "UPDATE", "DELETE", "REPLACE":
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+		return true
+	default:
+		return false
+	}
+}
+
+func isDatabaseMutation(query string) bool {
+	fields := strings.Fields(strings.ToUpper(strings.TrimSpace(query)))
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "CREATE", "ALTER", "DROP", "REINDEX":
 		return true
 	default:
 		return false
@@ -190,6 +244,9 @@ func (db *instrumentedSQLDB) Write(parent context.Context, fn func(*instrumented
 }
 
 func (db *instrumentedSQLDB) WriteWithTimeout(parent context.Context, timeout time.Duration, fn func(*instrumentedSQLTx) error) error {
+	if err := db.writeGate(); err != nil {
+		return err
+	}
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -232,6 +289,7 @@ func (db *instrumentedSQLDB) WriteWithTimeout(parent context.Context, timeout ti
 		}
 	}
 	metric.RecordDBWriteWait(writeWait)
+	db.recordAnomaly(err)
 	if writeWait > time.Second {
 		log.Printf("WARN db.busy wait_ms=%d caller=%s", writeWait.Milliseconds(), callerName())
 	}
@@ -281,24 +339,29 @@ func callerName() string {
 
 func (db *instrumentedSQLDB) QueryContext(ctx context.Context, query string, args ...any) (*instrumentedSQLRows, error) {
 	started := time.Now()
-	query = rewriteDatabaseIdentifiers(query, db.driver)
+	query, args = rewriteDatabaseQuery(query, db.driver, args)
 	rows, err := db.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		db.record(query, started, err)
+		db.recordAnomaly(err)
 		return nil, err
 	}
 	return &instrumentedSQLRows{Rows: rows, db: db, query: query, started: started}, nil
 }
 
 func (db *instrumentedSQLDB) QueryRowContext(ctx context.Context, query string, args ...any) *instrumentedSQLRow {
-	query = rewriteDatabaseIdentifiers(query, db.driver)
+	query, args = rewriteDatabaseQuery(query, db.driver, args)
 	return &instrumentedSQLRow{Row: db.DB.QueryRowContext(ctx, query, args...), db: db, query: query, started: time.Now()}
 }
 
 func (db *instrumentedSQLDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*instrumentedSQLTx, error) {
+	if err := db.writeGate(); err != nil {
+		return nil, err
+	}
 	tx, err := db.DB.BeginTx(ctx, opts)
 	if err != nil {
 		db.record("BEGIN", time.Now(), err)
+		db.recordAnomaly(err)
 		return nil, err
 	}
 	return &instrumentedSQLTx{Tx: tx, db: db}, nil
@@ -312,9 +375,13 @@ type instrumentedSQLTx struct {
 	finished bool
 }
 
+func (tx *instrumentedSQLTx) databaseDriver() string { return tx.db.driver }
+
 func (tx *instrumentedSQLTx) Commit() error {
 	if tx.conn == nil {
-		return tx.Tx.Commit()
+		err := tx.Tx.Commit()
+		tx.db.recordAnomaly(err)
+		return err
 	}
 	started := time.Now()
 	ctx := tx.ctx
@@ -323,6 +390,7 @@ func (tx *instrumentedSQLTx) Commit() error {
 	}
 	_, err := tx.conn.ExecContext(ctx, "COMMIT")
 	tx.db.record("COMMIT", started, err)
+	tx.db.recordAnomaly(err)
 	tx.finished = err == nil
 	return err
 }
@@ -345,7 +413,12 @@ func (tx *instrumentedSQLTx) Rollback() error {
 
 func (tx *instrumentedSQLTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	started := time.Now()
-	query = rewriteDatabaseIdentifiers(query, tx.db.driver)
+	query, args = rewriteDatabaseQuery(query, tx.db.driver, args)
+	if isDatabaseMutation(query) {
+		if err := tx.db.writeGate(); err != nil {
+			return nil, err
+		}
+	}
 	var result sql.Result
 	var err error
 	if tx.conn != nil {
@@ -354,12 +427,13 @@ func (tx *instrumentedSQLTx) ExecContext(ctx context.Context, query string, args
 		result, err = tx.Tx.ExecContext(ctx, query, args...)
 	}
 	tx.db.record(query, started, err)
+	tx.db.recordAnomaly(err)
 	return result, err
 }
 
 func (tx *instrumentedSQLTx) QueryContext(ctx context.Context, query string, args ...any) (*instrumentedSQLRows, error) {
 	started := time.Now()
-	query = rewriteDatabaseIdentifiers(query, tx.db.driver)
+	query, args = rewriteDatabaseQuery(query, tx.db.driver, args)
 	var rows *sql.Rows
 	var err error
 	if tx.conn != nil {
@@ -369,13 +443,14 @@ func (tx *instrumentedSQLTx) QueryContext(ctx context.Context, query string, arg
 	}
 	if err != nil {
 		tx.db.record(query, started, err)
+		tx.db.recordAnomaly(err)
 		return nil, err
 	}
 	return &instrumentedSQLRows{Rows: rows, db: tx.db, query: query, started: started}, nil
 }
 
 func (tx *instrumentedSQLTx) QueryRowContext(ctx context.Context, query string, args ...any) *instrumentedSQLRow {
-	query = rewriteDatabaseIdentifiers(query, tx.db.driver)
+	query, args = rewriteDatabaseQuery(query, tx.db.driver, args)
 	var row *sql.Row
 	if tx.conn != nil {
 		row = tx.conn.QueryRowContext(ctx, query, args...)
@@ -399,6 +474,7 @@ func (rows *instrumentedSQLRows) Close() error {
 		err = rows.Err()
 	}
 	rows.record.Do(func() { rows.db.record(rows.query, rows.started, err) })
+	rows.db.recordAnomaly(err)
 	return err
 }
 
@@ -412,5 +488,6 @@ type instrumentedSQLRow struct {
 func (row *instrumentedSQLRow) Scan(dest ...any) error {
 	err := row.Row.Scan(dest...)
 	row.db.record(row.query, row.started, err)
+	row.db.recordAnomaly(err)
 	return err
 }

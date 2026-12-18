@@ -21,11 +21,29 @@ func TestEscalationTools_MatchesCurrentPlatform(t *testing.T) {
 	case "freebsd", "openbsd", "netbsd", "dragonfly":
 		want = []string{"doas", "sudo", "su"}
 	default:
-		want = []string{"sudo", "su", "pkexec", "doas"}
+		want = []string{"sudo", "doas", "pkexec", "su"}
 	}
 
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("escalationTools() = %v; want %v for GOOS=%s", got, want, runtime.GOOS)
+	}
+}
+
+func TestElevationResponseAcceptedUsesLocalizedDefaultYes(t *testing.T) {
+	for _, tc := range []struct {
+		response string
+		prompt   string
+		want     bool
+	}{
+		{response: "", prompt: "Escalate? [Y/n]:", want: true},
+		{response: "s", prompt: "¿Escalar? [S/n]:", want: true},
+		{response: "O", prompt: "Escalader ? [O/n] :", want: true},
+		{response: "n", prompt: "Escalate? [Y/n]:", want: false},
+		{response: "maybe", prompt: "Escalate? [Y/n]:", want: false},
+	} {
+		if got := elevationResponseAccepted(tc.response, tc.prompt); got != tc.want {
+			t.Errorf("elevationResponseAccepted(%q, %q) = %v, want %v", tc.response, tc.prompt, got, tc.want)
+		}
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/daemon"
 	"github.com/apimgr/cairnbin/src/database"
+	"github.com/apimgr/cairnbin/src/dbconfig"
 	"github.com/apimgr/cairnbin/src/logging"
 	"github.com/apimgr/cairnbin/src/maintenance"
 	"github.com/apimgr/cairnbin/src/metric"
@@ -189,7 +191,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	cacheFlag, backupFlag, pidFlag := options.Cache, options.Backup, options.PID
 	baseurlFlag, colorFlag, langFlag := options.BaseURL, options.Color, options.Lang
 	showVersion, showStatus, showHelp := options.ShowVersion, options.ShowStatus, options.ShowHelp
-	daemonFlag, debugFlag, i2pFlag, i2pFlagSet := options.Daemon, options.Debug, options.I2P, options.I2PSet
+	daemonFlag, debugFlag := options.Daemon, options.Debug
 	shellCmd, shellArg, serviceCmd := options.Shell, options.ShellArg, options.Service
 	maintenanceCmd, maintenanceArg := options.Maintenance, options.MaintenanceArg
 	maintenancePGP, updateCmd := options.MaintenanceArgs, options.Update
@@ -500,7 +502,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 				ExternalTLSKey:       backupExternalTLSPath(btCfg, mcConfigDir, false),
 				DatabaseDriver:       btCfg.Server.Database.Type,
 				DatabasePath:         btCfg.Server.Database.Path,
-				DatabaseCacheEnabled: isRemoteDatabaseDriver(btCfg.Server.Database.Type),
 				Database:             backupDB,
 				// optional custom filename
 				Filename:    maintenanceArg,
@@ -1432,10 +1433,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	if baseurlFlag != "" {
 		cfg.Server.BaseURL = baseurlFlag
 	}
-	// Priority order for I2P: explicit --i2p (including --i2p=false),
-	// operator-set I2P_ENABLED (applied in config.Load), explicit config,
-	// then the container-sensitive built-in default (PART 31.2).
-	applyI2PFlag(cfg, i2pFlagSet, i2pFlag)
 	// Reconcile the application mode into the config so the health/version response
 	// (PART 13) and CSP report-only logic report the mode the server actually runs in.
 	// Priority (PART 6): --mode flag → MODE env → config-file mode → default production.
@@ -1512,20 +1509,18 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 
 	// ── Database ──────────────────────────────────────────────────────────────
 
-	// libsql/turso is remote-only: its "path" is a server URL, so neither the
-	// on-disk default nor the parent-directory creation applies to it.
-	remoteDB := false
-	switch strings.ToLower(strings.TrimSpace(cfg.Server.Database.Type)) {
-	case "libsql", "turso":
-		remoteDB = true
-	}
-	if !remoteDB {
-		resolvedPath, resolveErr := database.ResolveSQLitePath(cfg.Server.Database.Path, sqliteDatabaseDir(dataDir))
+	// Remote database URLs and native connection strings are not filesystem paths.
+	remoteDB := database.IsRemoteDriver(cfg.Server.Database.Type)
+	databasePath := cfg.DatabaseConnectionString()
+	if remoteDB {
+	} else {
+		resolvedPath, resolveErr := database.ResolveSQLitePath(databasePath, sqliteDatabaseDir(dataDir))
 		if resolveErr != nil {
 			log.Printf("ERROR: %v", resolveErr)
 			return 78
 		}
 		cfg.Server.Database.Path = resolvedPath
+		databasePath = resolvedPath
 		if err := paths.EnsureDir(filepath.Dir(cfg.Server.Database.Path)); err != nil {
 			log.Printf("warning: db dir: %v", err)
 		}
@@ -1550,12 +1545,12 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		cfg.Server.Database.Cache.Path = cacheConfig.Path
 	}
 
-	db, err := database.NewDatabaseWithCache(cfg.Server.Database.Type, cfg.Server.Database.Path, cfg.Server.Database.Token, database.PoolConfig{
+	db, err := database.NewDatabaseWithCacheAndTLS(cfg.Server.Database.Type, databasePath, cfg.Server.Database.Token, database.PoolConfig{
 		MaxOpen:     cfg.Server.Database.Pool.MaxOpen,
 		MaxIdle:     cfg.Server.Database.Pool.MaxIdle,
 		MaxLifetime: cfg.Server.Database.Pool.MaxLifetime,
 		MaxIdleTime: cfg.Server.Database.Pool.MaxIdleTime,
-	}, cacheConfig)
+	}, cacheConfig, cfg.DatabaseTLSFiles())
 	if err != nil {
 		log.Printf("database: startup is degraded: %v", err)
 	}
@@ -1565,7 +1560,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 	defer func() { _ = db.Close() }()
 
-	log.Printf("%s %s — database: %s (%s)", appName, Version, db.Type(), safeDatabaseURL(cfg.Server.Database.Path))
+	log.Printf("%s %s — database: %s (%s)", appName, Version, db.Type(), safeDatabaseURL(databasePath))
 	if err := maintenance.RecoverPGPRotation(configDir, db); err != nil {
 		log.Printf("warning: security: recover interrupted PGP key rotation; PGP publishing is degraded for this run: %v", err)
 	}
@@ -1573,6 +1568,11 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// Construct the server before registering background tasks that use its
 	// Tor-aware outbound client and GeoIP controls.
 	srv := server.New(db, cfg, cfgMgr, Version, CommitID, BuildDate, configDir, dataDir)
+	defer func() {
+		if err := srv.PersistRequestStats(); err != nil {
+			log.Printf("server: request statistics could not be persisted during shutdown: %v", err)
+		}
+	}()
 	if pendingAttempt != nil {
 		ready := updater.StartReadinessWatchdog(60*time.Second, os.Exit)
 		srv.SetUpdateReadyFn(func() {
@@ -1810,6 +1810,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		srv.RefreshCoreHealthChecks()
 		return nil
 	}))
+	logSchedErr(sched.Register("request_stats_flush", "Request Statistics Flush", "@every 60s", true, func(context.Context) error {
+		return srv.PersistRequestStats()
+	}))
 	cveTask := task.NVDUpdate(dataDir, nvdTaskConfig(cfg), srv.OutboundHTTPClient())
 	trivyCfg := cfg.Data.Trivy
 	// PART 18: trivy has no scheduled task of its own — cve_update owns both the
@@ -1868,10 +1871,71 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			if deleted > 0 {
 				log.Printf("security_cleanup: removed %d expired closed report(s)", deleted)
 			}
+			if cleaner, ok := db.(interface {
+				DeleteExpiredPreviousAppSecrets(time.Time) (int64, error)
+			}); ok {
+				retired, err := cleaner.DeleteExpiredPreviousAppSecrets(time.Now().UTC())
+				if err != nil {
+					return fmt.Errorf("security_cleanup: retire expired secret versions: %w", err)
+				}
+				if retired > 0 {
+					log.Printf("security_cleanup: retired %d expired secret version(s)", retired)
+				}
+			}
+			policy, err := logging.ParseKeep(auditKeep)
+			if err != nil {
+				return fmt.Errorf("security_cleanup: parse audit retention: %w", err)
+			}
+			if policy.Mode != "forever" {
+				horizon := 90 * 24 * time.Hour
+				if policy.Mode == "age" {
+					horizon = policy.Age
+				}
+				mirror, ok := db.(interface {
+					DeleteAuditMirrorBefore(time.Time) (int64, error)
+				})
+				if !ok {
+					return fmt.Errorf("security_cleanup: database does not support audit mirror retention")
+				}
+				deleted, err := mirror.DeleteAuditMirrorBefore(time.Now().UTC().Add(-horizon))
+				if err != nil {
+					return fmt.Errorf("security_cleanup: prune audit mirror: %w", err)
+				}
+				if deleted > 0 {
+					log.Printf("security_cleanup: pruned %d audit mirror row(s)", deleted)
+				}
+			}
 			srv.CleanupRotatedPGPKey()
 			return nil
 		}))
 	}
+	logSchedErr(sched.Register("cookie_key_rotation", "Cookie Signing Key Rotation", "20 3 * * *", true, func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rotator, ok := db.(interface {
+			RotateCookieSigningKeyIfDue(time.Time, time.Duration, time.Duration) (bool, error)
+		})
+		if !ok {
+			return fmt.Errorf("cookie key rotation is unsupported by the configured database")
+		}
+		now := time.Now().UTC()
+		rotated, err := rotator.RotateCookieSigningKeyIfDue(now, 90*24*time.Hour, 7*24*time.Hour)
+		if err != nil {
+			return fmt.Errorf("cookie key rotation: %w", err)
+		}
+		if rotated && auditW != nil {
+			auditW.Log(audit.Entry{
+				Event:    "security.cookie_signing_key_rotated",
+				Severity: audit.SeverityInfo,
+				Actor:    audit.Actor{Type: "scheduler"},
+				Reason:   "scheduled 90-day rotation",
+				Details:  map[string]any{"recovered": false},
+				Result:   audit.ResultSuccess,
+			})
+		}
+		return nil
+	}))
 	diskLow := cfg.Server.Notifications.DiskLow
 	diskInterval := 5 * time.Minute
 	if configured, err := time.ParseDuration(strings.TrimSpace(diskLow.CheckInterval)); err == nil && configured > 0 {
@@ -1942,7 +2006,6 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		ExternalTLSKey:       backupExternalTLSPath(cfg, configDir, false),
 		DatabaseDriver:       cfg.Server.Database.Type,
 		DatabasePath:         cfg.Server.Database.Path,
-		DatabaseCacheEnabled: isRemoteDatabaseDriver(cfg.Server.Database.Type),
 		Database:             db,
 		OperatorEmail:        taskOperatorEmail,
 		Mailer:               taskMailer,
@@ -2500,13 +2563,6 @@ func superviseWindowsServiceUpdate(binary, dataDir, candidateVersion string, sta
 		return fmt.Errorf("%v; previous version was restored but service restart failed: %w", startErr, err)
 	}
 	return fmt.Errorf("%v; previous version was restored and restarted", startErr)
-}
-
-func applyI2PFlag(cfg *config.Config, explicitlySet, enabled bool) {
-	if cfg == nil || !explicitlySet {
-		return
-	}
-	cfg.Server.I2P.Enabled = enabled
 }
 
 // torControlEnvelope decodes the standard {"ok":bool,"data"/"error"+"message"}
@@ -3174,7 +3230,6 @@ func printHelp(w io.Writer, name, lang string) {
       --baseurl PATH                %s
       --daemon                      %s
       --debug                       %s
-      --i2p                         %s
       --color {auto|on|off}         %s
       --lang CODE                   %s
 
@@ -3184,7 +3239,7 @@ func printHelp(w io.Writer, name, lang string) {
       --update [CMD]                %s (--update --help for details)
 
 %s
-`, name, Version, translate("server_title"), translate("usage"), name, translate("information"), translate("show_help_extended"), translate("show_version"), translate("show_status"), translate("shell_integration"), translate("print_completions"), translate("print_init"), translate("shell_help"), translate("server_configuration"), translate("mode_default"), translate("config_dir"), translate("data_dir"), translate("cache_dir"), translate("log_dir"), translate("backup_dir"), translate("pid_file"), translate("addr_default"), translate("port_default"), translate("url_default"), translate("daemon"), translate("debug"), translate("optional_i2p"), translate("color_default"), translate("lang_default"), translate("service_management"), translate("service_cmd"), translate("maintenance_cmd"), translate("update_cmd"), translateFormat("subcommand_details", "command", name+" <command>"))
+`, name, Version, translate("server_title"), translate("usage"), name, translate("information"), translate("show_help_extended"), translate("show_version"), translate("show_status"), translate("shell_integration"), translate("print_completions"), translate("print_init"), translate("shell_help"), translate("server_configuration"), translate("mode_default"), translate("config_dir"), translate("data_dir"), translate("cache_dir"), translate("log_dir"), translate("backup_dir"), translate("pid_file"), translate("addr_default"), translate("port_default"), translate("url_default"), translate("daemon"), translate("debug"), translate("color_default"), translate("lang_default"), translate("service_management"), translate("service_cmd"), translate("maintenance_cmd"), translate("update_cmd"), translateFormat("subcommand_details", "command", name+" <command>"))
 }
 
 func cliMessage(lang, key string, args ...interface{}) string {
@@ -3314,8 +3369,8 @@ func openConfiguredDatabase(cfg *config.Config, dataDir string) (database.DB, er
 	}
 	driver := strings.ToLower(strings.TrimSpace(cfg.Server.Database.Type))
 	remoteDB := isRemoteDatabaseDriver(driver)
-	path := cfg.Server.Database.Path
-	if driver != "libsql" && driver != "turso" {
+	path := cfg.DatabaseConnectionString()
+	if !remoteDB {
 		var err error
 		path, err = database.ResolveSQLitePath(path, sqliteDatabaseDir(dataDir))
 		if err != nil {
@@ -3350,12 +3405,7 @@ func openConfiguredDatabase(cfg *config.Config, dataDir string) (database.DB, er
 }
 
 func isRemoteDatabaseDriver(driver string) bool {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case "libsql", "turso":
-		return true
-	default:
-		return false
-	}
+	return database.IsRemoteDriver(driver)
 }
 
 func configuredSQLiteDatabasePath(path, dataDir string) string {
@@ -3391,20 +3441,44 @@ func parseDurationOr(value string, fallback time.Duration) time.Duration {
 }
 
 func safeDatabaseURL(raw string) string {
+	encodedURL, encodeErr := dbconfig.EncodeRawURLUserInfo(raw)
+	if encodeErr == nil {
+		raw = encodedURL
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme == "" {
-		return raw
+		pgPassword := regexp.MustCompile(`(?i)(\bpassword\s*=\s*)(?:'[^']*'|[^\s;]+)`)
+		adoPassword := regexp.MustCompile(`(?i)(\b(?:password|pwd)\s*=\s*)(?:\{[^}]*\}|[^;]*)`)
+		return adoPassword.ReplaceAllString(pgPassword.ReplaceAllString(raw, `${1}********`), `${1}********`)
 	}
-	parsed.User = nil
+	redactUserPassword := false
+	if parsed.User != nil {
+		username := parsed.User.Username()
+		_, redactUserPassword = parsed.User.Password()
+		if redactUserPassword {
+			parsed.User = url.User(username)
+		}
+	}
 	query := parsed.Query()
 	for key := range query {
 		switch strings.ToLower(key) {
 		case "password", "pwd", "token", "authtoken":
-			query.Set(key, "REDACTED")
+			query.Set(key, "********")
 		}
 	}
 	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	result := parsed.String()
+	if redactUserPassword {
+		separator := strings.Index(result, "://")
+		if separator >= 0 {
+			at := strings.IndexByte(result[separator+3:], '@')
+			if at >= 0 {
+				at += separator + 3
+				result = result[:at] + ":********" + result[at:]
+			}
+		}
+	}
+	return result
 }
 
 func lokiAuthType(cfg config.MetricsLokiConfig) string {
@@ -3461,6 +3535,9 @@ func backupConnectionTLSFiles(cfg *config.Config, configDir string) []string {
 		return nil
 	}
 	return []string{
+		backupTLSPath(configDir, cfg.Server.Database.TLSCA),
+		backupTLSPath(configDir, cfg.Server.Database.TLSCert),
+		backupTLSPath(configDir, cfg.Server.Database.TLSKey),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSCA),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSCert),
 		backupTLSPath(configDir, cfg.Server.Cache.TLSKey),
