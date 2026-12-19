@@ -62,6 +62,8 @@ Server-generated changes and CLI-managed settings are saved to the file that cur
 
 Every-start variables override files and are never stored. Init-only variables are read on first run only; later changes have no effect.
 
+`cairnbin --maintenance config show` lists `DATABASE_DIR`, when set, in a separate `environment` group because it has no configuration key. The row shows the effective directory and `source: environment`.
+
 | Every-start variable | Effect |
 |----------------------|--------|
 | `CONFIG_DIR`, `DATA_DIR`, `LOG_DIR`, `DATABASE_DIR`, `BACKUP_DIR`, `CACHE_DIR` | Locate application files and directories |
