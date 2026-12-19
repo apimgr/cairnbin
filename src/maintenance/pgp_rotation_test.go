@@ -33,7 +33,7 @@ func newPGPRotationManager(t *testing.T, reportBody []byte) (*pgpManager, *pgp.K
 	if err := os.WriteFile(m.pubPath(), []byte(oldKey.PublicArmored), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.writePrivateKey(oldKey.PrivateArmored); err != nil {
+	if err := writePrivateKeyForTest(t, m, oldKey.PrivateArmored); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.UpsertSecurityKeypair(&database.SecurityKeypair{
@@ -49,11 +49,12 @@ func newPGPRotationManager(t *testing.T, reportBody []byte) (*pgpManager, *pgp.K
 			t.Fatal(err)
 		}
 		if err := db.CreateSecurityReport(&database.SecurityReport{
-			TrackingID:    "sec_rotation_12345678",
-			Severity:      "high",
-			Component:     "api",
-			EncryptedBody: []byte(ciphertext),
-			EncMethod:     "pgp",
+			TrackingID:           "sec_rotation_12345678",
+			Severity:             "high",
+			Component:            "api",
+			EncryptedBody:        []byte(ciphertext),
+			ResearcherContactEnc: []byte("encrypted contact"),
+			EncMethod:            "pgp",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -111,11 +112,12 @@ func TestPGPRotateReencryptsReportsAndRetainsOldPrivateKey(t *testing.T) {
 func TestPGPRotateFailureKeepsOldKeyAndReport(t *testing.T) {
 	m, oldKey := newPGPRotationManager(t, nil)
 	if err := m.db.CreateSecurityReport(&database.SecurityReport{
-		TrackingID:    "sec_broken_123456789",
-		Severity:      "high",
-		Component:     "api",
-		EncryptedBody: []byte("not an armored PGP message"),
-		EncMethod:     "pgp",
+		TrackingID:           "sec_broken_123456789",
+		Severity:             "high",
+		Component:            "api",
+		EncryptedBody:        []byte("not an armored PGP message"),
+		ResearcherContactEnc: []byte("encrypted contact"),
+		EncMethod:            "pgp",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,4 +197,35 @@ func TestRecoverPGPRotationUsesDatabaseFingerprintAsCommitMarker(t *testing.T) {
 			t.Fatalf("active private key changed: %v", err)
 		}
 	})
+}
+
+func TestRecoverPGPRotationAdoptsExistingPublicKey(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.NewDatabase("sqlite", filepath.Join(dir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	cfg := config.DefaultConfig()
+	key, err := pgp.Generate(cfg.Web.SiteTitle, cfg.SecurityEmail(), time.Now(), pgpKeypairValidity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &pgpManager{cfg: cfg, configDir: dir, db: db}
+	if err := os.MkdirAll(m.securityDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.pubPath(), []byte(key.PublicArmored), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecoverPGPRotation(m.configDir, m.db); err != nil {
+		t.Fatalf("adopt public key metadata: %v", err)
+	}
+	got, err := m.db.GetSecurityKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Fingerprint != key.Fingerprint || !got.CreatedAt.Equal(key.CreatedAt.Truncate(time.Second)) || !got.ExpiresAt.Equal(key.ExpiresAt.Truncate(time.Second)) || got.LastRotatedAt != nil {
+		t.Fatalf("adopted metadata = %+v", got)
+	}
 }

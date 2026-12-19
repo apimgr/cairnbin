@@ -177,14 +177,5 @@ func (s *Server) isTrustedAddr(addr netip.Addr) bool {
 			return true
 		}
 	}
-	s.resolvedProxyMu.RLock()
-	defer s.resolvedProxyMu.RUnlock()
-	for _, ips := range s.resolvedProxyIPs {
-		for _, resolvedIP := range ips {
-			if candidate, ok := normalizeClientIP(resolvedIP.String()); ok && candidate == addr {
-				return true
-			}
-		}
-	}
 	return false
 }

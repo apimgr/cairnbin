@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/apimgr/cairnbin/src/model"
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
@@ -463,6 +463,41 @@ func ensureSchemaDriver(db *sql.DB, driver string) error {
 	return ensureSchemaContextDriver(ctx, db, driver)
 }
 
+func migrateLegacySecurityKeypair(ctx context.Context, db *sql.DB, driver string) error {
+	var exists bool
+	var err error
+	switch normalizeDriver(driver) {
+	case "sqlite", "libsql":
+		err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'security_keypair')`).Scan(&exists)
+	case "pgx":
+		err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'srv_security_keypair')`).Scan(&exists)
+	case "mysql":
+		err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'srv_security_keypair')`).Scan(&exists)
+	case "sqlserver":
+		err = db.QueryRowContext(ctx, `SELECT CASE WHEN OBJECT_ID(N'dbo.srv_security_keypair', N'U') IS NULL THEN 0 ELSE 1 END`).Scan(&exists)
+	default:
+		return fmt.Errorf("unsupported database driver %q", driver)
+	}
+	if err != nil || !exists {
+		return err
+	}
+	statement := fmt.Sprintf(`INSERT INTO security_pgp_key_metadata
+		(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
+		SELECT id, fingerprint, created_at, expires_at, last_rotated_at,
+			CASE WHEN keyservers_published = '' THEN '[]' ELSE keyservers_published END,
+			%s
+		FROM security_keypair WHERE id = 1 AND fingerprint <> ''
+		AND NOT EXISTS (SELECT 1 FROM security_pgp_key_metadata WHERE id = 1)`, legacySecurityKeypairRevokedExpression(driver))
+	return schemaExec(ctx, db, driver, statement)
+}
+
+func legacySecurityKeypairRevokedExpression(driver string) string {
+	if normalizeDriver(driver) == "pgx" {
+		return `CASE WHEN lower(CAST(revoked AS TEXT)) IN ('1', 'true', 't') THEN TRUE ELSE FALSE END`
+	}
+	return `CASE WHEN revoked <> 0 THEN TRUE ELSE FALSE END`
+}
+
 func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS pastes (
@@ -625,7 +660,7 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 			severity           TEXT NOT NULL DEFAULT '',
 			component          TEXT NOT NULL DEFAULT '',
 			encrypted_body     BLOB NOT NULL,
-			contact_enc        BLOB,
+			contact_enc        BLOB NOT NULL,
 			researcher_language TEXT NOT NULL DEFAULT 'en',
 			cve_requested      INTEGER NOT NULL DEFAULT 0,
 			enc_method         TEXT NOT NULL DEFAULT 'aes-256-gcm',
@@ -657,14 +692,14 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		// Project PGP keypair metadata (PART 11 → GPG Keypair Management). Single
 		// row (id = 1); the key material lives on disk, never in the DB. The
 		// keyservers_published column holds a JSON array of {url, published_at}.
-		`CREATE TABLE IF NOT EXISTS security_keypair (
+		`CREATE TABLE IF NOT EXISTS security_pgp_key_metadata (
 			id                   INTEGER PRIMARY KEY CHECK (id = 1),
-			fingerprint          TEXT NOT NULL DEFAULT '',
-			created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			fingerprint          VARCHAR(40) NOT NULL,
+			created_at           DATETIME NOT NULL,
 			expires_at           DATETIME,
 			last_rotated_at      DATETIME,
-			keyservers_published TEXT NOT NULL DEFAULT '',
-			revoked              INTEGER NOT NULL DEFAULT 0
+			keyservers_published TEXT NOT NULL DEFAULT '[]',
+			revoked              BOOLEAN NOT NULL DEFAULT FALSE
 		)`,
 	}
 
@@ -712,6 +747,12 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 		if err := applySchemaColumnAddition(ctx, db, s, driver); err != nil {
 			return err
 		}
+	}
+	if err := widenMSSQLSecurityCreditName(ctx, db, driver); err != nil {
+		return fmt.Errorf("schema migration table security_reports column credit_name: %w", err)
+	}
+	if err := migrateLegacySecurityKeypair(ctx, db, driver); err != nil {
+		return fmt.Errorf("schema migration table security_pgp_key_metadata: %w", err)
 	}
 	if err := backfillSecurityReportWindows(ctx, db, driver); err != nil {
 		return fmt.Errorf("schema migration table security_reports column id_window: %w", err)
@@ -777,6 +818,39 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 	}
 
 	return nil
+}
+
+func widenMSSQLSecurityCreditName(ctx context.Context, db *sql.DB, driver string) error {
+	if normalizeDriver(driver) != "sqlserver" {
+		return nil
+	}
+	table := databaseObjectName("security_reports", driver)
+	var dataType string
+	var maxLength sql.NullInt64
+	var nullable string
+	err := db.QueryRowContext(ctx, fmt.Sprintf(`SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE
+		FROM INFORMATION_SCHEMA.COLUMNS
+		WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = N'%s' AND COLUMN_NAME = 'credit_name'`, table)).
+		Scan(&dataType, &maxLength, &nullable)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if mssqlCreditNameColumnIsTarget(dataType, maxLength) {
+		return nil
+	}
+	nullSpec := "NULL"
+	if strings.EqualFold(nullable, "NO") {
+		nullSpec = "NOT NULL"
+	}
+	_, err = db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE dbo.%s ALTER COLUMN credit_name NVARCHAR(200) %s", table, nullSpec))
+	return err
+}
+
+func mssqlCreditNameColumnIsTarget(dataType string, maxLength sql.NullInt64) bool {
+	return strings.EqualFold(dataType, "nvarchar") && maxLength.Valid && maxLength.Int64 == 200
 }
 
 // PutServerStateIfAbsent atomically initializes persistent state without extending existing deadlines.

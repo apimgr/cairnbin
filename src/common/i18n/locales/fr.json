@@ -152,6 +152,7 @@
       "scheduler": "⏱️ Planificateur",
       "geoip_country": "🌍 Pays GeoIP",
       "cve_nvd": "🛡️ Données CVE",
+      "trivy_db": "🛡️ Base de données Trivy",
       "unknown": "Vérification : {key}"
     },
     "check_kind": {

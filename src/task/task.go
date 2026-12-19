@@ -314,6 +314,9 @@ func securityFetchTask(name, dir string, sources []Source, client *http.Client) 
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("%s: mkdir %s: %w", name, dir, err)
 		}
+		if err := cleanupOwnedStaging(dir, ".cairnbin-", ".dl-", ".last_updated-"); err != nil {
+			return fmt.Errorf("%s: cleanup staging files: %w", name, err)
+		}
 
 		updated := 0
 		for _, src := range sources {
@@ -377,7 +380,7 @@ func securityFetchTask(name, dir string, sources []Source, client *http.Client) 
 }
 
 func writeUpdateStamp(path string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".last_updated-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".cairnbin-blocklist-marker-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -435,7 +438,7 @@ func downloadFileOnceWithValidator(ctx context.Context, url, dst string, client 
 		return &retry.StatusError{Code: resp.StatusCode, URL: url}
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".dl-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".cairnbin-"+filepath.Base(dst)+"-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}

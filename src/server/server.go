@@ -1,9 +1,7 @@
 package server
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/hmac"
 	crand "crypto/rand"
@@ -69,6 +67,7 @@ import (
 	"github.com/apimgr/cairnbin/src/ssl"
 	"github.com/apimgr/cairnbin/src/swagger"
 	"github.com/apimgr/cairnbin/src/tor"
+	trivydb "github.com/apimgr/cairnbin/src/trivy"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	qrcode "github.com/skip2/go-qrcode"
@@ -457,12 +456,7 @@ type Server struct {
 	afterPrivilegeDropFn func()
 	stopTermbinFn        func()
 	// notifier delivers outbound role-scoped webhook notifications (PART 17).
-	notifier *notify.Dispatcher
-	// resolvedProxyMu guards resolvedProxyIPs.
-	resolvedProxyMu sync.RWMutex
-	// resolvedProxyIPs maps each DNS name in trusted_proxies.additional to its
-	// current set of resolved IP addresses.  Refreshed every 5 minutes (PART 12).
-	resolvedProxyIPs     map[string][]net.IP
+	notifier             *notify.Dispatcher
 	blocklistCacheMu     sync.RWMutex
 	blocklistCache       *blocklistStore
 	blocklistFingerprint string
@@ -1350,8 +1344,6 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 
 	// Domain-learning subsystem (PART 12 url_detection).
 	s.domainLearner = newDomainLearner(&cfg.Server.URLDetection)
-	// Pre-resolved DNS proxy IPs map (Gap 1); populated by refreshDNSTrustedProxies.
-	s.resolvedProxyIPs = make(map[string][]net.IP)
 	s.registerBlocklistHealthChecks(cfg)
 	s.registerSecurityDataHealthChecks(cfg)
 	s.registerTLSHealthCheck(cfg)
@@ -4042,24 +4034,6 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 		}
 		reason := s.getShutdownReason()
 		s.serverStopped(s.liveCfg(), reason)
-	}()
-
-	// Resolve DNS-valued trusted_proxies.additional entries once after dropping
-	// privileges, then
-	// refresh every 5 minutes so CDN / load-balancer IP changes are picked up
-	// without a restart (PART 12 Trusted Proxies — DNS names).
-	s.refreshDNSTrustedProxies(ctx)
-	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				s.refreshDNSTrustedProxies(ctx)
-			}
-		}
 	}()
 
 	// Dual-port mode (PART 15): "--port 80,443" → plain HTTP on the first port
@@ -8747,66 +8721,72 @@ func (s *Server) registerSecurityDataHealthChecks(cfg *config.Config) {
 		dataDir = s.dataDir
 	}
 	path := filepath.Join(dataDir, "security", "cve", "nvd.json")
-	_ = s.datasetChecks.RegisterStatus("data_nvd", false, 48*time.Hour, func() (string, time.Time) {
+	markerPath := filepath.Join(dataDir, "security", "cve", ".last_updated")
+	_ = s.datasetChecks.RegisterStatus("cve_nvd", false, 72*time.Hour, func() (string, time.Time) {
 		if sourcehealth.Gone("nvd") {
 			return "error", time.Time{}
 		}
 		info, err := os.Stat(path)
 		if err != nil || info.IsDir() || info.Size() == 0 {
-			return "degraded", time.Time{}
+			return "error", time.Time{}
 		}
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return "degraded", time.Time{}
+			return "error", time.Time{}
 		}
 		var records []json.RawMessage
 		if json.Unmarshal(content, &records) != nil || len(records) == 0 {
-			return "degraded", time.Time{}
+			return "error", time.Time{}
 		}
 		for _, record := range records {
 			var cve struct {
 				ID string `json:"id"`
 			}
 			if json.Unmarshal(record, &cve) != nil || strings.TrimSpace(cve.ID) == "" {
-				return "degraded", time.Time{}
+				return "error", time.Time{}
 			}
 		}
-		return "ok", info.ModTime()
+		loadedAt, validMarker := readDatasetMarker(markerPath, info.ModTime())
+		if !validMarker || sourcehealth.UpdateFailed("nvd") {
+			return "degraded", loadedAt
+		}
+		return "ok", loadedAt
 	})
 	if trivy := cfg.Data.Trivy; trivy.Enabled {
-		path := filepath.Join(dataDir, "security", "trivy", "db.tar.gz")
-		_ = s.datasetChecks.Register("data_trivy", false, 48*time.Hour, func() (time.Time, bool) {
-			info, err := os.Stat(path)
-			if err != nil || info.IsDir() || info.Size() == 0 {
-				return time.Time{}, false
+		trivyDir := filepath.Join(dataDir, "security", "trivy")
+		markerPath := filepath.Join(trivyDir, ".last_updated")
+		_ = s.datasetChecks.RegisterStatus("trivy_db", false, 72*time.Hour, func() (string, time.Time) {
+			if sourcehealth.Gone("trivy") {
+				return "error", time.Time{}
 			}
-			file, err := os.Open(path)
-			if err != nil {
-				return time.Time{}, false
+			if err := trivydb.ValidateDirectory(trivyDir); err != nil {
+				return "error", time.Time{}
 			}
-			defer func() { _ = file.Close() }()
-			gz, err := gzip.NewReader(file)
-			if err != nil {
-				return time.Time{}, false
+			loadedAt, validMarker := readDatasetMarker(markerPath, time.Time{})
+			if !validMarker {
+				return "error", time.Time{}
 			}
-			defer func() { _ = gz.Close() }()
-			tarReader := tar.NewReader(gz)
-			foundDB, foundMetadata := false, false
-			for {
-				header, err := tarReader.Next()
-				if err != nil {
-					break
-				}
-				switch filepath.Base(header.Name) {
-				case "trivy.db":
-					foundDB = header.Size > 0
-				case "metadata.json":
-					foundMetadata = header.Size > 0
-				}
+			if sourcehealth.UpdateFailed("trivy") {
+				return "degraded", loadedAt
 			}
-			return info.ModTime(), foundDB && foundMetadata
+			return "ok", loadedAt
 		})
 	}
+}
+
+func readDatasetMarker(path string, fallback time.Time) (time.Time, bool) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return fallback, !fallback.IsZero()
+	}
+	if err != nil {
+		return time.Time{}, false
+	}
+	updatedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+	if err != nil || updatedAt.IsZero() {
+		return time.Time{}, false
+	}
+	return updatedAt, true
 }
 
 func (s *Server) registerTLSHealthCheck(cfg *config.Config) {
@@ -8837,13 +8817,6 @@ func (s *Server) setTLSHealth(healthy bool) {
 func (s *Server) buildBlocklists(dir string) *blocklistStore {
 	cfg := s.liveCfg()
 	trusted := append([]string(nil), cfg.Server.TrustedProxies.Additional...)
-	s.resolvedProxyMu.RLock()
-	for _, ips := range s.resolvedProxyIPs {
-		for _, ip := range ips {
-			trusted = append(trusted, ip.String())
-		}
-	}
-	s.resolvedProxyMu.RUnlock()
 	if listenIP := net.ParseIP(strings.TrimSpace(cfg.Server.Address)); listenIP != nil {
 		if ip4 := listenIP.To4(); ip4 != nil && !ip4.Equal(net.IPv4zero) {
 			mask := net.CIDRMask(24, 32)
@@ -8874,35 +8847,6 @@ func (s *Server) buildBlocklists(dir string) *blocklistStore {
 func (s *Server) isTrustedPeer(r *http.Request) bool {
 	ip, ok := normalizeClientIP(peerAddr(r))
 	return ok && s.isTrustedAddr(ip)
-}
-
-// refreshDNSTrustedProxies resolves every hostname-valued entry in
-// server.trusted_proxies.additional and caches the resulting IPs in
-// s.resolvedProxyIPs.  IP and CIDR entries are skipped (they need no
-// resolution).  Called once at startup and every 5 minutes by Run (PART 12).
-func (s *Server) refreshDNSTrustedProxies(ctx context.Context) {
-	additional := s.liveCfg().Server.TrustedProxies.Additional
-	fresh := make(map[string][]net.IP, len(additional))
-	for _, entry := range additional {
-		// Skip plain IPs and CIDRs — they are handled directly in isTrustedPeer.
-		if strings.Contains(entry, "/") || net.ParseIP(entry) != nil {
-			continue
-		}
-		// entry is a hostname — resolve it.
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, entry)
-		if err != nil {
-			log.Printf("trusted_proxies: DNS lookup for %q failed: %v", entry, err)
-			continue
-		}
-		ips := make([]net.IP, 0, len(addrs))
-		for _, a := range addrs {
-			ips = append(ips, a.IP)
-		}
-		fresh[entry] = ips
-	}
-	s.resolvedProxyMu.Lock()
-	s.resolvedProxyIPs = fresh
-	s.resolvedProxyMu.Unlock()
 }
 
 // realIPMiddleware extracts the real client IP from trusted proxy headers and

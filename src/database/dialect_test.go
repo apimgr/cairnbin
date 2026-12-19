@@ -323,6 +323,29 @@ func TestMSSQLSchemaAdaptationIsIdempotentForDateTime(t *testing.T) {
 	}
 }
 
+func TestMSSQLPGPMetadataUsesBitBoolean(t *testing.T) {
+	ddl := adaptSchemaStatement(`CREATE TABLE IF NOT EXISTS security_pgp_key_metadata (id INTEGER PRIMARY KEY, revoked BOOLEAN NOT NULL DEFAULT FALSE)`, "sqlserver")
+	if !strings.Contains(ddl, "dbo.srv_security_pgp_key_metadata") || !strings.Contains(ddl, "revoked BIT NOT NULL DEFAULT 0") {
+		t.Fatalf("PGP metadata DDL = %q", ddl)
+	}
+	update := adaptSQLDialect(`UPDATE security_pgp_key_metadata SET revoked = FALSE WHERE id = 1`, "sqlserver")
+	if !strings.Contains(update, "revoked = 0") {
+		t.Fatalf("PGP metadata update = %q", update)
+	}
+	query := adaptSQLDialect(`SELECT 'FALSE BOOLEAN' AS value, TRUE AS enabled`, "sqlserver")
+	if !strings.Contains(query, `'FALSE BOOLEAN'`) || !strings.Contains(query, "1 AS enabled") {
+		t.Fatalf("quoted boolean text was changed: %q", query)
+	}
+}
+
+func TestPostgresLegacyPGPMetadataConvertsIntegerOrBooleanRevocation(t *testing.T) {
+	got := legacySecurityKeypairRevokedExpression("pgx")
+	want := `CASE WHEN lower(CAST(revoked AS TEXT)) IN ('1', 'true', 't') THEN TRUE ELSE FALSE END`
+	if got != want {
+		t.Fatalf("legacy PostgreSQL revocation expression = %q, want %q", got, want)
+	}
+}
+
 func TestMySQLLikeEscapeLiteralIsValid(t *testing.T) {
 	got := adaptSQLDialect(`SELECT id FROM pastes WHERE content LIKE ? ESCAPE '\'`, "mysql")
 	if !strings.Contains(got, `ESCAPE '\\'`) {

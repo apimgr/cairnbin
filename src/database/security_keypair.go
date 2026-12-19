@@ -36,13 +36,13 @@ func (s *SQLiteDB) GetSecurityKeypair() (*SecurityKeypair, error) {
 	kp := &SecurityKeypair{}
 	var expiresAt, lastRotatedAt sql.NullTime
 	var published string
-	var revoked int
+	var revoked bool
 	ctx, cancel := dbCtx(dbReadTimeout)
 	defer cancel()
 	err := s.readDB.QueryRowContext(ctx,
 		`SELECT fingerprint, created_at, expires_at, last_rotated_at,
 			keyservers_published, revoked
-		 FROM security_keypair WHERE id = 1`,
+		 FROM security_pgp_key_metadata WHERE id = 1`,
 	).Scan(&kp.Fingerprint, &kp.CreatedAt, &expiresAt, &lastRotatedAt,
 		&published, &revoked)
 	if err == sql.ErrNoRows {
@@ -62,7 +62,7 @@ func (s *SQLiteDB) GetSecurityKeypair() (*SecurityKeypair, error) {
 			return nil, err
 		}
 	}
-	kp.Revoked = revoked != 0
+	kp.Revoked = revoked
 	return kp, nil
 }
 
@@ -83,14 +83,10 @@ func (s *SQLiteDB) UpsertSecurityKeypair(kp *SecurityKeypair) error {
 	if kp.LastRotatedAt != nil {
 		lastRotatedAt = *kp.LastRotatedAt
 	}
-	revoked := 0
-	if kp.Revoked {
-		revoked = 1
-	}
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO security_keypair
+		`INSERT INTO security_pgp_key_metadata
 			(id, fingerprint, created_at, expires_at, last_rotated_at,
 			 keyservers_published, revoked)
 			VALUES (1, ?, ?, ?, ?, ?, ?)
@@ -101,7 +97,7 @@ func (s *SQLiteDB) UpsertSecurityKeypair(kp *SecurityKeypair) error {
 			last_rotated_at = excluded.last_rotated_at,
 			keyservers_published = excluded.keyservers_published,
 			revoked = excluded.revoked`,
-		kp.Fingerprint, kp.CreatedAt, expiresAt, lastRotatedAt, published, revoked,
+		kp.Fingerprint, kp.CreatedAt, expiresAt, lastRotatedAt, published, kp.Revoked,
 	)
 	return err
 }

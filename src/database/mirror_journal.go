@@ -1417,7 +1417,7 @@ func (c *CachedDB) GetSecurityKeypair() (*SecurityKeypair, error) {
 	if c.IsDegraded() {
 		return c.cache.GetSecurityKeypair()
 	}
-	if c.cacheTableFresh("security_keypair") {
+	if c.cacheTableFresh("security_pgp_key_metadata") {
 		if value, err := c.cache.GetSecurityKeypair(); err == nil {
 			return value, nil
 		}

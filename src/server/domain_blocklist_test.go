@@ -1,7 +1,6 @@
 package server
 
 import (
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -88,7 +87,6 @@ func TestBlocklistHealthUsesCachedResultsUntilSchedulerRefresh(t *testing.T) {
 	cfg.Server.Security.Blocklists.ExtraSources = []config.BlocklistSource{{ID: "ads", Type: "domain", URL: "https://lists.example/ads.txt"}}
 	s := newMinimalServer(cfg)
 	s.dataDir = dataDir
-	s.resolvedProxyIPs = make(map[string][]net.IP)
 	s.registerBlocklistHealthChecks(cfg)
 	s.ReloadBlocklists()
 	if got := s.datasetChecks.Snapshot()[1].Status; got != "degraded" {

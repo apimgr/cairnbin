@@ -3377,9 +3377,9 @@ func TestNVDHealthCheckValidatesStoredCVEArray(t *testing.T) {
 		want    string
 	}{
 		{name: "valid cve array", content: `[{"id":"CVE-2026-1234"}]`, want: "ok"},
-		{name: "empty array", content: `[]`, want: "degraded"},
-		{name: "api response envelope is not the stored format", content: `{"vulnerabilities":[{"cve":{"id":"CVE-2026-1234"}}]}`, want: "degraded"},
-		{name: "missing id", content: `[{"description":"no id"}]`, want: "degraded"},
+		{name: "empty array", content: `[]`, want: "error"},
+		{name: "api response envelope is not the stored format", content: `{"vulnerabilities":[{"cve":{"id":"CVE-2026-1234"}}]}`, want: "error"},
+		{name: "missing id", content: `[{"description":"no id"}]`, want: "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -3396,8 +3396,8 @@ func TestNVDHealthCheckValidatesStoredCVEArray(t *testing.T) {
 			s.dataDir = dataDir
 			s.registerSecurityDataHealthChecks(cfg)
 			checks := s.datasetChecks.Refresh(time.Now().UTC())
-			if len(checks) != 1 || checks[0].Key != "data_nvd" || checks[0].Status != tc.want {
-				t.Fatalf("NVD health checks = %+v, want data_nvd %q", checks, tc.want)
+			if len(checks) != 1 || checks[0].Key != "cve_nvd" || checks[0].Status != tc.want {
+				t.Fatalf("NVD health checks = %+v, want cve_nvd %q", checks, tc.want)
 			}
 		})
 	}
@@ -6005,74 +6005,6 @@ func TestInjectTermbinData(t *testing.T) {
 		}
 		if data["TermbinHost"] != "example.com" {
 			t.Errorf("TermbinHost = %q, want example.com", data["TermbinHost"])
-		}
-	})
-}
-
-// ─── refreshDNSTrustedProxies ─────────────────────────────────────────────────
-
-func TestRefreshDNSTrustedProxies(t *testing.T) {
-	t.Run("empty additional list is a noop", func(t *testing.T) {
-		cfg := &config.Config{}
-		s := newServerWithDB(cfg, &stubDB{})
-		s.refreshDNSTrustedProxies(context.Background())
-		s.resolvedProxyMu.RLock()
-		n := len(s.resolvedProxyIPs)
-		s.resolvedProxyMu.RUnlock()
-		if n != 0 {
-			t.Errorf("resolvedProxyIPs len = %d, want 0", n)
-		}
-	})
-
-	t.Run("IP and CIDR entries are skipped", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.TrustedProxies.Additional = []string{"10.0.0.1", "192.168.0.0/24"}
-		s := newServerWithDB(cfg, &stubDB{})
-		s.refreshDNSTrustedProxies(context.Background())
-		s.resolvedProxyMu.RLock()
-		n := len(s.resolvedProxyIPs)
-		s.resolvedProxyMu.RUnlock()
-		if n != 0 {
-			t.Errorf("resolvedProxyIPs len = %d, want 0 (IPs/CIDRs skipped)", n)
-		}
-	})
-
-	t.Run("invalid hostname lookup failure is tolerated", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.TrustedProxies.Additional = []string{"this.hostname.does.not.exist.invalid"}
-		s := newServerWithDB(cfg, &stubDB{})
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.refreshDNSTrustedProxies(ctx)
-		s.resolvedProxyMu.RLock()
-		n := len(s.resolvedProxyIPs)
-		s.resolvedProxyMu.RUnlock()
-		if n > 0 {
-			s.resolvedProxyMu.RLock()
-			defer s.resolvedProxyMu.RUnlock()
-			for host, ips := range s.resolvedProxyIPs {
-				if host != "this.hostname.does.not.exist.invalid" {
-					t.Errorf("unexpected resolved proxy hostname %q", host)
-				}
-				for _, ip := range ips {
-					if ip == nil {
-						t.Error("resolved proxy list contains a nil IP")
-					}
-				}
-			}
-		}
-	})
-
-	t.Run("localhost hostname resolves and is stored", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.TrustedProxies.Additional = []string{"localhost"}
-		s := newServerWithDB(cfg, &stubDB{})
-		s.refreshDNSTrustedProxies(context.Background())
-		s.resolvedProxyMu.RLock()
-		ips := s.resolvedProxyIPs["localhost"]
-		s.resolvedProxyMu.RUnlock()
-		if len(ips) == 0 {
-			t.Log("localhost did not resolve (acceptable in some CI environments)")
 		}
 	})
 }

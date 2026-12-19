@@ -152,6 +152,7 @@
       "scheduler": "⏱️ 调度器",
       "geoip_country": "🌍 GeoIP 国家",
       "cve_nvd": "🛡️ CVE 数据",
+      "trivy_db": "🛡️ Trivy 数据库",
       "unknown": "检查：{key}"
     },
     "check_kind": {

@@ -14,6 +14,7 @@ DOCKER_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${
 DOCKER_RANDOM_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_CONTAINER_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
 DOCKER_NETWORK_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
+DOCKER_HTTP_CLIENT_NAME="${DOCKER_PROJECT_NAME}-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_BUILD_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_PORT="$((62000 + RANDOM % 3000))"
 DOCKER_BRIDGE_IP="172.17.0.1"
@@ -61,6 +62,14 @@ __fail() {
 }
 __info() { printf "[INFO] %s\n" "$*"; }
 
+curl() {
+  if [[ -n "${DOCKER_HTTP_CLIENT_NAME:-}" ]]; then
+    docker exec -i "${DOCKER_HTTP_CLIENT_NAME}" curl "$@"
+  else
+    command curl "$@"
+  fi
+}
+
 __check_status() {
   local desc="$1" method="$2" url="$3" expected="$4"
   shift 4
@@ -103,6 +112,8 @@ __skip_overlay_if_network_missing() {
 }
 
 __cleanup() {
+  docker stop "${DOCKER_HTTP_CLIENT_NAME}" >/dev/null 2>&1 || true
+  docker rm -v "${DOCKER_HTTP_CLIENT_NAME}" >/dev/null 2>&1 || true
   docker stop "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
   docker rm -v "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
   docker stop "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
@@ -185,6 +196,10 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detac
   --volume "${DOCKER_RUN_DIR}/volumes/config:/config" \
   --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
   --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
+docker run --rm --no-healthcheck --detach --name "${DOCKER_HTTP_CLIENT_NAME}" \
+  --network host --memory=256m --cpus=1 --cpu-shares=64 \
+  alpine:latest sleep infinity >/dev/null
+docker exec "${DOCKER_HTTP_CLIENT_NAME}" apk add --no-cache curl >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
 docker exec "${DOCKER_CONTAINER_NAME}" sh -c \

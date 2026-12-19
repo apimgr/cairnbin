@@ -72,7 +72,7 @@ var requiredSchemaColumns = map[string][]string{
 	"token_view_nonces": {"nonce", "expires_at"},
 	"security_reports": {"tracking_id", "id_window", "status", "severity", "component", "encrypted_body", "contact_enc", "researcher_language", "cve_requested", "enc_method", "credit_preference", "credit_name", "token_hash", "maintainer_comment", "disclosure_days", "disclosure_date", "cve_id", "created_at", "updated_at", "disclosed_at", "closed_at", "token_last_used"},
 	"security_thanks": {"tracking_id", "credit", "handle", "visible", "severity", "disclosed_on", "component"},
-	"security_keypair": {"id", "fingerprint", "created_at", "expires_at", "last_rotated_at", "keyservers_published", "revoked"},
+	"security_pgp_key_metadata": {"id", "fingerprint", "created_at", "expires_at", "last_rotated_at", "keyservers_published", "revoked"},
 }
 
 func (s *SQLiteDB) checkDatabaseIntegrity(ctx context.Context) error {

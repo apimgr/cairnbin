@@ -139,6 +139,15 @@ func writeStagedFile(path string, data []byte, mode os.FileMode) error {
 	return f.Close()
 }
 
+func removeStagedKeypair(publicPath, privatePath string) error {
+	for _, path := range []string{publicPath, privatePath} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 func syncDir(path string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -192,9 +201,6 @@ func RecoverPGPRotation(configDir string, db database.DB) error {
 	m := &pgpManager{configDir: configDir, db: db}
 	_, pubErr := os.Stat(m.stagedPublicPath())
 	_, privErr := os.Stat(m.stagedPrivatePath())
-	if os.IsNotExist(pubErr) && os.IsNotExist(privErr) {
-		return nil
-	}
 	if pubErr != nil && !os.IsNotExist(pubErr) {
 		return pubErr
 	}
@@ -204,6 +210,31 @@ func RecoverPGPRotation(configDir string, db database.DB) error {
 	meta, err := db.GetSecurityKeypair()
 	if err != nil {
 		return fmt.Errorf("read PGP rotation marker: %w", err)
+	}
+	if meta == nil {
+		pub, readErr := os.ReadFile(m.pubPath())
+		if readErr == nil {
+			created, expires, hasExpiry, lifetimeErr := pgp.KeyLifetime(string(pub))
+			if lifetimeErr != nil {
+				return fmt.Errorf("adopt PGP public key metadata: %w", lifetimeErr)
+			}
+			fingerprint, fingerprintErr := pgp.FingerprintFromPublic(string(pub))
+			if fingerprintErr != nil {
+				return fmt.Errorf("adopt PGP public key fingerprint: %w", fingerprintErr)
+			}
+			if !hasExpiry {
+				expires = time.Time{}
+			}
+			meta = &database.SecurityKeypair{Fingerprint: fingerprint, CreatedAt: created, ExpiresAt: expires}
+			if err := db.UpsertSecurityKeypair(meta); err != nil {
+				return fmt.Errorf("adopt PGP public key metadata: %w", err)
+			}
+		} else if !os.IsNotExist(readErr) {
+			return fmt.Errorf("read PGP public key for metadata adoption: %w", readErr)
+		}
+	}
+	if os.IsNotExist(pubErr) && os.IsNotExist(privErr) {
+		return nil
 	}
 	if meta == nil {
 		for _, path := range []string{m.stagedPublicPath(), m.stagedPrivatePath()} {
@@ -263,22 +294,6 @@ func (m *pgpManager) exportStatePath() string {
 
 // ── key material read/write ───────────────────────────────────────────────────
 
-// writePrivateKey wraps an armored private key with the installation_secret-derived
-// key and writes it to disk with 0o600 permissions.
-func (m *pgpManager) writePrivateKey(armored string) error {
-	sealed, err := m.sealPrivateKey(armored)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(m.securityDir(), 0o700); err != nil {
-		return fmt.Errorf("pgp: create security dir: %w", err)
-	}
-	if err := os.WriteFile(m.privPath(), sealed, 0o600); err != nil {
-		return fmt.Errorf("pgp: write private key: %w", err)
-	}
-	return nil
-}
-
 func (m *pgpManager) sealPrivateKey(armored string) ([]byte, error) {
 	key, err := pgp.WrapKey(m.installSecret)
 	if err != nil {
@@ -309,26 +324,35 @@ func (m *pgpManager) readPrivateKey(path string) (string, error) {
 }
 
 // installKeypair writes both key files and upserts the DB metadata row.
-func (m *pgpManager) installKeypair(kp *pgp.Keypair, rotated bool) error {
+func (m *pgpManager) installKeypair(kp *pgp.Keypair) error {
 	if err := os.MkdirAll(m.securityDir(), 0o700); err != nil {
 		return fmt.Errorf("pgp: create security dir: %w", err)
 	}
-	if err := os.WriteFile(m.pubPath(), []byte(kp.PublicArmored), 0o644); err != nil {
-		return fmt.Errorf("pgp: write public key: %w", err)
-	}
-	if err := m.writePrivateKey(kp.PrivateArmored); err != nil {
+	sealed, err := m.sealPrivateKey(kp.PrivateArmored)
+	if err != nil {
 		return err
+	}
+	if err := writeStagedFile(m.stagedPublicPath(), []byte(kp.PublicArmored), 0o644); err != nil {
+		return fmt.Errorf("pgp: stage public key: %w", err)
+	}
+	if err := writeStagedFile(m.stagedPrivatePath(), sealed, 0o600); err != nil {
+		if cleanupErr := removeStagedKeypair(m.stagedPublicPath(), m.stagedPrivatePath()); cleanupErr != nil {
+			return fmt.Errorf("pgp: stage private key: %w; cleanup staged files: %v", err, cleanupErr)
+		}
+		return fmt.Errorf("pgp: stage private key: %w", err)
 	}
 	meta := &database.SecurityKeypair{
 		Fingerprint: kp.Fingerprint,
 		CreatedAt:   kp.CreatedAt,
 		ExpiresAt:   kp.ExpiresAt,
 	}
-	if rotated {
-		now := kp.CreatedAt
-		meta.LastRotatedAt = &now
+	if err := m.db.UpsertSecurityKeypair(meta); err != nil {
+		if cleanupErr := removeStagedKeypair(m.stagedPublicPath(), m.stagedPrivatePath()); cleanupErr != nil {
+			return fmt.Errorf("pgp: store key metadata: %w; cleanup staged files: %v", err, cleanupErr)
+		}
+		return err
 	}
-	return m.db.UpsertSecurityKeypair(meta)
+	return RecoverPGPRotation(m.configDir, m.db)
 }
 
 // ── actions ───────────────────────────────────────────────────────────────────
@@ -347,7 +371,7 @@ func (m *pgpManager) generate() error {
 	if err != nil {
 		return fmt.Errorf("pgp generate: %w", err)
 	}
-	if err := m.installKeypair(kp, false); err != nil {
+	if err := m.installKeypair(kp); err != nil {
 		return err
 	}
 	fmt.Printf("%s\n  %s\n  %s\n  %s\n",
@@ -581,12 +605,6 @@ func (m *pgpManager) importKey(args []string) error {
 			return fmt.Errorf("pgp import: aborted (identity mismatch)")
 		}
 	}
-	if err := m.writePrivateKey(armored); err != nil {
-		return err
-	}
-	if err := os.WriteFile(m.pubPath(), []byte(pub), 0o644); err != nil {
-		return fmt.Errorf("pgp import: write public key: %w", err)
-	}
 	created, expires, ok, _ := pgp.KeyLifetime(armored)
 	if created.IsZero() {
 		created = time.Now()
@@ -594,12 +612,11 @@ func (m *pgpManager) importKey(args []string) error {
 	if !ok || expires.IsZero() {
 		expires = created.Add(pgpKeypairValidity)
 	}
-	if err := m.db.UpsertSecurityKeypair(&database.SecurityKeypair{
-		Fingerprint: fp,
-		CreatedAt:   created,
-		ExpiresAt:   expires,
+	if err := m.installKeypair(&pgp.Keypair{
+		PublicArmored: pub, PrivateArmored: armored, Fingerprint: fp,
+		CreatedAt: created, ExpiresAt: expires,
 	}); err != nil {
-		return fmt.Errorf("pgp import: record metadata: %w", err)
+		return fmt.Errorf("pgp import: install keypair: %w", err)
 	}
 	m.audit(audit.Entry{
 		Event:    "security.private_key_imported",
@@ -627,11 +644,6 @@ func (m *pgpManager) delete() error {
 	if !m.confirm(maintenanceText("pgp_confirm_delete"), "delete") {
 		return fmt.Errorf("pgp delete: aborted")
 	}
-	for _, p := range []string{m.pubPath(), m.privPath(), m.rotatedPath(), m.keyserversStatePath()} {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", maintenanceText("service_warning", "error", err.Error()), p)
-		}
-	}
 	m.cfg.Web.Security.PublishPGPKey = "false"
 	if err := config.Save(m.cfgPath, m.cfg); err != nil {
 		return fmt.Errorf("pgp delete: disable publishing in config: %w", err)
@@ -641,7 +653,12 @@ func (m *pgpManager) delete() error {
 		fp = meta.Fingerprint
 		meta.Revoked = true
 		if err := m.db.UpsertSecurityKeypair(meta); err != nil {
-			fmt.Fprintf(os.Stderr, "%s\n", maintenanceText("service_warning", "error", err.Error()))
+			return fmt.Errorf("pgp delete: mark keypair revoked: %w", err)
+		}
+	}
+	for _, p := range []string{m.pubPath(), m.privPath(), m.rotatedPath(), m.keyserversStatePath()} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("pgp delete: remove %s: %w", filepath.Base(p), err)
 		}
 	}
 	m.audit(audit.Entry{

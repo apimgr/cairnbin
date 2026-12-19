@@ -191,13 +191,13 @@ func (s *SQLiteDB) RotatePGPSecurityKeypair(fn func(old []byte) ([]byte, error),
 			return err
 		}
 		updated = count
-		if _, err := tx.ExecContext(ctx, `INSERT INTO security_keypair
+		if _, err := tx.ExecContext(ctx, `INSERT INTO security_pgp_key_metadata
 		(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
-		VALUES (1, ?, ?, ?, ?, ?, 0)
+		VALUES (1, ?, ?, ?, ?, ?, FALSE)
 		ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint,
 		created_at = excluded.created_at, expires_at = excluded.expires_at,
 		last_rotated_at = excluded.last_rotated_at, keyservers_published = excluded.keyservers_published,
-			revoked = 0`, keypair.Fingerprint, keypair.CreatedAt, expiresAt, lastRotatedAt, string(published)); err != nil {
+			revoked = FALSE`, keypair.Fingerprint, keypair.CreatedAt, expiresAt, lastRotatedAt, string(published)); err != nil {
 			return fmt.Errorf("security reports: store PGP rotation marker: %w", err)
 		}
 		return nil

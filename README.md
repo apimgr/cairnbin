@@ -84,6 +84,9 @@ values and credentials in connection URLs are masked:
 cairnbin --maintenance config show
 ```
 
+When set, `DATABASE_DIR` appears in its own `environment` group because it has
+no configuration key.
+
 Manage the Tor service owned by the running server through its loopback-only
 control channel:
 

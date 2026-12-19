@@ -552,7 +552,7 @@ type LimitsConfig struct {
 	IdleTimeout string `yaml:"idle_timeout"`
 }
 
-// TrustedProxiesConfig lists additional proxy IPs/CIDRs/DNS names beyond the
+// TrustedProxiesConfig lists additional proxy IPs/CIDRs beyond the
 // private ranges that are always trusted (PART 12).
 // Private ranges (127/8, 10/8, 172.16/12, 192.168/16, fc00::/7, etc.) are
 // always trusted without config. Add public proxy IPs here only.
@@ -4274,6 +4274,30 @@ func validateLogFile(name string, c *LogFileConfig, def LogFileConfig, formats .
 // must always start with sane defaults even if the config file is malformed (PART 12).
 func Validate(cfg *Config) {
 	d := DefaultConfig()
+	trusted := cfg.Server.TrustedProxies.Additional[:0]
+	for _, entry := range cfg.Server.TrustedProxies.Additional {
+		entry = strings.TrimSpace(entry)
+		valid := false
+		if ip := net.ParseIP(entry); ip != nil {
+			valid = true
+		} else if _, network, err := net.ParseCIDR(entry); err == nil && network != nil {
+			valid = true
+		}
+		if !valid {
+			log.Printf("[config] WARNING: invalid proxy.trusted entry %q; only IP addresses and CIDRs are accepted", entry)
+			continue
+		}
+		trusted = append(trusted, entry)
+	}
+	cfg.Server.TrustedProxies.Additional = trusted
+	if cfg.Server.URLDetection.MinSamples < 1 || cfg.Server.URLDetection.MinSamples > 1000 {
+		log.Printf("[config] WARNING: invalid url_detection.min_samples %d, using default %d", cfg.Server.URLDetection.MinSamples, d.Server.URLDetection.MinSamples)
+		cfg.Server.URLDetection.MinSamples = d.Server.URLDetection.MinSamples
+	}
+	if cfg.Server.URLDetection.SampleWindow < time.Minute || cfg.Server.URLDetection.SampleWindow > 24*time.Hour {
+		log.Printf("[config] WARNING: invalid url_detection.sample_window %s, using default %s", cfg.Server.URLDetection.SampleWindow, d.Server.URLDetection.SampleWindow)
+		cfg.Server.URLDetection.SampleWindow = d.Server.URLDetection.SampleWindow
+	}
 	ipHeader := strings.TrimSpace(cfg.Server.TrustedProxies.IPHeader)
 	if !validProxyIPHeader(ipHeader) {
 		log.Printf("[config] WARNING: invalid proxy.ip_header %q, using default %q", cfg.Server.TrustedProxies.IPHeader, d.Server.TrustedProxies.IPHeader)

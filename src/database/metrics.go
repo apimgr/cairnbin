@@ -41,7 +41,7 @@ func schemaExec(ctx context.Context, db *sql.DB, driver, statement string, args 
 
 var databaseObjectNames = map[string]struct{}{
 	"api_tokens": {}, "app_secrets": {}, "audit_log": {}, "backups": {}, "ip_blocks": {}, "owners": {}, "pastes": {}, "rate_limits": {},
-	"scheduler_history": {}, "scheduler_tasks": {}, "security_keypair": {}, "security_reports": {}, "server_state": {},
+	"scheduler_history": {}, "scheduler_tasks": {}, "security_keypair": {}, "security_pgp_key_metadata": {}, "security_reports": {}, "server_state": {},
 	"security_thanks": {}, "token_view_nonces": {},
 	"idx_api_tokens_active": {}, "idx_api_tokens_hash": {}, "idx_api_tokens_owner": {}, "idx_api_tokens_owner_name": {},
 	"idx_api_tokens_owner_primary": {}, "idx_api_tokens_primary": {}, "idx_api_tokens_prefix": {}, "idx_api_tokens_public_id": {}, "idx_api_tokens_resource": {},

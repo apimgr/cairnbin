@@ -11,15 +11,16 @@ import (
 
 func sampleReport(id string) *database.SecurityReport {
 	return &database.SecurityReport{
-		TrackingID:       id,
-		Severity:         "High",
-		Component:        "api",
-		EncryptedBody:    []byte{0x01, 0x02, 0x03},
-		EncMethod:        "aes-256-gcm",
-		CreditPreference: "handle",
-		CreditName:       "acidburn",
-		TokenHash:        "deadbeef",
-		DisclosureDays:   90,
+		TrackingID:           id,
+		Severity:             "High",
+		Component:            "api",
+		EncryptedBody:        []byte{0x01, 0x02, 0x03},
+		ResearcherContactEnc: []byte("encrypted contact"),
+		EncMethod:            "aes-256-gcm",
+		CreditPreference:     "handle",
+		CreditName:           "acidburn",
+		TokenHash:            "deadbeef",
+		DisclosureDays:       90,
 	}
 }
 

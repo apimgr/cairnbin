@@ -313,6 +313,7 @@
       "scheduler": "⏱️ Scheduler",
       "geoip_country": "🌍 GeoIP country",
       "cve_nvd": "🛡️ CVE data",
+      "trivy_db": "🛡️ Trivy database",
       "unknown": "Check: {key}"
     },
     "check_kind": {

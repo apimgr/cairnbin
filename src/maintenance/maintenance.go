@@ -135,10 +135,10 @@ type BackupOptions struct {
 	ConnectionTLSFiles []string
 	// ExternalTLSCert and ExternalTLSKey are manual server certificate paths
 	// outside config_dir/ssl; these are always included and rewritten on restore.
-	ExternalTLSCert      string
-	ExternalTLSKey       string
-	DatabaseDriver       string
-	DatabasePath         string
+	ExternalTLSCert string
+	ExternalTLSKey  string
+	DatabaseDriver  string
+	DatabasePath    string
 	// IncludeData adds {data_dir}/ (except db/ and the backup dir) to the
 	// archive (--include-data).
 	IncludeData bool
@@ -631,10 +631,19 @@ func restoreWithReport(archivePath, configDir, dataDir, password, runningVersion
 		return fmt.Errorf("backup pair is %d bytes, above server.restore.max_archive_size (%d)", compressed, limits.MaxArchiveSize)
 	}
 	budget := &extractBudget{limits: limits, compressed: compressed}
-	return restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion, budget, report, "")
+	return restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion, budget, report, "", nil)
 }
 
-func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion string, budget *extractBudget, report bool, operatorToken string) error {
+type restoreKeyMaterialPolicy struct {
+	preserve bool
+	reason   string
+	logged   bool
+}
+
+func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion string, budget *extractBudget, report bool, operatorToken string, keyPolicy *restoreKeyMaterialPolicy) error {
+	if keyPolicy == nil {
+		keyPolicy = &restoreKeyMaterialPolicy{}
+	}
 	// Verify the backup before touching any live config or data (PART 21:
 	// "Only proceed with restore if ALL verification checks pass").
 	if err := VerifyBackup(archivePath, password); err != nil {
@@ -698,6 +707,20 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 	if err := manifestGzip.Close(); err != nil {
 		return fmt.Errorf("closing backup manifest: %w", err)
 	}
+	keepKeyMaterial, keyMismatch, keyMaterialCompared, err := remoteRestoreKeyMaterial(data, configDir, dataDir, manifest)
+	if err != nil {
+		return fmt.Errorf("checking remote key material: %w", err)
+	}
+	if keyMaterialCompared && !keepKeyMaterial {
+		keyPolicy.preserve = true
+		keyPolicy.reason = keyMismatch
+	}
+	if keyPolicy.preserve {
+		if !keyPolicy.logged {
+			log.Printf("WARN: restore.key_material_kept mismatch=%s", keyPolicy.reason)
+			keyPolicy.logged = true
+		}
+	}
 	if manifest.Type == "incremental" {
 		if manifest.BaseBackup == "" || filepath.Base(manifest.BaseBackup) != manifest.BaseBackup || strings.ContainsAny(manifest.BaseBackup, `/\\`) {
 			return fmt.Errorf("invalid incremental base filename %q", manifest.BaseBackup)
@@ -710,7 +733,7 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 		if baseManifest.Type != "full" {
 			return fmt.Errorf("incremental base %q is not a full backup", manifest.BaseBackup)
 		}
-		if err := restoreWithLimits(basePath, configDir, dataDir, password, "", budget, false, operatorToken); err != nil {
+		if err := restoreWithLimits(basePath, configDir, dataDir, password, "", budget, false, operatorToken, keyPolicy); err != nil {
 			return fmt.Errorf("restoring incremental base: %w", err)
 		}
 	}
@@ -755,12 +778,18 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 			appSecretsIncluded = true
 			continue
 		}
+		if preserveRestoreKeyMaterialPath(keyPolicy, hdr.Name) {
+			continue
+		}
 		if err := extractEntryBudget(tr, hdr, configDir, dataDir, budget); err != nil {
 			return fmt.Errorf("extracting %s: %w", hdr.Name, err)
 		}
 	}
 	if manifest.Type == "incremental" {
 		for _, name := range manifest.Deleted {
+			if preserveRestoreKeyMaterialPath(keyPolicy, name) {
+				continue
+			}
 			dest, err := backupDestination(name, configDir, dataDir)
 			if err != nil {
 				return fmt.Errorf("invalid deleted path %q: %w", name, err)
@@ -776,7 +805,7 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 	if err := persistOperatorToken(configDir, operatorToken); err != nil {
 		return fmt.Errorf("preserving target operator token: %w", err)
 	}
-	if appSecretsIncluded && len(appSecrets) > 0 {
+	if shouldRestoreApplicationSecrets(keyPolicy, appSecretsIncluded, len(appSecrets)) {
 		if err := restoreApplicationSecrets(configDir, dataDir, appSecrets, manifest); err != nil {
 			return fmt.Errorf("restoring application secrets: %w", err)
 		}
@@ -789,6 +818,171 @@ func restoreWithLimits(archivePath, configDir, dataDir, password, runningVersion
 		fmt.Printf("Restore complete from: %s\n", archivePath)
 	}
 	return nil
+}
+
+func preserveRestoreKeyMaterialPath(policy *restoreKeyMaterialPolicy, name string) bool {
+	return policy != nil && policy.preserve && (name == "secrets.yml" || strings.HasPrefix(name, "security/"))
+}
+
+func shouldRestoreApplicationSecrets(policy *restoreKeyMaterialPolicy, included bool, count int) bool {
+	return included && count > 0 && (policy == nil || !policy.preserve)
+}
+
+func remoteRestoreKeyMaterial(archive []byte, configDir, dataDir string, manifest Manifest) (bool, string, bool, error) {
+	configPath := filepath.Join(configDir, "server.yml")
+	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		return true, "", false, nil
+	} else if err != nil {
+		return false, "", false, err
+	}
+	cfg, err := config.LoadFile(configPath)
+	if err != nil {
+		return false, "", false, err
+	}
+	if !database.IsRemoteDriver(cfg.Server.Database.Type) {
+		return true, "", false, nil
+	}
+	archivedSecrets, archivedPublic, hasArchivedSecrets, hasArchivedPublic, err := backupKeyMaterial(archive)
+	if err != nil {
+		return false, "", false, err
+	}
+	checkSecret, checkFingerprint, publicDeleted := remoteRestoreKeyMaterialChecks(manifest, hasArchivedSecrets, hasArchivedPublic)
+	if !checkSecret && !checkFingerprint {
+		return true, "", false, nil
+	}
+	if publicDeleted {
+		archivedPublic = ""
+	}
+	archiveSecret := ""
+	for _, secret := range archivedSecrets {
+		if secret.Key == "installation_secret" {
+			archiveSecret = secret.Value
+			break
+		}
+	}
+	liveDB, err := openRestoredDatabase(cfg, dataDir)
+	if err != nil {
+		return false, "", false, fmt.Errorf("open live remote database: %w", err)
+	}
+	defer func() { _ = liveDB.Close() }()
+	exporter, ok := liveDB.(interface {
+		ExportAppSecrets() ([]database.AppSecretRecord, error)
+	})
+	if !ok {
+		return false, "", false, fmt.Errorf("live remote database cannot export application secrets")
+	}
+	liveSecrets, err := exporter.ExportAppSecrets()
+	if err != nil {
+		return false, "", false, err
+	}
+	meta, err := liveDB.GetSecurityKeypair()
+	if err != nil {
+		return false, "", false, err
+	}
+	archiveFingerprint := ""
+	if archivedPublic != "" {
+		archiveFingerprint, err = pgp.FingerprintFromPublic(archivedPublic)
+		if err != nil {
+			return false, "", false, fmt.Errorf("read archived PGP public key: %w", err)
+		}
+	}
+	if checkFingerprint && meta == nil {
+		livePublic, readErr := os.ReadFile(filepath.Join(configDir, "security", "pgp.pub.asc"))
+		if readErr == nil {
+			fingerprint, fingerprintErr := pgp.FingerprintFromPublic(string(livePublic))
+			if fingerprintErr != nil {
+				return false, "", false, fmt.Errorf("read live PGP public key: %w", fingerprintErr)
+			}
+			meta = &database.SecurityKeypair{Fingerprint: fingerprint}
+		} else if !os.IsNotExist(readErr) {
+			return false, "", false, fmt.Errorf("read live PGP public key: %w", readErr)
+		}
+	}
+	if len(liveSecrets) == 0 && meta == nil {
+		return true, "", false, nil
+	}
+	return compareRemoteKeyMaterial(archiveSecret, archiveFingerprint, liveSecrets, meta, checkSecret, checkFingerprint)
+}
+
+func remoteRestoreKeyMaterialChecks(manifest Manifest, hasSecrets, hasPublic bool) (bool, bool, bool) {
+	if manifest.Type != "incremental" {
+		return true, true, false
+	}
+	publicDeleted := false
+	for _, path := range manifest.Deleted {
+		if path == "security/pgp.pub.asc" {
+			publicDeleted = true
+			break
+		}
+	}
+	return hasSecrets, hasPublic || publicDeleted, publicDeleted
+}
+
+func compareRemoteKeyMaterial(archiveSecret, archiveFingerprint string, liveSecrets []database.AppSecretRecord, meta *database.SecurityKeypair, checkSecret, checkFingerprint bool) (bool, string, bool, error) {
+	liveSecret := ""
+	for _, secret := range liveSecrets {
+		if secret.Key == "installation_secret" {
+			liveSecret = secret.Value
+			break
+		}
+	}
+	if checkSecret && archiveSecret != liveSecret {
+		return false, "installation_secret", true, nil
+	}
+	liveFingerprint := ""
+	if meta != nil {
+		liveFingerprint = meta.Fingerprint
+	}
+	if checkFingerprint && liveFingerprint != archiveFingerprint {
+		return false, "pgp_fingerprint", true, nil
+	}
+	return true, "", true, nil
+}
+
+func backupKeyMaterial(archive []byte) ([]database.AppSecretRecord, string, bool, bool, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, "", false, false, fmt.Errorf("open archive for key-material check: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+	tr := tar.NewReader(gz)
+	var secrets []database.AppSecretRecord
+	var public string
+	var hasSecrets, hasPublic bool
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, "", false, false, fmt.Errorf("read archive key material: %w", err)
+		}
+		switch header.Name {
+		case "app_secrets.json":
+			hasSecrets = true
+			if header.Size > 1<<20 {
+				return nil, "", false, false, fmt.Errorf("app secret backup is too large")
+			}
+			encoded, err := io.ReadAll(io.LimitReader(tr, header.Size+1))
+			if err != nil || int64(len(encoded)) != header.Size {
+				return nil, "", false, false, fmt.Errorf("read app secret backup")
+			}
+			if err := json.Unmarshal(encoded, &secrets); err != nil {
+				return nil, "", false, false, fmt.Errorf("decode app secret backup: %w", err)
+			}
+		case "security/pgp.pub.asc":
+			hasPublic = true
+			if header.Size > 1<<20 {
+				return nil, "", false, false, fmt.Errorf("PGP public key backup is too large")
+			}
+			encoded, err := io.ReadAll(io.LimitReader(tr, header.Size+1))
+			if err != nil || int64(len(encoded)) != header.Size {
+				return nil, "", false, false, fmt.Errorf("read PGP public key backup")
+			}
+			public = string(encoded)
+		}
+	}
+	return secrets, public, hasSecrets, hasPublic, nil
 }
 
 func restoreApplicationSecrets(configDir, dataDir string, records []database.AppSecretRecord, manifest Manifest) error {

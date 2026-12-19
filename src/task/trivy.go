@@ -1,6 +1,8 @@
 package task
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,14 +15,23 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/apimgr/cairnbin/src/common/sourcehealth"
+	trivydb "github.com/apimgr/cairnbin/src/trivy"
 )
 
 // trivyDBLayerMediaType is the OCI layer media type carrying the Trivy
 // database tarball inside the trivy-db artifact.
 const trivyDBLayerMediaType = "application/vnd.aquasec.trivy.db.layer.v1.tar+gzip"
 
-// trivyDBFilename is the destination filename for the extracted layer blob.
-const trivyDBFilename = "db.tar.gz"
+const (
+	trivyDBFilename       = trivydb.DatabaseFilename
+	trivyMetadataFilename = trivydb.MetadataFilename
+	trivyMaxLayerSize     = 512 << 20
+	trivyMaxDatabaseSize  = 1 << 30
+)
+
+type trivyMetadata = trivydb.Metadata
 
 // ociManifestAccept lists every manifest media type the registry may return for
 // an artifact reference, including both index and single-manifest forms.
@@ -213,6 +224,7 @@ func (c *ociClient) manifest(ctx context.Context, reference string) (*ociManifes
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	sourcehealth.RecordResponse("trivy", "https://"+c.ref.Registry+path, resp.StatusCode)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("manifest %s: status %d", reference, resp.StatusCode)
 	}
@@ -256,17 +268,22 @@ func (c *ociClient) blobToFile(ctx context.Context, desc ociDescriptor, dst stri
 	if !ok || algo != "sha256" || want == "" {
 		return fmt.Errorf("unsupported blob digest %q", desc.Digest)
 	}
+	if desc.Size > trivyMaxLayerSize {
+		return fmt.Errorf("layer size %d exceeds %d bytes", desc.Size, trivyMaxLayerSize)
+	}
 
 	resp, err := c.get(ctx, "/v2/"+c.ref.Repository+"/blobs/"+desc.Digest, "")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	path := "/v2/" + c.ref.Repository + "/blobs/" + desc.Digest
+	sourcehealth.RecordResponse("trivy", "https://"+c.ref.Registry+path, resp.StatusCode)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("blob %s: status %d", desc.Digest, resp.StatusCode)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".dl-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".cairnbin-trivy-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}
@@ -274,7 +291,7 @@ func (c *ociClient) blobToFile(ctx context.Context, desc ociDescriptor, dst stri
 	defer func() { _ = os.Remove(tmpName) }()
 
 	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, sum), resp.Body)
+	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(resp.Body, trivyMaxLayerSize+1))
 	if err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write blob: %w", err)
@@ -284,6 +301,12 @@ func (c *ociClient) blobToFile(ctx context.Context, desc ociDescriptor, dst stri
 	}
 	if n == 0 {
 		return fmt.Errorf("empty blob body")
+	}
+	if desc.Size > trivyMaxLayerSize {
+		return fmt.Errorf("layer size %d exceeds %d bytes", desc.Size, trivyMaxLayerSize)
+	}
+	if n > trivyMaxLayerSize {
+		return fmt.Errorf("layer exceeds %d bytes", trivyMaxLayerSize)
 	}
 	if desc.Size > 0 && n != desc.Size {
 		return fmt.Errorf("blob size mismatch: got %d, want %d", n, desc.Size)
@@ -300,48 +323,247 @@ func (c *ociClient) blobToFile(ctx context.Context, desc ociDescriptor, dst stri
 	return nil
 }
 
-// TrivyUpdate refreshes the Aqua Trivy vulnerability database in
-// {dataDir}/security/trivy/. trivy-db is published as an OCI artifact rather
-// than a plain file, so the tag is resolved through the registry API and the
-// application/vnd.aquasec.trivy.db.layer.v1.tar+gzip layer blob is written to
-// db.tar.gz. Disabled or unconfigured, it only ensures the directory exists; a
-// fetch failure degrades gracefully and keeps the existing copy. PART 18 gives
-// Trivy no scheduled task of its own — cve_update owns it.
+// TrivyUpdate refreshes the validated Trivy database directory from its OCI
+// artifact. PART 18 gives Trivy no scheduled task of its own; cve_update owns it.
 func TrivyUpdate(ctx context.Context, dataDir, source string, enabled bool) error {
 	return TrivyUpdateWithClient(ctx, dataDir, source, enabled, nil)
 }
 
 // TrivyUpdateWithClient performs registry and token requests through the
 // shared app-owned outbound client when provided.
-func TrivyUpdateWithClient(ctx context.Context, dataDir, source string, enabled bool, httpClient *http.Client) error {
+func TrivyUpdateWithClient(ctx context.Context, dataDir, source string, enabled bool, httpClient *http.Client) (result error) {
+	parent := filepath.Join(dataDir, "security")
 	dir := filepath.Join(dataDir, "security", "trivy")
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return fmt.Errorf("trivy: mkdir %s: %w", parent, err)
+	}
+	if err := RecoverTrivyStaging(dataDir); err != nil {
+		return fmt.Errorf("trivy: recover staging: %w", err)
+	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("trivy: mkdir %s: %w", dir, err)
 	}
-	if !enabled || strings.TrimSpace(source) == "" {
+	if err := cleanupOwnedStaging(dir, ".cairnbin-trivy-", ".dl-"); err != nil {
+		return fmt.Errorf("trivy: cleanup staging files: %w", err)
+	}
+	if !enabled {
 		return nil
+	}
+	if sourcehealth.Gone("trivy") {
+		return nil
+	}
+	defer func() {
+		if result != nil {
+			sourcehealth.RecordUpdateFailure("trivy")
+		} else {
+			sourcehealth.RecordUpdateSuccess("trivy")
+		}
+	}()
+	if strings.TrimSpace(source) == "" {
+		return fmt.Errorf("cve_update: trivy source is empty")
+	}
+	if metadata, err := trivydb.ReadMetadata(dir); err == nil && time.Now().Before(metadata.NextUpdate) {
+		if err := trivydb.ValidateDirectory(dir); err == nil {
+			return nil
+		}
 	}
 
 	ref, err := parseOCIRef(source)
 	if err != nil {
-		log.Printf("cve_update: trivy: %v (keeping existing copy)", err)
-		return nil
+		return fmt.Errorf("cve_update: trivy: %w", err)
 	}
 	client := newOCIClientWithHTTPClient(ref, httpClient)
 	layer, err := client.resolveLayer(ctx, trivyDBLayerMediaType)
 	if err != nil {
-		log.Printf("cve_update: trivy: %v (keeping existing copy)", err)
+		return fmt.Errorf("cve_update: trivy: resolve database layer: %w", err)
+	}
+	stage, err := os.MkdirTemp(parent, ".cairnbin-trivy-stage-*.tmp")
+	if err != nil {
+		return fmt.Errorf("cve_update: trivy: create staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	archive := filepath.Join(stage, "layer.tar.gz")
+	if err := client.blobToFile(ctx, layer, archive); err != nil {
+		return fmt.Errorf("cve_update: trivy: download database layer: %w", err)
+	}
+	if err := extractTrivyLayer(archive, stage); err != nil {
+		return fmt.Errorf("cve_update: trivy: extract database: %w", err)
+	}
+	if err := validateTrivyDirectory(stage); err != nil {
+		return fmt.Errorf("cve_update: trivy: validate database: %w", err)
+	}
+	if err := os.Remove(archive); err != nil {
+		return fmt.Errorf("cve_update: trivy: remove downloaded layer: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, ".last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+		return fmt.Errorf("cve_update: trivy: write .last_updated: %w", err)
+	}
+	if err := os.Chmod(stage, 0o750); err != nil {
+		return fmt.Errorf("cve_update: trivy: set database directory permissions: %w", err)
+	}
+	if err := installTrivyDirectory(stage, dir); err != nil {
+		return fmt.Errorf("cve_update: trivy: install database: %w", err)
+	}
+	log.Printf("cve_update: trivy: %s — updated from %s", dir, source)
+	return nil
+}
+
+func extractTrivyLayer(archivePath, stageDir string) error {
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("open layer: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		return fmt.Errorf("open layer gzip: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+	tr := tar.NewReader(gz)
+	seen := make(map[string]bool, 2)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read layer tar: %w", err)
+		}
+		if header.Name != trivyDBFilename && header.Name != trivyMetadataFilename {
+			return fmt.Errorf("unexpected layer entry %q", header.Name)
+		}
+		if seen[header.Name] || header.Typeflag != tar.TypeReg || header.Size < 0 {
+			return fmt.Errorf("invalid layer entry %q", header.Name)
+		}
+		limit := int64(1 << 20)
+		if header.Name == trivyDBFilename {
+			limit = trivyMaxDatabaseSize
+		}
+		if header.Size == 0 || header.Size > limit {
+			return fmt.Errorf("layer entry %q has invalid size %d", header.Name, header.Size)
+		}
+		path := filepath.Join(stageDir, header.Name)
+		out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+		if err != nil {
+			return fmt.Errorf("create %s: %w", header.Name, err)
+		}
+		written, copyErr := io.CopyN(out, tr, header.Size)
+		if copyErr == nil && written != header.Size {
+			copyErr = io.ErrUnexpectedEOF
+		}
+		if copyErr == nil {
+			copyErr = out.Sync()
+		}
+		closeErr := out.Close()
+		if copyErr != nil {
+			return fmt.Errorf("extract %s: %w", header.Name, copyErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close %s: %w", header.Name, closeErr)
+		}
+		seen[header.Name] = true
+	}
+	if !seen[trivyDBFilename] || !seen[trivyMetadataFilename] {
+		return fmt.Errorf("layer must contain %s and %s", trivyDBFilename, trivyMetadataFilename)
+	}
+	return nil
+}
+
+func validateTrivyDirectory(dir string) error {
+	return trivydb.ValidateDirectory(dir)
+}
+
+func installTrivyDirectory(stage, dir string) error {
+	backup := dir + ".previous"
+	if _, err := os.Lstat(backup); err == nil {
+		return fmt.Errorf("previous database directory already exists: %s", backup)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect previous database directory: %w", err)
+	}
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("existing database path is not a directory")
+		}
+		if err := os.Rename(dir, backup); err != nil {
+			return fmt.Errorf("preserve previous database directory: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect existing database directory: %w", err)
+	}
+	if err := os.Rename(stage, dir); err != nil {
+		if _, statErr := os.Lstat(backup); statErr == nil {
+			_ = os.Rename(backup, dir)
+		}
+		return fmt.Errorf("replace database directory: %w", err)
+	}
+	if err := os.RemoveAll(backup); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove previous database directory: %w", err)
+	}
+	return nil
+}
+
+// RecoverTrivyStaging restores or finalizes an interrupted directory swap.
+func RecoverTrivyStaging(dataDir string) error {
+	parent := filepath.Join(dataDir, "security")
+	dir := filepath.Join(parent, "trivy")
+	backup := dir + ".previous"
+	if backupInfo, err := os.Lstat(backup); err == nil {
+		if !backupInfo.IsDir() || backupInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("previous database path is not a directory")
+		}
+		if info, statErr := os.Lstat(dir); statErr == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+			return fmt.Errorf("database path is not a directory")
+		} else if statErr != nil && !os.IsNotExist(statErr) {
+			return statErr
+		}
+		if err := validateTrivyDirectory(dir); err == nil {
+			if err := os.RemoveAll(backup); err != nil {
+				return fmt.Errorf("remove previous database directory: %w", err)
+			}
+		} else {
+			if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("incomplete database path is a symlink")
+			} else if statErr != nil && !os.IsNotExist(statErr) {
+				return statErr
+			}
+			if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove incomplete database directory: %w", err)
+			}
+			if err := os.Rename(backup, dir); err != nil {
+				return fmt.Errorf("restore previous database directory: %w", err)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect previous database directory: %w", err)
+	}
+	return cleanupTrivyStageDirectories(parent)
+}
+
+func cleanupTrivyStageDirectories(parent string) error {
+	entries, err := os.ReadDir(parent)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	dst := filepath.Join(dir, trivyDBFilename)
-	if err := client.blobToFile(ctx, layer, dst); err != nil {
-		log.Printf("cve_update: trivy: %v (keeping existing copy)", err)
-		return nil
+	if err != nil {
+		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".last_updated"),
-		[]byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
-		log.Printf("cve_update: trivy: write .last_updated: %v", err)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".cairnbin-trivy-stage-") || !strings.HasSuffix(entry.Name(), ".tmp") {
+			continue
+		}
+		path := filepath.Join(parent, entry.Name())
+		info, err := os.Lstat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
 	}
-	log.Printf("cve_update: trivy: %s — updated from %s", dst, source)
 	return nil
 }

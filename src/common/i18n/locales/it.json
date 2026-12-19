@@ -313,6 +313,7 @@
       "scheduler": "⏱️ Pianificatore",
       "geoip_country": "🌍 Paese GeoIP",
       "cve_nvd": "🛡️ Dati CVE",
+      "trivy_db": "🛡️ Database Trivy",
       "unknown": "Controllo: {key}"
     },
     "check_kind": {

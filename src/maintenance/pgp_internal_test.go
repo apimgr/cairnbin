@@ -1,6 +1,6 @@
 package maintenance
 
-// Internal tests for pgpManager helpers — path methods, writePrivateKey/readPrivateKey,
+// Internal tests for pgpManager helpers — path methods, sealing and reading private keys,
 // mergeKeyservers, isRoot, lastPrivateExport/recordPrivateExport.
 
 import (
@@ -102,8 +102,8 @@ func TestWriteReadPrivateKey_Roundtrip(t *testing.T) {
 		installSecret: []byte("test-installation-secret-32bytes"),
 	}
 	armored := "-----BEGIN PGP PRIVATE KEY BLOCK-----\ntest content\n-----END PGP PRIVATE KEY BLOCK-----"
-	if err := m.writePrivateKey(armored); err != nil {
-		t.Fatalf("writePrivateKey: %v", err)
+	if err := writePrivateKeyForTest(t, m, armored); err != nil {
+		t.Fatalf("write private key: %v", err)
 	}
 	if _, err := os.Stat(m.privPath()); err != nil {
 		t.Fatalf("private key file not created: %v", err)
@@ -128,19 +128,31 @@ func TestReadPrivateKey_MissingFile(t *testing.T) {
 	}
 }
 
-func TestWritePrivateKey_CreatesSecurityDir(t *testing.T) {
+func TestWritePrivateKeyForTest_CreatesSecurityDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	m := &pgpManager{
 		cfg:           config.DefaultConfig(),
 		configDir:     tmpDir,
 		installSecret: []byte("any-secret"),
 	}
-	if err := m.writePrivateKey("test-content"); err != nil {
-		t.Fatalf("writePrivateKey: %v", err)
+	if err := writePrivateKeyForTest(t, m, "test-content"); err != nil {
+		t.Fatalf("write private key: %v", err)
 	}
 	if _, err := os.Stat(m.securityDir()); err != nil {
 		t.Errorf("securityDir not created: %v", err)
 	}
+}
+
+func writePrivateKeyForTest(t *testing.T, m *pgpManager, armored string) error {
+	t.Helper()
+	if err := os.MkdirAll(m.securityDir(), 0o700); err != nil {
+		return err
+	}
+	sealed, err := m.sealPrivateKey(armored)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(m.privPath(), sealed, 0o600)
 }
 
 // ─── mergeKeyservers ──────────────────────────────────────────────────────────

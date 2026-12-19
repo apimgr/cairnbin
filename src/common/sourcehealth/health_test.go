@@ -8,10 +8,12 @@ import (
 func TestRecordResponseTracksPermanentRemovalAndRecovery(t *testing.T) {
 	sources.Lock()
 	sources.byID = make(map[string]sourceState)
+	sources.updateFails = make(map[string]bool)
 	sources.Unlock()
 	t.Cleanup(func() {
 		sources.Lock()
 		sources.byID = make(map[string]sourceState)
+		sources.updateFails = make(map[string]bool)
 		sources.Unlock()
 	})
 
@@ -33,6 +35,21 @@ func TestRecordResponseTracksPermanentRemovalAndRecovery(t *testing.T) {
 	RecordResponse("nvd", "https://example.test/feed", 200)
 	if Gone("nvd") || Status("nvd") != 0 {
 		t.Fatal("successful response did not clear permanent removal state")
+	}
+}
+
+func TestUpdateFailurePersistsUntilFullUpdateSucceeds(t *testing.T) {
+	RecordUpdateFailure("nvd")
+	if !UpdateFailed("nvd") {
+		t.Fatal("failed dataset update was not recorded")
+	}
+	RecordResponse("nvd", "https://example.test/feed", 200)
+	if !UpdateFailed("nvd") {
+		t.Fatal("one successful page cleared a failed dataset update")
+	}
+	RecordUpdateSuccess("nvd")
+	if UpdateFailed("nvd") {
+		t.Fatal("successful full update did not clear the failure")
 	}
 }
 

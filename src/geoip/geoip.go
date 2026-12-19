@@ -221,6 +221,9 @@ func Open(cfg Config) (*DB, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o750); err != nil {
 		return nil, fmt.Errorf("geoip: create dir: %w", err)
 	}
+	if err := recoverGeoIPStaging(cfg.Dir); err != nil {
+		return nil, fmt.Errorf("geoip: recover staged database update: %w", err)
+	}
 	if skipInitialDownload() {
 		return d, nil
 	}
@@ -383,9 +386,9 @@ func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Re
 	if sourcehealth.Gone(sourceID) {
 		return nil, fmt.Errorf("source is permanently unavailable (HTTP %d)", sourcehealth.Status(sourceID))
 	}
-	tmp := path + ".update"
+	tmp := geoIPStagingPath(path)
 	marker := path + ".last_updated"
-	markerTmp := marker + ".update"
+	markerTmp := geoIPStagingPath(marker)
 	backup := path + ".previous"
 	_ = os.Remove(tmp)
 	_ = os.Remove(markerTmp)
@@ -836,9 +839,9 @@ func ensureFileWithClient(dst, src string, client *http.Client) error {
 	}
 
 	log.Printf("geoip: downloading %s → %s", src, dst)
-	tmp := dst + ".install"
+	tmp := geoIPStagingPath(dst)
 	marker := dst + ".last_updated"
-	markerTmp := marker + ".install"
+	markerTmp := geoIPStagingPath(marker)
 	_ = os.Remove(tmp)
 	_ = os.Remove(markerTmp)
 
@@ -894,6 +897,143 @@ func geoIPDatasetID(path string) string {
 	default:
 		return "unknown"
 	}
+}
+
+func geoIPStagingPath(path string) string {
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
+}
+
+func recoverGeoIPStaging(dir string) error {
+	for _, name := range []string{"origin-asn.mmdb", "user-country.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"} {
+		path := filepath.Join(dir, name)
+		marker := path + ".last_updated"
+		backup := path + ".previous"
+		markerBackup := marker + ".previous"
+		stagedMarker := geoIPStagingPath(marker)
+		_, backupErr := os.Lstat(backup)
+		_, stagedMarkerErr := os.Lstat(stagedMarker)
+		if os.IsNotExist(stagedMarkerErr) {
+			stagedMarker = marker + ".tmp"
+			_, stagedMarkerErr = os.Lstat(stagedMarker)
+		}
+		if backupErr == nil {
+			if os.IsNotExist(stagedMarkerErr) {
+				if _, err := os.Lstat(path); err == nil {
+					if err := os.Remove(backup); err != nil {
+						return err
+					}
+				} else if os.IsNotExist(err) {
+					if err := os.Rename(backup, path); err != nil {
+						return err
+					}
+				} else {
+					return err
+				}
+			} else if stagedMarkerErr == nil {
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				if err := os.Rename(backup, path); err != nil {
+					return err
+				}
+			} else {
+				return stagedMarkerErr
+			}
+		} else if !os.IsNotExist(backupErr) {
+			return backupErr
+		}
+		if os.IsNotExist(backupErr) && stagedMarkerErr == nil {
+			if err := recoverInitialGeoIPMarker(path, marker, stagedMarker); err != nil {
+				return err
+			}
+		}
+		if _, err := os.Lstat(markerBackup); err == nil {
+			if _, currentErr := os.Lstat(marker); os.IsNotExist(currentErr) {
+				if err := os.Rename(markerBackup, marker); err != nil {
+					return err
+				}
+			} else if currentErr == nil {
+				if err := os.Remove(markerBackup); err != nil {
+					return err
+				}
+			} else {
+				return currentErr
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		for _, stagingPath := range []string{
+			geoIPStagingPath(path), path + ".tmp", path + ".tmp.tmp", path + ".update", path + ".install",
+			geoIPStagingPath(marker), marker + ".tmp", marker + ".update", marker + ".install",
+		} {
+			if err := removeRegularStaging(stagingPath); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func recoverInitialGeoIPMarker(path, marker, stagedMarker string) error {
+	stageInfo, err := os.Lstat(stagedMarker)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !stageInfo.Mode().IsRegular() {
+		return fmt.Errorf("staged GeoIP marker is not a regular file: %s", stagedMarker)
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("installed GeoIP database is not a regular file: %s", path)
+	}
+	reader, err := maxminddb.Open(path)
+	if err != nil {
+		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+			return removeErr
+		}
+		return nil
+	}
+	validationErr := validateReader(reader, filepath.Base(path))
+	closeErr := reader.Close()
+	if validationErr != nil {
+		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+			return removeErr
+		}
+		return nil
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := installUpdateMarker(stagedMarker, marker); err != nil {
+		return fmt.Errorf("finish initial GeoIP marker: %w", err)
+	}
+	return nil
+}
+
+func removeRegularStaging(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func geoIPHealthSourceID(path string) string {
@@ -954,8 +1094,7 @@ func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.C
 		_ = os.Remove(tmp)
 		return fmt.Errorf("close: %w", err)
 	}
-	dbName := strings.TrimSuffix(filepath.Base(dst), ".tmp")
-	dbName = strings.TrimSuffix(dbName, ".update")
+	dbName := strings.TrimPrefix(strings.TrimSuffix(filepath.Base(dst), ".tmp"), ".")
 	if _, recognized := expectedDatabaseType(dbName); recognized {
 		reader, err := maxminddb.Open(tmp)
 		if err != nil {

@@ -31,7 +31,8 @@ func TestHealthCheckLabelsUseLocalizedFiniteAndDynamicKeys(t *testing.T) {
 		{"en", "database", "🗄️ Database"},
 		{"en", "geoip_country", "🌍 GeoIP country"},
 		{"en", "blocklist_ads", "🛡️ Blocklist: ads"},
-		{"es", "data_nvd", "📄 Datos: nvd"},
+		{"es", "cve_nvd", "🛡️ Datos CVE"},
+		{"en", "trivy_db", "🛡️ Trivy database"},
 		{"fr", "certificates_tls", "🔐 Certificats : tls"},
 		{"en", "unregistered_key", "Check: unregistered_key"},
 	}
@@ -50,6 +51,7 @@ func TestHealthLabelsExistInEveryLocale(t *testing.T) {
 		"health.check.scheduler",
 		"health.check.geoip_country",
 		"health.check.cve_nvd",
+		"health.check.trivy_db",
 		"health.check.unknown",
 		"health.check_kind.blocklist",
 		"health.check_kind.data",

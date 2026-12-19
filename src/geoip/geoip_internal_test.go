@@ -161,6 +161,60 @@ func TestRefreshMMDBMarkerFailurePreservesPreviousDatabase(t *testing.T) {
 	}
 }
 
+func TestRecoverGeoIPStagingRestoresPreviousDataAfterInterruptedInstall(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "origin-asn.mmdb")
+	previous := []byte("last-known-good")
+	if err := os.WriteFile(path+".previous", previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("partially-installed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(geoIPStagingPath(path+".last_updated"), []byte("2026-01-01T00:00:00Z"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(geoIPStagingPath(path), []byte("staged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverGeoIPStaging(dir); err != nil {
+		t.Fatalf("recover interrupted GeoIP install: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, previous) {
+		t.Fatalf("restored database = %q, %v", got, err)
+	}
+	for _, stale := range []string{path + ".previous", geoIPStagingPath(path + ".last_updated"), geoIPStagingPath(path)} {
+		if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+			t.Errorf("stale staging path %s remains: %v", stale, err)
+		}
+	}
+}
+
+func TestRecoverGeoIPStagingFinishesInitialMarkerInstall(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "origin-asn.mmdb")
+	marker := path + ".last_updated"
+	stagedMarker := geoIPStagingPath(marker)
+	stamp := "2026-02-03T04:05:06Z\n"
+	if err := os.WriteFile(path, buildMinimalMMDBType("ASN (compat=GeoLite2-ASN)", 4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stagedMarker, []byte(stamp), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverGeoIPStaging(dir); err != nil {
+		t.Fatalf("recover interrupted initial GeoIP install: %v", err)
+	}
+	got, err := os.ReadFile(marker)
+	if err != nil || string(got) != stamp {
+		t.Fatalf("freshness marker = %q, %v; want %q", got, err, stamp)
+	}
+	if _, err := os.Lstat(stagedMarker); !os.IsNotExist(err) {
+		t.Fatalf("staged marker remains: %v", err)
+	}
+}
+
 func TestEnsureFile_BadStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)

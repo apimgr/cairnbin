@@ -1561,8 +1561,12 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	defer func() { _ = db.Close() }()
 
 	log.Printf("%s %s — database: %s (%s)", appName, Version, db.Type(), safeDatabaseURL(databasePath))
+	if err := task.CleanupUpdateStaging(dataDir); err != nil {
+		log.Printf("warning: update staging cleanup: %v", err)
+	}
 	if err := maintenance.RecoverPGPRotation(configDir, db); err != nil {
-		log.Printf("warning: security: recover interrupted PGP key rotation; PGP publishing is degraded for this run: %v", err)
+		log.Printf("security: recover interrupted PGP key rotation: %v", err)
+		return 70
 	}
 
 	// Construct the server before registering background tasks that use its
@@ -3290,6 +3294,12 @@ func printMergedConfig(w io.Writer, configPath string) error {
 		}
 		if _, err := fmt.Fprintf(w, "%s: %s (source: %s)\n", key, formatConfigValue(key, value), source); err != nil {
 			return fmt.Errorf("write merged configuration: %w", err)
+		}
+	}
+	if databaseDir, set := os.LookupEnv("DATABASE_DIR"); set && strings.TrimSpace(databaseDir) != "" {
+		databaseDir = strings.TrimSpace(databaseDir)
+		if _, err := fmt.Fprintf(w, "environment.DATABASE_DIR: %s (source: environment)\n", formatConfigValue("DATABASE_DIR", databaseDir)); err != nil {
+			return fmt.Errorf("write environment configuration: %w", err)
 		}
 	}
 	return nil

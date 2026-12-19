@@ -19,7 +19,7 @@ func TestExportSecurityReportWritesCiphertextWithPrivateMode(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	id := "sec_0123456789abcdef"
 	want := []byte("-----BEGIN PGP MESSAGE-----\nciphertext\n-----END PGP MESSAGE-----")
-	if err := db.CreateSecurityReport(&database.SecurityReport{TrackingID: id, EncMethod: "pgp", EncryptedBody: want}); err != nil {
+	if err := db.CreateSecurityReport(&database.SecurityReport{TrackingID: id, EncMethod: "pgp", EncryptedBody: want, ResearcherContactEnc: []byte("encrypted contact")}); err != nil {
 		t.Fatal(err)
 	}
 	output := filepath.Join(dir, "report.asc")
@@ -51,7 +51,7 @@ func TestExportSecurityReportStdoutAndRejectsOverwrite(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	id := "sec_0123456789abcdef"
 	want := []byte{0, 1, 2, 3}
-	if err := db.CreateSecurityReport(&database.SecurityReport{TrackingID: id, EncMethod: "aes-256-gcm", EncryptedBody: want}); err != nil {
+	if err := db.CreateSecurityReport(&database.SecurityReport{TrackingID: id, EncMethod: "aes-256-gcm", EncryptedBody: want, ResearcherContactEnc: []byte("encrypted contact")}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

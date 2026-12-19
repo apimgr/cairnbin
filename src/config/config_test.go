@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/cairnbin/src/config"
 )
@@ -1249,6 +1250,21 @@ func TestValidate(t *testing.T) {
 		}
 		if cfg.Server.Logging.Level != "warn" {
 			t.Errorf("Logging.Level changed: got %q", cfg.Server.Logging.Level)
+		}
+	})
+
+	t.Run("url_detection_bounds_and_proxy_ip_only", func(t *testing.T) {
+		cfg := fresh()
+		cfg.Server.URLDetection.MinSamples = 1001
+		cfg.Server.URLDetection.SampleWindow = 25 * time.Hour
+		cfg.Server.TrustedProxies.Additional = []string{"192.0.2.1", "2001:db8::/32", "proxy.example.test", "192.0.2.0/33"}
+		config.Validate(cfg)
+		if cfg.Server.URLDetection.MinSamples != 3 || cfg.Server.URLDetection.SampleWindow != 5*time.Minute {
+			t.Fatalf("invalid URL detection values = %d, %s; want defaults 3, 5m", cfg.Server.URLDetection.MinSamples, cfg.Server.URLDetection.SampleWindow)
+		}
+		want := []string{"192.0.2.1", "2001:db8::/32"}
+		if !reflect.DeepEqual(cfg.Server.TrustedProxies.Additional, want) {
+			t.Fatalf("trusted proxies = %#v, want %#v", cfg.Server.TrustedProxies.Additional, want)
 		}
 	})
 

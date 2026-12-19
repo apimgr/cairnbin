@@ -16,8 +16,9 @@ type sourceState struct {
 
 var sources = struct {
 	sync.Mutex
-	byID map[string]sourceState
-}{byID: make(map[string]sourceState)}
+	byID        map[string]sourceState
+	updateFails map[string]bool
+}{byID: make(map[string]sourceState), updateFails: make(map[string]bool)}
 
 // RecordResponse tracks permanent source removals and clears them after a later
 // successful response. Warnings are rate-limited to one per source per UTC day.
@@ -43,6 +44,34 @@ func RecordResponse(id, rawURL string, status int) {
 		state.lastWarnDay = today
 	}
 	sources.byID[id] = state
+}
+
+// RecordUpdateFailure marks a dataset update as degraded until a later full
+// update succeeds.
+func RecordUpdateFailure(id string) {
+	if strings.TrimSpace(id) == "" {
+		return
+	}
+	sources.Lock()
+	sources.updateFails[id] = true
+	sources.Unlock()
+}
+
+// RecordUpdateSuccess clears a prior dataset update failure.
+func RecordUpdateSuccess(id string) {
+	if strings.TrimSpace(id) == "" {
+		return
+	}
+	sources.Lock()
+	delete(sources.updateFails, id)
+	sources.Unlock()
+}
+
+// UpdateFailed reports whether the latest completed dataset update failed.
+func UpdateFailed(id string) bool {
+	sources.Lock()
+	defer sources.Unlock()
+	return sources.updateFails[id]
 }
 
 // Gone reports whether a source returned a permanent-removal status.

@@ -8,7 +8,7 @@
 // maintained pure-Go OpenPGP implementation that supports modern ECC curves.
 //
 // Storage orchestration (installation_secret key derivation, on-disk paths,
-// DB metadata, keyserver publishing) lives in the server package; this package
+// DB metadata, keyserver publishing) lives in the maintenance package; this package
 // deliberately holds no filesystem or database state.
 package pgp
 

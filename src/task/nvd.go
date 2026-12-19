@@ -53,7 +53,13 @@ type nvdStoredCVE struct {
 // failed page, validation error, or write failure.
 func NVDUpdate(dataDir string, cfg NVDConfig, client *http.Client) func(context.Context) error {
 	return func(ctx context.Context) error {
-		return updateNVD(ctx, dataDir, cfg, client)
+		err := updateNVD(ctx, dataDir, cfg, client)
+		if err != nil {
+			sourcehealth.RecordUpdateFailure("nvd")
+			return err
+		}
+		sourcehealth.RecordUpdateSuccess("nvd")
+		return nil
 	}
 }
 
@@ -61,6 +67,9 @@ func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.
 	dir := filepath.Join(dataDir, "security", "cve")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("cve_update: create NVD directory: %w", err)
+	}
+	if err := cleanupOwnedStaging(dir, ".cairnbin-nvd-", ".nvd-update-"); err != nil {
+		return fmt.Errorf("cve_update: cleanup staging files: %w", err)
 	}
 	source := strings.TrimSpace(cfg.Source)
 	if source == "" {
@@ -294,7 +303,7 @@ func marshalNVDRecords(records map[string]json.RawMessage) ([]byte, error) {
 }
 
 func atomicWriteNVD(path string, content []byte) error {
-	temp, err := os.CreateTemp(filepath.Dir(path), ".nvd-update-*")
+	temp, err := os.CreateTemp(filepath.Dir(path), ".cairnbin-nvd-*.tmp")
 	if err != nil {
 		return err
 	}

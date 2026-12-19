@@ -313,6 +313,7 @@
       "scheduler": "⏱️ المجدول",
       "geoip_country": "🌍 بلد GeoIP",
       "cve_nvd": "🛡️ بيانات CVE",
+      "trivy_db": "🛡️ قاعدة بيانات Trivy",
       "unknown": "فحص: {key}"
     },
     "check_kind": {

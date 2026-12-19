@@ -228,10 +228,14 @@ func adaptSQLDialect(query, driver string) string {
 		if createTable.MatchString(query) {
 			query = replaceTextDeclarations(query)
 		}
+		query = regexp.MustCompile(`(?i)\bcredit_name\s+NVARCHAR\(MAX\)`).ReplaceAllString(query, "credit_name NVARCHAR(200)")
 		query = mssqlBoundedTextColumn.ReplaceAllString(query, "$1 NVARCHAR(450)")
 		query = mssqlCompositeTextColumn.ReplaceAllString(query, "$1 NVARCHAR(300)")
 		query = sqliteAutoID.ReplaceAllString(query, "BIGINT IDENTITY(1,1) PRIMARY KEY")
 		query = strings.ReplaceAll(query, " BLOB", " VARBINARY(MAX)")
+		query = replaceSQLKeyword(query, "BOOLEAN", "BIT")
+		query = replaceSQLKeyword(query, "TRUE", "1")
+		query = replaceSQLKeyword(query, "FALSE", "0")
 		query = regexp.MustCompile(`(?i)\bDATETIME\b`).ReplaceAllString(query, "DATETIME2")
 		query = regexp.MustCompile(`(?i)\b(is_link|revoked|cve_requested|visible|enabled|success)\s+INTEGER\b`).ReplaceAllString(query, "$1 BIT")
 		query = strings.ReplaceAll(query, "strftime('%s', 'now')", "DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME())")
@@ -273,6 +277,71 @@ func adaptSQLDialect(query, driver string) string {
 		query = replaceDateFunctions(query)
 	}
 	return query
+}
+
+func replaceSQLKeyword(query, keyword, replacement string) string {
+	var out strings.Builder
+	out.Grow(len(query))
+	for i := 0; i < len(query); {
+		if query[i] == '\'' || query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			start := i
+			close := query[i]
+			if close == '[' {
+				close = ']'
+			}
+			i++
+			for i < len(query) {
+				if query[i] == close {
+					i++
+					if i < len(query) && query[i] == close {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if i+1 < len(query) && query[i:i+2] == "--" {
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if i+1 < len(query) && query[i:i+2] == "/*" {
+			start := i
+			i += 2
+			for i+1 < len(query) && query[i:i+2] != "*/" {
+				i++
+			}
+			if i+1 < len(query) {
+				i += 2
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if isSQLIdentifierStart(query[i]) {
+			start := i
+			i++
+			for i < len(query) && isSQLIdentifierPart(query[i]) {
+				i++
+			}
+			word := query[start:i]
+			if strings.EqualFold(word, keyword) {
+				out.WriteString(replacement)
+			} else {
+				out.WriteString(word)
+			}
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	return out.String()
 }
 
 func replaceDateFunctions(query string) string {
