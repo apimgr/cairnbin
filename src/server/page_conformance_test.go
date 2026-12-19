@@ -107,6 +107,9 @@ func TestRegisteredPagesConform(t *testing.T) {
 			t.Fatalf("GET %s status = %d, want 200: %s", path, response.Code, response.Body.String())
 		}
 		pageHTML[path] = response.Body.String()
+		if !strings.Contains(response.Body.String(), `href="https://apimgr-cairnbin.readthedocs.io"`) {
+			t.Errorf("%s footer omits the Read the Docs link", path)
+		}
 		assertPageConformance(t, path, response.Body.String())
 		hasHealthScript := strings.Contains(response.Body.String(), "/static/js/pages/healthz.js")
 		if hasHealthScript != (path == "/server/healthz") {

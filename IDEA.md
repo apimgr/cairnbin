@@ -98,7 +98,7 @@ tagline: Selected route compatibility for pastebin.com, MicroBin, Lenpaste, Stik
 - **View count tracking** with automatic background cleanup of expired and burned pastes
 - **Full web frontend** — server-rendered Go templates, dark/light/auto theme, installable PWA with offline recovery at the root or under a mounted base path, mobile-first, fully usable without JavaScript
 - **CLI client** (`cairnbin-cli`) — full API access from the terminal; first-run interactive setup detects GUI or terminal mode, tests the server and optional API token, and can save the connection or set it as the default; GUI setup can enable login autostart on Linux, macOS, and Windows
-- **OpenAPI/Swagger docs** and a **read-only GraphQL query interface** (create/delete remain REST-only)
+- **OpenAPI/Swagger docs**, a **read-only GraphQL query interface** (create/delete remain REST-only), and published product documentation linked from the site footer
 - **Public discovery** — `/sitemap.xml` lists anonymous pages allowed by robots rules; Atom `/feed.xml` and RSS `/rss.xml` list recent public pastes
 - **Machine token check** — `GET /api/{api_version}/server/auth/check` identifies an operator or owner Bearer token without updating activity or returning the credential
 - **Selected compatibility routes** for pastebin.com, MicroBin, Lenpaste, Stikked, Hastebin/haste-server, dpaste, the curl-upload family (0x0.st, sprunge.us, ix.io), and Termbin/fiche (raw TCP, enabled by default) — see Compat targets below; this is not full API parity
