@@ -36,6 +36,7 @@ services:
       CAIRNBIN_E2E_UPDATE_API_URL: http://cairnbin-e2e-runner:64980/update
       CAIRNBIN_E2E_GEOIP_BASE_URL: http://cairnbin-e2e-runner:64980/geoip
       CAIRNBIN_E2E_GEOIP_SKIP_INITIAL_DOWNLOAD: "true"
+      CAIRNBIN_E2E_PREVIOUS_WORKER: "1"
     volumes:
       # CRITICAL: ./volumes/ must resolve to $TEMP_DIR/volumes/, NOT project directory
       # This file MUST be copied to a temp directory before running
@@ -61,7 +62,8 @@ services:
     container_name: ${TEST_RUN_NAME:?}-e2e-browser
     restart: "no"
     logging: *default-logging
-    networks:
+    network_mode: service:cairnbin
+    depends_on:
       - cairnbin
 
   cairnbin-cache:

@@ -525,6 +525,22 @@ document.addEventListener('keydown', function (event) {
 let serviceWorkerUpdateAccepted = false;
 let serviceWorkerReloading = false;
 
+function isInstalledApp() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+async function removeServiceWorkers() {
+    try {
+        const scope = `${window.location.origin}${APP_BASE_PATH}/`;
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.filter(registration => registration.scope === scope).map(registration => registration.unregister()));
+        const names = await caches.keys();
+        await Promise.all(names.filter(name => name.startsWith('cairnbin-')).map(name => caches.delete(name)));
+    } catch (_) {
+        // Storage may be unavailable; the page remains usable without a worker.
+    }
+}
+
 // reloadForServiceWorkerUpdate reloads at most once after an accepted update.
 function reloadForServiceWorkerUpdate() {
     if (serviceWorkerReloading) return;
@@ -539,10 +555,23 @@ if ('serviceWorker' in navigator) {
     });
 
     window.addEventListener('load', async () => {
+        const workerRequired = document.querySelector('meta[name="service-worker"][content="required"]') !== null;
+        if (!isInstalledApp() && !workerRequired) {
+            await removeServiceWorkers();
+            return;
+        }
+
         try {
             const registration = await navigator.serviceWorker.register(`${APP_BASE_PATH}/sw.js`, {
-                scope: `${APP_BASE_PATH}/`
+                scope: `${APP_BASE_PATH}/`,
+                updateViaCache: 'none'
             });
+
+            const checkForUpdate = () => registration.update().catch(() => {});
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') checkForUpdate();
+            });
+            window.addEventListener('online', checkForUpdate);
 
             if (navigator.onLine) {
                 const variant = document.querySelector('meta[name="offline-variant"]')?.content || '';
@@ -569,11 +598,15 @@ if ('serviceWorker' in navigator) {
             // Check the settled state too so an existing profile cannot miss
             // the prompt for a worker that is already waiting.
             if (registration.waiting && navigator.serviceWorker.controller) {
-                showUpdateBanner(registration);
+                serviceWorkerUpdateAccepted = true;
+                window.setTimeout(reloadForServiceWorkerUpdate, 5000);
+                registration.waiting.postMessage({ type: 'SKIP_WAITING' });
             }
 
-            // Check for SW updates hourly when the app is active.
-            setInterval(() => { registration.update(); }, 60 * 60 * 1000);
+            checkForUpdate();
+
+            // Recheck while an installed app or browser tab remains open.
+            setInterval(checkForUpdate, 60 * 60 * 1000);
         } catch (_) {
             // Service worker unavailable — not an error condition.
         }
@@ -583,8 +616,15 @@ if ('serviceWorker' in navigator) {
 
 // showUpdateBanner places the update prompt after server-rendered announcements.
 function showUpdateBanner(registration) {
-    const installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    if (!installed || buildUpdateBanner) return;
+    const installed = isInstalledApp();
+    if (!installed) {
+        if (registration.waiting) {
+            serviceWorkerUpdateAccepted = true;
+            registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        return;
+    }
+    if (buildUpdateBanner) return;
     if (document.getElementById('sw-update-banner')) return;
     const banner = cloneTemplate('pb-sw-update-banner-template');
     if (!banner) return;
@@ -776,29 +816,27 @@ document.addEventListener('DOMContentLoaded', () => {
             event.preventDefault();
             const next = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme()) + 1) % THEME_CYCLE.length];
             form.elements.theme.value = next;
+            let response;
             try {
-                let response;
-                try {
-                    response = await appFetch(form.action, {
+                response = await appFetch(form.action, {
                     method: 'POST',
                     body: new FormData(form),
                     credentials: 'same-origin',
                     redirect: 'manual'
-                    });
-                    if (response.status !== 303 && response.type !== 'opaqueredirect') {
-                        throw new Error(String(response.status));
-                    }
-                    document.documentElement.classList.remove(...THEME_CYCLE.map((theme) => `theme-${theme}`));
-                    document.documentElement.classList.add(`theme-${next}`);
-                    form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];
-                } catch (_) {
-                    finishBuildAwareAction(response);
-                    setSubmitBusy(form, false);
-                    form.submit();
-                    return;
+                });
+                if (response.status !== 303 && response.type !== 'opaqueredirect') {
+                    throw new Error(String(response.status));
                 }
+                document.documentElement.classList.remove(...THEME_CYCLE.map((theme) => `theme-${theme}`));
+                document.documentElement.classList.add(`theme-${next}`);
+                form.elements.theme.value = THEME_CYCLE[(THEME_CYCLE.indexOf(next) + 1) % THEME_CYCLE.length];
+            } catch (_) {
                 finishBuildAwareAction(response);
+                setSubmitBusy(form, false);
+                form.submit();
+                return;
             }
+            finishBuildAwareAction(response);
             setSubmitBusy(form, false);
         });
     });

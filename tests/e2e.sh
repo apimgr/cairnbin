@@ -45,7 +45,6 @@ TEST_HOST_PORT=""
 E2E_BASE_URL=""
 E2E_BROWSER_URL=""
 E2E_SERVER_IP=""
-E2E_BROWSER_IP=""
 E2E_TEMP_DIR=""
 E2E_ARTIFACT_DIR=""
 E2E_KEEP=false
@@ -221,18 +220,13 @@ sed -i.bak \
 
 (
   cd -- "${E2E_TEMP_DIR}"
-  docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-cache cairnbin-e2e-browser
+  docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-cache
 )
 
 # Start the Go integration runner first so its local HTTP and SMTP doubles are
 # resolvable when the app performs its startup SMTP probe.
 __info "Starting the E2E runner and waiting for its local fixtures..."
-E2E_BROWSER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${E2E_BROWSER_CONTAINER_NAME}")"
-if [[ -z "${E2E_BROWSER_IP}" ]]; then
-  __fail "could not resolve the E2E browser address"
-  exit 1
-fi
-E2E_BROWSER_URL="http://${E2E_BROWSER_IP}:9222"
+E2E_BROWSER_URL="http://cairnbin:9222"
 (
   cd -- "${E2E_PROJECT_DIR}"
   E2E_GO_TEST_ARGS=()
@@ -276,6 +270,10 @@ fi
 (
   cd -- "${E2E_TEMP_DIR}"
   docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin
+)
+(
+  cd -- "${E2E_TEMP_DIR}"
+  docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-e2e-browser
 )
 E2E_SERVER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${E2E_CONTAINER_NAME}")"
 if [[ -z "${E2E_SERVER_IP}" ]]; then

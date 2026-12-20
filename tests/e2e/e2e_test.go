@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"golang.org/x/net/html"
@@ -92,6 +94,7 @@ func waitForServer(base string) {
 				if ip := strings.TrimSpace(string(data)); ip != "" {
 					base = "http://" + ip
 					_ = os.Setenv("E2E_BASE_URL", base)
+					_ = os.Setenv("E2E_BROWSER_URL", "http://"+ip+":9222")
 				}
 			}
 		}
@@ -2506,6 +2509,143 @@ func TestTier3FullBrowser(t *testing.T) {
 	defer failuresMu.Unlock()
 	if len(failures) > 0 {
 		t.Errorf("browser reported console or network errors: %s", strings.Join(failures, "; "))
+	}
+}
+
+func awaitE2EPromise(p *runtime.EvaluateParams) *runtime.EvaluateParams {
+	return p.WithAwaitPromise(true)
+}
+
+func TestTier3ServiceWorkerRecoversFromStaleState(t *testing.T) {
+	ctx, cancel := browserContext(t)
+	defer cancel()
+	base := "http://127.0.0.1"
+	if err := chromedp.Run(ctx,
+		network.Enable(),
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "display-mode", Value: "browser"}}),
+		chromedp.Navigate(base+"/"),
+	); err != nil {
+		t.Fatalf("load E2E app origin: %v", err)
+	}
+	var originState struct {
+		Origin string `json:"origin"`
+		Secure bool   `json:"secure"`
+		Caches string `json:"caches"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`({origin: location.origin, secure: isSecureContext, caches: typeof caches})`, &originState)); err != nil {
+		t.Fatalf("inspect E2E app origin: %v", err)
+	}
+	if !originState.Secure || originState.Caches != "object" {
+		t.Fatalf("E2E app origin is not service-worker capable: %+v", originState)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`navigator.serviceWorker.getRegistrations().then(registrations => registrations.length === 0)`, nil),
+		chromedp.Poll(`caches.keys().then(names => names.every(name => !name.startsWith('cairnbin-')))`, nil),
+	); err != nil {
+		t.Fatalf("wait for ordinary-tab cleanup before installing previous worker: %v", err)
+	}
+	var previousWorkerRegistered bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.register('/sw.js').then(() => true)`, &previousWorkerRegistered, awaitE2EPromise)); err != nil || !previousWorkerRegistered {
+		t.Fatalf("install previous build worker: registered=%t error=%v", previousWorkerRegistered, err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`navigator.serviceWorker.controller !== null`, nil),
+		chromedp.Poll(`caches.keys().then(names => names.includes('cairnbin-cache-root-previous-build'))`, nil),
+	); err != nil {
+		t.Fatalf("previous build worker did not install and fill its cache: %v", err)
+	}
+	var installedScript page.ScriptIdentifier
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		var err error
+		installedScript, err = page.AddScriptToEvaluateOnNewDocument(`Object.defineProperty(navigator, 'standalone', {value: true, configurable: true});`).Do(ctx)
+		return err
+	})); err != nil {
+		t.Fatalf("emulate installed-app display mode: %v", err)
+	}
+	var firstBuild string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`new URL(document.querySelector('script[src*="/static/js/app.js"]').src).searchParams.get('v')`, &firstBuild)); err != nil {
+		t.Fatalf("read app build stamp after first load: %v", err)
+	}
+	if firstBuild == "" {
+		t.Fatal("app.js has no build stamp after first load")
+	}
+	currentCache := "cairnbin-cache-root-" + firstBuild
+	if err := chromedp.Run(ctx,
+		chromedp.Reload(),
+		chromedp.Poll(fmt.Sprintf(`(async () => document.querySelector('[data-banner-update]') !== null || (await caches.keys()).includes('%s'))()`, currentCache), nil),
+	); err != nil {
+		t.Fatalf("current worker did not offer or complete recovery from the previous build: %v", err)
+	}
+	var updatePromptVisible bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-banner-update]') !== null`, &updatePromptVisible)); err != nil {
+		t.Fatalf("check service worker update prompt: %v", err)
+	}
+	if updatePromptVisible {
+		if err := chromedp.Run(ctx, chromedp.Click(`[data-banner-update]`, chromedp.ByQuery)); err != nil {
+			t.Fatalf("accept current service worker update: %v", err)
+		}
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.getRegistration().then(registration => { registration.waiting?.postMessage({type: 'SKIP_WAITING'}); return true; })`, nil, awaitE2EPromise)); err != nil && !strings.Contains(err.Error(), "Cannot find context with specified id") {
+		t.Fatalf("activate the accepted current worker: %v", err)
+	}
+	var workerState struct {
+		Waiting    bool   `json:"waiting"`
+		Active     string `json:"active"`
+		Controller string `json:"controller"`
+	}
+	stateErr := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.getRegistration().then(registration => ({waiting: registration.waiting !== null, active: registration.active?.state || '', controller: navigator.serviceWorker.controller?.state || ''}))`, &workerState, awaitE2EPromise))
+	if err := chromedp.Run(ctx, chromedp.Poll(fmt.Sprintf(`(async () => { const names = await caches.keys(); return names.includes('%s') && !names.includes('cairnbin-cache-root-previous-build'); })()`, currentCache), nil)); err != nil {
+		t.Fatalf("wait for current worker takeover and stale-cache cleanup: %v (worker=%+v state error=%v)", err, workerState, stateErr)
+	}
+	var secondBuild string
+	var cacheState struct {
+		Names       []string `json:"names"`
+		StaleExists bool     `json:"staleExists"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`new URL(document.querySelector('script[src*="/static/js/app.js"]').src).searchParams.get('v')`, &secondBuild)); err != nil {
+		t.Fatalf("read app build stamp after second load: %v", err)
+	}
+	if secondBuild != firstBuild {
+		t.Fatalf("app build changed across two loads: first=%q second=%q", firstBuild, secondBuild)
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`caches.keys().then(names => ({names, staleExists: names.includes('cairnbin-cache-root-previous-build')}))`, &cacheState, awaitE2EPromise)); err != nil {
+		t.Fatalf("read service worker caches: %v", err)
+	}
+	if cacheState.StaleExists {
+		t.Fatalf("previous build cache remains after recovery: %v", cacheState.Names)
+	}
+	if !slices.Contains(cacheState.Names, currentCache) {
+		t.Fatalf("current build cache %q is missing: %v", currentCache, cacheState.Names)
+	}
+
+	if err := chromedp.Run(ctx, network.OverrideNetworkState(true, 0, 0, 0)); err != nil {
+		t.Fatalf("disable browser network: %v", err)
+	}
+	time.Sleep(10 * time.Second)
+	if err := chromedp.Run(ctx, network.OverrideNetworkState(false, 0, 0, 0)); err != nil {
+		t.Fatalf("restore browser network after 10-second outage: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Poll(`navigator.onLine && document.querySelector('main') !== null`, nil)); err != nil {
+		t.Fatalf("page did not recover after network returned: %v", err)
+	}
+
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		return page.RemoveScriptToEvaluateOnNewDocument(installedScript).Do(ctx)
+	})); err != nil {
+		t.Fatalf("restore ordinary-tab display mode: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Reload(),
+		chromedp.Poll(`navigator.serviceWorker.getRegistrations().then(registrations => registrations.length === 0)`, nil),
+	); err != nil {
+		t.Fatalf("ordinary tab did not remove its service worker: %v", err)
+	}
+	var appCachesRemain bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`caches.keys().then(names => names.some(name => name.startsWith('cairnbin-')))`, &appCachesRemain, awaitE2EPromise)); err != nil {
+		t.Fatalf("ordinary tab did not remove app caches: %v", err)
+	}
+	if appCachesRemain {
+		t.Fatal("ordinary tab left an app Cache API cache behind")
 	}
 }
 
