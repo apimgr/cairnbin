@@ -1377,8 +1377,12 @@ func httpErrCode(status int) string {
 		return "CONFLICT"
 	case http.StatusGone:
 		return "GONE"
+	case http.StatusRequestTimeout:
+		return "REQUEST_TIMEOUT"
+	case http.StatusUnsupportedMediaType:
+		return "UNSUPPORTED_MEDIA_TYPE"
 	case http.StatusRequestEntityTooLarge:
-		return "PAYLOAD_TOO_LARGE"
+		return "CONTENT_TOO_LARGE"
 	case http.StatusTooManyRequests:
 		return "RATE_LIMITED"
 	case http.StatusServiceUnavailable:
@@ -1393,6 +1397,8 @@ func mapAPIErrorCodeToHTTPStatus(code string) int {
 	switch code {
 	case "BAD_REQUEST", "VALIDATION_FAILED":
 		return http.StatusBadRequest
+	case "REQUEST_TIMEOUT":
+		return http.StatusRequestTimeout
 	case "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_INVALID":
 		return http.StatusUnauthorized
 	case "FORBIDDEN", "ACCOUNT_LOCKED", "CSRF_FAILED":
@@ -1405,7 +1411,9 @@ func mapAPIErrorCodeToHTTPStatus(code string) int {
 		return http.StatusConflict
 	case "GONE":
 		return http.StatusGone
-	case "PAYLOAD_TOO_LARGE":
+	case "UNSUPPORTED_MEDIA_TYPE":
+		return http.StatusUnsupportedMediaType
+	case "CONTENT_TOO_LARGE":
 		return http.StatusRequestEntityTooLarge
 	case "RATE_LIMITED":
 		return http.StatusTooManyRequests

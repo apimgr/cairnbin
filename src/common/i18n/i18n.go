@@ -438,8 +438,8 @@ func pluralForm(lang string, count int) string {
 
 // LangFromRequest extracts the preferred language from an HTTP request.
 // Priority: ?lang= param → lang cookie → Accept-Language header → default.
-// Unsupported or unavailable values silently fall back to the default; with
-// server.i18n.enabled=false the default language is always used.
+// Unsupported explicit values resolve to English; absent or unsupported
+// Accept-Language values continue to the configured default.
 func LangFromRequest(r *http.Request) string {
 	settingsMu.RLock()
 	enabled, def, cookie := cfgEnabled, cfgDefault, cfgCookie
@@ -456,13 +456,14 @@ func LangFromRequest(r *http.Request) string {
 		if IsAvailable(lang) {
 			return strings.ToLower(strings.TrimSpace(lang))
 		}
-		return def
+		return "en"
 	}
 	// 2. Cookie
 	if c, err := r.Cookie(cookie); err == nil && c.Value != "" {
 		if IsAvailable(c.Value) {
 			return strings.ToLower(strings.TrimSpace(c.Value))
 		}
+		return "en"
 	}
 	// 3. Accept-Language header
 	if accept := r.Header.Get("Accept-Language"); accept != "" {

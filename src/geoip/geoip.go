@@ -727,7 +727,7 @@ func (d *DB) ContentRestricted(r *http.Request, resourceType, canonicalID string
 		selectors["TOR"] = struct{}{}
 	} else {
 		ip := realIP(r)
-		if ip == nil {
+		if ip == nil || isPrivate(ip) {
 			return false
 		}
 		country, ok := d.lookupCountry(ip)

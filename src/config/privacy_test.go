@@ -122,7 +122,7 @@ func TestValidateTracking(t *testing.T) {
 	}
 }
 
-// TestEffectiveThirdParty verifies analytics auto-population from server.tracking.
+// TestEffectiveThirdParty verifies analytics auto-population from tracking.
 func TestEffectiveThirdParty(t *testing.T) {
 	// Disabled tracking: only manual entries returned.
 	c := config.DefaultConfig()
@@ -132,7 +132,7 @@ func TestEffectiveThirdParty(t *testing.T) {
 	}
 
 	// Enabled tracking: analytics service auto-prepended.
-	c.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://a.example.com"}
+	c.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://a.example.com"}
 	got := c.EffectiveThirdParty()
 	if len(got) != 2 {
 		t.Fatalf("enabled tracking: got %d services, want 2", len(got))
@@ -152,10 +152,10 @@ func TestEffectiveThirdParty(t *testing.T) {
 // tracking rather than failing startup (PART 5 warn-and-default).
 func TestValidateDisablesBadTracking(t *testing.T) {
 	c := config.DefaultConfig()
-	c.Server.Tracking = config.TrackingConfig{Type: "google", ID: "invalid"}
+	c.Tracking = config.TrackingConfig{Type: "google", ID: "invalid"}
 	config.Validate(c)
-	if c.Server.Tracking.Enabled() {
-		t.Errorf("Validate should disable invalid tracking, got %+v", c.Server.Tracking)
+	if c.Tracking.Enabled() {
+		t.Errorf("Validate should disable invalid tracking, got %+v", c.Tracking)
 	}
 }
 

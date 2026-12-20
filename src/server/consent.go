@@ -88,7 +88,7 @@ func buildConsentClientConfig(cfg *config.Config, languages ...string) consentCl
 		DefaultAnalytics:      false,
 		PreferencesOffered:    p.Cookies.PreferencesEnabled,
 		AnalyticsOffered:      p.Cookies.AnalyticsEnabled,
-		AnalyticsConfigured:   cfg.Server.Tracking.Enabled(),
+		AnalyticsConfigured:   cfg.Tracking.Enabled(),
 		Descriptions: consentDescriptions{
 			Essential:   essentialDescription,
 			Preferences: preferencesDescription,

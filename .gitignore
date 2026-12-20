@@ -116,6 +116,7 @@ default.env
 # Build output, including artifacts left by earlier workflows.
 binaries/
 releases/
+.ci-tmp/
 
 # Stray host-built binaries (build outputs belong outside the repository)
 /client

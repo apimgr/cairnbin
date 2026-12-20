@@ -24,15 +24,18 @@ func apiErrorTranslationKey(code, message string) string {
 		return key
 	}
 	if key := map[string]string{
-		"BAD_REQUEST":       "errors.bad_request",
-		"VALIDATION_FAILED": "errors.invalid_format",
-		"UNAUTHORIZED":      "errors.unauthorized",
-		"FORBIDDEN":         "errors.forbidden",
-		"NOT_FOUND":         "errors.not_found",
-		"CONFLICT":          "errors.conflict",
-		"RATE_LIMITED":      "errors.rate_limited",
-		"MAINTENANCE":       "errors.maintenance_mode",
-		"SERVER_ERROR":      "errors.server_error",
+		"BAD_REQUEST":            "errors.bad_request",
+		"REQUEST_TIMEOUT":        "errors.bad_request",
+		"CONTENT_TOO_LARGE":      "errors.bad_request",
+		"UNSUPPORTED_MEDIA_TYPE": "errors.invalid_format",
+		"VALIDATION_FAILED":      "errors.invalid_format",
+		"UNAUTHORIZED":           "errors.unauthorized",
+		"FORBIDDEN":              "errors.forbidden",
+		"NOT_FOUND":              "errors.not_found",
+		"CONFLICT":               "errors.conflict",
+		"RATE_LIMITED":           "errors.rate_limited",
+		"MAINTENANCE":            "errors.maintenance_mode",
+		"SERVER_ERROR":           "errors.server_error",
 	}[code]; key != "" {
 		return key
 	}

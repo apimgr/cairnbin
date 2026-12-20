@@ -386,7 +386,7 @@ func TestCheckTrackingAllowed(t *testing.T) {
 // TestCheckTrackingAllowedHonorsGPC verifies Sec-GPC overrides stored analytics consent.
 func TestCheckTrackingAllowedHonorsGPC(t *testing.T) {
 	s := pagesServer(t)
-	s.cfg.Server.Tracking = config.TrackingConfig{Type: "simple"}
+	s.cfg.Tracking = config.TrackingConfig{Type: "simple"}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	addConsentCookie(r, `{"essential":true,"analytics":true}`)
 	if !s.checkTrackingAllowed(r) {

@@ -12,6 +12,7 @@
 .windsurf/
 binaries/
 releases/
+.ci-tmp/
 volumes/
 .gomodcache/
 .gocache/

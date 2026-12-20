@@ -302,7 +302,7 @@ func TestConsentWithdrawalClearsOnlyWithdrawnPreferenceCookies(t *testing.T) {
 func TestAnalyticsWithdrawalKeepsAcceptedPreferenceCookies(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Web.Headers.ClearSiteData.OnConsentWithdrawal = true
-	cfg.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
+	cfg.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
 	s := newMinimalServer(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=save&consent_preferences=on"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -324,7 +324,7 @@ func TestAnalyticsWithdrawalKeepsAcceptedPreferenceCookies(t *testing.T) {
 
 func TestConsentSaveUsesPreferenceControlFieldNames(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
+	cfg.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
 	s := newMinimalServer(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=save&consent_preferences=on&consent_analytics=on"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -355,7 +355,7 @@ func TestConsentOfferFlagsIgnoreUnofferedChoices(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Privacy.Cookies.PreferencesEnabled = false
 	cfg.Server.Privacy.Cookies.AnalyticsEnabled = false
-	cfg.Server.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
+	cfg.Tracking = config.TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
 	s := newMinimalServer(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=save&consent_preferences=on&consent_analytics=on"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

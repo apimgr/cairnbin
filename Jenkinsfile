@@ -12,7 +12,7 @@ pipeline {
         INTERNAL_NAME = 'cairnbin'
         PROJECT_ORG = 'apimgr'
         BINDIR = 'binaries'
-        RELDIR = 'releases'
+        RELDIR = 'binaries'
         // Go cache bind-mounted from host: GO_CACHE (mod) and GO_BUILD (build cache)
 
         // =========================================================================
@@ -76,8 +76,12 @@ pipeline {
                     env.OFFICIAL_SITE = sh(script: 'bash scripts/validate-official-site.sh', returnStdout: true).trim()
                     env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
+                    env.PROJECT_TMP_DIR = sh(script: 'printf %s "${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"', returnStdout: true).trim()
+                    env.GO_CACHE = env.PROJECT_TMP_DIR + '/go/mod'
+                    env.GO_BUILD = env.PROJECT_TMP_DIR + '/go/build'
+                    env.BINBUILD_DIR = env.PROJECT_TMP_DIR + '/go/bin'
                 }
-                sh 'mkdir -p ${BINDIR} ${RELDIR}'
+                sh 'mkdir -p ${BINDIR} ${GO_CACHE} ${GO_BUILD} ${BINBUILD_DIR} ${PROJECT_TMP_DIR}/runs'
                 echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
             }
         }
@@ -86,9 +90,11 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
-                    docker run --rm --tmpfs /tmp:rw,nosuid,nodev \
-                        -v "$WORKSPACE:/app" -w /app \
-                        -e PROJECT_TMP_DIR=/tmp/apimgr/cairnbin \
+                    docker run --rm \
+                        -v "$WORKSPACE:/app" \
+                        -v "$PROJECT_TMP_DIR:$PROJECT_TMP_DIR" \
+                        -w /app \
+                        -e PROJECT_TMP_DIR="$PROJECT_TMP_DIR" \
                         casjaysdev/go:latest bash scripts/check-api-snapshots.sh
                 '''
             }
@@ -104,15 +110,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-linux-amd64 ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-linux-amd64 ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-linux-amd64" binaries/
                         '''
+                        stash name: 'server-linux-amd64', includes: 'binaries/cairnbin-linux-amd64'
                     }
                 }
                 stage('Linux ARM64') {
@@ -122,15 +134,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-linux-arm64 ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-linux-arm64 ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-linux-arm64" binaries/
                         '''
+                        stash name: 'server-linux-arm64', includes: 'binaries/cairnbin-linux-arm64'
                     }
                 }
                 // Darwin (macOS)
@@ -141,15 +159,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-darwin-amd64 ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-darwin-amd64 ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-darwin-amd64" binaries/
                         '''
+                        stash name: 'server-darwin-amd64', includes: 'binaries/cairnbin-darwin-amd64'
                     }
                 }
                 stage('Darwin ARM64') {
@@ -159,15 +183,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-darwin-arm64 ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-darwin-arm64 ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-darwin-arm64" binaries/
                         '''
+                        stash name: 'server-darwin-arm64', includes: 'binaries/cairnbin-darwin-arm64'
                     }
                 }
                 // Windows
@@ -178,15 +208,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-windows-amd64.exe ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-windows-amd64.exe ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-windows-amd64.exe" binaries/
                         '''
+                        stash name: 'server-windows-amd64.exe', includes: 'binaries/cairnbin-windows-amd64.exe'
                     }
                 }
                 stage('Windows ARM64') {
@@ -196,15 +232,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-windows-arm64.exe ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-windows-arm64.exe ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-windows-arm64.exe" binaries/
                         '''
+                        stash name: 'server-windows-arm64.exe', includes: 'binaries/cairnbin-windows-arm64.exe'
                     }
                 }
                 // FreeBSD
@@ -215,15 +257,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-freebsd-amd64 ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-freebsd-amd64 ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-freebsd-amd64" binaries/
                         '''
+                        stash name: 'server-freebsd-amd64', includes: 'binaries/cairnbin-freebsd-amd64'
                     }
                 }
                 stage('FreeBSD ARM64') {
@@ -233,15 +281,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-freebsd-arm64 ./src
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-freebsd-arm64 ./src
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-freebsd-arm64" binaries/
                         '''
+                        stash name: 'server-freebsd-arm64', includes: 'binaries/cairnbin-freebsd-arm64'
                     }
                 }
             }
@@ -260,15 +314,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-linux-amd64 ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-linux-amd64 ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-linux-amd64" binaries/
                         '''
+                        stash name: 'cli-linux-amd64', includes: 'binaries/cairnbin-cli-linux-amd64'
                     }
                 }
                 stage('CLI Linux ARM64') {
@@ -278,15 +338,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-linux-arm64 ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-linux-arm64 ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-linux-arm64" binaries/
                         '''
+                        stash name: 'cli-linux-arm64', includes: 'binaries/cairnbin-cli-linux-arm64'
                     }
                 }
                 stage('CLI Darwin AMD64') {
@@ -296,15 +362,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-darwin-amd64 ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-darwin-amd64 ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-darwin-amd64" binaries/
                         '''
+                        stash name: 'cli-darwin-amd64', includes: 'binaries/cairnbin-cli-darwin-amd64'
                     }
                 }
                 stage('CLI Darwin ARM64') {
@@ -314,15 +386,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-darwin-arm64 ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-darwin-arm64 ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-darwin-arm64" binaries/
                         '''
+                        stash name: 'cli-darwin-arm64', includes: 'binaries/cairnbin-cli-darwin-arm64'
                     }
                 }
                 stage('CLI Windows AMD64') {
@@ -332,15 +410,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-windows-amd64.exe ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-windows-amd64.exe ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-windows-amd64.exe" binaries/
                         '''
+                        stash name: 'cli-windows-amd64.exe', includes: 'binaries/cairnbin-cli-windows-amd64.exe'
                     }
                 }
                 stage('CLI Windows ARM64') {
@@ -350,15 +434,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-windows-arm64.exe ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-windows-arm64.exe ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-windows-arm64.exe" binaries/
                         '''
+                        stash name: 'cli-windows-arm64.exe', includes: 'binaries/cairnbin-cli-windows-arm64.exe'
                     }
                 }
                 stage('CLI FreeBSD AMD64') {
@@ -368,15 +458,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-freebsd-amd64 ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-freebsd-amd64 ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-freebsd-amd64" binaries/
                         '''
+                        stash name: 'cli-freebsd-amd64', includes: 'binaries/cairnbin-cli-freebsd-amd64'
                     }
                 }
                 stage('CLI FreeBSD ARM64') {
@@ -386,15 +482,21 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                                 -w /app \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
                                 casjaysdev/go:latest \
-                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-freebsd-arm64 ./src/client
+                                go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINBUILD_DIR}/${PROJECT_NAME}-cli-freebsd-arm64 ./src/client
+                                mkdir -p binaries && cp "${BINBUILD_DIR}/cairnbin-cli-freebsd-arm64" binaries/
                         '''
+                        stash name: 'cli-freebsd-arm64', includes: 'binaries/cairnbin-cli-freebsd-arm64'
                     }
                 }
             }
@@ -407,8 +509,12 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
-                        -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                        -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
                         -w /app \
                         casjaysdev/go:latest \
                         go test -p 1 -v -cover ./...
@@ -450,6 +556,8 @@ pipeline {
                                 -v ${WORKSPACE}:/app \\
                                 -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \\
                                 -v ${GO_BUILD}:/usr/local/share/go/cache \\
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \\
+                                -e GOCACHE=/usr/local/share/go/cache \\
                                 -w /app \\
                                 casjaysdev/go:latest govulncheck ./...
                         '''
@@ -480,13 +588,15 @@ pipeline {
                 expression { env.BUILD_TYPE == 'release' }
             }
             steps {
+                script {
+                    def platforms = ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64.exe', 'windows-arm64.exe', 'freebsd-amd64', 'freebsd-arm64']
+                    platforms.each { unstash "server-${it}" }
+                    if (env.HAS_CLI == 'true') {
+                        platforms.each { unstash "cli-${it}" }
+                    }
+                }
                 sh '''
                     echo "${VERSION}" > ${RELDIR}/version.txt
-
-                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
-                        [ -f "$f" ] || continue
-                        cp "$f" ${RELDIR}/
-                    done
 
                     tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
                         --exclude='.forgejo' --exclude='binaries' --exclude='releases' \
@@ -498,8 +608,14 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
                         -w /app \
                         -e GOFLAGS=-buildvcs=false \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
                 '''
@@ -509,7 +625,7 @@ pipeline {
                     sha256sum $FILES > sha256.txt
                     sha512sum $FILES > sha512.txt
                 '''
-                archiveArtifacts artifacts: 'releases/*', fingerprint: true
+                archiveArtifacts artifacts: 'binaries/*', fingerprint: true
             }
         }
 
@@ -520,13 +636,15 @@ pipeline {
                 expression { env.BUILD_TYPE == 'beta' }
             }
             steps {
+                script {
+                    def platforms = ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64.exe', 'windows-arm64.exe', 'freebsd-amd64', 'freebsd-arm64']
+                    platforms.each { unstash "server-${it}" }
+                    if (env.HAS_CLI == 'true') {
+                        platforms.each { unstash "cli-${it}" }
+                    }
+                }
                 sh '''
                     echo "${VERSION}" > ${RELDIR}/version.txt
-
-                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
-                        [ -f "$f" ] || continue
-                        cp "$f" ${RELDIR}/
-                    done
 
                     tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
                         --exclude='.forgejo' --exclude='binaries' --exclude='releases' \
@@ -538,8 +656,14 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
                         -w /app \
                         -e GOFLAGS=-buildvcs=false \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
                 '''
@@ -549,7 +673,7 @@ pipeline {
                     sha256sum $FILES > sha256.txt
                     sha512sum $FILES > sha512.txt
                 '''
-                archiveArtifacts artifacts: 'releases/*', fingerprint: true
+                archiveArtifacts artifacts: 'binaries/*', fingerprint: true
             }
         }
 
@@ -560,13 +684,15 @@ pipeline {
                 expression { env.BUILD_TYPE == 'devel' }
             }
             steps {
+                script {
+                    def platforms = ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64.exe', 'windows-arm64.exe', 'freebsd-amd64', 'freebsd-arm64']
+                    platforms.each { unstash "server-${it}" }
+                    if (env.HAS_CLI == 'true') {
+                        platforms.each { unstash "cli-${it}" }
+                    }
+                }
                 sh '''
                     echo "${VERSION}" > ${RELDIR}/version.txt
-
-                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
-                        [ -f "$f" ] || continue
-                        cp "$f" ${RELDIR}/
-                    done
 
                     tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
                         --exclude='.forgejo' --exclude='binaries' --exclude='releases' \
@@ -578,8 +704,14 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
                         -w /app \
                         -e GOFLAGS=-buildvcs=false \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
                 '''
@@ -589,7 +721,7 @@ pipeline {
                     sha256sum $FILES > sha256.txt
                     sha512sum $FILES > sha512.txt
                 '''
-                archiveArtifacts artifacts: 'releases/*', fingerprint: true
+                archiveArtifacts artifacts: 'binaries/*', fingerprint: true
             }
         }
 

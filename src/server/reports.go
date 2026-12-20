@@ -200,7 +200,7 @@ func (s *Server) handleReports(w http.ResponseWriter, r *http.Request) {
 		wantMedia = "application/csp-report"
 	}
 	if mt != wantMedia {
-		writeAPIError(w, r, http.StatusUnsupportedMediaType, "BAD_REQUEST", "errors.invalid_format")
+		writeAPIError(w, r, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "errors.invalid_format")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, reportsMaxBody))

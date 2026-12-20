@@ -15,7 +15,7 @@ var runtimeServerSections = map[string]string{
 	"notifications": "notify", "ssl": "ssl", "database": "db", "backup": "backup",
 	"update": "update", "cli": "cli", "i18n": "i18n", "cache": "cache", "trusted_proxies": "proxy",
 	"url_detection": "url_detection", "termbin": "termbin", "maintenance": "maintenance",
-	"contact": "contact", "pages": "page", "privacy": "privacy", "tracking": "tracking",
+	"contact": "contact", "pages": "page", "privacy": "privacy",
 	"healthz": "healthz", "compression": "compression", "security": "security", "debug": "debug",
 	"restore": "restore", "compliance": "compliance",
 }
@@ -37,6 +37,10 @@ func canonicalToRuntimeYAML(data []byte) ([]byte, error) {
 		return data, nil
 	}
 	server := ensureMap(root, "server")
+	if value, exists := server["tracking"]; exists {
+		root["tracking"] = mergeRuntimeValue(value, root["tracking"])
+		delete(server, "tracking")
+	}
 	for canonical, runtime := range canonicalServerSections {
 		if value, exists := root[canonical]; exists {
 			if canonical == "scheduler" {

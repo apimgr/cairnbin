@@ -76,8 +76,8 @@ func TestBuildConsentClientConfig(t *testing.T) {
 	p.Consent.PreferencesText = "Manage Preferences"
 	p.Cookies.PreferencesEnabled = true
 	p.Cookies.AnalyticsEnabled = true
-	cfg.Server.Tracking.Type = "plausible"
-	cfg.Server.Tracking.ID = "example.com"
+	cfg.Tracking.Type = "plausible"
+	cfg.Tracking.ID = "example.com"
 
 	t.Run("not sold", func(t *testing.T) {
 		c := buildConsentClientConfig(cfg)

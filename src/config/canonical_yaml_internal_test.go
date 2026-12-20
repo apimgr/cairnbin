@@ -23,6 +23,7 @@ func TestMarshalCanonicalRoundTripsEveryRuntimeSection(t *testing.T) {
 	cfg.Server.DataDir = "/srv/cairnbin/data"
 	cfg.Server.CLI.BinaryDownload.Dir = "/srv/cairnbin/distribution"
 	cfg.Server.CLI.BinaryDownload.RequireAuth = true
+	cfg.Tracking = TrackingConfig{Type: "matomo", ID: "1", URL: "https://analytics.example.test"}
 	cfg.Web.Security.Policy = "# Custom disclosure policy"
 
 	encoded, err := MarshalCanonical(cfg)
@@ -42,7 +43,7 @@ func TestMarshalCanonicalRoundTripsEveryRuntimeSection(t *testing.T) {
 	if !ok {
 		t.Fatal("canonical YAML omits server identity section")
 	}
-	for _, forbidden := range []string{"metrics", "database", "logs", "notifications", "cache", "tor", "geoip", "ssl", "rate_limit", "limits", "pidfile", "data_dir", "security"} {
+	for _, forbidden := range []string{"metrics", "database", "logs", "notifications", "cache", "tor", "geoip", "ssl", "rate_limit", "limits", "pidfile", "data_dir", "security", "tracking"} {
 		if _, ok := server[forbidden]; ok {
 			t.Errorf("server.%s remains nested instead of using its canonical section", forbidden)
 		}
@@ -51,6 +52,10 @@ func TestMarshalCanonicalRoundTripsEveryRuntimeSection(t *testing.T) {
 		t.Errorf("server.pid = %#v, want false", server["pid"])
 	}
 	data := root["data"].(map[string]any)
+	tracking := root["tracking"].(map[string]any)
+	if tracking["type"] != "matomo" || tracking["id"] != "1" || tracking["url"] != "https://analytics.example.test" {
+		t.Errorf("canonical root tracking = %#v", tracking)
+	}
 	if data["dir"] != "/srv/cairnbin/data" {
 		t.Errorf("data.dir = %#v", data["dir"])
 	}
@@ -70,6 +75,40 @@ func TestMarshalCanonicalRoundTripsEveryRuntimeSection(t *testing.T) {
 	}
 	if decoded.Server.Database.Type != "postgres" || decoded.Server.Logging.Level != "debug" || decoded.Server.Metrics.IncludeRuntime || decoded.Server.RateLimit.Read.Requests != 17 || decoded.Server.Limits.MaxBodySize != 4096 || decoded.Server.Tor.Enabled || decoded.Server.PIDFile || decoded.Server.DataDir != "/srv/cairnbin/data" || decoded.Server.CLI.BinaryDownload.Dir != "/srv/cairnbin/distribution" || !decoded.Server.CLI.BinaryDownload.RequireAuth || decoded.Web.Security.Policy != "# Custom disclosure policy" {
 		t.Fatalf("canonical round trip lost runtime values: server=%+v", decoded.Server)
+	}
+}
+
+func TestCanonicalToRuntimeMovesLegacyServerTrackingToRoot(t *testing.T) {
+	got, err := canonicalToRuntimeYAML([]byte("server:\n  tracking:\n    type: matomo\n    id: '1'\n"))
+	if err != nil {
+		t.Fatalf("canonicalToRuntimeYAML: %v", err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(got, &root); err != nil {
+		t.Fatalf("parse runtime YAML: %v", err)
+	}
+	server := root["server"].(map[string]any)
+	if _, ok := server["tracking"]; ok {
+		t.Fatal("legacy server.tracking was not removed")
+	}
+	tracking := root["tracking"].(map[string]any)
+	if tracking["type"] != "matomo" || tracking["id"] != "1" {
+		t.Fatalf("root tracking = %#v", tracking)
+	}
+}
+
+func TestCanonicalTrackingTakesPrecedenceOverLegacyServerTracking(t *testing.T) {
+	got, err := canonicalToRuntimeYAML([]byte("tracking:\n  type: plausible\n  id: canonical\nserver:\n  tracking:\n    type: matomo\n    id: legacy\n    url: https://analytics.example.test\n"))
+	if err != nil {
+		t.Fatalf("canonicalToRuntimeYAML: %v", err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(got, &root); err != nil {
+		t.Fatalf("parse runtime YAML: %v", err)
+	}
+	tracking := root["tracking"].(map[string]any)
+	if tracking["type"] != "plausible" || tracking["id"] != "canonical" || tracking["url"] != "https://analytics.example.test" {
+		t.Fatalf("merged tracking = %#v", tracking)
 	}
 }
 

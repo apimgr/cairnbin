@@ -35,6 +35,7 @@ type Actor struct {
 	ID        string `json:"id,omitempty"`
 	IP        string `json:"ip,omitempty"`
 	UserAgent string `json:"user_agent,omitempty"`
+	Source    string `json:"source,omitempty"`
 }
 
 // Target identifies what was acted upon (optional).

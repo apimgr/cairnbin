@@ -598,8 +598,19 @@ func TestConfigure_AvailableDefaultAndDisabled(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/?lang=es", nil)
 	req.AddCookie(&http.Cookie{Name: "lang", Value: "fr"})
+	if got := LangFromRequest(req); got != "en" {
+		t.Errorf("unsupported ?lang= = %q, want English", got)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "lang", Value: "xx"})
+	req.Header.Set("Accept-Language", "fr")
+	if got := LangFromRequest(req); got != "en" {
+		t.Errorf("unsupported lang cookie = %q, want English", got)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Language", "ru,uk;q=0.8")
 	if got := LangFromRequest(req); got != "de" {
-		t.Errorf("unavailable ?lang= = %q, want configured default de", got)
+		t.Errorf("unsupported Accept-Language = %q, want configured default de", got)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Language", "ja,fr;q=0.8")

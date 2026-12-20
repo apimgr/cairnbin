@@ -884,3 +884,19 @@ func TestContentRestrictedFailsOpenWithoutCountryDatabase(t *testing.T) {
 		t.Fatal("content restriction applied while the country database was unavailable")
 	}
 }
+
+func TestContentRestrictedDoesNotTreatPrivateAddressesAsUnknown(t *testing.T) {
+	for _, raw := range []string{"10.0.0.1", "172.20.0.1", "192.168.1.1", "fc00::1", "127.0.0.1"} {
+		t.Run(raw, func(t *testing.T) {
+			db := &DB{
+				cfg:             Config{ContentRestrictions: map[string][]string{"UNKNOWN": {"paste:abc"}}},
+				countryOverride: func(net.IP) string { return "" },
+			}
+			request := httptest.NewRequest(http.MethodGet, "/paste-id", nil)
+			request.RemoteAddr = net.JoinHostPort(raw, "12345")
+			if db.ContentRestricted(request, "paste", "abc") {
+				t.Fatalf("private address %s matched UNKNOWN restriction", raw)
+			}
+		})
+	}
+}

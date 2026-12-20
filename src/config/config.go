@@ -42,10 +42,11 @@ import (
 
 // Config is the top-level configuration for the cairnbin server.
 type Config struct {
-	Server ServerConfig       `yaml:"server"`
-	Paste  PasteConfig        `yaml:"paste"`
-	Web    WebConfig          `yaml:"web"`
-	Data   SecurityDataConfig `yaml:"data"`
+	Server   ServerConfig       `yaml:"server"`
+	Paste    PasteConfig        `yaml:"paste"`
+	Web      WebConfig          `yaml:"web"`
+	Data     SecurityDataConfig `yaml:"data"`
+	Tracking TrackingConfig     `yaml:"tracking"`
 	// FirstRun is true when Load() created server.yml because none existed.
 	// Runtime-only — never persisted (startup step 20, AI.md:10631).
 	FirstRun bool `yaml:"-"`
@@ -163,10 +164,6 @@ type ServerConfig struct {
 	// third-party disclosure settings driving the /server/privacy page and the
 	// site-wide cookie-consent banner (PART 31).
 	Privacy PrivacyConfig `yaml:"privacy"`
-	// Tracking configures the server-wide analytics platform (PART 31). Disabled
-	// by default; when set it drives the tracking script and third-party
-	// auto-population on the privacy page.
-	Tracking TrackingConfig `yaml:"tracking"`
 	// Cors controls cross-origin resource sharing (PART 16). Moved from the
 	// legacy web.cors / web.security.cors single-string field.
 	Cors CORSConfig `yaml:"cors"`
@@ -360,7 +357,7 @@ type CookieCategories struct {
 }
 
 // ThirdPartyConfig lists third-party services that receive data. Analytics
-// entries are auto-populated from server.tracking; operators may add more.
+// entries are auto-populated from the root tracking config; operators may add more.
 type ThirdPartyConfig struct {
 	Services []ThirdPartyService `yaml:"services"`
 }
@@ -467,11 +464,11 @@ func (t TrackingConfig) analyticsService() (ThirdPartyService, bool) {
 }
 
 // EffectiveThirdParty returns the configured third-party services with the
-// analytics platform auto-prepended when server.tracking is enabled and not
+// analytics platform auto-prepended when root tracking is enabled and not
 // already present (PART 31).
 func (c *Config) EffectiveThirdParty() []ThirdPartyService {
 	services := append([]ThirdPartyService(nil), c.Server.Privacy.ThirdParty.Services...)
-	svc, ok := c.Server.Tracking.analyticsService()
+	svc, ok := c.Tracking.analyticsService()
 	if !ok {
 		return services
 	}
@@ -2533,7 +2530,7 @@ func DefaultConfig() *Config {
 					Sharing: []SharingCondition{
 						{
 							Condition: "analytics",
-							When:      "Tracking configured (server.tracking.type set) AND user consents",
+							When:      "Tracking configured (tracking.type set) AND user consents",
 							Data:      "Anonymized: page views, browser type, country",
 						},
 						{
@@ -2580,11 +2577,6 @@ func DefaultConfig() *Config {
 					DataUsageIfSold: "**Information is used to:**\n\n- Create, display, retrieve, and delete pastes according to their settings and the applicable owner or compatibility delete token\n- Apply expiry and burn-after-read deletion\n- Apply the saved owner visibility to future native paste creation and update it after successful creates\n- Operate the service, enforce rate limits, prevent abuse, and investigate security events\n- Store visitor preferences and record consent choices\n- Provide analytics only when an operator has configured a provider and the visitor has consented\n- Deliver contact-form messages to the configured recipient when email delivery is enabled\n\nThe operator has configured this instance to sell or share data. The categories and conditions are listed in the data-sharing section below; use the opt-out control on this page to record a device-level opt-out.",
 					DataSecurity:    "**How information is protected:**\n\n- Owner and compatibility delete tokens are stored as hashes; owner tokens also have an encrypted recoverable copy\n- Paste and token data are stored in the database configured by the operator (local SQLite by default, or remote libSQL/Turso when configured)\n- Public-site connections use HTTPS/TLS; Tor and I2P addresses use their overlay network transport\n- Operator actions are subject to access controls and audit logging\n- Backups can be encrypted by the operator\n",
 				},
-			},
-			Tracking: TrackingConfig{
-				Type: "",
-				ID:   "",
-				URL:  "",
 			},
 		},
 		Paste: PasteConfig{
@@ -4758,9 +4750,9 @@ func Validate(cfg *Config) {
 
 	// Analytics configuration must be valid; on error warn and disable tracking
 	// (warn-and-default: never fail startup, PART 5).
-	if err := ValidateTracking(&cfg.Server.Tracking); err != nil {
+	if err := ValidateTracking(&cfg.Tracking); err != nil {
 		log.Printf("[config] WARNING: invalid tracking (%v), disabling analytics", err)
-		cfg.Server.Tracking = TrackingConfig{}
+		cfg.Tracking = TrackingConfig{}
 	}
 
 	// Footer custom HTML must survive sanitization; content that sanitizes

@@ -212,9 +212,9 @@ func TestPrepareRotationDetectsTamperedFinalEntry(t *testing.T) {
 
 func TestLog_SystemActorOmitsIP(t *testing.T) {
 	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
-	w.Log(Entry{Event: "config.file_changed", Source: "config_file"})
+	w.Log(Entry{Event: "config.file_changed", Actor: Actor{Type: "system", Source: "scheduler"}, Source: "config_file"})
 	e := readEntries(t, path)[0]
-	if e.Actor.Type != "system" || e.Actor.IP != "" || e.Source != "config_file" {
+	if e.Actor.Type != "system" || e.Actor.IP != "" || e.Actor.Source != "scheduler" || e.Source != "config_file" {
 		t.Fatalf("system audit actor/source = %+v / %q", e.Actor, e.Source)
 	}
 	data, err := os.ReadFile(path)

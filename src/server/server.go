@@ -1419,7 +1419,7 @@ func (s *Server) buildTemplates() (map[string]*template.Template, error) {
 			return ownerTokenTime(lang, zone, value)
 		},
 		"trackingEnabled": func() bool {
-			return s.liveCfg().Server.Tracking.Enabled()
+			return s.liveCfg().Tracking.Enabled()
 		},
 		"trackingScript": func(tracking config.TrackingConfig, prefix string) template.HTML {
 			return renderTrackingScript(tracking, prefix)
@@ -3049,7 +3049,7 @@ func (s *Server) buildCSP(r *http.Request) (header string, reportOnly bool) {
 		}
 	}
 	if s.checkTrackingAllowed(r) && !s.isOverlayRequest(r) {
-		scriptHost, connectHost, imageHost := trackingCSPHosts(cfg.Server.Tracking)
+		scriptHost, connectHost, imageHost := trackingCSPHosts(cfg.Tracking)
 		if csp.ScriptSrcOverride == "" && scriptHost != "" {
 			scriptSrc += " " + scriptHost
 		}
@@ -6420,7 +6420,7 @@ func (s *Server) privacyPageData(r *http.Request) map[string]interface{} {
 	cfg := s.liveCfg()
 	privacy := cfg.Server.Privacy
 	privacy.Content = config.DefaultConfig().Server.Privacy.Content
-	tracking := cfg.Server.Tracking
+	tracking := cfg.Tracking
 	ccpaOptedOut := false
 	if cookie, err := r.Cookie("ccpa_opt_out"); err == nil && cookie.Value == "true" {
 		ccpaOptedOut = true
@@ -6547,11 +6547,11 @@ func (s *Server) checkTrackingAllowed(r *http.Request) bool {
 	}
 	st, ok := priorConsentState(r)
 	privacy := s.liveCfg().Server.Privacy
-	return ok && st.Analytics && privacy.Cookies.AnalyticsEnabled && s.liveCfg().Server.Tracking.Enabled()
+	return ok && st.Analytics && privacy.Cookies.AnalyticsEnabled && s.liveCfg().Tracking.Enabled()
 }
 
 func (s *Server) handleTrackingJS(w http.ResponseWriter, r *http.Request) {
-	cfg := s.liveCfg().Server.Tracking
+	cfg := s.liveCfg().Tracking
 	if !s.checkTrackingAllowed(r) {
 		http.NotFound(w, r)
 		return
@@ -6607,7 +6607,7 @@ func (s *Server) auditConsentUpdate(r *http.Request, state consentState) {
 // (granular selection from the preferences form); anything else is rejected.
 func (s *Server) handleConsentSet(w http.ResponseWriter, r *http.Request) {
 	cfg := s.liveCfg()
-	analyticsConfigured := cfg.Server.Tracking.Enabled()
+	analyticsConfigured := cfg.Tracking.Enabled()
 	prior, hadPrior := priorConsentState(r)
 	state := consentState{Essential: true, Timestamp: time.Now().Unix()}
 	switch strings.TrimSpace(r.PostFormValue("choice")) {
@@ -6882,7 +6882,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 		prior, hadPrior := priorConsentState(r)
 		state := consentState{
 			Essential: true, Preferences: s.liveCfg().Server.Privacy.Cookies.PreferencesEnabled && r.PostForm.Has("consent_preferences"),
-			Analytics: s.liveCfg().Server.Privacy.Cookies.AnalyticsEnabled && s.liveCfg().Server.Tracking.Enabled() && r.PostForm.Has("consent_analytics"),
+			Analytics: s.liveCfg().Server.Privacy.Cookies.AnalyticsEnabled && s.liveCfg().Tracking.Enabled() && r.PostForm.Has("consent_analytics"),
 			Timestamp: time.Now().Unix(),
 		}
 		encoded, _ := json.Marshal(state)
@@ -7632,17 +7632,17 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	consent := buildConsentClientConfig(s.liveCfg(), lang)
 	data["ConsentPreferences"] = consent.DefaultPreferences
 	data["ConsentAnalytics"] = consent.DefaultAnalytics
-	data["ConsentAnalyticsConfigured"] = s.liveCfg().Server.Tracking.Enabled()
+	data["ConsentAnalyticsConfigured"] = s.liveCfg().Tracking.Enabled()
 	data["ConsentPreferencesOffered"] = consent.PreferencesOffered
 	data["ConsentAnalyticsOffered"] = consent.AnalyticsOffered
 	if prior, ok := priorConsentState(r); ok {
 		data["ConsentPreferences"] = prior.Preferences && consent.PreferencesOffered
 		data["ConsentAnalytics"] = prior.Analytics && consent.AnalyticsOffered
 	}
-	tracking := s.liveCfg().Server.Tracking
+	tracking := s.liveCfg().Tracking
 	data["Tracking"] = &tracking
 	// Tracking markup is only emitted when the visitor consented to analytics
-	// and server.tracking is configured (AI.md CheckTrackingAllowed).
+	// and tracking is configured (AI.md CheckTrackingAllowed).
 	data["TrackingAllowed"] = s.checkTrackingAllowed(r)
 	// Inject CSRF token for forms — templates access it as .CSRFToken
 	data["CSRFToken"] = s.csrfTokenFromRequest(r)

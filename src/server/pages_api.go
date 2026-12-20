@@ -59,7 +59,7 @@ func (s *Server) handlePrivacyAPI(w http.ResponseWriter, r *http.Request) {
 		"retention":          p.Retention.Period,
 		"export_available":   p.Retention.ExportAvailable,
 		"deletion_available": p.Retention.DeletionAvailable,
-		"analytics":          cfg.Server.Tracking.Enabled(),
+		"analytics":          cfg.Tracking.Enabled(),
 		"third_parties":      services,
 		"url":                s.baseURL(r) + "/server/privacy",
 	})

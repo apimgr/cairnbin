@@ -107,9 +107,9 @@ func TestHandleCCPAOptOut(t *testing.T) {
 func TestPrivacyPageData(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Web.SiteTitle = "Test Paste"
-	cfg.Server.Tracking.Type = "matomo"
-	cfg.Server.Tracking.ID = "1"
-	cfg.Server.Tracking.URL = "https://analytics.example.com"
+	cfg.Tracking.Type = "matomo"
+	cfg.Tracking.ID = "1"
+	cfg.Tracking.URL = "https://analytics.example.com"
 	s := newMinimalServer(cfg)
 
 	t.Run("no cookie means not opted out", func(t *testing.T) {

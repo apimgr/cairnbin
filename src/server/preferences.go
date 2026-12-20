@@ -331,7 +331,7 @@ func (s *Server) preferencesPageData(r *http.Request, theme, lang string) map[st
 	}
 	data["CCPAOptedOut"] = ccpaOptedOut
 	data["CCPAEnabled"] = privacy.Data.Sold
-	data["ConsentAnalyticsConfigured"] = cfg.Server.Tracking.Enabled()
+	data["ConsentAnalyticsConfigured"] = cfg.Tracking.Enabled()
 	data["RegisteredPreferences"] = s.hubPageData(s.preferencePageRegistry(), lang)
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		if primary, db, ok := s.requireOwnerForPage(r); ok {
