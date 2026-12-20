@@ -19,7 +19,7 @@ make release
 # Run tests
 make test
 
-# Build and load the host-platform Docker image locally (does not publish)
+# Build and load the Docker image for the local platform (does not publish)
 make docker
 ```
 
