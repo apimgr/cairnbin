@@ -1,11 +1,15 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/apimgr/cairnbin/src/common/retry"
 )
 
 func TestDoWithRetryRetriesIdempotentRequestStatuses(t *testing.T) {
@@ -58,28 +62,38 @@ func TestDoWithRetryDoesNotRetryNonIdempotentRequest(t *testing.T) {
 	}
 }
 
-func TestRetryableHTTPStatusCoversTransientStatuses(t *testing.T) {
-	for _, status := range []int{
-		http.StatusRequestTimeout,
-		http.StatusTooManyRequests,
-		http.StatusBadGateway,
-		http.StatusServiceUnavailable,
-		http.StatusGatewayTimeout,
-	} {
-		if !retryableHTTPStatus(status) {
-			t.Errorf("status %d must be retryable", status)
-		}
+func TestDoWithRetryReturnsLocalizedFinalStatus(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := &client{retry: 3, retryDelay: time.Nanosecond}
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusInternalServerError} {
-		if retryableHTTPStatus(status) {
-			t.Errorf("status %d must not be retryable", status)
-		}
+	setUILang("en")
+	resp, err := c.doWithRetry(srv.Client(), req)
+	if resp != nil {
+		_ = resp.Body.Close()
+		t.Fatal("response = non-nil, want exhausted retry status error")
+	}
+	if err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("error = %v, want localized status error containing 503", err)
+	}
+	if got := requests.Load(); got != 4 {
+		t.Fatalf("request count = %d, want 4", got)
 	}
 }
 
-func TestParseRetryAfterHonorsZero(t *testing.T) {
-	delay, ok := parseRetryAfter(&retryResponseError{retryAfter: "0"})
-	if !ok || delay != 0 {
-		t.Fatalf("parseRetryAfter(0) = %s, %t; want 0s, true", delay, ok)
+func TestHTTPStatusErrorCarriesRetryAfter(t *testing.T) {
+	want := 2 * time.Second
+	err := &retry.HTTPStatusError{Status: http.StatusTooManyRequests, RetryAfter: want, RetryAfterSet: true}
+	var got *retry.HTTPStatusError
+	if !errors.As(err, &got) || got.Status != http.StatusTooManyRequests || got.RetryAfter != want || !got.RetryAfterSet {
+		t.Fatalf("typed status = %#v, want status and parsed Retry-After", got)
 	}
 }

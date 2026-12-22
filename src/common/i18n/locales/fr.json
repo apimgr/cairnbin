@@ -1286,6 +1286,8 @@
       "help_shells_label": "Shells",
       "help_footer_tui": "Exécutez sans argument pour le mode TUI interactif.",
       "help_footer_cmd": "Exécutez '{binary} <commande> help' pour l'aide détaillée d'une commande.",
+      "help_exit_codes": "Codes de sortie (0 succès, 1 erreur, 2 usage ; codes supérieurs à 2 que ce binaire peut renvoyer) :\n65  données d'entrée invalides      66  entrée introuvable\n69  serveur inaccessible            74  erreur d'E/S\n75  échec temporaire, réessayer     77  permission refusée ou jeton invalide\n78  configuration inutilisable",
+      "err_stdout_write": "Erreur : impossible d'écrire sur la sortie standard : {error}",
       "version_compatible": "compatible",
       "version_incompatible": "incompatible",
       "op_flags": "{command}: {error}",

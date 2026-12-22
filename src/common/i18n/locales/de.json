@@ -1286,6 +1286,8 @@
       "help_shells_label": "Shells",
       "help_footer_tui": "Ohne Argumente starten für den interaktiven TUI-Modus.",
       "help_footer_cmd": "'{binary} <Befehl> help' zeigt die ausführliche Hilfe zu einem Befehl.",
+      "help_exit_codes": "Exit-Codes (0 Erfolg, 1 Fehler, 2 Verwendung; höhere Codes, die dieses Programm zurückgeben kann):\n65  ungültige Eingabedaten           66  Eingabe nicht gefunden\n69  Server nicht erreichbar         74  E/A-Fehler\n75  temporärer Fehler, erneut       77  Berechtigung verweigert oder ungültiges Token\n78  Konfiguration unbrauchbar",
+      "err_stdout_write": "Fehler: Standardausgabe kann nicht geschrieben werden: {error}",
       "version_compatible": "kompatibel",
       "version_incompatible": "inkompatibel",
       "op_flags": "{command}: {error}",

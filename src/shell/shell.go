@@ -6,6 +6,7 @@ package shell
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,16 +78,25 @@ func isKnown(name string) bool {
 
 // PrintHelp writes the --shell --help output to stdout.
 func PrintHelp(binName string, languages ...string) {
+	_ = PrintHelpTo(os.Stdout, binName, languages...)
+}
+
+func PrintHelpTo(w io.Writer, binName string, languages ...string) error {
 	lang := "en"
 	if len(languages) > 0 {
 		lang = i18n.GetLanguage(languages[0], "")
 	}
-	fmt.Println(i18n.TranslateFormat(lang, "cli.shell_help_full", i18n.Args("binary", binName)))
+	_, err := fmt.Fprintln(w, i18n.TranslateFormat(lang, "cli.shell_help_full", i18n.Args("binary", binName)))
+	return err
 }
 
 // PrintInit writes the shell init snippet (meant to be eval'd) for the
 // detected or named shell.
 func PrintInit(binName, shellName string) error {
+	return PrintInitTo(os.Stdout, binName, shellName)
+}
+
+func PrintInitTo(w io.Writer, binName, shellName string) error {
 	sh := shellName
 	if sh == "" {
 		sh = Detect()
@@ -100,23 +110,31 @@ func PrintInit(binName, shellName string) error {
 
 	switch sh {
 	case "bash":
-		fmt.Printf("source <(%s --shell completions bash)\n", binName)
+		_, err := fmt.Fprintf(w, "source <(%s --shell completions bash)\n", binName)
+		return err
 	case "fish":
-		fmt.Printf("%s --shell completions fish | source\n", binName)
+		_, err := fmt.Fprintf(w, "%s --shell completions fish | source\n", binName)
+		return err
 	case "zsh":
-		fmt.Printf("source <(%s --shell completions zsh)\n", binName)
+		_, err := fmt.Fprintf(w, "source <(%s --shell completions zsh)\n", binName)
+		return err
 	case "powershell":
-		fmt.Printf("%s --shell completions powershell | Out-String | Invoke-Expression\n", binName)
+		_, err := fmt.Fprintf(w, "%s --shell completions powershell | Out-String | Invoke-Expression\n", binName)
+		return err
 	case "sh", "dash", "ksh":
-		fmt.Printf("# %s: %s has no programmable completion, nothing to load\n", binName, sh)
+		_, err := fmt.Fprintf(w, "# %s: %s has no programmable completion, nothing to load\n", binName, sh)
+		return err
 	default:
 		return fmt.Errorf("unsupported shell %q", sh)
 	}
-	return nil
 }
 
 // PrintCompletions writes the completion script for the detected or named shell.
 func PrintCompletions(binName, shellName string) error {
+	return PrintCompletionsTo(os.Stdout, binName, shellName)
+}
+
+func PrintCompletionsTo(w io.Writer, binName, shellName string) error {
 	sh := shellName
 	if sh == "" {
 		sh = Detect()
@@ -130,23 +148,23 @@ func PrintCompletions(binName, shellName string) error {
 
 	switch sh {
 	case "bash":
-		printBash(binName)
+		return printBash(w, binName)
 	case "zsh":
-		printZsh(binName)
+		return printZsh(w, binName)
 	case "fish":
-		printFish(binName)
+		return printFish(w, binName)
 	case "sh", "dash", "ksh":
 		return &NoProgrammableCompletionError{Shell: sh}
 	case "powershell":
-		printPowerShell(binName)
+		return printPowerShell(w, binName)
 	}
 	return nil
 }
 
 // ── Shell-specific completion generators ────────────────────────────────────
 
-func printBash(bin string) {
-	fmt.Printf(`# bash completion for %s
+func printBash(w io.Writer, bin string) error {
+	_, err := fmt.Fprintf(w, `# bash completion for %s
 _%s() {
     local cur prev opts
     COMPREPLY=()
@@ -190,9 +208,10 @@ _%s() {
 }
 complete -F _%s %s
 `, bin, bin, bin, bin)
+	return err
 }
 
-func printZsh(bin string) {
+func printZsh(w io.Writer, bin string) error {
 	completion := fmt.Sprintf(`#compdef %s
 # zsh completion for %s
 _%s() {
@@ -224,10 +243,11 @@ _%s() {
 }
 _%s "$@"
 `, bin, bin, bin, strings.Join(i18n.SupportedCodes(), " "), bin)
-	fmt.Print(completion)
+	_, err := fmt.Fprint(w, completion)
+	return err
 }
 
-func printFish(bin string) {
+func printFish(w io.Writer, bin string) error {
 	completion := fmt.Sprintf(`# fish completion for %s
 complete -c %s -l help    -d 'Show help'
 complete -c %s -l version -d 'Show version'
@@ -258,11 +278,12 @@ complete -c %s -l lang    -d 'Language'          -xa '%s'
 		bin, bin, bin, bin,
 		bin, bin, bin, bin, bin, bin,
 		bin, bin, bin, bin, bin, bin, strings.Join(i18n.SupportedCodes(), " "))
-	fmt.Print(completion)
+	_, err := fmt.Fprint(w, completion)
+	return err
 }
 
-func printPowerShell(bin string) {
-	fmt.Printf(`# PowerShell completion for %s
+func printPowerShell(w io.Writer, bin string) error {
+	_, err := fmt.Fprintf(w, `# PowerShell completion for %s
 Register-ArgumentCompleter -Native -CommandName '%s' -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     $opts = @(
@@ -276,4 +297,5 @@ Register-ArgumentCompleter -Native -CommandName '%s' -ScriptBlock {
     }
 }
 `, bin, bin)
+	return err
 }

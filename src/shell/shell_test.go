@@ -5,10 +5,35 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/apimgr/cairnbin/src/shell"
 )
+
+type closedPipeWriter struct{}
+
+func (closedPipeWriter) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+
+func TestStdoutHelpersReturnClosedPipeErrors(t *testing.T) {
+	w := closedPipeWriter{}
+	checks := []struct {
+		name string
+		call func() error
+	}{
+		{"help", func() error { return shell.PrintHelpTo(w, "cairnbin", "en") }},
+		{"init", func() error { return shell.PrintInitTo(w, "cairnbin", "bash") }},
+		{"server completions", func() error { return shell.PrintCompletionsTo(w, "cairnbin", "bash") }},
+		{"client completions", func() error { return shell.PrintClientCompletionsTo(w, "cairnbin-cli", "bash") }},
+	}
+	for _, check := range checks {
+		t.Run(check.name, func(t *testing.T) {
+			if err := check.call(); !errors.Is(err, syscall.EPIPE) {
+				t.Fatalf("error = %v, want EPIPE", err)
+			}
+		})
+	}
+}
 
 // ─── Normalize ────────────────────────────────────────────────────────────────
 

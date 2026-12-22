@@ -1,13 +1,11 @@
-// Package retry implements the PART 9 "Retry and Backoff" policy: transient
-// failures are retried with exponential backoff (0s, 1s, 2s, 4s, 8s, capped at
-// 30s); client errors and other permanent failures are returned immediately.
+// Package retry implements the PART 9 retry policy for outbound calls.
 package retry
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"strconv"
@@ -16,85 +14,92 @@ import (
 	"time"
 )
 
-// MaxBackoff caps any single wait between attempts.
-const MaxBackoff = 30 * time.Second
+const maxBackoff = 30 * time.Second
 
-// Delays is the wait before each attempt. It is a variable so tests can
-// shorten it.
-var Delays = []time.Duration{0, 1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
-
-// StatusError reports an unexpected HTTP status from an outbound request.
-type StatusError struct {
-	Code       int
-	URL        string
-	RetryAfter string
+// HTTPStatusError carries an HTTP status and its parsed Retry-After delay.
+type HTTPStatusError struct {
+	Status        int
+	RetryAfter    time.Duration
+	RetryAfterSet bool
+	URL           string
 }
 
-// DoHTTP executes an idempotent HTTP request with bounded exponential backoff.
-// Only safe methods and the transient statuses in the CLI contract are retried.
+// NewHTTPStatusError parses Retry-After into the typed failure for the helper.
+func NewHTTPStatusError(status int, target, retryAfter string) *HTTPStatusError {
+	delay, set := parseRetryAfter(retryAfter)
+	return &HTTPStatusError{Status: status, RetryAfter: delay, RetryAfterSet: set, URL: target}
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e.URL == "" {
+		return fmt.Sprintf("http status %d", e.Status)
+	}
+	return fmt.Sprintf("get %s: status %d", e.URL, e.Status)
+}
+
+// IsRetryable reports whether an error belongs to the shared retry set.
+func IsRetryable(err error) bool {
+	retry, _ := isRetryable(err)
+	return retry
+}
+
+func isRetryable(err error) (bool, time.Duration) {
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) {
+		switch statusErr.Status {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true, statusErr.RetryAfter
+		default:
+			return false, 0
+		}
+	}
+	var networkErr net.Error
+	if errors.As(err, &networkErr) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
+		return true, 0
+	}
+	return false, 0
+}
+
+// DoHTTP retries an idempotent HTTP request using the PART 9 policy.
 func DoHTTP(client *http.Client, req *http.Request, retries int, baseDelay time.Duration) (*http.Response, error) {
-	if !httpRetrySafeMethod(req.Method) {
+	if !httpRetrySafeMethod(req.Method) || (req.Body != nil && req.Body != http.NoBody && req.GetBody == nil) {
 		return client.Do(req)
 	}
 	if retries < 0 {
 		retries = 0
 	}
-	var lastErr error
-	for attempt := 0; attempt <= retries; attempt++ {
-		if attempt > 0 {
-			delay := baseDelay
-			for n := 1; n < attempt && delay < MaxBackoff; n++ {
-				delay *= 2
+	var response *http.Response
+	attempts := 0
+	err := withRetry(req.Context(), retries, baseDelay, func() error {
+		if attempts > 0 && req.GetBody != nil {
+			body, err := req.GetBody()
+			if err != nil {
+				return err
 			}
-			if delay > MaxBackoff {
-				delay = MaxBackoff
-			}
-			var statusErr *StatusError
-			if errors.As(lastErr, &statusErr) {
-				if retryAfter, ok := retryAfterDelay(statusErr.RetryAfter); ok {
-					delay = retryAfter
-				} else if delay > 0 {
-					delay += time.Duration(rand.Int63n(int64(delay/2) + 1))
-					if delay > MaxBackoff {
-						delay = MaxBackoff
-					}
-				}
-			} else if delay > 0 {
-				delay += time.Duration(rand.Int63n(int64(delay/2) + 1))
-				if delay > MaxBackoff {
-					delay = MaxBackoff
-				}
-			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-req.Context().Done():
-				timer.Stop()
-				return nil, req.Context().Err()
-			case <-timer.C:
-			}
-			if req.GetBody != nil {
-				body, err := req.GetBody()
-				if err != nil {
-					return nil, err
-				}
-				req.Body = body
-			}
+			req.Body = body
 		}
+		attempts++
 		resp, err := client.Do(req)
 		if err != nil {
-			lastErr = err
-			if !IsRetryable(err) {
-				return nil, err
-			}
-			continue
+			return err
 		}
 		if !httpRetryableStatus(resp.StatusCode) {
-			return resp, nil
+			response = resp
+			return nil
 		}
 		_ = resp.Body.Close()
-		lastErr = &StatusError{Code: resp.StatusCode, URL: req.URL.String(), RetryAfter: resp.Header.Get("Retry-After")}
+		retryAfter, retryAfterSet := parseRetryAfter(resp.Header.Get("Retry-After"))
+		return &HTTPStatusError{
+			Status:        resp.StatusCode,
+			RetryAfter:    retryAfter,
+			RetryAfterSet: retryAfterSet,
+			URL:           req.URL.String(),
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, lastErr
+	return response, nil
 }
 
 func httpRetrySafeMethod(method string) bool {
@@ -107,11 +112,15 @@ func httpRetrySafeMethod(method string) bool {
 }
 
 func httpRetryableStatus(status int) bool {
-	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
-		status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
 }
 
-func retryAfterDelay(value string) (time.Duration, bool) {
+func parseRetryAfter(value string) (time.Duration, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return 0, false
@@ -123,64 +132,86 @@ func retryAfterDelay(value string) (time.Duration, bool) {
 		}
 		return time.Duration(seconds) * time.Second, true
 	}
-	if when, err := http.ParseTime(value); err == nil {
-		if delay := time.Until(when); delay > 0 {
-			return delay, true
-		}
-		return 0, true
+	when, err := http.ParseTime(value)
+	if err != nil {
+		return 0, false
 	}
-	return 0, false
+	if delay := time.Until(when); delay > 0 {
+		return delay, true
+	}
+	return 0, true
 }
 
-func (e *StatusError) Error() string {
-	return fmt.Sprintf("get %s: status %d", e.URL, e.Code)
-}
-
-// IsRetryable reports whether err is transient: a deadline or timeout, a
-// refused or reset connection, or an HTTP 503. 4xx responses never retry.
-func IsRetryable(err error) bool {
-	if err == nil {
-		return false
+// withRetry makes one attempt plus up to retries more.
+func withRetry(ctx context.Context, retries int, delay time.Duration, fn func() error) error {
+	if retries < 0 {
+		retries = 0
 	}
-	if errors.Is(err, context.Canceled) {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, syscall.ECONNREFUSED) ||
-		errors.Is(err, syscall.ECONNRESET) {
-		return true
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return true
-	}
-	var se *StatusError
-	return errors.As(err, &se) && se.Code == 503
-}
-
-// Do runs fn until it succeeds, returns a non-retryable error, the schedule is
-// exhausted (the last error is returned) or ctx ends.
-func Do(ctx context.Context, fn func() error) error {
 	var lastErr error
-	for attempt, wait := range Delays {
+	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
-			if wait > MaxBackoff {
-				wait = MaxBackoff
+			wait := retryDelay(delay, attempt)
+			retry, retryAfter := isRetryable(lastErr)
+			if !retry {
+				return lastErr
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(wait):
+			var statusErr *HTTPStatusError
+			if errors.As(lastErr, &statusErr) && statusErr.RetryAfterSet {
+				wait = retryAfter
+			}
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= wait {
+				return lastErr
+			}
+			if wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
 			}
 		}
-		err := fn()
-		if err == nil {
+		if err := fn(); err == nil {
 			return nil
+		} else {
+			lastErr = err
 		}
-		if !IsRetryable(err) {
-			return err
+		if !IsRetryable(lastErr) || attempt == retries {
+			return lastErr
 		}
-		lastErr = err
 	}
 	return lastErr
+}
+
+func retryDelay(base time.Duration, retryNumber int) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	wait := base
+	for i := 1; i < retryNumber && wait < maxBackoff; i++ {
+		if wait > maxBackoff/2 {
+			wait = maxBackoff
+			break
+		}
+		wait *= 2
+	}
+	if wait > maxBackoff {
+		wait = maxBackoff
+	}
+	half := wait / 2
+	return half + time.Duration(rand.Int64N(int64(wait-half)+1))
+}
+
+// Do retries an idempotent operation with the default server retry settings.
+func Do(ctx context.Context, fn func() error) error {
+	return DoWithPolicy(ctx, 3, time.Second, fn)
+}
+
+// DoWithPolicy applies the shared retry rules with caller-selected limits.
+func DoWithPolicy(ctx context.Context, retries int, baseDelay time.Duration, fn func() error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return withRetry(ctx, retries, baseDelay, fn)
 }

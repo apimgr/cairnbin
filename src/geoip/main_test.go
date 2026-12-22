@@ -1,16 +1,13 @@
-package geoip_test
+package geoip
 
 import (
 	"os"
 	"testing"
 	"time"
-
-	"github.com/apimgr/cairnbin/src/common/retry"
 )
 
-// TestMain shortens the PART 9 backoff so tests that hit an unreachable
-// download source do not wait out the production schedule.
+// TestMain shortens GeoIP download retries so unreachable-source tests remain fast.
 func TestMain(m *testing.M) {
-	retry.Delays = []time.Duration{0, time.Millisecond}
+	geoIPRetryBaseDelay = time.Millisecond
 	os.Exit(m.Run())
 }

@@ -1,11 +1,19 @@
 // Package shell — client completion generators for cairnbin-cli.
 package shell
 
-import "fmt"
+import (
+	"fmt"
+	"io"
+	"os"
+)
 
 // PrintClientCompletions writes completion scripts for cairnbin-cli to stdout.
 // It follows the same shell-detection logic as PrintCompletions.
 func PrintClientCompletions(binName, shellName string) error {
+	return PrintClientCompletionsTo(os.Stdout, binName, shellName)
+}
+
+func PrintClientCompletionsTo(w io.Writer, binName, shellName string) error {
 	sh := shellName
 	if sh == "" {
 		sh = Detect()
@@ -19,21 +27,21 @@ func PrintClientCompletions(binName, shellName string) error {
 
 	switch sh {
 	case "bash":
-		printClientBash(binName)
+		return printClientBash(w, binName)
 	case "zsh":
-		printClientZsh(binName)
+		return printClientZsh(w, binName)
 	case "fish":
-		printClientFish(binName)
+		return printClientFish(w, binName)
 	case "sh", "dash", "ksh":
 		return &NoProgrammableCompletionError{Shell: sh}
 	case "powershell":
-		printClientPowerShell(binName)
+		return printClientPowerShell(w, binName)
 	}
 	return nil
 }
 
-func printClientBash(bin string) {
-	fmt.Printf(`# bash completion for %s
+func printClientBash(w io.Writer, bin string) error {
+	_, err := fmt.Fprintf(w, `# bash completion for %s
 _%s() {
     local cur prev words cword
     COMPREPLY=()
@@ -87,10 +95,11 @@ _%s() {
 }
 complete -F _%s %s
 `, bin, bin, bin, bin)
+	return err
 }
 
-func printClientZsh(bin string) {
-	fmt.Printf(`#compdef %s
+func printClientZsh(w io.Writer, bin string) error {
+	_, err := fmt.Fprintf(w, `#compdef %s
 # zsh completion for %s
 _%s() {
     local state
@@ -136,10 +145,11 @@ _%s() {
 }
 _%s "$@"
 `, bin, bin, bin, bin)
+	return err
 }
 
-func printClientFish(bin string) {
-	fmt.Printf(`# fish completion for %s
+func printClientFish(w io.Writer, bin string) error {
+	_, err := fmt.Fprintf(w, `# fish completion for %s
 # Global flags
 complete -c %s -l server  -d 'Server base URL' -r
 complete -c %s -l json    -d 'Machine-readable JSON output'
@@ -172,10 +182,11 @@ complete -c %s -n '__fish_seen_subcommand_from list' -l page  -d 'Page number' -
 		bin, bin, bin, bin, bin,
 		bin, bin, bin, bin, bin,
 		bin, bin)
+	return err
 }
 
-func printClientPowerShell(bin string) {
-	fmt.Printf(`# PowerShell completion for %s
+func printClientPowerShell(w io.Writer, bin string) error {
+	_, err := fmt.Fprintf(w, `# PowerShell completion for %s
 Register-ArgumentCompleter -Native -CommandName '%s' -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     $cmds = @('create','get','delete','del','rm','list','ls','scheduler','update','version')
@@ -186,4 +197,5 @@ Register-ArgumentCompleter -Native -CommandName '%s' -ScriptBlock {
     }
 }
 `, bin, bin)
+	return err
 }

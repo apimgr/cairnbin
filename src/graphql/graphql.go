@@ -201,7 +201,7 @@ func (h *Handler) serveQuery(w http.ResponseWriter, r *http.Request, query, oper
 		}
 		resp["errors"] = errs
 	}
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, resp)
 }
 

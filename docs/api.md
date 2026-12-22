@@ -372,8 +372,9 @@ Endpoint: `https://pste.us/api/v1/server/graphql` (unversioned alias: `https://p
 GraphQL is a public, read-only view of the eligible GET routes. It never accepts
 owner, operator, or service credentials. A REST failure returns a GraphQL error
 with the REST error code and HTTP status in `extensions`; a REST redirect is
-reported as an error and is not followed. Public responses use
-`Cache-Control: public, max-age=60`.
+reported as an error and is not followed. GraphQL responses use
+`Cache-Control: private, no-store` because one GraphQL request may combine
+public data with per-request state.
 
 | Query field | REST GET | Result |
 |-------------|----------|--------|

@@ -5450,6 +5450,7 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		"FileContentType": cc.FileContentType,
 		"EmbedHTML":       embedHTML,
 		"EmbedMarkdown":   embedMarkdown,
+		"RawURL":          s.BuildURL(r, "/raw/"+id),
 	}
 	s.consumeTokenView(w, r, pageData)
 	s.renderTemplate(w, r, "paste.html", pageData)

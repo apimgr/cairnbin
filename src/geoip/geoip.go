@@ -43,6 +43,8 @@ var (
 	urlCityV6  = "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv6.mmdb"
 )
 
+var geoIPRetryBaseDelay = time.Second
+
 const databaseDownloadTimeout = 20 * time.Minute
 
 // ASNRecord holds ASN lookup fields from the asn.mmdb database.
@@ -394,7 +396,7 @@ func refreshMMDBWithClient(path, src string, client *http.Client) (*maxminddb.Re
 	_ = os.Remove(markerTmp)
 	ctx, cancel := context.WithTimeout(context.Background(), databaseDownloadTimeout)
 	defer cancel()
-	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
+	if err := retry.DoWithPolicy(ctx, 3, geoIPRetryBaseDelay, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
 		_ = os.Remove(tmp)
 		recordGeoIPSourceResponse(sourceID, src, err)
 		return nil, err
@@ -848,7 +850,7 @@ func ensureFileWithClient(dst, src string, client *http.Client) error {
 	ctx, cancel := context.WithTimeout(context.Background(), databaseDownloadTimeout)
 	defer cancel()
 
-	if err := retry.Do(ctx, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
+	if err := retry.DoWithPolicy(ctx, 3, geoIPRetryBaseDelay, func() error { return downloadOnceWithClient(ctx, tmp, src, client) }); err != nil {
 		_ = os.Remove(tmp)
 		recordGeoIPSourceResponse(sourceID, src, err)
 		return err
@@ -1045,9 +1047,9 @@ func geoIPHealthSourceID(path string) string {
 }
 
 func recordGeoIPSourceResponse(sourceID, src string, err error) {
-	var statusErr *retry.StatusError
+	var statusErr *retry.HTTPStatusError
 	if errors.As(err, &statusErr) {
-		sourcehealth.RecordResponse(sourceID, src, statusErr.Code)
+		sourcehealth.RecordResponse(sourceID, src, statusErr.Status)
 	}
 }
 
@@ -1074,7 +1076,7 @@ func downloadOnceWithClient(ctx context.Context, dst, src string, client *http.C
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return &retry.StatusError{Code: resp.StatusCode, URL: src}
+		return retry.NewHTTPStatusError(resp.StatusCode, src, resp.Header.Get("Retry-After"))
 	}
 
 	tmp := dst + ".tmp"

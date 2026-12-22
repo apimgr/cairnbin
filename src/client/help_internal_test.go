@@ -21,6 +21,10 @@ func TestWriteUsage_SpecLayout(t *testing.T) {
 		"Shells: bash, zsh, fish, sh, dash, ksh, powershell, pwsh",
 		"Run without arguments for interactive TUI mode.",
 		"command> help' for detailed help on any command.",
+		"Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this binary can return):",
+		"65  invalid input data", "66  input not found", "69  server unreachable",
+		"74  I/O error", "75  temporary failure, retry", "77  permission denied or invalid token",
+		"78  configuration cannot be used",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help output missing %q", want)

@@ -582,20 +582,17 @@ func TestExitCodes_Values(t *testing.T) {
 	if exitGeneral != 1 {
 		t.Errorf("exitGeneral = %d; want 1", exitGeneral)
 	}
-	if exitConfig != 2 {
-		t.Errorf("exitConfig = %d; want 2", exitConfig)
+	if exitUsage != 2 {
+		t.Errorf("exitUsage = %d; want 2", exitUsage)
 	}
-	if exitConnection != 3 {
-		t.Errorf("exitConnection = %d; want 3", exitConnection)
+	if exitData != 65 || exitNotFound != 66 {
+		t.Errorf("data/not-found = %d/%d; want 65/66", exitData, exitNotFound)
 	}
-	if exitAuth != 4 {
-		t.Errorf("exitAuth = %d; want 4", exitAuth)
+	if exitConnection != 69 || exitIO != 74 || exitTemporary != 75 {
+		t.Errorf("connection/I/O/temporary = %d/%d/%d; want 69/74/75", exitConnection, exitIO, exitTemporary)
 	}
-	if exitNotFound != 5 {
-		t.Errorf("exitNotFound = %d; want 5", exitNotFound)
-	}
-	if exitUsage != 64 {
-		t.Errorf("exitUsage = %d; want 64", exitUsage)
+	if exitAuth != 77 || exitConfig != 78 {
+		t.Errorf("auth/config = %d/%d; want 77/78", exitAuth, exitConfig)
 	}
 }
 

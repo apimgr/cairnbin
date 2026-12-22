@@ -1277,6 +1277,8 @@
       "help_shells_label": "Shell",
       "help_footer_tui": "不带参数运行即进入交互式 TUI 模式。",
       "help_footer_cmd": "运行 '{binary} <命令> help' 查看任意命令的详细帮助。",
+      "help_exit_codes": "退出代码（0 成功，1 错误，2 用法；此二进制可能返回的高于 2 的代码）：\n65  输入数据无效                  66  未找到输入\n69  服务器无法访问                74  I/O 错误\n75  暂时失败，可重试              77  权限被拒或令牌无效\n78  配置不可用",
+      "err_stdout_write": "错误：无法写入标准输出：{error}",
       "version_compatible": "兼容",
       "version_incompatible": "不兼容",
       "op_flags": "{command}：{error}",

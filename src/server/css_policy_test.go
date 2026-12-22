@@ -425,7 +425,7 @@ func cssDescendantElement(selector string) string {
 }
 
 func cssOwnElementSelector(selector, element string) bool {
-	allowed := element == "dt" || element == "dd" || element == "th" || element == "td" || element == "pre" || element == "input" || element == "label" || (element == "p" && strings.TrimSpace(selector) == ".site-footer p")
+	allowed := element == "dt" || element == "dd" || element == "th" || element == "td" || element == "pre" || element == "input" || element == "label" || ((element == "p" || element == "a") && strings.TrimSpace(selector) == ".site-footer "+element)
 	if !allowed {
 		return false
 	}

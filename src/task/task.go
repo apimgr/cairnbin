@@ -342,10 +342,10 @@ func securityFetchTask(name, dir string, sources []Source, client *http.Client) 
 				downloadErr = downloadFileWithClient(ctx, src.URL, dst, client)
 			}
 			if downloadErr != nil {
-				var statusErr *retry.StatusError
+				var statusErr *retry.HTTPStatusError
 				if errors.As(downloadErr, &statusErr) {
-					sourcehealth.RecordResponse(healthID, src.URL, statusErr.Code)
-					if statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusGone {
+					sourcehealth.RecordResponse(healthID, src.URL, statusErr.Status)
+					if statusErr.Status == http.StatusNotFound || statusErr.Status == http.StatusGone {
 						continue
 					}
 				}
@@ -435,7 +435,7 @@ func downloadFileOnceWithValidator(ctx context.Context, url, dst string, client 
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &retry.StatusError{Code: resp.StatusCode, URL: url}
+		return retry.NewHTTPStatusError(resp.StatusCode, url, resp.Header.Get("Retry-After"))
 	}
 
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".cairnbin-"+filepath.Base(dst)+"-*.tmp")

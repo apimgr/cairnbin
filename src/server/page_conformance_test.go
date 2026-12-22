@@ -294,6 +294,7 @@ func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
 	data["IsMarkdown"], data["IsActiveContent"], data["IsBinary"] = false, false, false
 
 	request := httptest.NewRequest(http.MethodGet, "http://example.test/line-number-test", nil)
+	data["RawURL"] = s.BuildURL(request, "/raw/"+paste.ID)
 	page, err := s.renderTemplateToString(request, "paste.html", data)
 	if err != nil {
 		t.Fatalf("render paste page: %v", err)
@@ -317,6 +318,24 @@ func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
 	findPasteCode(doc)
 	if pasteCode == nil {
 		t.Fatal("rendered paste page has no paste-code container")
+	}
+	var copyButton *html.Node
+	var findCopyButton func(*html.Node)
+	findCopyButton = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == "button" && hasHTMLAttribute(node, "id", "copyBtn") {
+			copyButton = node
+			return
+		}
+		for child := node.FirstChild; child != nil && copyButton == nil; child = child.NextSibling {
+			findCopyButton(child)
+		}
+	}
+	findCopyButton(doc)
+	if copyButton == nil || !hasHTMLAttribute(copyButton, "data-copy", "http://example.test/raw/line-number-test") {
+		t.Fatal("paste copy button does not contain the full raw URL")
+	}
+	if hasHTMLAttribute(copyButton, "data-copy-target", "paste-code") {
+		t.Fatal("paste copy button still targets paste content")
 	}
 	var firstElement *html.Node
 	for child := pasteCode.FirstChild; child != nil; child = child.NextSibling {

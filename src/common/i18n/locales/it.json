@@ -1456,6 +1456,8 @@
       "help_shells_label": "Conchiglie",
       "help_footer_tui": "esecuzione senza argomenti per la modalità TUI interattiva.",
       "help_footer_cmd": "eseguire '{binary} <comando> aiuto' per una guida dettagliata su qualsiasi comando.",
+      "help_exit_codes": "Codici di uscita (0 successo, 1 errore, 2 uso; codici superiori a 2 che il binario può restituire):\n65  dati di input non validi         66  input non trovato\n69  server non raggiungibile        74  errore I/O\n75  errore temporaneo, riprovare    77  permesso negato o token non valido\n78  configurazione inutilizzabile",
+      "err_stdout_write": "Errore: impossibile scrivere nell'output standard: {error}",
       "version_compatible": "compatibile",
       "version_incompatible": "incompatibile",
       "op_flags": "{command}: {error}",

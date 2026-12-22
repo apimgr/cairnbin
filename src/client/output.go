@@ -23,17 +23,20 @@ func formatCLIOutput(message, ansiColor string, colorEnabled bool) string {
 }
 
 func printCLISuccess(message string) {
-	writeCLIOutput(os.Stdout, formatCLIOutput(message, cliOutputPalette.Success, banner.ColorEnabled(nil)))
+	if err := writeCLIOutput(os.Stdout, formatCLIOutput(message, cliOutputPalette.Success, banner.ColorEnabled(nil))); err != nil {
+		reportStdoutWriteError(err)
+	}
 }
 
 func printCLIError(message string) {
 	writeCLIError(os.Stderr, message, cliOutputPalette.Error, banner.ColorEnabled(nil))
 }
 
-func writeCLIOutput(writer io.Writer, message string) {
-	_, _ = fmt.Fprintln(writer, message)
+func writeCLIOutput(writer io.Writer, message string) error {
+	_, err := fmt.Fprintln(writer, message)
+	return err
 }
 
 func writeCLIError(writer io.Writer, message, ansiColor string, colorEnabled bool) {
-	writeCLIOutput(writer, formatCLIOutput(message, ansiColor, colorEnabled))
+	_ = writeCLIOutput(writer, formatCLIOutput(message, ansiColor, colorEnabled))
 }

@@ -1447,6 +1447,8 @@
       "help_shells_label": "Shells",
       "help_footer_tui": "Run without arguments for interactive TUI mode.",
       "help_footer_cmd": "Run '{binary} <command> help' for detailed help on any command.",
+      "help_exit_codes": "Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this binary can return):\n65  invalid input data              66  input not found\n69  server unreachable              74  I/O error\n75  temporary failure, retry        77  permission denied or invalid token\n78  configuration cannot be used",
+      "err_stdout_write": "Error: cannot write to standard output: {error}",
       "version_compatible": "compatible",
       "version_incompatible": "incompatible",
       "op_flags": "{command}: {error}",

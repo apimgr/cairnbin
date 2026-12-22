@@ -12,17 +12,9 @@ import (
 	"time"
 )
 
-func fast(t *testing.T) {
-	t.Helper()
-	old := Delays
-	Delays = []time.Duration{0, time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { Delays = old })
-}
-
 func TestDoRetriesTransientThenSucceeds(t *testing.T) {
-	fast(t)
 	calls := 0
-	err := Do(context.Background(), func() error {
+	err := withRetry(context.Background(), 2, 0, func() error {
 		calls++
 		if calls < 3 {
 			return fmt.Errorf("dial: %w", syscall.ECONNREFUSED)
@@ -35,11 +27,10 @@ func TestDoRetriesTransientThenSucceeds(t *testing.T) {
 }
 
 func TestDoDoesNotRetryClientErrors(t *testing.T) {
-	fast(t)
 	calls := 0
-	err := Do(context.Background(), func() error {
+	err := withRetry(context.Background(), 2, 0, func() error {
 		calls++
-		return &StatusError{Code: 404, URL: "u"}
+		return &HTTPStatusError{Status: http.StatusNotFound, URL: "u"}
 	})
 	if err == nil || calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls)
@@ -47,25 +38,23 @@ func TestDoDoesNotRetryClientErrors(t *testing.T) {
 }
 
 func TestDoRetries503AndReturnsLastError(t *testing.T) {
-	fast(t)
 	calls := 0
-	err := Do(context.Background(), func() error {
+	err := withRetry(context.Background(), 2, 0, func() error {
 		calls++
-		return &StatusError{Code: 503, URL: "u"}
+		return &HTTPStatusError{Status: http.StatusServiceUnavailable, URL: "u"}
 	})
-	var se *StatusError
-	if !errors.As(err, &se) || calls != len(Delays) {
+	var se *HTTPStatusError
+	if !errors.As(err, &se) || calls != 3 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
 
 func TestDoStopsOnContextCancel(t *testing.T) {
-	old := Delays
-	Delays = []time.Duration{0, time.Hour}
-	defer func() { Delays = old }()
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(10 * time.Millisecond); cancel() }()
-	err := Do(ctx, func() error { return &StatusError{Code: 503} })
+	err := withRetry(ctx, 2, time.Hour, func() error {
+		return &HTTPStatusError{Status: http.StatusServiceUnavailable}
+	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("want canceled, got %v", err)
 	}
@@ -77,6 +66,16 @@ func TestIsRetryable(t *testing.T) {
 	}
 	if !IsRetryable(context.DeadlineExceeded) {
 		t.Error("deadline must retry")
+	}
+	for _, status := range []int{408, 429, 502, 503, 504} {
+		if !IsRetryable(&HTTPStatusError{Status: status}) {
+			t.Errorf("status %d must retry", status)
+		}
+	}
+	for _, status := range []int{400, 401, 500, 501} {
+		if IsRetryable(&HTTPStatusError{Status: status}) {
+			t.Errorf("status %d must not retry", status)
+		}
 	}
 }
 
@@ -123,5 +122,24 @@ func TestDoHTTPDoesNotRetryNonIdempotentRequests(t *testing.T) {
 	_ = resp.Body.Close()
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("request count = %d, want 1", got)
+	}
+}
+
+func TestRetryDelayUsesHalfToFullBackoff(t *testing.T) {
+	for _, want := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		got := retryDelay(want, 1)
+		if got < want/2 || got > want {
+			t.Fatalf("retryDelay(%s, 1) = %s, want [%s, %s]", want, got, want/2, want)
+		}
+	}
+}
+
+func TestRetryAfterIsParsedBeforeWithRetry(t *testing.T) {
+	delay, ok := parseRetryAfter("0")
+	if !ok || delay != 0 {
+		t.Fatalf("parseRetryAfter(0) = %s, %t; want 0s, true", delay, ok)
+	}
+	if _, ok := parseRetryAfter("invalid"); ok {
+		t.Fatal("invalid Retry-After was accepted")
 	}
 }

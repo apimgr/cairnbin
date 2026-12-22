@@ -36,6 +36,31 @@ func TestNormalizePath(t *testing.T) {
 	}
 }
 
+func TestNormalizeMethod(t *testing.T) {
+	for _, method := range []string{
+		http.MethodGet,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodDelete,
+		http.MethodPatch,
+		http.MethodOptions,
+		http.MethodHead,
+	} {
+		t.Run(method, func(t *testing.T) {
+			if got := normalizeMethod(method); got != method {
+				t.Fatalf("normalizeMethod(%q) = %q, want same method", method, got)
+			}
+		})
+	}
+	for _, method := range []string{"TRACE", "CONNECT", "BREW", "get", ""} {
+		t.Run("other_"+method, func(t *testing.T) {
+			if got := normalizeMethod(method); got != "OTHER" {
+				t.Fatalf("normalizeMethod(%q) = %q, want OTHER", method, got)
+			}
+		})
+	}
+}
+
 func TestIsIDSegment(t *testing.T) {
 	cases := []struct {
 		name  string

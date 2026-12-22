@@ -833,16 +833,26 @@ func (c *Collector) Middleware() func(http.Handler) http.Handler {
 			next.ServeHTTP(wrapped, r)
 
 			path := normalizePath(r.URL.Path)
+			method := normalizeMethod(r.Method)
 			dur := time.Since(start).Seconds()
 			status := strconv.Itoa(wrapped.statusCode)
 
-			HTTPRequestsTotal.WithLabelValues(r.Method, path, status).Inc()
-			c.httpReqDuration.WithLabelValues(r.Method, path).Observe(dur)
+			HTTPRequestsTotal.WithLabelValues(method, path, status).Inc()
+			c.httpReqDuration.WithLabelValues(method, path).Observe(dur)
 			if r.ContentLength > 0 {
-				c.httpReqSize.WithLabelValues(r.Method, path).Observe(float64(r.ContentLength))
+				c.httpReqSize.WithLabelValues(method, path).Observe(float64(r.ContentLength))
 			}
-			c.httpRespSize.WithLabelValues(r.Method, path).Observe(float64(wrapped.written))
+			c.httpRespSize.WithLabelValues(method, path).Observe(float64(wrapped.written))
 		})
+	}
+}
+
+func normalizeMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions, http.MethodHead:
+		return method
+	default:
+		return "OTHER"
 	}
 }
 

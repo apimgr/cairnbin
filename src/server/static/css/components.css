@@ -408,6 +408,13 @@ body:has(.nav-checkbox:checked) .nav-overlay {
   margin-block: var(--space-1);
 }
 
+/* Footer links keep a 44 px touch target on every page. */
+.site-footer a {
+  display: inline-block;
+  min-height: var(--size-md);
+  line-height: var(--size-md);
+}
+
 .footer-onion,
 .footer-i2p {
   display: flex;

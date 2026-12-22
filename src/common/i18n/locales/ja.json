@@ -1277,6 +1277,8 @@
       "help_shells_label": "シェル",
       "help_footer_tui": "引数なしで実行すると対話型 TUI モードになります。",
       "help_footer_cmd": "'{binary} <コマンド> help' で各コマンドの詳細ヘルプを表示します。",
+      "help_exit_codes": "終了コード（0 成功、1 エラー、2 使用法；このバイナリが返す可能性のある 2 より大きいコード）：\n65  入力データが無効              66  入力が見つからない\n69  サーバーに接続できない        74  I/O エラー\n75  一時的な失敗、再試行           77  権限拒否または無効なトークン\n78  使用できない設定",
+      "err_stdout_write": "エラー: 標準出力に書き込めません: {error}",
       "version_compatible": "互換性あり",
       "version_incompatible": "互換性なし",
       "op_flags": "{command}: {error}",

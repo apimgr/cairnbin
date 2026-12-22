@@ -17,7 +17,7 @@ import (
 // GUI's setup screen collects it — the same contract as runTUI's wizard, so
 // the two modes behave identically on a fresh install.
 func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Duration, retries int, retryDelay time.Duration) {
-	banner.WriteStartupBanner(os.Stdout, banner.BannerConfig{
+	banner.WriteStartupBanner(checkedStdoutWriter{os.Stdout}, banner.BannerConfig{
 		AppName: binName(), Version: Version, PublicURL: server, Lang: lang,
 	})
 	gui.SetRequestPolicy(timeout, retries, retryDelay)

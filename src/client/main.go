@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,6 +39,7 @@ import (
 	"github.com/apimgr/cairnbin/src/client/setup"
 	"github.com/apimgr/cairnbin/src/client/tui"
 	"github.com/apimgr/cairnbin/src/common/i18n"
+	"github.com/apimgr/cairnbin/src/common/retry"
 	"github.com/apimgr/cairnbin/src/config"
 	serverpaths "github.com/apimgr/cairnbin/src/paths"
 	"github.com/apimgr/cairnbin/src/shell"
@@ -81,11 +81,14 @@ const apiVersion = "v1"
 const (
 	exitSuccess    = 0
 	exitGeneral    = 1
-	exitConfig     = 2
-	exitConnection = 3
-	exitAuth       = 4
-	exitNotFound   = 5
-	exitUsage      = 64
+	exitUsage      = 2
+	exitData       = 65
+	exitNotFound   = 66
+	exitConnection = 69
+	exitIO         = 74
+	exitTemporary  = 75
+	exitAuth       = 77
+	exitConfig     = 78
 )
 
 // uiLang is the resolved output locale for every translated CLI string
@@ -119,6 +122,33 @@ func tf(key string, args ...interface{}) string {
 // and error output per PART 32; the User-Agent keeps the hardcoded projectName.
 func binName() string {
 	return filepath.Base(os.Args[0])
+}
+
+func reportStdoutWriteError(err error) {
+	fmt.Fprintln(os.Stderr, tf("err_stdout_write", "error", err))
+	os.Exit(exitIO)
+}
+
+func stdoutPrintln(values ...any) {
+	if err := writeCLIOutput(os.Stdout, fmt.Sprint(values...)); err != nil {
+		reportStdoutWriteError(err)
+	}
+}
+
+func stdoutPrintf(format string, values ...any) {
+	if _, err := fmt.Fprintf(os.Stdout, format, values...); err != nil {
+		reportStdoutWriteError(err)
+	}
+}
+
+type checkedStdoutWriter struct{ writer io.Writer }
+
+func (w checkedStdoutWriter) Write(data []byte) (int, error) {
+	n, err := w.writer.Write(data)
+	if err != nil {
+		reportStdoutWriteError(err)
+	}
+	return n, err
 }
 
 // printConnectionError prints the PART 32 "Error Messages" connection-error
@@ -543,7 +573,7 @@ type cliVersionInfo struct {
 // extended block is best-effort — any lookup failure silently falls back to
 // the base version line only, matching checkCLIUpdate's non-fatal contract.
 func printVersionInfo(serverURL string) {
-	fmt.Println(tf("version_line", "binary", binName(), "version", Version, "commit", CommitID, "date", BuildDate))
+	stdoutPrintln(tf("version_line", "binary", binName(), "version", Version, "commit", CommitID, "date", BuildDate))
 
 	if serverURL == "" {
 		return
@@ -584,13 +614,13 @@ func printVersionInfo(serverURL string) {
 		compat = t("version_incompatible")
 	}
 
-	fmt.Println()
-	fmt.Println(tf("version_server", "server", serverURL))
-	fmt.Println(tf("version_server_version", "version", payload.Data.Version, "compat", compat))
-	fmt.Println()
-	fmt.Println(t("version_build_info"))
-	fmt.Println("  " + tf("version_go", "version", runtime.Version()))
-	fmt.Println("  " + tf("version_os_arch", "os", runtime.GOOS, "arch", runtime.GOARCH))
+	stdoutPrintln()
+	stdoutPrintln(tf("version_server", "server", serverURL))
+	stdoutPrintln(tf("version_server_version", "version", payload.Data.Version, "compat", compat))
+	stdoutPrintln()
+	stdoutPrintln(t("version_build_info"))
+	stdoutPrintln("  " + tf("version_go", "version", runtime.Version()))
+	stdoutPrintln("  " + tf("version_os_arch", "os", runtime.GOOS, "arch", runtime.GOARCH))
 }
 
 // resolveOutputFormat accepts only the canonical PART 32 formats.
@@ -751,8 +781,8 @@ func main() {
 	initializeLogging(fileCfg)
 	if cfgErr != nil {
 		// A present but unreadable or malformed cli.yml is a configuration
-		// failure, not a network/runtime warning. PART 32 reserves exit code 2
-		// for this case so scripts can distinguish it from connection failures.
+		// failure, not a network/runtime warning. The shared exit-code table
+		// assigns configuration failures code 78.
 		// Help/version/shell must never be gated behind this, so the exit is
 		// deferred until after those branches have had their chance to run;
 		// fileCfg stays zero-valued and supplies only compiled defaults.
@@ -797,10 +827,8 @@ func main() {
 
 	flag.Usage = printUsage
 	// ContinueOnError instead of the default ExitOnError: the stdlib flag
-	// package hardcodes os.Exit(2) on a parse error, which collides with
-	// this CLI's own exitConfig=2 (PART 32/8 exit codes reserve 2 for
-	// configuration errors, not bad arguments). A malformed flag is a
-	// usage error and must exit exitUsage=64 instead.
+	// package hardcodes os.Exit(2) without using this CLI's translated usage
+	// output. ContinueOnError lets the CLI print the specified hint first.
 	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError)
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		os.Exit(exitUsage)
@@ -824,7 +852,7 @@ func main() {
 	setUILang(locale)
 
 	if *showHelp {
-		writeUsage(os.Stdout)
+		writeUsage(checkedStdoutWriter{os.Stdout})
 		return
 	}
 
@@ -858,13 +886,15 @@ func main() {
 		}
 		switch shellArg {
 		case "--help", "help", "":
-			shell.PrintHelp(binName())
+			if err := shell.PrintHelpTo(checkedStdoutWriter{os.Stdout}, binName(), uiLang); err != nil {
+				reportStdoutWriteError(err)
+			}
 		case "init":
 			shellShell := ""
 			if len(args) >= 2 {
 				shellShell = args[1]
 			}
-			if err := shell.PrintInit(binName(), shellShell); err != nil {
+			if err := shell.PrintInitTo(checkedStdoutWriter{os.Stdout}, binName(), shellShell); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_shell_init", "error", err))
 				os.Exit(exitUsage)
 			}
@@ -873,7 +903,7 @@ func main() {
 			if len(args) >= 2 {
 				shellShell = args[1]
 			}
-			if err := shell.PrintClientCompletions(binName(), shellShell); err != nil {
+			if err := shell.PrintClientCompletionsTo(checkedStdoutWriter{os.Stdout}, binName(), shellShell); err != nil {
 				var noCompletion *shell.NoProgrammableCompletionError
 				if errors.As(err, &noCompletion) {
 					fmt.Fprintln(os.Stderr, i18n.TranslateFormat(uiLang, "cli.error_no_completion_shell", i18n.Args("shell", noCompletion.Shell)))
@@ -892,14 +922,14 @@ func main() {
 
 	// "<command> help" / "<command> --help" and "help <command>" never need a
 	// server or a readable cli.yml.
-	if len(args) >= 2 && (args[1] == "help" || args[1] == "--help" || args[1] == "-h") && printCommandHelp(os.Stdout, args[0]) {
+	if len(args) >= 2 && (args[1] == "help" || args[1] == "--help" || args[1] == "-h") && printCommandHelp(checkedStdoutWriter{os.Stdout}, args[0]) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "help" {
-		if len(args) >= 2 && printCommandHelp(os.Stdout, args[1]) {
+		if len(args) >= 2 && printCommandHelp(checkedStdoutWriter{os.Stdout}, args[1]) {
 			return
 		}
-		writeUsage(os.Stdout)
+		writeUsage(checkedStdoutWriter{os.Stdout})
 		return
 	}
 
@@ -1147,9 +1177,9 @@ func runInlineSetup(currentServer, currentToken, apiVersion string) (string, str
 	reader := bufio.NewReader(os.Stdin)
 	read := func(label, fallback string) (string, error) {
 		if fallback != "" {
-			_, _ = fmt.Fprintf(os.Stdout, "%s [%s]: ", label, fallback)
+			stdoutPrintf("%s [%s]: ", label, fallback)
 		} else {
-			_, _ = fmt.Fprintf(os.Stdout, "%s: ", label)
+			stdoutPrintf("%s: ", label)
 		}
 		value, err := reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -1184,7 +1214,7 @@ func runInlineSetup(currentServer, currentToken, apiVersion string) (string, str
 			}
 		}
 	}
-	_, _ = fmt.Fprintln(os.Stdout, t("setup_title"))
+	_, _ = fmt.Fprintln(checkedStdoutWriter{os.Stdout}, t("setup_title"))
 	for {
 		serverURL, err := read(t("setup_server_url_label"), firstNonEmpty(currentServer, "https://"))
 		if err != nil {
@@ -1220,9 +1250,9 @@ func runInlineSetup(currentServer, currentToken, apiVersion string) (string, str
 			currentServer, currentToken = serverURL, apiToken
 			continue
 		}
-		_, _ = fmt.Fprintln(os.Stdout, tf("setup_server_info", "name", info.Name, "version", info.Version))
+		_, _ = fmt.Fprintln(checkedStdoutWriter{os.Stdout}, tf("setup_server_info", "name", info.Name, "version", info.Version))
 		if info.TokenKind != "" {
-			_, _ = fmt.Fprintln(os.Stdout, tf("setup_token_kind", "kind", info.TokenKind))
+			_, _ = fmt.Fprintln(checkedStdoutWriter{os.Stdout}, tf("setup_token_kind", "kind", info.TokenKind))
 		}
 		if err := saveCLISetup(setup.Options{Server: serverURL, Token: apiToken, SaveToConfig: save, SetDefault: setDefault}); err != nil {
 			return "", "", fmt.Errorf("save setup: %w", err)
@@ -1346,105 +1376,12 @@ func resolveServerTiming(cfg cliConfig) (timeout time.Duration, retry int, retry
 // Non-idempotent requests are never retried because this client cannot prove
 // that a failed network exchange did not reach the server.
 func (c *client) doWithRetry(httpClient *http.Client, req *http.Request) (*http.Response, error) {
-	if !retrySafeMethod(req.Method) {
-		return httpClient.Do(req)
+	resp, err := retry.DoHTTP(httpClient, req, c.retry, c.retryDelay)
+	var statusErr *retry.HTTPStatusError
+	if errors.As(err, &statusErr) {
+		return nil, errors.New(tf("err_server_status", "status", statusErr.Status))
 	}
-
-	var lastErr error
-	for attempt := 0; attempt <= c.retry; attempt++ {
-		if attempt > 0 {
-			if c.verbose {
-				log.Printf("retrying request after attempt %d", attempt)
-			}
-			delay := c.retryDelay
-			for i := 1; i < attempt && delay < 30*time.Second; i++ {
-				delay *= 2
-			}
-			if delay > 30*time.Second {
-				delay = 30 * time.Second
-			}
-			if retryAfter, ok := parseRetryAfter(lastErr); ok {
-				delay = retryAfter
-			} else if delay > 0 {
-				delay += time.Duration(rand.Int63n(int64(delay/2) + 1))
-				if delay > 30*time.Second {
-					delay = 30 * time.Second
-				}
-			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-req.Context().Done():
-				timer.Stop()
-				return nil, req.Context().Err()
-			case <-timer.C:
-			}
-			// Requests with a body (POST) must have it rewound before each
-			// retry — http.NewRequest populates GetBody for bytes.Reader
-			// bodies, but Do() only consumes it on redirects, not on a
-			// second manual call with the same *http.Request.
-			if req.GetBody != nil {
-				body, err := req.GetBody()
-				if err != nil {
-					return nil, err
-				}
-				req.Body = body
-			}
-		}
-		resp, err := httpClient.Do(req)
-		if err == nil && !retryableHTTPStatus(resp.StatusCode) {
-			return resp, nil
-		}
-		if err == nil {
-			_ = resp.Body.Close()
-			lastErr = &retryResponseError{
-				error:      errors.New(tf("err_server_status", "status", resp.StatusCode)),
-				retryAfter: resp.Header.Get("Retry-After"),
-			}
-		} else {
-			lastErr = err
-		}
-	}
-	return nil, lastErr
-}
-
-func retrySafeMethod(method string) bool {
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete:
-		return true
-	default:
-		return false
-	}
-}
-
-func retryableHTTPStatus(status int) bool {
-	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
-		status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
-}
-
-func parseRetryAfter(err error) (time.Duration, bool) {
-	var responseError *retryResponseError
-	if !errors.As(err, &responseError) || responseError.retryAfter == "" {
-		return 0, false
-	}
-	if seconds, parseErr := strconv.Atoi(strings.TrimSpace(responseError.retryAfter)); parseErr == nil && seconds >= 0 {
-		maxSeconds := int64((1<<63 - 1) / int64(time.Second))
-		if int64(seconds) > maxSeconds {
-			return time.Duration(1<<63 - 1), true
-		}
-		return time.Duration(seconds) * time.Second, true
-	}
-	if when, parseErr := http.ParseTime(responseError.retryAfter); parseErr == nil {
-		if delay := time.Until(when); delay > 0 {
-			return delay, true
-		}
-		return 0, true
-	}
-	return 0, false
-}
-
-type retryResponseError struct {
-	error
-	retryAfter string
+	return resp, err
 }
 
 // setAuth adds the Authorization bearer header when an API token is configured (PART 32).
@@ -1485,7 +1422,7 @@ func detectLocale(flagVal, configVal string) string {
 }
 
 func (c *client) cmdCreate(args []string) {
-	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
+	// ContinueOnError so a bad flag falls through to the exitUsage=2 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	syntaxDefault := c.defaults.Syntax
@@ -1666,7 +1603,9 @@ func (c *client) cmdCreate(args []string) {
 		enc := json.NewEncoder(&output)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(result)
-		_ = writePagedOutput(output.Bytes(), c.pager)
+		if err := writePagedOutput(output.Bytes(), c.pager); err != nil {
+			reportStdoutWriteError(err)
+		}
 		return
 	}
 	link := stringValue(data["link"])
@@ -1680,13 +1619,13 @@ func (c *client) cmdCreate(args []string) {
 		if tokenSaved {
 			label, note = t("create_token_saved_label"), t("create_token_saved_once")
 		}
-		fmt.Printf("%-14s%s\n", label, token)
-		fmt.Println(note)
+		stdoutPrintf("%-14s%s\n", label, token)
+		stdoutPrintln(note)
 	}
 }
 
 func (c *client) cmdGet(args []string) {
-	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
+	// ContinueOnError so a bad flag falls through to the exitUsage=2 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("get", flag.ContinueOnError)
 	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
@@ -1733,13 +1672,12 @@ func (c *client) cmdGet(args []string) {
 		os.Exit(exitGeneral)
 	}
 	if err := writePagedOutput(content, c.pager); err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_read_response", "command", "get", "error", err))
-		os.Exit(exitGeneral)
+		reportStdoutWriteError(err)
 	}
 }
 
 func (c *client) cmdDelete(args []string) {
-	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
+	// ContinueOnError so a bad flag falls through to the exitUsage=2 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
 	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
@@ -1789,7 +1727,9 @@ func (c *client) cmdDelete(args []string) {
 	c.cache.invalidate()
 
 	if c.outputFormat == "json" {
-		_, _ = io.Copy(os.Stdout, resp.Body)
+		if _, err := io.Copy(checkedStdoutWriter{os.Stdout}, resp.Body); err != nil {
+			reportStdoutWriteError(err)
+		}
 		return
 	}
 	if !c.quiet {
@@ -1798,7 +1738,7 @@ func (c *client) cmdDelete(args []string) {
 }
 
 func (c *client) cmdList(args []string) {
-	// ContinueOnError so a bad flag falls through to the exitUsage=64 handling
+	// ContinueOnError so a bad flag falls through to the exitUsage=2 handling
 	// below instead of ExitOnError's hardcoded os.Exit(2).
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	formatFlag := fs.String("format", c.outputFormat, "output format: json, table, plain")
@@ -1847,12 +1787,14 @@ func (c *client) cmdList(args []string) {
 		enc := json.NewEncoder(&output)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(result)
-		_ = writePagedOutput(output.Bytes(), c.pager)
+		if err := writePagedOutput(output.Bytes(), c.pager); err != nil {
+			reportStdoutWriteError(err)
+		}
 		return
 	}
 	if len(result.Pastes) == 0 {
 		if !c.quiet {
-			fmt.Println(t("list_empty"))
+			stdoutPrintln(t("list_empty"))
 		}
 		return
 	}
@@ -1871,7 +1813,9 @@ func (c *client) cmdList(args []string) {
 		renderBorderedTable(&output, headers, rows)
 		fmt.Fprintf(&output, "\n%s\n", tf("list_footer",
 			"total", result.Pagination.Total, "page", *page, "pages", result.Pagination.Pages))
-		_ = writePagedOutput(output.Bytes(), c.pager)
+		if err := writePagedOutput(output.Bytes(), c.pager); err != nil {
+			reportStdoutWriteError(err)
+		}
 		return
 	}
 
@@ -1892,7 +1836,9 @@ func (c *client) cmdList(args []string) {
 	_ = tw.Flush()
 	fmt.Fprintf(&output, "\n%s\n", tf("list_footer",
 		"total", result.Pagination.Total, "page", *page, "pages", result.Pagination.Pages))
-	_ = writePagedOutput(output.Bytes(), c.pager)
+	if err := writePagedOutput(output.Bytes(), c.pager); err != nil {
+		reportStdoutWriteError(err)
+	}
 }
 
 // renderBorderedTable prints a PART 32 "Output Formats" style box-drawing
@@ -2112,23 +2058,23 @@ func (c *client) cmdUpdate(action string) {
 	osArch := runtime.GOOS + "-" + runtime.GOARCH
 	info, ok := disc.CLIVersions[osArch]
 	if !ok {
-		fmt.Println(tf("update_no_binary", "osarch", osArch))
+		stdoutPrintln(tf("update_no_binary", "osarch", osArch))
 		return
 	}
 
 	if !cliVersionOutdated(Version, info.Version) {
 		if !c.quiet {
-			fmt.Println(tf("update_up_to_date", "binary", binName(), "version", Version))
+			stdoutPrintln(tf("update_up_to_date", "binary", binName(), "version", Version))
 		}
 		return
 	}
 
 	if !c.quiet {
-		fmt.Println(tf("update_available", "current", Version, "latest", info.Version))
+		stdoutPrintln(tf("update_available", "current", Version, "latest", info.Version))
 	}
 	if action != "yes" {
 		if !c.quiet {
-			fmt.Println(tf("update_run_to_install", "binary", binName()))
+			stdoutPrintln(tf("update_run_to_install", "binary", binName()))
 		}
 		return
 	}
@@ -2539,6 +2485,7 @@ func writeUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "%s: bash, zsh, fish, sh, dash, ksh, powershell, pwsh\n\n", t("help_shells_label"))
 	_, _ = fmt.Fprintf(w, "%s\n", t("help_footer_tui"))
 	_, _ = fmt.Fprintf(w, "%s\n", tf("help_footer_cmd", "binary", binaryName))
+	_, _ = fmt.Fprintf(w, "\n%s\n", t("help_exit_codes"))
 }
 
 func writeCreateFlags(w io.Writer) {

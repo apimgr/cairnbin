@@ -457,7 +457,7 @@ func TestHandler_POST_PasteByID(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
 	}
-	if got := rr.Header().Get("Cache-Control"); got != "public, max-age=60" {
+	if got := rr.Header().Get("Cache-Control"); got != "private, no-store" {
 		t.Fatalf("Cache-Control = %q", got)
 	}
 	var resp map[string]interface{}

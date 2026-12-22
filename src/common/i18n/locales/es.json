@@ -1286,6 +1286,8 @@
       "help_shells_label": "Shells",
       "help_footer_tui": "Ejecute sin argumentos para el modo TUI interactivo.",
       "help_footer_cmd": "Ejecute '{binary} <comando> help' para ver la ayuda detallada de cualquier comando.",
+      "help_exit_codes": "Códigos de salida (0 éxito, 1 error, 2 uso; códigos superiores a 2 que puede devolver este binario):\n65  datos de entrada no válidos     66  entrada no encontrada\n69  servidor inaccesible            74  error de E/S\n75  fallo temporal, reintentar      77  permiso denegado o token no válido\n78  configuración inutilizable",
+      "err_stdout_write": "Error: no se puede escribir en la salida estándar: {error}",
       "version_compatible": "compatible",
       "version_incompatible": "incompatible",
       "op_flags": "{command}: {error}",

@@ -19,7 +19,7 @@
               <a href="{{ path (printf "/emb/%s" .ID) }}" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">{{t .Lang "paste.embed"}}</a>
               <a href="{{ path (printf "/qr/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.qr"}}</a>
               <a href="{{ path (printf "/pastes/%s/delete" .ID) }}" class="btn btn-danger">{{t .Lang "common.delete"}}</a>
-              <button type="button" data-js-copy data-copy-target="paste-code" data-copied-label="{{t .Lang "js.copied"}}" aria-live="polite" class="btn btn-primary" id="copyBtn">
+              <button type="button" data-js-copy data-copy="{{.RawURL}}" data-copied-label="{{t .Lang "js.copied"}}" aria-live="polite" class="btn btn-primary" id="copyBtn">
                 {{t .Lang "paste.copy"}}
               </button>
             </div>
