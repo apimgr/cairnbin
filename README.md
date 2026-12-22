@@ -340,6 +340,9 @@ make test
 # Run the manual browser E2E suite (requires Docker and Chromium sidecar)
 bash tests/e2e.sh
 
+# Run remote database integration tests (starts disposable database containers)
+bash tests/database_integration.sh
+
 # Run one browser test by Go test name
 E2E_TEST_REGEX=TestTier3LongLinePasteScrollsWithinViewport bash tests/e2e.sh
 ```

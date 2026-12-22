@@ -1,4 +1,4 @@
-# AI Rules (PART 0, 1)
+# AI Rules (PART 0, 1, 33)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -23,4 +23,4 @@
 - Operator configures the server through files and the CLI.
 
 ---
-For complete details, see AI.md PART 0, 1
+For complete details, see AI.md PART 0, 1, 33
