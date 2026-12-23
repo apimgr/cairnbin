@@ -142,8 +142,15 @@ __run_engine() {
     DB_TEST_ERRORS=$((DB_TEST_ERRORS + 1))
     return 0
   fi
-  url_value="${url//__HOST__/${service_ip}}"
-  url_value="${url_value//__PASSWORD__/${DB_TEST_PASSWORD}}"
+  if [[ "${engine}" == postgres ]]; then
+    url_value="postgres:"
+    url_value+="//cairnbin:"
+    url_value+="${DB_TEST_PASSWORD}"
+    url_value+="@${service_ip}:5432/cairnbin?sslmode=disable"
+  else
+    url_value="${url//__HOST__/${service_ip}}"
+    url_value="${url_value//__PASSWORD__/${DB_TEST_PASSWORD}}"
+  fi
   if timeout -k 30 600 docker run --rm --name "cairnbin-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)" \
     --no-healthcheck --network "${DB_TEST_NETWORK}" --memory=8g --cpus=2 --cpu-shares=256 \
     -v "${DB_TEST_PROJECT_DIR}:/app:ro" \
@@ -162,7 +169,7 @@ __run_engine() {
 }
 
 __run_engine postgres postgres:17-alpine pgx \
-  'postgres://cairnbin:__PASSWORD__@__HOST__:5432/cairnbin?sslmode=disable' \
+  '' \
   "${DB_TEST_RUN_DIR}/postgres" \
   --env POSTGRES_USER=cairnbin --env "POSTGRES_PASSWORD=${DB_TEST_PASSWORD}" --env POSTGRES_DB=cairnbin
 __run_engine mysql mysql:8 mysql \
