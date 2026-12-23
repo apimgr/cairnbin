@@ -431,6 +431,15 @@ func (tx *instrumentedSQLTx) Rollback() error {
 func (tx *instrumentedSQLTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	started := time.Now()
 	query, args = rewriteDatabaseQuery(query, tx.db.driver, args)
+	return tx.execContext(ctx, started, query, args...)
+}
+
+func (tx *instrumentedSQLTx) ExecContextRawIdentifiers(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	started := time.Now()
+	return tx.execContext(ctx, started, query, args...)
+}
+
+func (tx *instrumentedSQLTx) execContext(ctx context.Context, started time.Time, query string, args ...any) (sql.Result, error) {
 	if isDatabaseMutation(query) {
 		if err := tx.db.writeGate(); err != nil {
 			return nil, err

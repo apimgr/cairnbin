@@ -481,14 +481,35 @@ func migrateLegacySecurityKeypair(ctx context.Context, db *sql.DB, driver string
 	if err != nil || !exists {
 		return err
 	}
-	statement := fmt.Sprintf(`INSERT INTO security_pgp_key_metadata
+	legacyTable := "security_keypair"
+	metadataTable := "security_pgp_key_metadata"
+	switch normalizeDriver(driver) {
+	case "libsql":
+		metadataTable = "srv_security_pgp_key_metadata"
+	case "pgx", "mysql":
+		legacyTable = "srv_security_keypair"
+		metadataTable = "srv_security_pgp_key_metadata"
+	case "sqlserver":
+		legacyTable = "dbo.srv_security_keypair"
+		metadataTable = "dbo.srv_security_pgp_key_metadata"
+	}
+	statement := fmt.Sprintf(`INSERT INTO %s
 		(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
 		SELECT id, fingerprint, created_at, expires_at, last_rotated_at,
 			CASE WHEN keyservers_published = '' THEN '[]' ELSE keyservers_published END,
 			%s
-		FROM security_keypair WHERE id = 1 AND fingerprint <> ''
-		AND NOT EXISTS (SELECT 1 FROM security_pgp_key_metadata WHERE id = 1)`, legacySecurityKeypairRevokedExpression(driver))
-	return schemaExec(ctx, db, driver, statement)
+		FROM %s WHERE id = 1 AND fingerprint <> ''
+		AND NOT EXISTS (SELECT 1 FROM %s WHERE id = 1)`, metadataTable, legacySecurityKeypairRevokedExpression(driver), legacyTable, metadataTable)
+	statement = adaptSchemaStatement(statement, driver)
+	return schemaWrite(ctx, db, driver, func(tx *instrumentedSQLTx) error {
+		var err error
+		if normalizeDriver(driver) == "libsql" {
+			_, err = tx.ExecContextRawIdentifiers(ctx, statement)
+		} else {
+			_, err = tx.ExecContext(ctx, statement)
+		}
+		return err
+	})
 }
 
 func legacySecurityKeypairRevokedExpression(driver string) string {

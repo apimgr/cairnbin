@@ -41,8 +41,8 @@ stages:
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
     # Never guess or assume - must be explicitly defined by user
-    - |
-      export OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - export OFFICIAL_SITE
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
 
 # =============================================================================
@@ -395,7 +395,8 @@ build:beta:
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
-    - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+    - OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - export OFFICIAL_SITE
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
   script:
     # Build all 8 platforms
@@ -446,7 +447,8 @@ build:devel:
     - echo "RELEASE_VERSION=${COMMIT_ID}" > binaries/release.env
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
-    - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+    - OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - export OFFICIAL_SITE
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
   script:
     # Build all 8 platforms
@@ -691,7 +693,8 @@ docker:build:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
-    - export OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - export OFFICIAL_SITE
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -779,7 +782,8 @@ docker:devel:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
-    - export OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - OFFICIAL_SITE="$(bash scripts/validate-official-site.sh)"
+    - export OFFICIAL_SITE
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
