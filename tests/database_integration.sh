@@ -32,6 +32,7 @@ DB_TEST_PROJECT_DIR="$(cd -- "${SCRIPT_SRC_DIR}/.." && pwd -P)"
 DB_TEST_PROJECT_TMP="${TMPDIR:-${HOME}/.local/tmp}/apimgr/cairnbin"
 DB_TEST_RUN_DIR=""
 DB_TEST_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
+DB_TEST_PASSWORD="Aa1!$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 DB_TEST_CONTAINERS=()
 DB_TEST_NETWORK=""
 DB_TEST_ERRORS=0
@@ -71,8 +72,8 @@ __wait_for_sql() {
   for ((attempt = 1; attempt <= 180; attempt++)); do
     case "${engine}" in
       postgres) timeout -k 2 3 docker exec "${name}" pg_isready -U cairnbin -d cairnbin >/dev/null 2>&1 && return 0 ;;
-      mysql) timeout -k 2 3 docker exec "${name}" mysqladmin ping -h 127.0.0.1 -uroot -pcairnbin-test-only >/dev/null 2>&1 && return 0 ;;
-      mariadb) timeout -k 2 3 docker exec "${name}" mariadb-admin ping -h 127.0.0.1 -uroot -pcairnbin-test-only >/dev/null 2>&1 && return 0 ;;
+      mysql) timeout -k 2 3 docker exec "${name}" mysqladmin ping -h 127.0.0.1 -uroot "-p${DB_TEST_PASSWORD}" >/dev/null 2>&1 && return 0 ;;
+      mariadb) timeout -k 2 3 docker exec "${name}" mariadb-admin ping -h 127.0.0.1 -uroot "-p${DB_TEST_PASSWORD}" >/dev/null 2>&1 && return 0 ;;
       sqlserver) timeout -k 2 3 docker exec "${name}" bash -c 'echo > /dev/tcp/127.0.0.1/1433' >/dev/null 2>&1 && return 0 ;;
       libsql)
         sleep 10
@@ -142,6 +143,7 @@ __run_engine() {
     return 0
   fi
   url_value="${url//__HOST__/${service_ip}}"
+  url_value="${url_value//__PASSWORD__/${DB_TEST_PASSWORD}}"
   if timeout -k 30 600 docker run --rm --name "cairnbin-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)" \
     --no-healthcheck --network "${DB_TEST_NETWORK}" --memory=8g --cpus=2 --cpu-shares=256 \
     -v "${DB_TEST_PROJECT_DIR}:/app:ro" \
@@ -160,23 +162,23 @@ __run_engine() {
 }
 
 __run_engine postgres postgres:17-alpine pgx \
-  'postgres://cairnbin:cairnbin-test-only@__HOST__:5432/cairnbin?sslmode=disable' \
+  'postgres://cairnbin:__PASSWORD__@__HOST__:5432/cairnbin?sslmode=disable' \
   "${DB_TEST_RUN_DIR}/postgres" \
-  --env POSTGRES_USER=cairnbin --env POSTGRES_PASSWORD=cairnbin-test-only --env POSTGRES_DB=cairnbin
+  --env POSTGRES_USER=cairnbin --env "POSTGRES_PASSWORD=${DB_TEST_PASSWORD}" --env POSTGRES_DB=cairnbin
 __run_engine mysql mysql:8 mysql \
-  'cairnbin:cairnbin-test-only@tcp(__HOST__:3306)/cairnbin?parseTime=true' \
+  'cairnbin:__PASSWORD__@tcp(__HOST__:3306)/cairnbin?parseTime=true' \
   "${DB_TEST_RUN_DIR}/mysql" \
-  --env MYSQL_ROOT_PASSWORD=cairnbin-test-only --env MYSQL_DATABASE=cairnbin \
-  --env MYSQL_USER=cairnbin --env MYSQL_PASSWORD=cairnbin-test-only
+  --env "MYSQL_ROOT_PASSWORD=${DB_TEST_PASSWORD}" --env MYSQL_DATABASE=cairnbin \
+  --env MYSQL_USER=cairnbin --env "MYSQL_PASSWORD=${DB_TEST_PASSWORD}"
 __run_engine mariadb mariadb:11 mysql \
-  'cairnbin:cairnbin-test-only@tcp(__HOST__:3306)/cairnbin?parseTime=true' \
+  'cairnbin:__PASSWORD__@tcp(__HOST__:3306)/cairnbin?parseTime=true' \
   "${DB_TEST_RUN_DIR}/mariadb" \
-  --env MARIADB_ROOT_PASSWORD=cairnbin-test-only --env MARIADB_DATABASE=cairnbin \
-  --env MARIADB_USER=cairnbin --env MARIADB_PASSWORD=cairnbin-test-only
+  --env "MARIADB_ROOT_PASSWORD=${DB_TEST_PASSWORD}" --env MARIADB_DATABASE=cairnbin \
+  --env MARIADB_USER=cairnbin --env "MARIADB_PASSWORD=${DB_TEST_PASSWORD}"
 __run_engine sqlserver mcr.microsoft.com/mssql/server:2022-latest sqlserver \
-  'sqlserver://sa:cairnbin-test-only-StrongPassword1@__HOST__:1433?database=master&encrypt=disable' \
+  'sqlserver://sa:__PASSWORD__@__HOST__:1433?database=master&encrypt=disable' \
   "${DB_TEST_RUN_DIR}/sqlserver" \
-  --env ACCEPT_EULA=Y --env MSSQL_SA_PASSWORD=cairnbin-test-only-StrongPassword1
+  --env ACCEPT_EULA=Y --env "MSSQL_SA_PASSWORD=${DB_TEST_PASSWORD}"
 __run_engine libsql ghcr.io/tursodatabase/libsql-server:latest libsql \
   'http://__HOST__:8080' "${DB_TEST_RUN_DIR}/libsql"
 
