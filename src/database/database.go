@@ -238,6 +238,7 @@ func (s *SQLiteDB) GetOwnerTokenByHashReadOnly(tokenHash [32]byte) (*APITokenRec
 // authenticated owner without widening the database contract for other users.
 type OwnerPasteLister interface {
 	SearchOwnerPastes(ownerID string, page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error)
+	SearchRecentPastes(ownerID string, page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error)
 }
 
 // Query timeout constants per PART 10.
@@ -1643,7 +1644,7 @@ var publicPasteSortColumns = map[string]string{
 // any empty or unrecognized value — never an error, since these come
 // straight off a query string.
 func (s *SQLiteDB) SearchPublicPastes(page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error) {
-	return s.searchPastes("", page, limit, search, sortBy, order, pasteTypes...)
+	return s.searchPastes("", page, limit, search, sortBy, order, false, pasteTypes...)
 }
 
 // SearchOwnerPastes returns an owner's non-expired resources, including
@@ -1652,10 +1653,16 @@ func (s *SQLiteDB) SearchOwnerPastes(ownerID string, page, limit int, search, so
 	if strings.TrimSpace(ownerID) == "" {
 		return nil, 0, fmt.Errorf("owner ID is required")
 	}
-	return s.searchPastes(ownerID, page, limit, search, sortBy, order, pasteTypes...)
+	return s.searchPastes(ownerID, page, limit, search, sortBy, order, false, pasteTypes...)
 }
 
-func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error) {
+// SearchRecentPastes returns public pastes and the authenticated owner's
+// unlisted pastes in one consistently sorted result set.
+func (s *SQLiteDB) SearchRecentPastes(ownerID string, page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error) {
+	return s.searchPastes(ownerID, page, limit, search, sortBy, order, true, pasteTypes...)
+}
+
+func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy, order string, includeOwned bool, pasteTypes ...string) ([]model.PasteListItem, int, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -1683,7 +1690,10 @@ func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy,
 
 	where := `WHERE visibility = 0 AND (expires_at IS NULL OR expires_at > ?)`
 	args := []interface{}{now}
-	if ownerID != "" {
+	if ownerID != "" && includeOwned {
+		where = `WHERE (visibility = 0 OR owner_id = ?) AND (expires_at IS NULL OR expires_at > ?)`
+		args = []interface{}{ownerID, now}
+	} else if ownerID != "" {
 		where = `WHERE owner_id = ? AND (expires_at IS NULL OR expires_at > ?)`
 		args = []interface{}{ownerID, now}
 	}
@@ -1715,7 +1725,7 @@ func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy,
 
 	// column/direction come only from the allow-list above, never from raw
 	// caller input, so this interpolation cannot inject SQL.
-	query := `SELECT id, title, language, content_type, views, expires_at, burn_after, created_at
+	query := `SELECT id, title, language, content_type, views, expires_at, burn_after, created_at, owner_id
 		 FROM pastes ` + where + ` ORDER BY ` + column + ` ` + direction + `, id ASC LIMIT ? OFFSET ?`
 	rows, err := s.readDB.QueryContext(ctx, query, append(args, limit, offset)...)
 	if err != nil {
@@ -1726,10 +1736,12 @@ func (s *SQLiteDB) searchPastes(ownerID string, page, limit int, search, sortBy,
 	var items []model.PasteListItem
 	for rows.Next() {
 		var item model.PasteListItem
+		var pasteOwnerID string
 		var expiresAt sql.NullTime
-		if err := rows.Scan(&item.ID, &item.Title, &item.Language, &item.ContentType, &item.Views, &expiresAt, &item.BurnAfter, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Title, &item.Language, &item.ContentType, &item.Views, &expiresAt, &item.BurnAfter, &item.CreatedAt, &pasteOwnerID); err != nil {
 			return nil, 0, err
 		}
+		item.Owned = ownerID != "" && pasteOwnerID == ownerID
 		if expiresAt.Valid {
 			item.ExpiresAt = &expiresAt.Time
 		}

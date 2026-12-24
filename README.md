@@ -32,7 +32,7 @@ uses it as the default server; use `--server <url>` to target your own instance.
 - Link pastes — auto-detected when content is exactly one `http://`/`https://` URL and nothing else; visiting `/pastes/{id}` 302-redirects to the target (`/pastes/{id}/raw` returns the target URL as text instead)
 - Owner token — cryptographically random `own_...` value issued with a new owner and returned as `owner_token`, required to delete a paste, and viewable masked by default in `/server/preferences/tokens`
 - Manage all non-expired owner pastes from the Recent Pastes page, including unlisted pastes, with search, filtering, sorting, pagination, view, and delete confirmation
-- Raw paste view at `/pastes/{id}/raw` and `/{id}/raw`; compatibility clients use `/raw/{id}`
+- Raw paste view at `/pastes/{id}/raw` and `/{id}/raw`; compatibility clients use `/raw/{id}` with matching file suffixes for common text, source, JSON, image, and binary formats; active content is never executed
 - Download at `/dl/{id}`
 - Embedded view at `/emb/{id}` (iframe-embeddable)
 - QR code at `/qr/{id}`

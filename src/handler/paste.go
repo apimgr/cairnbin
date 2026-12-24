@@ -792,10 +792,85 @@ var activeContentTypes = map[string]bool{
 	"text/javascript":        true,
 }
 
-// GetRawPaste returns paste content with a MIME type detected from the content
-// bytes (PART 11: exact Content-Type + nosniff; active types forced to attachment).
+var inlineRawContentTypes = map[string]bool{
+	"text/plain": true, "text/markdown": true, "text/csv": true,
+	"application/json": true, "image/avif": true, "image/bmp": true,
+	"image/gif": true, "image/jpeg": true, "image/png": true,
+	"image/vnd.microsoft.icon": true,
+	"image/webp":               true,
+}
+
+func splitRawPasteID(value string) (string, string) {
+	dot := strings.LastIndexByte(value, '.')
+	if dot < 1 {
+		return value, ""
+	}
+	extension := strings.ToLower(value[dot:])
+	switch extension {
+	case ".bin", ".dat", ".md", ".markdown", ".txt", ".text",
+		".html", ".htm", ".php", ".js", ".mjs", ".cjs", ".css", ".scss", ".sass",
+		".json", ".xml", ".yaml", ".yml", ".toml", ".ini", ".conf", ".env", ".sql",
+		".py", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb",
+		".sh", ".bash", ".zsh", ".lua", ".r", ".swift", ".kt", ".dart", ".ex", ".exs",
+		".erl", ".hs", ".clj", ".scala", ".pl", ".diff", ".patch", ".svg",
+		".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico":
+		return value[:dot], extension
+	default:
+		return value, ""
+	}
+}
+
+func rawPasteExtensionType(paste *model.Paste, extension, detectedType string) (string, bool) {
+	switch extension {
+	case "":
+		return detectedType, true
+	case ".bin", ".dat":
+		if detectedType == "application/octet-stream" {
+			return detectedType, true
+		}
+	}
+	imageTypes := map[string]string{
+		".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+		".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/vnd.microsoft.icon",
+	}
+	if want, ok := imageTypes[extension]; ok && detectedType == want {
+		return want, true
+	}
+	if extension == ".svg" && detectedType == "image/svg+xml" {
+		return "text/plain; charset=utf-8", true
+	}
+	if (extension == ".js" || extension == ".mjs" || extension == ".cjs") &&
+		(detectedType == "application/javascript" || detectedType == "text/javascript") {
+		return "text/plain; charset=utf-8", true
+	}
+	if extension == ".php" && (detectedType == "application/x-httpd-php" || detectedType == "application/x-php") {
+		return "text/plain; charset=utf-8", true
+	}
+	textLanguages := map[string]string{
+		".md": "markdown", ".markdown": "markdown", ".txt": "text", ".text": "text",
+		".html": "html", ".htm": "html", ".php": "php", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
+		".css": "css", ".scss": "scss", ".sass": "sass", ".json": "json", ".xml": "xml", ".svg": "xml",
+		".yaml": "yaml", ".yml": "yaml", ".toml": "toml", ".ini": "ini", ".conf": "ini", ".env": "bash",
+		".sql": "sql", ".py": "python", ".go": "go", ".rs": "rust", ".java": "java", ".c": "c", ".h": "c",
+		".cpp": "cpp", ".hpp": "cpp", ".cs": "csharp", ".rb": "ruby", ".sh": "bash", ".bash": "bash", ".zsh": "bash",
+		".lua": "lua", ".r": "r", ".swift": "swift", ".kt": "kotlin", ".dart": "dart", ".ex": "elixir", ".exs": "elixir",
+		".erl": "erlang", ".hs": "haskell", ".clj": "clojure", ".scala": "scala", ".pl": "perl", ".diff": "diff", ".patch": "diff",
+	}
+	if _, ok := textLanguages[extension]; ok {
+		if extension == ".json" && detectedType == "application/json" {
+			return "application/json; charset=utf-8", true
+		}
+		if strings.HasPrefix(detectedType, "text/") {
+			return "text/plain; charset=utf-8", true
+		}
+	}
+	return "", false
+}
+
+// GetRawPaste returns paste content with a detected or extension-selected MIME
+// type (PART 11: exact Content-Type + nosniff; active content is never executed).
 func (h *PasteHandler) GetRawPaste(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id, extension := splitRawPasteID(chi.URLParam(r, "id"))
 	paste, err := h.loadLivePaste(w, r, id)
 	if paste == nil || err != nil {
 		return
@@ -803,16 +878,6 @@ func (h *PasteHandler) GetRawPaste(w http.ResponseWriter, r *http.Request) {
 	if h.ContentRestricted(r, id) {
 		sendAPIError(w, r, "NOT_FOUND", "paste not found")
 		return
-	}
-
-	if !httputil.IsHeadRequest(r) {
-		_, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
-		metric.PastesViewedTotal.Inc()
-
-		if verr == nil && burned {
-			h.InvalidatePasteCache(id)
-			metric.PastesDeletedTotal.Inc()
-		}
 	}
 
 	// Binary pastes are stored as base64 to survive the TEXT DB column; decode
@@ -844,16 +909,39 @@ func (h *PasteHandler) GetRawPaste(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		baseType = ""
 		served = "application/octet-stream"
-		w.Header().Set("Content-Disposition", "attachment")
 	} else {
 		served = mime.FormatMediaType(baseType, params)
 		if served == "" {
 			served = baseType
 		}
 	}
+	if extension != "" {
+		var matches bool
+		served, matches = rawPasteExtensionType(paste, extension, baseType)
+		if !matches {
+			sendAPIError(w, r, "NOT_FOUND", "paste not found")
+			return
+		}
+	}
+	if extension == "" && (strings.HasPrefix(baseType, "text/") || activeContentTypes[baseType] || baseType == "application/x-httpd-php" || baseType == "application/x-php") {
+		served = "text/plain; charset=utf-8"
+	}
 
-	// Active content types must be served as downloads to prevent browser execution.
-	if activeContentTypes[baseType] {
+	if !httputil.IsHeadRequest(r) {
+		_, burned, verr := h.db.IncrementViewsAndCheckBurn(id)
+		metric.PastesViewedTotal.Inc()
+		if verr == nil && burned {
+			h.InvalidatePasteCache(id)
+			metric.PastesDeletedTotal.Inc()
+		}
+	}
+
+	// Active stored media types remain downloads even when the response is plain text.
+	forceAttachment := activeContentTypes[baseType] || !inlineRawContentTypes[baseType]
+	if served == "text/plain; charset=utf-8" && !activeContentTypes[baseType] {
+		forceAttachment = false
+	}
+	if forceAttachment {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
 
@@ -897,7 +985,7 @@ var uploadContentTypes = map[string]string{
 	".ppt":  "application/vnd.ms-powerpoint",
 	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 	".odp":  "application/vnd.oasis.opendocument.presentation",
-	".csv":  "text/csv; charset=utf-8", ".json": "text/plain; charset=utf-8",
+	".csv":  "text/csv; charset=utf-8", ".json": "application/json; charset=utf-8",
 	".xml": "text/plain; charset=utf-8", ".yaml": "text/plain; charset=utf-8", ".yml": "text/plain; charset=utf-8",
 	".toml": "text/plain; charset=utf-8", ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
 	".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8",

@@ -26,6 +26,7 @@ func TestDetectUploadContentTypeUsesKnownFileExtensions(t *testing.T) {
 		{"docx archive", "report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", []byte("PK\x03\x04office document")},
 		{"image extension fallback", "photo.png", "image/png", []byte("image bytes")},
 		{"markdown remains text", "notes.md", "text/markdown; charset=utf-8", []byte("# Heading\n")},
+		{"json keeps its media type", "data.json", "application/json; charset=utf-8", []byte(`{"ok":true}`)},
 		{"unknown archive", "backup.zip", "application/zip", []byte("PK\x03\x04archive")},
 	}
 	for _, tt := range tests {

@@ -548,7 +548,7 @@ func quoteIdentifierForDriver(value, driver string) string {
 	case "mysql":
 		return "`" + strings.ReplaceAll(value, "`", "``") + "`"
 	case "sqlserver":
-		escaped := strings.ReplaceAll(value, "]", "]]" )
+		escaped := strings.ReplaceAll(value, "]", "]]")
 		return "[" + escaped + "]"
 	default:
 		return quoteIdentifier(value)
@@ -708,6 +708,28 @@ func (c *CachedDB) SearchPublicPastes(page, limit int, search, sortBy, order str
 	}
 	if err != nil && c.offlineReadAllowed() {
 		return c.cache.SearchPublicPastes(page, limit, search, sortBy, order, pasteType...)
+	}
+	return items, total, err
+}
+
+func (c *CachedDB) SearchRecentPastes(ownerID string, page, limit int, search, sortBy, order string, pasteType ...string) ([]model.PasteListItem, int, error) {
+	if ownerID == "" {
+		return c.SearchPublicPastes(page, limit, search, sortBy, order, pasteType...)
+	}
+	if c.offlineReadAllowed() {
+		return c.cache.SearchRecentPastes(ownerID, page, limit, search, sortBy, order, pasteType...)
+	}
+	if c.cacheTableFresh("pastes") && !c.hasInvalidated() {
+		if items, total, err := c.cache.SearchRecentPastes(ownerID, page, limit, search, sortBy, order, pasteType...); err == nil {
+			return items, total, nil
+		}
+	}
+	items, total, err := c.remote.SearchRecentPastes(ownerID, page, limit, search, sortBy, order, pasteType...)
+	if err != nil && isRemoteConnectionError(err) {
+		_ = c.SetDegraded(true)
+	}
+	if err != nil && c.offlineReadAllowed() {
+		return c.cache.SearchRecentPastes(ownerID, page, limit, search, sortBy, order, pasteType...)
 	}
 	return items, total, err
 }

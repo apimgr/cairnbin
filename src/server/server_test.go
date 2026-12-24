@@ -4004,6 +4004,43 @@ func TestHandleRecentOwnedPastesListsOnlyAuthenticatedOwnersPastes(t *testing.T)
 	}
 }
 
+func TestHandleRecentIncludesPublicAndAuthenticatedOwnersUnlistedPastes(t *testing.T) {
+	s, primary := ownerTokenTestServer(t)
+	templates, err := s.buildTemplates()
+	if err != nil {
+		t.Fatalf("build templates: %v", err)
+	}
+	s.templates = templates
+	for _, paste := range []*model.Paste{
+		{ID: "owner-unlisted", OwnerID: "owner-test", Title: "My unlisted paste", Content: "owner content", Language: "text", Visibility: model.VisibilityUnlisted},
+		{ID: "other-unlisted", OwnerID: "owner-other", Title: "Someone else's unlisted paste", Content: "private content", Language: "text", Visibility: model.VisibilityUnlisted},
+	} {
+		if err := s.db.CreatePaste(paste); err != nil {
+			t.Fatalf("seed paste %s: %v", paste.ID, err)
+		}
+	}
+	seedRecentPaste(t, s, "public-paste", "Public paste", "public content")
+
+	r := httptest.NewRequest(http.MethodGet, "/recent", nil)
+	r.AddCookie(&http.Cookie{Name: ownerCookieName, Value: primary})
+	r.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	s.handleRecent(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("recent page status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "My unlisted paste") || !strings.Contains(body, "/pastes/owner-unlisted/delete") {
+		t.Error("recent page omitted the owner's unlisted paste or its delete action")
+	}
+	if !strings.Contains(body, "Public paste") {
+		t.Error("recent page omitted a public paste")
+	}
+	if strings.Contains(body, "Someone else's unlisted paste") {
+		t.Error("recent page exposed another owner's unlisted paste")
+	}
+}
+
 func TestHandleRecentOwnedPastesSendsAnonymousVisitorToRestore(t *testing.T) {
 	s := newRecentTestServer(t)
 	r := httptest.NewRequest(http.MethodGet, "/pastes?scope=owned", nil)

@@ -69,6 +69,7 @@ type PasteListItem struct {
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	BurnAfter   int        `json:"burn_after"`
 	CreatedAt   time.Time  `json:"created_at"`
+	Owned       bool       `json:"-"`
 }
 
 // CreateResponse includes a plaintext owner token only when creation issued a new owner identity.

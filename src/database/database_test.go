@@ -487,6 +487,51 @@ func TestSearchPublicPastes(t *testing.T) {
 	})
 }
 
+func TestSearchRecentPastesIncludesOnlyAuthenticatedOwnersUnlistedPastes(t *testing.T) {
+	db := newTestDB(t)
+	lister, ok := db.(database.OwnerPasteLister)
+	if !ok {
+		t.Fatal("database does not implement owner paste listing")
+	}
+	for _, paste := range []*model.Paste{
+		{ID: "public001", OwnerID: "owner-one", Title: "Public", Content: "public", Visibility: model.VisibilityPublic},
+		{ID: "mine0001", OwnerID: "owner-one", Title: "Mine", Content: "mine", Visibility: model.VisibilityUnlisted},
+		{ID: "theirs01", OwnerID: "owner-two", Title: "Other", Content: "other", Visibility: model.VisibilityUnlisted},
+	} {
+		paste.Language = "text"
+		if err := db.CreatePaste(paste); err != nil {
+			t.Fatalf("CreatePaste %s: %v", paste.ID, err)
+		}
+	}
+	items, total, err := lister.SearchRecentPastes("owner-one", 1, 10, "", "date", "desc")
+	if err != nil {
+		t.Fatalf("SearchRecentPastes: %v", err)
+	}
+	if total != 2 || len(items) != 2 {
+		t.Fatalf("recent owner result total=%d items=%d, want 2", total, len(items))
+	}
+	got := map[string]bool{}
+	for _, item := range items {
+		got[item.ID] = item.Owned
+	}
+	if owned, exists := got["public001"]; !exists || !owned {
+		t.Errorf("owner's public paste missing or not marked owned: %v", got)
+	}
+	if owned, exists := got["mine0001"]; !exists || !owned {
+		t.Errorf("owner's unlisted paste missing or not marked owned: %v", got)
+	}
+	if _, exists := got["theirs01"]; exists {
+		t.Errorf("another owner's unlisted paste was exposed: %v", got)
+	}
+	items, total, err = lister.SearchRecentPastes("", 1, 10, "", "date", "desc")
+	if err != nil {
+		t.Fatalf("anonymous SearchRecentPastes: %v", err)
+	}
+	if total != 1 || len(items) != 1 || items[0].ID != "public001" || items[0].Owned {
+		t.Errorf("anonymous recent result = (%d, %#v), want only public001 and unowned", total, items)
+	}
+}
+
 // TestIncrementViews verifies the view counter increments correctly.
 func TestIncrementViews(t *testing.T) {
 	db := newTestDB(t)

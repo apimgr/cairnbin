@@ -5131,6 +5131,8 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ownerID = owner.OwnerID
+	} else if owner, err := s.ownerCredential(r); err == nil {
+		ownerID = owner.OwnerID
 	}
 
 	// Guest preferences (AI.md 23485: results-per-page, sort order): an
@@ -5198,6 +5200,8 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pastes, total, searchErr = lister.SearchOwnerPastes(ownerID, page, limit, search, sortBy, order, pasteType)
+	} else if lister, ok := s.db.(database.OwnerPasteLister); ok {
+		pastes, total, searchErr = lister.SearchRecentPastes(ownerID, page, limit, search, sortBy, order, pasteType)
 	} else {
 		pastes, total, searchErr = s.db.SearchPublicPastes(page, limit, search, sortBy, order, pasteType)
 	}

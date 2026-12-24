@@ -501,12 +501,9 @@ func TestGetRawPaste(t *testing.T) {
 	}
 }
 
-// TestGetRawPaste_ActiveContentForcesDownload verifies that a paste whose
-// content_type would render as active content in a browser is served with
-// Content-Disposition: attachment, even when the stored media type is
-// disguised with trailing whitespace or non-canonical casing (which the
-// allow-list check must not let bypass the download-forcing).
-func TestGetRawPaste_ActiveContentForcesDownload(t *testing.T) {
+// TestGetRawPasteActiveContentIsAttachmentWithPlainText verifies active
+// content is downloaded as literal text rather than executed by the browser.
+func TestGetRawPasteActiveContentIsAttachmentWithPlainText(t *testing.T) {
 	cases := []struct {
 		name        string
 		contentType string
@@ -521,7 +518,11 @@ func TestGetRawPaste_ActiveContentForcesDownload(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHandler(t)
 
-			body := `{"content":"PGh0bWw+PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0PjwvaHRtbD4=","content_type":"` + tc.contentType + `"}`
+			content := "<html><script>alert(1)</script></html>"
+			if !strings.HasPrefix(tc.contentType, "text/") {
+				content = "PGh0bWw+PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0PjwvaHRtbD4="
+			}
+			body := `{"content":"` + content + `","content_type":"` + tc.contentType + `"}`
 			m := createViaAPI(t, h, body)
 			data, ok := m["data"].(map[string]interface{})
 			if !ok {
@@ -534,10 +535,93 @@ func TestGetRawPaste_ActiveContentForcesDownload(t *testing.T) {
 			rr := httptest.NewRecorder()
 			h.GetRawPaste(rr, req)
 
+			if got := rr.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+				t.Errorf("Content-Type: got %q, want text/plain; charset=utf-8", got)
+			}
 			if cd := rr.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment") {
-				t.Errorf("Content-Disposition: got %q, want attachment (active content must not render inline)", cd)
+				t.Errorf("Content-Disposition: got %q, want attachment for active content", cd)
+			}
+			if !strings.Contains(rr.Body.String(), "<script>alert(1)</script>") {
+				t.Errorf("body did not preserve literal source: %q", rr.Body.String())
 			}
 		})
+	}
+}
+
+func TestGetRawPasteTypedExtensions(t *testing.T) {
+	cases := []struct {
+		name, contentType, extension, wantType, wantBody string
+		wantAttachment                                   bool
+	}{
+		{name: "text", contentType: "text/plain", extension: ".txt", wantType: "text/plain; charset=utf-8", wantBody: "raw text"},
+		{name: "markdown", contentType: "text/markdown", extension: ".md", wantType: "text/plain; charset=utf-8", wantBody: "# heading"},
+		{name: "html source", contentType: "text/html", extension: ".html", wantType: "text/plain; charset=utf-8", wantBody: "raw text", wantAttachment: true},
+		{name: "php source", contentType: "text/plain", extension: ".php", wantType: "text/plain; charset=utf-8", wantBody: "raw text"},
+		{name: "javascript source", contentType: "text/plain", extension: ".js", wantType: "text/plain; charset=utf-8", wantBody: "raw text"},
+		{name: "javascript MIME is rendered as source", contentType: "text/javascript", extension: ".js", wantType: "text/plain; charset=utf-8", wantBody: "raw text", wantAttachment: true},
+		{name: "css source", contentType: "text/css", extension: ".css", wantType: "text/plain; charset=utf-8", wantBody: "raw text"},
+		{name: "json", contentType: "application/json", extension: ".json", wantType: "application/json; charset=utf-8", wantBody: `{"ok":true}`},
+		{name: "png", contentType: "image/png", extension: ".png", wantType: "image/png", wantBody: "\x01\x02\x03\x04"},
+		{name: "jpeg", contentType: "image/jpeg", extension: ".jpg", wantType: "image/jpeg", wantBody: "\x01\x02\x03\x04"},
+		{name: "svg source", contentType: "image/svg+xml", extension: ".svg", wantType: "text/plain; charset=utf-8", wantBody: "<svg/>", wantAttachment: true},
+		{name: "generic binary", contentType: "application/octet-stream", extension: ".bin", wantType: "application/octet-stream", wantBody: "\x01\x02\x03\x04", wantAttachment: true},
+		{name: "generic binary without suffix", contentType: "application/octet-stream", wantType: "application/octet-stream", wantBody: "\x01\x02\x03\x04", wantAttachment: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h, _ := newTestHandler(t)
+			content := "raw text"
+			if test.name == "markdown" {
+				content = "# heading"
+			}
+			if test.name == "json" {
+				content = "eyJvayI6dHJ1ZX0="
+			}
+			if test.extension == ".svg" {
+				content = "PHN2Zy8+"
+			}
+			if test.contentType == "image/png" || test.contentType == "image/jpeg" || test.contentType == "application/octet-stream" {
+				content = "AQIDBA=="
+			}
+			created := createViaAPI(t, h, `{"content":"`+content+`","content_type":"`+test.contentType+`"}`)
+			id := created["data"].(map[string]interface{})["id"].(string)
+			request := httptest.NewRequest(http.MethodGet, "/raw/"+id+test.extension, nil)
+			request = withID(request, id+test.extension)
+			response := httptest.NewRecorder()
+			h.GetRawPaste(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("raw status = %d, want 200: %s", response.Code, response.Body.String())
+			}
+			if got := response.Header().Get("Content-Type"); got != test.wantType {
+				t.Errorf("Content-Type = %q, want %q", got, test.wantType)
+			}
+			if got := response.Body.String(); got != test.wantBody {
+				t.Errorf("body = %q, want %q", got, test.wantBody)
+			}
+			if got := strings.Contains(response.Header().Get("Content-Disposition"), "attachment"); got != test.wantAttachment {
+				t.Errorf("attachment = %t, want %t", got, test.wantAttachment)
+			}
+		})
+	}
+}
+
+func TestGetRawPasteRejectsMismatchedExtensionWithoutCountingAView(t *testing.T) {
+	h, db := newTestHandler(t)
+	created := createViaAPI(t, h, `{"content":"plain text","content_type":"text/plain"}`)
+	id := created["data"].(map[string]interface{})["id"].(string)
+	request := httptest.NewRequest(http.MethodGet, "/raw/"+id+".png", nil)
+	request = withID(request, id+".png")
+	response := httptest.NewRecorder()
+	h.GetRawPaste(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("mismatched suffix status = %d, want 404", response.Code)
+	}
+	paste, err := db.GetPasteByID(id)
+	if err != nil || paste == nil {
+		t.Fatalf("paste lookup = (%v, %v)", paste, err)
+	}
+	if paste.Views != 0 {
+		t.Errorf("mismatched suffix counted a view: %d", paste.Views)
 	}
 }
 

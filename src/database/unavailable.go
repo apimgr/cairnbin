@@ -105,7 +105,9 @@ func (u *unavailableDB) DeleteAuditMirrorBefore(cutoff time.Time) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	mirror, ok := db.(interface{ DeleteAuditMirrorBefore(time.Time) (int64, error) })
+	mirror, ok := db.(interface {
+		DeleteAuditMirrorBefore(time.Time) (int64, error)
+	})
 	if !ok {
 		return 0, fmt.Errorf("active database does not support audit mirror retention")
 	}
@@ -438,7 +440,9 @@ func (u *unavailableDB) DeleteExpiredPreviousAppSecrets(now time.Time) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	cleaner, ok := db.(interface{ DeleteExpiredPreviousAppSecrets(time.Time) (int64, error) })
+	cleaner, ok := db.(interface {
+		DeleteExpiredPreviousAppSecrets(time.Time) (int64, error)
+	})
 	if !ok {
 		return 0, fmt.Errorf("previous app secret cleanup is unsupported by the active database")
 	}
@@ -859,6 +863,18 @@ func (u *unavailableDB) SearchOwnerPastes(ownerID string, page, limit int, searc
 		return nil, 0, fmt.Errorf("active database does not support owner paste listing")
 	}
 	return store.SearchOwnerPastes(ownerID, page, limit, search, sortBy, order, pasteTypes...)
+}
+
+func (u *unavailableDB) SearchRecentPastes(ownerID string, page, limit int, search, sortBy, order string, pasteTypes ...string) ([]model.PasteListItem, int, error) {
+	db, err := u.use()
+	if err != nil {
+		return nil, 0, err
+	}
+	store, ok := db.(OwnerPasteLister)
+	if !ok {
+		return nil, 0, fmt.Errorf("active database does not support recent paste listing")
+	}
+	return store.SearchRecentPastes(ownerID, page, limit, search, sortBy, order, pasteTypes...)
 }
 
 func (u *unavailableDB) ExportAppSecrets() ([]AppSecretRecord, error) {
