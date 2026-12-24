@@ -738,7 +738,7 @@ docker:build:
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --label "org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/${CI_DEFAULT_BRANCH}/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -754,7 +754,7 @@ docker:build:
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --annotation "manifest:org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/${CI_DEFAULT_BRANCH}/docs}" \
         $TAGS \
         --push \
         .
@@ -814,7 +814,7 @@ docker:devel:
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --label "org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/${CI_DEFAULT_BRANCH}/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -830,7 +830,7 @@ docker:devel:
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --annotation "manifest:org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/${CI_DEFAULT_BRANCH}/docs}" \
         -t $CI_REGISTRY_IMAGE:devel \
         --push \
         .

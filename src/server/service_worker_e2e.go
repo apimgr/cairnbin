@@ -6,18 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sync"
 )
 
-var previousWorkerForE2E sync.Once
-
-func servePreviousWorkerForE2E(w http.ResponseWriter) bool {
-	if os.Getenv("CAIRNBIN_E2E_PREVIOUS_WORKER") != "1" {
-		return false
-	}
-	servePrevious := false
-	previousWorkerForE2E.Do(func() { servePrevious = true })
-	if !servePrevious {
+func servePreviousWorkerForE2E(w http.ResponseWriter, r *http.Request) bool {
+	if os.Getenv("CAIRNBIN_E2E_PREVIOUS_WORKER") != "1" || r.URL.Query().Get("fixture") != "previous" {
 		return false
 	}
 	w.Header().Set("Content-Type", "application/javascript")

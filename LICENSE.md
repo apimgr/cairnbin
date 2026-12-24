@@ -301,6 +301,119 @@ from the modules actually linked into the shipped binaries (`go list -deps`).
 | modernc.org/memory | v1.7.2 | BSD-3-Clause | 2017 The Memory Authors |
 | modernc.org/sqlite | v1.29.1 | BSD-3-Clause | 2017 The Sqlite Authors |
 
+### Vendored Browser Assets
+
+The GraphiQL rows below include every non-development package in
+`deps/docs-vendor/package-lock.json`; each package's complete license notice is
+retained with the generated vendor bundle or in the package's upstream license.
+
+| Library | Version | License | Copyright |
+|---------|---------|---------|-----------|
+| @floating-ui/core | 1.8.0 | MIT | See upstream license notice |
+| @floating-ui/dom | 1.8.0 | MIT | See upstream license notice |
+| @floating-ui/react | 0.26.28 | MIT | See upstream license notice |
+| @floating-ui/react-dom | 2.1.9 | MIT | See upstream license notice |
+| @floating-ui/utils | 0.2.12 | MIT | See upstream license notice |
+| @graphiql/plugin-collections | 1.0.2 | MIT | See upstream license notice |
+| @graphiql/plugin-doc-explorer | 1.0.2 | MIT | See upstream license notice |
+| @graphiql/plugin-history | 1.0.2 | MIT | See upstream license notice |
+| @graphiql/plugin-query-builder | 1.0.2 | MIT | See upstream license notice |
+| @graphiql/react | 1.1.0 | MIT | See upstream license notice |
+| @graphiql/toolkit | 1.0.1 | MIT | See upstream license notice |
+| @headlessui/react | 2.2.10 | MIT | See upstream license notice |
+| @internationalized/date | 3.12.4 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @internationalized/number | 3.6.10 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @internationalized/string | 3.2.10 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0 | See upstream license notice |
+| @n1ru4l/push-pull-async-iterable-iterator | 3.2.0 | MIT | See upstream license notice |
+| @radix-ui/react-arrow | 1.1.20 | MIT | See upstream license notice |
+| @radix-ui/react-collection | 1.2.3 | MIT | See upstream license notice |
+| @radix-ui/react-compose-refs | 1.1.7 | MIT | See upstream license notice |
+| @radix-ui/react-context | 1.3.2 | MIT | See upstream license notice |
+| @radix-ui/react-dialog | 1.3.4 | MIT | See upstream license notice |
+| @radix-ui/react-direction | 1.2.2 | MIT | See upstream license notice |
+| @radix-ui/react-dismissable-layer | 1.2.4 | MIT | See upstream license notice |
+| @radix-ui/react-dropdown-menu | 2.2.4 | MIT | See upstream license notice |
+| @radix-ui/react-focus-guards | 1.1.2 | MIT | See upstream license notice |
+| @radix-ui/react-focus-scope | 1.3.4 | MIT | See upstream license notice |
+| @radix-ui/react-id | 1.1.6 | MIT | See upstream license notice |
+| @radix-ui/react-menu | 2.2.4 | MIT | See upstream license notice |
+| @radix-ui/react-popper | 1.4.3 | MIT | See upstream license notice |
+| @radix-ui/react-portal | 1.2.3 | MIT | See upstream license notice |
+| @radix-ui/react-presence | 1.1.13 | MIT | See upstream license notice |
+| @radix-ui/react-primitive | 2.2.3 | MIT | See upstream license notice |
+| @radix-ui/react-roving-focus | 1.2.4 | MIT | See upstream license notice |
+| @radix-ui/react-slot | 1.5.3 | MIT | See upstream license notice |
+| @radix-ui/react-tooltip | 1.4.4 | MIT | See upstream license notice |
+| @radix-ui/react-use-callback-ref | 1.1.7 | MIT | See upstream license notice |
+| @radix-ui/react-use-controllable-state | 1.3.3 | MIT | See upstream license notice |
+| @radix-ui/react-use-effect-event | 0.0.7 | MIT | See upstream license notice |
+| @radix-ui/react-use-is-hydrated | 0.1.5 | MIT | See upstream license notice |
+| @radix-ui/react-use-layout-effect | 1.1.6 | MIT | See upstream license notice |
+| @radix-ui/react-use-size | 1.1.7 | MIT | See upstream license notice |
+| @radix-ui/react-visually-hidden | 1.2.16 | MIT | See upstream license notice |
+| @radix-ui/utils | 0.0.5 | MIT | See upstream license notice |
+| @react-aria/focus | 3.22.1 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @react-aria/interactions | 3.28.1 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @react-types/shared | 3.37.1 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @swc/helpers | 0.5.24 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| @tanstack/react-virtual | 3.14.34 | MIT | See upstream license notice |
+| @tanstack/virtual-core | 3.20.0 | MIT | See upstream license notice |
+| @types/trusted-types | 2.0.7 | MIT | See upstream license notice |
+| argparse | 3.0.4 | PSF-2.0 | See upstream license notice |
+| aria-hidden | 1.2.6 | MIT | See upstream license notice |
+| balanced-match | 4.0.4 | MIT | See upstream license notice |
+| brace-expansion | 5.1.4 | MIT | See upstream license notice |
+| clsx | 2.1.1 | MIT | See upstream license notice |
+| debounce-promise | 3.1.2 | MIT | See upstream license notice |
+| detect-node-es | 1.1.0 | MIT | See upstream license notice |
+| dompurify | 3.5.0 | (MPL-2.0 OR Apache-2.0) | See upstream license notice |
+| entities | 8.1.0 | BSD-2-Clause | See upstream license notice |
+| framer-motion | 14.14.0 | MIT | See upstream license notice |
+| get-nonce | 1.0.1 | MIT | See upstream license notice |
+| get-value | 4.1.0 | MIT | See upstream license notice |
+| graphiql | 6.1.0 | MIT | 2021 GraphQL Contributors |
+| graphql | 16.11.0 | MIT | GraphQL Contributors |
+| graphql-language-service | 6.0.1 | MIT | See upstream license notice |
+| is-plain-object | 2.0.4 | MIT | See upstream license notice |
+| is-primitive | 3.0.1 | MIT | See upstream license notice |
+| isobject | 3.0.1 | MIT | See upstream license notice |
+| js-tokens | 4.0.0 | MIT | See upstream license notice |
+| jsonc-parser | 3.3.1 | MIT | See upstream license notice |
+| linkify-it | 6.1.0 | MIT | See upstream license notice |
+| loose-envify | 1.4.0 | MIT | See upstream license notice |
+| markdown-it | 15.0.3 | MIT | See upstream license notice |
+| marked | 14.0.0 | MIT | See upstream license notice |
+| mdurl | 2.1.0 | MIT | See upstream license notice |
+| meros | 1.3.2 | MIT | See upstream license notice |
+| minimatch | 11.0.13 | BlueOak-1.0.0 | See upstream license notice |
+| monaco-editor | 0.57.0 | MIT | 2016-present Microsoft Corporation |
+| monaco-graphql | 2.0.1 | MIT | 2021 GraphQL Contributors |
+| motion-dom | 14.14.0 | MIT | See upstream license notice |
+| motion-utils | 14.7.0 | MIT | See upstream license notice |
+| prettier | 3.10.2 | MIT | See upstream license notice |
+| punycode.js | 2.3.1 | MIT | See upstream license notice |
+| react | 18.3.1 | MIT | Facebook, Inc. and its affiliates |
+| react-aria | 3.54.0 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| react-compiler-runtime | 1.0.0 | MIT | See upstream license notice |
+| react-dom | 18.3.1 | MIT | Facebook, Inc. and its affiliates |
+| react-remove-scroll | 2.7.2 | MIT | See upstream license notice |
+| react-remove-scroll-bar | 2.3.9 | MIT | See upstream license notice |
+| react-stately | 3.52.0 | Apache-2.0 | See upstream LICENSE and NOTICE |
+| react-style-singleton | 2.2.3 | MIT | See upstream license notice |
+| scheduler | 0.23.2 | MIT | See upstream license notice |
+| set-value | 4.1.0 | MIT | See upstream license notice |
+| tabbable | 6.5.3 | MIT | See upstream license notice |
+| tslib | 2.9.1 | 0BSD | See upstream license notice |
+| uc.micro | 3.0.0 | MIT | See upstream license notice |
+| use-callback-ref | 1.3.3 | MIT | See upstream license notice |
+| use-sidecar | 1.1.3 | MIT | See upstream license notice |
+| use-sync-external-store | 1.7.0 | MIT | See upstream license notice |
+| vscode-languageserver-types | 3.18.6 | MIT | See upstream license notice |
+| zod | 4.6.7 | MIT | See upstream license notice |
+| zustand | 5.1.0 | MIT | See upstream license notice |
+| Swagger UI (`swagger-ui-dist`) | 5.36.0 | Apache-2.0 | 2020-2021 SmartBear Software Inc. |
+
 Full license texts available at: https://spdx.org/licenses/
 
 ### BSD-3-Clause Notice

@@ -33,7 +33,7 @@ DOCKER_VERSION="${VERSION:-$(sed -n 's/[[:space:]]//gp' "${DOCKER_PROJECT_DIR}/r
 DOCKER_BUILD_EPOCH="$(date -u +%s)"
 DOCKER_OFFICIAL_SITE="${OFFICIAL_SITE:-}"
 if [[ -f "${DOCKER_PROJECT_DIR}/site.txt" ]]; then
-  DOCKER_OFFICIAL_SITE="$(cat "${DOCKER_PROJECT_DIR}/site.txt")"
+  DOCKER_OFFICIAL_SITE="$(<"${DOCKER_PROJECT_DIR}/site.txt")"
 fi
 if [[ -z "${DOCKER_VERSION}" ]]; then
   DOCKER_VERSION="${DOCKER_COMMIT_ID}"
@@ -203,25 +203,38 @@ docker exec "${DOCKER_HTTP_CLIENT_NAME}" apk add --no-cache curl >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
 docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
-  'mkdir -p /data/cairnbin/security/geoip && cp /test-fixtures/*.mmdb /data/cairnbin/security/geoip/ && chown -R 899:899 /data/cairnbin/security/geoip && chmod 600 /data/cairnbin/security/geoip/*.mmdb'
+  'mkdir -p /data/cairnbin/security/geoip &&
+   cp /test-fixtures/*.mmdb /data/cairnbin/security/geoip/ &&
+   chown -R 899:899 /data/cairnbin/security/geoip &&
+   chmod 600 /data/cairnbin/security/geoip/*.mmdb'
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
 docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --help >/dev/null
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c 'cp /build/cairnbin /tmp/renamed-server && chmod 700 /tmp/renamed-server && /tmp/renamed-server --help' >"${DOCKER_RUN_DIR}/renamed-server-help.txt"
+docker exec "${DOCKER_CONTAINER_NAME}" sh -c '
+  cp /build/cairnbin /tmp/renamed-server &&
+  chmod 700 /tmp/renamed-server &&
+  /tmp/renamed-server --help
+' >"${DOCKER_RUN_DIR}/renamed-server-help.txt"
 if grep -F -- 'renamed-server' "${DOCKER_RUN_DIR}/renamed-server-help.txt" >/dev/null; then
   __pass "Server binary rename is reflected in --help"
 else
   __fail "Server --help did not show the renamed executable"
 fi
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c 'cp /build/cairnbin-cli /tmp/renamed-cli && chmod 700 /tmp/renamed-cli && /tmp/renamed-cli --help' >"${DOCKER_RUN_DIR}/renamed-cli-help.txt"
+docker exec "${DOCKER_CONTAINER_NAME}" sh -c '
+  cp /build/cairnbin-cli /tmp/renamed-cli &&
+  chmod 700 /tmp/renamed-cli &&
+  /tmp/renamed-cli --help
+' >"${DOCKER_RUN_DIR}/renamed-cli-help.txt"
 if grep -F -- 'renamed-cli' "${DOCKER_RUN_DIR}/renamed-cli-help.txt" >/dev/null; then
   __pass "CLI binary rename is reflected in --help"
 else
   __fail "CLI --help did not show the renamed executable"
 fi
 docker exec --detach "${DOCKER_CONTAINER_NAME}" sh -c \
-  "/build/${DOCKER_PROJECT_NAME} --debug --address 0.0.0.0 --port 80 --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME} >/tmp/${DOCKER_PROJECT_NAME}-test.log 2>&1"
+  "/build/${DOCKER_PROJECT_NAME} --debug --address 0.0.0.0 --port 80 \
+   --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME} \
+   >/tmp/${DOCKER_PROJECT_NAME}-test.log 2>&1"
 
 # Wait for server to become ready (up to 30 s)
 __info "Waiting for server to start..."
@@ -688,11 +701,11 @@ server:
     enabled: false
   i2p:
     enabled: false
-  notifications:
-    email:
-      enabled: false
-      smtp:
-        host: localhost
+notify:
+  email:
+    smtp_host: localhost
+    smtp_port: 25
+    smtp_tls: none
 EOF
 chmod 600 "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml"
 

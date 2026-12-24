@@ -292,7 +292,7 @@ func TestDebugProcessArgumentsAreSanitized(t *testing.T) {
 
 	cmdline := httptest.NewRecorder()
 	handleDebugCmdline(cmdline, httptest.NewRequest(http.MethodGet, "/debug/pprof/cmdline", nil))
-	if strings.Contains(cmdline.Body.String(), "must-not-leak") || !strings.Contains(cmdline.Body.String(), "cairnbin") {
+	if cmdline.Body.String() != "cairnbin" {
 		t.Fatalf("sanitized pprof cmdline = %q", cmdline.Body.String())
 	}
 
@@ -302,9 +302,11 @@ func TestDebugProcessArgumentsAreSanitized(t *testing.T) {
 	if err := json.Unmarshal(vars.Body.Bytes(), &values); err != nil {
 		t.Fatalf("debug vars is not JSON: %v", err)
 	}
-	cmdlineValue, ok := values["cmdline"].([]any)
-	if !ok || len(cmdlineValue) != 1 || cmdlineValue[0] != "cairnbin" {
-		t.Fatalf("sanitized expvar cmdline = %#v", values["cmdline"])
+	if _, ok := values["cmdline"]; ok {
+		t.Fatalf("expvar cmdline entry must be omitted, got %#v", values["cmdline"])
+	}
+	if strings.Contains(vars.Body.String(), "must-not-leak") {
+		t.Fatalf("process argument leaked through expvar: %s", vars.Body.String())
 	}
 }
 

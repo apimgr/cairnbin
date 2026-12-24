@@ -51,7 +51,7 @@ func (s *SQLiteDB) CheckConnection(parent context.Context) error {
 	if err := s.checkDatabaseIntegrity(ctx); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE pastes SET id = id WHERE 0"); err != nil {
+	if _, err := s.db.ExecContext(ctx, "UPDATE pastes SET id = id WHERE 1 = 0"); err != nil {
 		return fmt.Errorf("write probe: %w", err)
 	}
 	return nil

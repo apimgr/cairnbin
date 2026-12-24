@@ -180,10 +180,11 @@ ul.stack {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: 0;
   opacity: 0;
 }
 
-body:has(.nav-checkbox:focus-visible) .nav-toggle {
+.nav-checkbox:focus-visible ~ .site-header .nav-toggle {
   box-shadow: var(--focus-ring-offset);
 }
 
@@ -211,7 +212,7 @@ body:has(.nav-checkbox:focus-visible) .nav-toggle {
   position: fixed;
   inset-block: 0;
   inset-inline-end: 0;
-  width: min(280px, 85vw);
+  width: min(var(--drawer-width), 85vw);
   height: 100dvh;
   max-width: 100%;
   overflow-y: auto;
@@ -219,13 +220,17 @@ body:has(.nav-checkbox:focus-visible) .nav-toggle {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-6) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom));
-  background: var(--color-bg-secondary);
+  background: var(--color-bg);
   border-inline-start: 1px solid var(--color-border);
   box-shadow: var(--shadow-lg);
-  opacity: 0;
-  transition: opacity var(--transition-fast), visibility var(--transition-fast);
+  clip-path: inset(0 0 0 100%);
+  transition: clip-path var(--duration-drawer) ease, visibility 0s linear var(--duration-drawer);
   visibility: hidden;
   z-index: var(--z-drawer);
+}
+
+[dir="rtl"] .nav-panel {
+  clip-path: inset(0 100% 0 0);
 }
 
 .nav-close {
@@ -259,18 +264,14 @@ body:has(.nav-checkbox:checked) {
   overflow: hidden;
 }
 
-body:has(.nav-checkbox:checked) .nav-panel {
-  opacity: 1;
+.nav-checkbox:checked ~ .nav-panel {
+  clip-path: inset(0);
   visibility: visible;
+  transition: clip-path var(--duration-drawer) ease;
 }
 
-body:has(.nav-checkbox:checked) .nav-overlay {
+.nav-checkbox:checked ~ .nav-overlay {
   display: block;
-}
-
-body:has(.nav-checkbox:checked) .nav-panel,
-body:has(.nav-checkbox:checked) .nav-overlay {
-  visibility: visible;
 }
 
 /* Zone 3 + 4: profile/preferences + theme toggle, always header-right */
@@ -971,6 +972,24 @@ textarea:user-invalid {
   margin-inline: var(--space-0);
   overflow-x: auto;
   color: var(--color-text);
+  white-space: pre;
+}
+
+.code-block .code-content {
+  width: max-content;
+  min-width: 100%;
+  white-space: pre;
+}
+
+.code-block code {
+  display: block;
+  padding: var(--space-0);
+  background: none;
+  border-radius: var(--radius-none);
+  font-size: inherit;
+  line-height: inherit;
+  word-break: normal;
+  white-space: pre;
 }
 
 .code-content {

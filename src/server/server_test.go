@@ -5493,6 +5493,21 @@ func TestHandleWebCreate(t *testing.T) {
 		}
 	})
 
+	t.Run("link_with_existing_owner_redirects_to_view", func(t *testing.T) {
+		body := strings.NewReader("content=https%3A%2F%2Fexample.invalid%2Ftarget&owner_token=existing-token")
+		r := httptest.NewRequest(http.MethodPost, "/pastes", body)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		s.handleWebCreate(w, r)
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want 303; body: %q", w.Code, w.Body.String())
+		}
+		if location := w.Header().Get("Location"); !strings.HasPrefix(location, "/view/") {
+			t.Errorf("existing-owner link redirect = %q, want /view/{id}", location)
+		}
+	})
+
 	t.Run("urlencoded_empty_content_renders_error", func(t *testing.T) {
 		body := strings.NewReader("content=&title=Test")
 		r := httptest.NewRequest(http.MethodPost, "/create", body)

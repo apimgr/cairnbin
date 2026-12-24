@@ -525,16 +525,15 @@ func TestServeUI_BodyContainsTitle(t *testing.T) {
 }
 
 // TestServeUI_BodyContainsSpecURL verifies that the rendered UI embeds the
-// canonical current-version alias for the spec URL (base + "/api/swagger").
+// same-origin canonical current-version alias for the spec URL.
 func TestServeUI_BodyContainsSpecURL(t *testing.T) {
-	const base = "https://paste.example.com"
-	h := swagger.New("API", "1.0.0", base, "")
+	h := swagger.New("API", "1.0.0", "https://paste.example.com", "")
 	req := httptest.NewRequest(http.MethodGet, "/server/swagger", nil)
 	rec := httptest.NewRecorder()
 	h.ServeUI(rec, req)
 
 	body, _ := io.ReadAll(rec.Body)
-	want := base + "/api/swagger"
+	want := `data-spec-url="/api/swagger?lang=en"`
 	if !strings.Contains(string(body), want) {
 		t.Errorf("HTML body does not contain spec URL %q", want)
 	}
@@ -544,13 +543,14 @@ func TestServeUI_PathPrefixUsesTrustedBaseURLResolver(t *testing.T) {
 	const base = "https://paste.example.com/mount"
 	h := swagger.New("API", "1.0.0", "/mount", "")
 	h.SetBaseURLResolver(func(_ *http.Request) string { return base })
+	h.SetAssetPrefixResolver(func(_ *http.Request) string { return "/mount" })
 	req := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
 	rec := httptest.NewRecorder()
 	h.ServeUI(rec, req)
 
-	want := `data-spec-url="` + base + `/api/swagger?lang=en"`
+	want := `data-spec-url="/mount/api/swagger?lang=en"`
 	if !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("Swagger UI spec URL omitted the trusted host or path prefix; want %q", want)
+		t.Errorf("Swagger UI spec URL omitted the path prefix or used a cross-origin URL; want %q", want)
 	}
 }
 

@@ -297,6 +297,12 @@ func TestHighlightedContentRendersLineNumbersInSeparateCell(t *testing.T) {
 	if got := strings.Join(strings.Fields(numberText), ","); got != "1,2,3" {
 		t.Errorf("line-number gutter = %q, want 1,2,3", got)
 	}
+	if strings.Contains(markup, "width:100%") {
+		t.Errorf("line-numbered output retains Chroma's wrapping source-cell width: %s", markup)
+	}
+	if !strings.Contains(markup, `<div class="code-content" style=`) {
+		t.Errorf("line-numbered output has no code-content hook for intrinsic source width: %s", markup)
+	}
 	if withoutNumbers := string(handler.HighlightedContent(paste, false)); strings.Contains(withoutNumbers, "<table") {
 		t.Errorf("line-number-free output unexpectedly includes a gutter table: %s", withoutNumbers)
 	}

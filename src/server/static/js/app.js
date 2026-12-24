@@ -728,9 +728,15 @@ document.addEventListener('submit', function (event) {
     if (message) message.textContent = form.getAttribute('data-confirm');
     if (!form.id) form.id = `confirm-form-${++confirmFormSequence}`;
     confirmButton.setAttribute('form', form.id);
+    function confirmAndClose(event) {
+        event.preventDefault();
+        dlg.close('confirm');
+    }
+    confirmButton.addEventListener('click', confirmAndClose, {once: true});
     dlg.returnValue = '';
     dlg.addEventListener('close', function onClose() {
         dlg.removeEventListener('close', onClose);
+        confirmButton.removeEventListener('click', confirmAndClose);
         if (dlg.returnValue === 'confirm') {
             form.dataset.confirmed = 'true';
             form.requestSubmit(confirmButton);

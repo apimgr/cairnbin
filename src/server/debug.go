@@ -84,19 +84,14 @@ func (s *Server) registerDebugRoutes(r chi.Router) {
 func handleDebugCmdline(w http.ResponseWriter, _ *http.Request) {
 	name := filepath.Base(os.Args[0])
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte(name + "\x00"))
+	_, _ = w.Write([]byte(name))
 }
 
-// handleDebugVars preserves expvar values while replacing its command-line
-// variable with the executable name so arguments cannot reveal credentials.
+// handleDebugVars serves published expvar values except process arguments.
 func handleDebugVars(w http.ResponseWriter, r *http.Request) {
 	values := make(map[string]json.RawMessage)
 	expvar.Do(func(kv expvar.KeyValue) {
 		if kv.Key == "cmdline" {
-			name, err := json.Marshal([]string{filepath.Base(os.Args[0])})
-			if err == nil {
-				values[kv.Key] = name
-			}
 			return
 		}
 		if json.Valid([]byte(kv.Value.String())) {

@@ -87,6 +87,15 @@ func TestCodeBlockContainsHorizontalOverflow(t *testing.T) {
 			t.Errorf(".code-block must declare %s", declaration.property)
 		}
 	}
+	if !regexp.MustCompile(`(?s)\.code-block\s+pre\s*\{[^}]*white-space\s*:\s*pre\s*;`).Match(raw) {
+		t.Error(".code-block pre must preserve source-line boundaries with white-space: pre")
+	}
+	if !regexp.MustCompile(`(?s)\.code-block\s+\.code-content\s*\{[^}]*width\s*:\s*max-content\s*;[^}]*min-width\s*:\s*100%\s*;`).Match(raw) {
+		t.Error("Chroma markup must retain its intrinsic width inside the scrollable code block")
+	}
+	if !regexp.MustCompile(`(?s)\.code-block\s+code\s*\{[^}]*padding\s*:\s*var\(--space-0\)\s*;[^}]*font-size\s*:\s*inherit\s*;[^}]*line-height\s*:\s*inherit\s*;[^}]*white-space\s*:\s*pre\s*;`).Match(raw) {
+		t.Error("highlighted code must reset inline-code padding and inherit the gutter line height")
+	}
 }
 
 func TestSubmitBusyStateUsesCSSCustomProperty(t *testing.T) {
@@ -425,7 +434,7 @@ func cssDescendantElement(selector string) string {
 }
 
 func cssOwnElementSelector(selector, element string) bool {
-	allowed := element == "dt" || element == "dd" || element == "th" || element == "td" || element == "pre" || element == "input" || element == "label" || ((element == "p" || element == "a") && strings.TrimSpace(selector) == ".site-footer "+element)
+	allowed := element == "dt" || element == "dd" || element == "th" || element == "td" || element == "pre" || element == "code" || element == "input" || element == "label" || ((element == "p" || element == "a") && strings.TrimSpace(selector) == ".site-footer "+element)
 	if !allowed {
 		return false
 	}

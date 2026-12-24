@@ -159,11 +159,11 @@ server:
     expose: true
   i2p:
     expose: true
-  notifications:
-    email:
-      enabled: false
-      smtp:
-        host: localhost
+notify:
+  email:
+    smtp_host: localhost
+    smtp_port: 25
+    smtp_tls: none
 SERVER_CONFIG_EOF
 chmod 0600 "$CONF_ROOT/server.yml"
 

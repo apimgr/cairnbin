@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -39,6 +41,13 @@ func (s *Server) csrfOutOfScope(w http.ResponseWriter, r *http.Request) bool {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				s.rejectOversizedRequestBody(w, r)
+				return true
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			defer func() { r.Body = io.NopCloser(bytes.NewReader(body)) }()
 			if r.ParseMultipartForm(32<<10) != nil || r.MultipartForm == nil {
 				return false
 			}
@@ -48,6 +57,13 @@ func (s *Server) csrfOutOfScope(w http.ResponseWriter, r *http.Request) bool {
 			return r.Form.Has("sprunge") || r.Form.Has("f:1")
 		}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				s.rejectOversizedRequestBody(w, r)
+				return true
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			defer func() { r.Body = io.NopCloser(bytes.NewReader(body)) }()
 			if r.ParseForm() != nil {
 				return false
 			}

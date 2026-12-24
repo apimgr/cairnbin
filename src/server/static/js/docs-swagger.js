@@ -8,6 +8,7 @@
 
     window.SwaggerUIBundle({
         url: root.dataset.specUrl,
+        validatorUrl: null,
         dom_id: '#app',
         deepLinking: true,
         presets: [window.SwaggerUIBundle.presets.apis, window.SwaggerUIStandalonePreset],

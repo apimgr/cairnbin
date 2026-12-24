@@ -5058,11 +5058,11 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resourcePath := strings.TrimRight(s.assetPrefix(r), "/") + "/pastes/" + url.PathEscape(resp.ID)
+	if resp.IsLink {
+		resourcePath = strings.TrimRight(s.assetPrefix(r), "/") + "/view/" + url.PathEscape(resp.ID)
+	}
 	if resp.OwnerToken != "" {
 		s.setOwnerCookie(w, r, resp.OwnerToken)
-		if resp.IsLink {
-			resourcePath = strings.TrimRight(s.assetPrefix(r), "/") + "/view/" + url.PathEscape(resp.ID)
-		}
 		if err := s.setTokenViewCookieAt(w, r, "primary", resourcePath); err != nil {
 			s.tokenActionError(w, r, http.StatusInternalServerError, "token presentation unavailable")
 			return
@@ -7052,7 +7052,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
-	if servePreviousWorkerForE2E(w) {
+	if servePreviousWorkerForE2E(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/javascript")

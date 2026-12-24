@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bytes"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,6 +120,45 @@ func TestCSRFMiddlewareRootCompatibilityUsesActualDispatcherHosts(t *testing.T) 
 				t.Fatalf("handler reached = %v, want %v (status %d)", called, tc.wantOK, rec.Code)
 			}
 		})
+	}
+}
+
+func TestCSRFMiddlewarePreservesMultipartCompatibilityBodyForInFlightGuard(t *testing.T) {
+	s := newCSRFServer()
+	calls := 0
+	handler := s.csrfMiddleware(s.inFlightGuardMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read forwarded multipart body: %v", err)
+		}
+		_, _ = w.Write(body)
+	})))
+	for _, tc := range []struct {
+		field, content string
+	}{
+		{field: "sprunge", content: "first multipart payload"},
+		{field: "f:1", content: "second multipart payload"},
+	} {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		if err := writer.WriteField(tc.field, tc.content); err != nil {
+			t.Fatalf("write %s field: %v", tc.field, err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("close %s form: %v", tc.field, err)
+		}
+		want := append([]byte(nil), body.Bytes()...)
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/", &body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), want) {
+			t.Fatalf("%s response = (%d, %d bytes), want original multipart body (%d bytes)", tc.field, rec.Code, rec.Body.Len(), len(want))
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("compatibility requests reached the handler %d times, want 2 distinct payloads", calls)
 	}
 }
 

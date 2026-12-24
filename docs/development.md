@@ -92,10 +92,22 @@ make test
 
 # Full application and systemd integration tests in an Incus container
 ./tests/incus.sh
+
+# Live integration against one disposable remote database
+export CAIRNBIN_TEST_DB_DRIVER=postgres
+export CAIRNBIN_TEST_DB_URL  # Set to the disposable database's connection URL.
+export CAIRNBIN_TEST_DB_NETWORK=cairnbin-db-tests
+./tests/database_test.sh
 ```
 
 Go build and test commands run inside the project Docker toolchain image;
 use the Makefile targets instead of running `go` directly on the local machine.
+The live database test also runs in that toolchain image. It requires an
+already-running disposable database reachable from Docker, and exercises the
+legacy schema upgrade, integrity/schema probe, paste CRUD, and a second startup.
+Run it separately for `libsql`, `postgres`, `mysql`, and `mssql`; set
+`CAIRNBIN_TEST_DB_TOKEN` for an authenticated libSQL server. Never point this
+test at production data because it creates and migrates database tables.
 
 ## OpenAPI and GraphQL snapshots
 

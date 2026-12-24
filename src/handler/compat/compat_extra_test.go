@@ -551,6 +551,48 @@ func TestRootUpload_EmptyDocumentedFieldUsesItsProtocolError(t *testing.T) {
 	}
 }
 
+func TestRootUpload_MultipartCompatibilityFieldsUseDistinctIDs(t *testing.T) {
+	h, _ := newCompatHandler(t)
+	ids := make(map[string]string, 2)
+	for _, tc := range []struct {
+		name, field, content string
+	}{
+		{name: "sprunge", field: "sprunge", content: "multipart sprunge body"},
+		{name: "ixio", field: "f:1", content: "multipart ixio body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			if err := writer.WriteField(tc.field, tc.content); err != nil {
+				t.Fatalf("write %s field: %v", tc.name, err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatalf("close %s form: %v", tc.name, err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", &body)
+			req.Host = "compat.example"
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			rr := httptest.NewRecorder()
+			h.RootUpload(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("%s multipart response = (%d, %q), want 200", tc.name, rr.Code, rr.Body.String())
+			}
+			id := strings.TrimPrefix(strings.TrimSpace(rr.Body.String()), "http://compat.example/raw/")
+			if id == rr.Body.String() || id == "" {
+				t.Fatalf("%s multipart response = %q, want raw URL", tc.name, rr.Body.String())
+			}
+			if previous, exists := ids[id]; exists {
+				t.Fatalf("%s reused multipart paste ID %q from %s", tc.name, id, previous)
+			}
+			ids[id] = tc.name
+			paste, err := h.db.GetPasteByID(id)
+			if err != nil || paste == nil || paste.Content != tc.content {
+				t.Fatalf("%s multipart paste = (%+v, %v), want content %q", tc.name, paste, err, tc.content)
+			}
+		})
+	}
+}
+
 // ─── termbinHTTPRespond (tb./termbin. subdomain HTTP alias) ───────────────────
 
 func TestTermbinHTTPRespond_Success(t *testing.T) {

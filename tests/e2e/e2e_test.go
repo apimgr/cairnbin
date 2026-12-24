@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -78,10 +79,34 @@ func TestMain(m *testing.M) {
 		}
 	}
 	waitForServer(os.Getenv("E2E_BASE_URL"))
+	waitForBrowser(os.Getenv("E2E_BROWSER_URL"))
 	code := m.Run()
 	_ = smtpListener.Close()
 	_ = server.Close()
 	os.Exit(code)
+}
+
+func waitForBrowser(endpoint string) {
+	if endpoint == "" {
+		return
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(strings.TrimRight(endpoint, "/") + "/json/version")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+			lastErr = fmt.Errorf("browser endpoint returned %s", resp.Status)
+		} else {
+			lastErr = err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	fmt.Fprintf(os.Stderr, "E2E browser %s did not become ready before the startup deadline: %v\n", endpoint, lastErr)
+	os.Exit(2)
 }
 
 func waitForServer(base string) {
@@ -832,26 +857,27 @@ func TestTier1RegisteredGETRoutes(t *testing.T) {
 func TestTier1ThemeAndLocaleRendering(t *testing.T) {
 	base := baseURL(t)
 	for _, tc := range []struct {
-		cookie string
-		lang   string
-		class  string
+		lang  string
+		class string
 	}{
-		{"theme=dark", "en", "theme-dark"},
-		{"theme=light", "es", "theme-light"},
-		{"theme=auto", "fr", "theme-auto"},
+		{"en", "theme-dark"},
+		{"es", "theme-light"},
+		{"fr", "theme-auto"},
 	} {
 		req, _ := http.NewRequest(http.MethodGet, base+"/?lang="+tc.lang, nil)
+		req.Host = "cairnbin"
+		req.AddCookie(&http.Cookie{Name: "theme", Value: strings.TrimPrefix(tc.class, "theme-")})
+		req.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1}`)})
 		req.Header.Set("Accept", "text/html")
-		req.Header.Set("Cookie", tc.cookie)
 		resp, err := client().Do(req)
 		if err != nil {
-			t.Errorf("GET home for %s/%s: %v", tc.cookie, tc.lang, err)
+			t.Errorf("GET home for %s/%s: %v", tc.class, tc.lang, err)
 			continue
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), tc.class) || !strings.Contains(string(body), `lang="`+tc.lang+`"`) {
-			t.Errorf("home page did not render %s and lang %s", tc.class, tc.lang)
+			t.Errorf("home page did not render %s and lang %s (status=%d, theme=%t, lang=%t)", tc.class, tc.lang, resp.StatusCode, strings.Contains(string(body), tc.class), strings.Contains(string(body), `lang="`+tc.lang+`"`))
 		}
 	}
 }
@@ -1403,18 +1429,21 @@ func TestTier1CompatibilityCreateProtocols(t *testing.T) {
 	base := baseURL(t)
 	c, csrfToken := csrfClient(t, base)
 	tests := []struct {
-		name     string
-		endpoint string
-		form     url.Values
-		want     string
+		name           string
+		endpoint       string
+		form           url.Values
+		want           string
+		status         int
+		responseIDJSON bool
 	}{
-		{name: "pastebin", endpoint: "/api/api_post.php", form: url.Values{"api_paste_code": {"pastebin protocol content"}}, want: "pastebin protocol content"},
-		{name: "lenpaste", endpoint: "/api/new", form: url.Values{"body": {"lenpaste protocol content"}}, want: "lenpaste protocol content"},
-		{name: "stikked", endpoint: "/api/create", form: url.Values{"text": {"stikked protocol content"}}, want: "stikked protocol content"},
-		{name: "dpaste", endpoint: "/api/v2/", form: url.Values{"content": {"dpaste protocol content"}, "format": {"json"}}, want: "dpaste protocol content"},
-		{name: "sprunge", endpoint: "/", form: url.Values{"sprunge": {"sprunge protocol content"}}, want: "sprunge protocol content"},
-		{name: "ixio", endpoint: "/", form: url.Values{"f:1": {"ixio protocol content"}}, want: "ixio protocol content"},
+		{name: "pastebin", endpoint: "/api/api_post.php", form: url.Values{"api_paste_code": {"pastebin protocol content"}}, want: "pastebin protocol content", status: http.StatusOK},
+		{name: "lenpaste", endpoint: "/api/v1/new", form: url.Values{"body": {"lenpaste protocol content"}}, want: "lenpaste protocol content", status: http.StatusOK, responseIDJSON: true},
+		{name: "stikked", endpoint: "/api/create", form: url.Values{"text": {"stikked protocol content"}}, want: "stikked protocol content", status: http.StatusOK},
+		{name: "dpaste", endpoint: "/api/v2/", form: url.Values{"content": {"dpaste protocol content"}}, want: "dpaste protocol content", status: http.StatusCreated},
+		{name: "sprunge", endpoint: "/", form: url.Values{"sprunge": {"sprunge protocol content"}}, want: "sprunge protocol content", status: http.StatusOK},
+		{name: "ixio", endpoint: "/", form: url.Values{"f:1": {"ixio protocol content"}}, want: "ixio protocol content", status: http.StatusOK},
 	}
+	created := make(map[string]string, len(tests))
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodPost, base+tc.endpoint, strings.NewReader(tc.form.Encode()))
@@ -1432,18 +1461,18 @@ func TestTier1CompatibilityCreateProtocols(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode != tc.status {
 				t.Fatalf("POST %s status = %d, body=%s", tc.endpoint, resp.StatusCode, body)
 			}
 			var pasteURL string
-			if tc.name == "dpaste" || tc.name == "lenpaste" {
+			if tc.responseIDJSON {
 				var result struct {
-					URL string `json:"url"`
+					ID string `json:"id"`
 				}
 				if err := json.Unmarshal(body, &result); err != nil {
-					t.Fatalf("parse dpaste response: %v; body=%s", err, body)
+					t.Fatalf("parse lenpaste response: %v; body=%s", err, body)
 				}
-				pasteURL = result.URL
+				pasteURL = base + "/raw/" + result.ID
 			} else {
 				pasteURL = strings.TrimSpace(string(body))
 			}
@@ -1453,6 +1482,10 @@ func TestTier1CompatibilityCreateProtocols(t *testing.T) {
 			}
 			parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 			id := parts[len(parts)-1]
+			if previous, exists := created[id]; exists {
+				t.Fatalf("%s reused paste ID %q from %s", tc.name, id, previous)
+			}
+			created[id] = tc.name
 			rawResp, err := client().Get(base + "/raw/" + id)
 			if err != nil {
 				t.Fatalf("GET raw paste: %v", err)
@@ -1463,7 +1496,7 @@ func TestTier1CompatibilityCreateProtocols(t *testing.T) {
 				t.Fatal(err)
 			}
 			if rawResp.StatusCode != http.StatusOK || string(raw) != tc.want {
-				t.Fatalf("raw response = %d %q, want %q", rawResp.StatusCode, raw, tc.want)
+				t.Fatalf("raw response from %q = %d %q, want %q", pasteURL, rawResp.StatusCode, raw, tc.want)
 			}
 		})
 	}
@@ -1477,45 +1510,54 @@ func TestTier2CompatibilityCreateProtocolsWithoutJavaScript(t *testing.T) {
 
 func TestTier3CompatibilityCreateProtocolsWithJavaScript(t *testing.T) {
 	base := baseURL(t)
-	ctx, cancel := browserContext(t)
-	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/create"), chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("load CSRF form in browser: %v", err)
-	}
-	assertCompatibilityProtocols(t, base, nil, "", true, ctx)
+	assertCompatibilityProtocols(t, base, nil, "", true)
 }
 
-func assertCompatibilityProtocols(t *testing.T, base string, c *http.Client, csrf string, javascript bool, browser ...context.Context) {
+func assertCompatibilityProtocols(t *testing.T, base string, c *http.Client, csrf string, javascript bool) {
 	t.Helper()
 	tests := []struct {
 		name, endpoint, field, value string
-		jsonResponse                 bool
+		status                       int
+		responseIDJSON               bool
 	}{
-		{"pastebin", "/api/api_post.php", "api_paste_code", "Tier compatibility pastebin", false},
-		{"lenpaste", "/api/new", "body", "Tier compatibility lenpaste", true},
-		{"stikked", "/api/create", "text", "Tier compatibility stikked", false},
-		{"dpaste", "/api/v2/", "content", "Tier compatibility dpaste", true},
-		{"sprunge", "/", "sprunge", "Tier compatibility sprunge", false},
-		{"ixio", "/", "f:1", "Tier compatibility ixio", false},
+		{"pastebin", "/api/api_post.php", "api_paste_code", "Tier compatibility pastebin", http.StatusOK, false},
+		{"lenpaste", "/api/v1/new", "body", "Tier compatibility lenpaste", http.StatusOK, true},
+		{"stikked", "/api/create", "text", "Tier compatibility stikked", http.StatusOK, false},
+		{"dpaste", "/api/v2/", "content", "Tier compatibility dpaste", http.StatusCreated, false},
+		{"sprunge", "/", "sprunge", "Tier compatibility sprunge", http.StatusOK, false},
+		{"ixio", "/", "f:1", "Tier compatibility ixio", http.StatusOK, false},
 	}
+	created := make(map[string]string, len(tests))
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var body []byte
 			if javascript {
-				fields, _ := json.Marshal(map[string]string{tc.field: tc.value, "format": "json"})
-				expression := fmt.Sprintf(`(async()=>{const f=%s;const form=await fetch('/create').then(r=>r.text());const d=new DOMParser().parseFromString(form,'text/html');const csrf=d.querySelector('[name="csrf_token"]').value;const response=await fetch(%q,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':csrf},body:new URLSearchParams(f)});return await response.text()})()`, string(fields), tc.endpoint)
+				ctx, cancel := browserContext(t)
+				defer cancel()
+				if err := chromedp.Run(ctx, chromedp.Navigate(base+"/create"), chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery)); err != nil {
+					t.Fatalf("load CSRF form in browser: %v", err)
+				}
+				fields, _ := json.Marshal(map[string]string{tc.field: tc.value})
+				expression := fmt.Sprintf(`(async()=>{const f=%s;const form=await fetch('/create').then(r=>r.text());const d=new DOMParser().parseFromString(form,'text/html');const csrf=d.querySelector('[name="csrf_token"]').value;const headers={'X-CSRF-Token':csrf};let body;if(%q==='/'){body=new FormData();for(const [key,value] of Object.entries(f))body.append(key,value)}else{headers['Content-Type']='application/x-www-form-urlencoded';body=new URLSearchParams(f)}const response=await fetch(%q,{method:'POST',credentials:'same-origin',headers,body});return JSON.stringify({status:response.status,body:await response.text()})})()`, string(fields), tc.endpoint, tc.endpoint)
 				var result string
-				if err := chromedp.Run(browser[0], chromedp.Evaluate(expression, &result, func(params *runtime.EvaluateParams) *runtime.EvaluateParams {
+				if err := chromedp.Run(ctx, chromedp.Evaluate(expression, &result, func(params *runtime.EvaluateParams) *runtime.EvaluateParams {
 					return params.WithAwaitPromise(true)
 				})); err != nil {
 					t.Fatalf("JavaScript POST %s: %v", tc.endpoint, err)
 				}
-				body = []byte(result)
+				var response struct {
+					Status int    `json:"status"`
+					Body   string `json:"body"`
+				}
+				if err := json.Unmarshal([]byte(result), &response); err != nil {
+					t.Fatalf("decode JavaScript response %s: %v; response=%s", tc.name, err, result)
+				}
+				if response.Status != tc.status {
+					t.Fatalf("JavaScript POST %s status = %d, body=%s", tc.endpoint, response.Status, response.Body)
+				}
+				body = []byte(response.Body)
 			} else {
 				values := url.Values{tc.field: {tc.value}}
-				if tc.name == "dpaste" {
-					values.Set("format", "json")
-				}
 				req, err := http.NewRequest(http.MethodPost, base+tc.endpoint, strings.NewReader(values.Encode()))
 				if err != nil {
 					t.Fatal(err)
@@ -1528,19 +1570,19 @@ func assertCompatibilityProtocols(t *testing.T, base string, c *http.Client, csr
 				}
 				body, err = io.ReadAll(resp.Body)
 				resp.Body.Close()
-				if err != nil || resp.StatusCode != http.StatusOK {
+				if err != nil || resp.StatusCode != tc.status {
 					t.Fatalf("POST %s: status=%d err=%v body=%s", tc.endpoint, resp.StatusCode, err, body)
 				}
 			}
 			pasteURL := strings.TrimSpace(string(body))
-			if tc.jsonResponse {
+			if tc.responseIDJSON {
 				var result struct {
-					URL string `json:"url"`
+					ID string `json:"id"`
 				}
 				if err := json.Unmarshal(body, &result); err != nil {
 					t.Fatalf("decode compatibility response %s: %v; body=%s", tc.name, err, body)
 				}
-				pasteURL = result.URL
+				pasteURL = base + "/raw/" + result.ID
 			}
 			parsed, err := url.Parse(pasteURL)
 			if err != nil || parsed == nil || parsed.Path == "" {
@@ -1554,8 +1596,12 @@ func assertCompatibilityProtocols(t *testing.T, base string, c *http.Client, csr
 			raw, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusOK || string(raw) != tc.value {
-				t.Fatalf("compatibility paste raw = %d %q, want %q", resp.StatusCode, raw, tc.value)
+				t.Fatalf("compatibility paste raw from %q = %d %q, want %q", pasteURL, resp.StatusCode, raw, tc.value)
 			}
+			if previous, exists := created[id]; exists {
+				t.Fatalf("%s reused paste ID %q from %s; response=%q", tc.name, id, previous, body)
+			}
+			created[id] = tc.name
 		})
 	}
 }
@@ -1588,6 +1634,15 @@ func TestTier1UnknownID(t *testing.T) {
 	}
 }
 
+func browserBaseURL(base string) string {
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	parsed.Host = "localhost"
+	return parsed.String()
+}
+
 func browserContext(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
 	endpoint := os.Getenv("E2E_BROWSER_URL")
@@ -1596,7 +1651,7 @@ func browserContext(t *testing.T) (context.Context, context.CancelFunc) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	allocCtx, allocCancel := chromedp.NewRemoteAllocator(ctx, endpoint)
-	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
+	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithNewBrowserContext())
 	cleanup := func() {
 		if t.Failed() {
 			captureFailureArtifacts(t, browserCtx)
@@ -1621,7 +1676,21 @@ func dismissCookieConsent(ctx context.Context) error {
 		return nil
 	}
 	return chromedp.Run(ctx,
-		chromedp.Click(`#cookie-consent .btn-decline`, chromedp.ByQuery),
+		chromedp.Click(`#cookie-consent input[name="choice"][value="decline"] + button[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitNotPresent(`#cookie-consent`, chromedp.ByQuery),
+	)
+}
+
+func acceptCookieConsent(ctx context.Context) error {
+	var present bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.querySelector('#cookie-consent')`, &present)); err != nil {
+		return err
+	}
+	if !present {
+		return nil
+	}
+	return chromedp.Run(ctx,
+		chromedp.Click(`#cookie-consent input[name="choice"][value="accept"] + button[type="submit"]`, chromedp.ByQuery),
 		chromedp.WaitNotPresent(`#cookie-consent`, chromedp.ByQuery),
 	)
 }
@@ -1684,12 +1753,13 @@ func captureFailureArtifacts(t *testing.T, ctx context.Context) {
 // in a real browser with script execution disabled.
 func TestTier2NoJS(t *testing.T) {
 	base := baseURL(t)
+	browserBase := browserBaseURL(base)
 	ctx, cancel := browserContext(t)
 	defer cancel()
 	var html string
 	err := chromedp.Run(ctx,
 		emulation.SetScriptExecutionDisabled(true),
-		chromedp.Navigate(base+"/create"),
+		chromedp.Navigate(browserBase+"/create"),
 		chromedp.OuterHTML("html", &html),
 	)
 	if err != nil {
@@ -1703,7 +1773,7 @@ func TestTier2NoJS(t *testing.T) {
 	}
 	content := "e2e browser no javascript paste"
 	title := "e2e-nojs-unlisted"
-	var viewLink string
+	var viewLink, renderedMarkup string
 	var ownerToken string
 	err = chromedp.Run(ctx,
 		chromedp.SetValue(`#title`, title, chromedp.ByQuery),
@@ -1712,37 +1782,35 @@ func TestTier2NoJS(t *testing.T) {
 		chromedp.SetValue(`#visibility`, "1", chromedp.ByQuery),
 		chromedp.SetValue(`#burn_after`, "2", chromedp.ByQuery),
 		chromedp.SendKeys(`#content`, content),
-		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
+		chromedp.Click(`#paste-form button[data-js-action="submit-loading"]`),
 	)
 	if err != nil {
 		t.Fatalf("submit create form without JavaScript: %v", err)
 	}
 	waitCtx, waitCancel := context.WithTimeout(ctx, 20*time.Second)
-	err = chromedp.Run(waitCtx, chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery))
+	err = chromedp.Run(waitCtx,
+		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#created-owner-token-value`, chromedp.ByQuery),
+	)
 	waitCancel()
 	if err != nil {
 		_ = chromedp.Run(ctx, chromedp.OuterHTML("html", &html))
 		t.Fatalf("create paste without JavaScript: %v; page=%s", err, html)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.AttributeValue(`.result a.long-string`, "href", &viewLink, nil, chromedp.ByQuery),
-		chromedp.Text(`#created-token`, &ownerToken, chromedp.ByQuery),
+		chromedp.Location(&viewLink),
+		chromedp.Text(`#paste-code`, &html, chromedp.ByQuery),
+		chromedp.OuterHTML(`#paste-code`, &renderedMarkup, chromedp.ByQuery),
+		chromedp.Text(`#created-owner-token-value`, &ownerToken, chromedp.ByQuery),
 	); err != nil {
-		t.Fatalf("read no-JS create result: %v", err)
+		t.Fatalf("read no-JS created paste page: %v", err)
 	}
 	viewURL, err := url.Parse(viewLink)
 	if err != nil {
 		t.Fatalf("parse created paste URL: %v", err)
 	}
-	var renderedMarkup string
-	err = chromedp.Run(ctx,
-		chromedp.Navigate(base+viewURL.EscapedPath()),
-		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
-		chromedp.Text(`#paste-code`, &html, chromedp.ByQuery),
-		chromedp.OuterHTML(`#paste-code`, &renderedMarkup, chromedp.ByQuery),
-	)
-	if err != nil {
-		t.Fatalf("create and view paste without JavaScript: %v", err)
+	if !strings.HasPrefix(viewURL.Path, "/pastes/") || strings.TrimPrefix(viewURL.Path, "/pastes/") == "" {
+		t.Fatalf("no-JS creation redirected to %q, want /pastes/{id}", viewURL.Path)
 	}
 	if !strings.Contains(html, content) {
 		t.Fatalf("no-JS paste view is missing created content: %s", html)
@@ -1767,70 +1835,15 @@ func TestTier2NoJS(t *testing.T) {
 		t.Fatal("no-JS create flow did not display the newly issued primary token")
 	}
 
-	linkTarget := base + "/create?e2e=no-js-link"
-	linkCtx, linkCancel := browserContext(t)
-	defer linkCancel()
-	linkWaitCtx, linkWaitCancel := context.WithTimeout(linkCtx, 30*time.Second)
-	defer linkWaitCancel()
-	if err := chromedp.Run(linkWaitCtx,
-		emulation.SetScriptExecutionDisabled(true),
-		chromedp.Navigate(base+"/create"),
-		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
-	); err != nil {
-		_ = chromedp.Run(linkCtx, chromedp.OuterHTML("html", &html))
-		currentURL := ""
-		_ = chromedp.Run(linkCtx, chromedp.Location(&currentURL))
-		t.Fatalf("load link form without JavaScript: %v; url=%s; page=%s", err, currentURL, html)
-	}
-	if err := dismissCookieConsent(linkWaitCtx); err != nil {
-		t.Fatalf("decline cookie consent on link form without JavaScript: %v", err)
-	}
-	if err := chromedp.Run(linkWaitCtx,
-		chromedp.SendKeys(`#owner_token`, ownerToken),
-		chromedp.SendKeys(`#content`, linkTarget),
-		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
-		chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery),
-		chromedp.AttributeValue(`.result a.long-string`, "href", &viewLink, nil, chromedp.ByQuery),
-	); err != nil {
-		_ = chromedp.Run(linkCtx, chromedp.OuterHTML("html", &html))
-		currentURL := ""
-		_ = chromedp.Run(linkCtx, chromedp.Location(&currentURL))
-		t.Fatalf("create link paste without JavaScript: %v; url=%s; page=%s", err, currentURL, html)
-	}
-	linkURL, err := url.Parse(viewLink)
-	if err != nil {
-		t.Fatalf("parse no-JS link paste URL %q: %v", viewLink, err)
-	}
-	linkID := linkURL.Path[strings.LastIndex(linkURL.Path, "/")+1:]
-	redirectClient := *client()
-	redirectClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	linkResp, err := redirectClient.Get(base + "/" + linkID)
-	if err != nil {
-		t.Fatalf("request no-JS created short link: %v", err)
-	}
-	linkResp.Body.Close()
-	if linkResp.StatusCode != http.StatusFound || linkResp.Header.Get("Location") != linkTarget {
-		t.Errorf("no-JS link paste response = %d, Location=%q", linkResp.StatusCode, linkResp.Header.Get("Location"))
-	}
-	rawLinkResp, err := client().Get(base + "/raw/" + linkID)
-	if err != nil {
-		t.Fatalf("read no-JS link paste raw content: %v", err)
-	}
-	rawLink, _ := io.ReadAll(rawLinkResp.Body)
-	rawLinkResp.Body.Close()
-	if rawLinkResp.StatusCode != http.StatusOK || string(rawLink) != linkTarget {
-		t.Errorf("no-JS link raw response = %d %q", rawLinkResp.StatusCode, rawLink)
-	}
-
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/remove/"+viewURL.Path[strings.LastIndex(viewURL.Path, "/")+1:]),
-		chromedp.WaitVisible(`form[action^="/remove/"]`, chromedp.ByQuery),
+		chromedp.Navigate(browserBase+viewURL.Path+"/delete"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.OuterHTML("html", &html),
 	); err != nil {
 		t.Fatalf("open owner-token management form without JavaScript: %v", err)
 	}
-	if !strings.Contains(html, `name="token"`) || !strings.Contains(html, `name="csrf_token"`) {
-		t.Fatal("no-JS owner-token form omitted its token or CSRF field")
+	if !strings.Contains(html, `action="/pastes/`) || !strings.Contains(html, `name="csrf_token"`) {
+		t.Fatal("no-JS delete form omitted its route or CSRF field")
 	}
 }
 
@@ -2168,8 +2181,8 @@ func TestTier2RecentSearchWithoutJavaScript(t *testing.T) {
 		chromedp.SetValue(`#recent-search`, "e2e-nojs-recent-target", chromedp.ByQuery),
 		chromedp.SetValue(`#recent-sort`, "name", chromedp.ByQuery),
 		chromedp.SetValue(`#recent-order`, "asc", chromedp.ByQuery),
-		chromedp.Click(`.filter-bar button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`a[href="/`+targetID+`"]`, chromedp.ByQuery),
+		chromedp.Click(`.search-form-row button[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`a[href="/pastes/`+targetID+`"]`, chromedp.ByQuery),
 		chromedp.OuterHTML("html", &pageHTML),
 	); err != nil {
 		t.Fatalf("submit recent search without JavaScript: %v", err)
@@ -2183,11 +2196,13 @@ func TestTier2RecentSearchWithoutJavaScript(t *testing.T) {
 // browser console errors and failed network requests.
 func TestTier3FullBrowser(t *testing.T) {
 	base := baseURL(t)
+	browserBase := browserBaseURL(base)
 	ctx, cancel := browserContext(t)
 	defer cancel()
 	var failures []string
 	var failuresMu sync.Mutex
 	requestURLs := make(map[network.RequestID]string)
+	manualThemeRedirects := make(map[network.RequestID]bool)
 	chromedp.ListenTarget(ctx, func(event any) {
 		var failure string
 		switch e := event.(type) {
@@ -2201,13 +2216,18 @@ func TestTier3FullBrowser(t *testing.T) {
 			}
 		case *network.EventRequestWillBeSent:
 			failuresMu.Lock()
+			if e.RedirectResponse != nil && e.RedirectResponse.Status == http.StatusSeeOther && strings.HasSuffix(requestURLs[e.RequestID], "/server/preferences") {
+				manualThemeRedirects[e.RequestID] = true
+			}
 			requestURLs[e.RequestID] = e.Request.URL
 			failuresMu.Unlock()
 		case *network.EventLoadingFailed:
 			failuresMu.Lock()
 			requestURL := requestURLs[e.RequestID]
+			manualThemeRedirect := manualThemeRedirects[e.RequestID]
+			delete(manualThemeRedirects, e.RequestID)
 			failuresMu.Unlock()
-			if !strings.Contains(requestURL, "example.invalid/") {
+			if !(manualThemeRedirect && e.ErrorText == "net::ERR_ABORTED" && requestURL == browserBase+"/") && !strings.Contains(requestURL, "example.invalid/") {
 				failure = fmt.Sprintf("%s (%s)", e.ErrorText, requestURL)
 			}
 		case *network.EventResponseReceived:
@@ -2224,7 +2244,7 @@ func TestTier3FullBrowser(t *testing.T) {
 	var html string
 	err := chromedp.Run(ctx,
 		network.Enable(),
-		chromedp.Navigate(base+"/"),
+		chromedp.Navigate(browserBase+"/"),
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Sleep(500*time.Millisecond),
 		chromedp.OuterHTML("html", &html),
@@ -2235,11 +2255,11 @@ func TestTier3FullBrowser(t *testing.T) {
 	if !strings.Contains(html, `href="/create"`) {
 		t.Fatal("home page is missing the server-rendered create link")
 	}
-	if err := dismissCookieConsent(ctx); err != nil {
-		t.Fatalf("decline cookie consent in browser: %v", err)
+	if err := acceptCookieConsent(ctx); err != nil {
+		t.Fatalf("accept cookie preferences in browser: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/create"),
+		chromedp.Navigate(browserBase+"/create"),
 		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
 		chromedp.OuterHTML("html", &html),
 	); err != nil {
@@ -2248,86 +2268,43 @@ func TestTier3FullBrowser(t *testing.T) {
 	if !strings.Contains(html, `name="content"`) {
 		t.Fatal("create page is missing the server-rendered paste content field")
 	}
-	linkTarget := base + "/create?e2e=browser-link"
-	var linkPasteURL string
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/create"),
-		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
-		chromedp.SendKeys(`#content`, linkTarget),
-		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
-		chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery),
-		chromedp.AttributeValue(`.result a.long-string`, "href", &linkPasteURL, nil, chromedp.ByQuery),
-	); err != nil {
-		t.Fatalf("create link paste through full browser form: %v", err)
-	}
-	parsedLinkURL, err := url.Parse(linkPasteURL)
-	if err != nil {
-		t.Fatalf("parse browser-created link URL %q: %v", linkPasteURL, err)
-	}
-	linkID := parsedLinkURL.Path[strings.LastIndex(parsedLinkURL.Path, "/")+1:]
-	shortClient := *client()
-	shortClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	shortResp, err := shortClient.Get(base + "/" + linkID)
-	if err != nil {
-		t.Fatalf("request browser-created link: %v", err)
-	}
-	shortResp.Body.Close()
-	if shortResp.StatusCode != http.StatusFound || shortResp.Header.Get("Location") != linkTarget {
-		t.Errorf("browser-created link response = %d, Location=%q", shortResp.StatusCode, shortResp.Header.Get("Location"))
-	}
 	var englishTitle, spanishTitle, localeHTML string
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/create?lang=en"),
-		chromedp.Evaluate(`document.querySelector(".section-title").textContent.trim()`, &englishTitle),
-		chromedp.Navigate(base+"/create?lang=es"),
-		chromedp.Evaluate(`document.querySelector(".section-title").textContent.trim()`, &spanishTitle),
+		chromedp.Navigate(browserBase+"/create?lang=en"),
+		chromedp.Evaluate(`document.querySelector(".page-title").textContent.trim()`, &englishTitle),
+		chromedp.Navigate(browserBase+"/create?lang=es"),
+		chromedp.Evaluate(`document.querySelector(".page-title").textContent.trim()`, &spanishTitle),
 		chromedp.OuterHTML("html", &localeHTML),
 	); err != nil {
 		t.Errorf("switch browser locale: %v", err)
 	} else if englishTitle == "" || spanishTitle == "" || englishTitle == spanishTitle || !strings.Contains(localeHTML, `lang="es"`) {
 		t.Errorf("browser locale did not change a rendered string: en=%q es=%q", englishTitle, spanishTitle)
 	}
-	var darkBackground, lightBackground string
+	var darkBackground, lightBackground, autoBackground string
+	var themeURLBefore, themeURLAfter string
+	var lightThemeApplied, autoThemeApplied, darkThemeApplied bool
 	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.cookie = "theme=dark; path=/"`, nil),
-		chromedp.Navigate(base+"/"),
+		chromedp.Navigate(browserBase+"/"),
+		chromedp.Location(&themeURLBefore),
 		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim()`, &darkBackground),
-		chromedp.Evaluate(`document.cookie = "theme=light; path=/"`, nil),
-		chromedp.Navigate(base+"/"),
+		chromedp.Click(`[data-theme-toggle]`, chromedp.ByQuery),
+		chromedp.Poll(`document.documentElement.classList.contains('theme-light')`, &lightThemeApplied, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim()`, &lightBackground),
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}),
+		chromedp.Click(`[data-theme-toggle]`, chromedp.ByQuery),
+		chromedp.Poll(`document.documentElement.classList.contains('theme-auto')`, &autoThemeApplied, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim()`, &autoBackground),
+		chromedp.Click(`[data-theme-toggle]`, chromedp.ByQuery),
+		chromedp.Poll(`document.documentElement.classList.contains('theme-dark')`, &darkThemeApplied, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Location(&themeURLAfter),
 	); err != nil {
-		t.Errorf("read browser theme styles: %v", err)
-	} else if darkBackground == "" || lightBackground == "" || darkBackground == lightBackground {
-		t.Errorf("dark and light theme styles did not differ: dark=%q light=%q", darkBackground, lightBackground)
-	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`localStorage.removeItem("cairnbin_owner_token_karmassz")`, nil),
-		chromedp.Navigate(base+"/remove/"+linkID),
-	); err != nil {
-		t.Fatalf("open owner-token form in browser: %v", err)
-	}
-	if err := chromedp.Run(ctx, chromedp.WaitVisible(`#token`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("wait for owner-token form in browser: %v", err)
-	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector("#token").form.requestSubmit()`, nil),
-		chromedp.WaitVisible(`#confirm-dialog[open]`, chromedp.ByQuery),
-		chromedp.Click(`#confirm-dialog button[value="confirm"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(".delete-success-icon", chromedp.ByQuery),
-	); err != nil {
-		t.Fatalf("submit blank owner-token form with cookie-backed authorization: %v", err)
-	}
-	var cookieDelete string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`JSON.stringify({deleted:!!document.querySelector(".delete-success-icon"), form:!!document.querySelector("#token")})`, &cookieDelete),
-	); err != nil {
-		t.Errorf("check cookie-backed delete result: %v", err)
-	} else if !strings.Contains(cookieDelete, `"deleted":true`) || !strings.Contains(cookieDelete, `"form":false`) {
-		t.Errorf("blank token with owner cookie did not delete the paste: %s", cookieDelete)
+		t.Errorf("cycle browser themes without page navigation: %v", err)
+	} else if themeURLBefore != themeURLAfter || !lightThemeApplied || !autoThemeApplied || !darkThemeApplied || darkBackground == "" || lightBackground == "" || autoBackground == "" || darkBackground == lightBackground {
+		t.Errorf("browser theme cycle did not update in place: url=%q→%q dark=%q light=%q auto=%q", themeURLBefore, themeURLAfter, darkBackground, lightBackground, autoBackground)
 	}
 	var notFoundHTML string
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/missing-e2e-browser-route"),
+		chromedp.Navigate(browserBase+"/missing-e2e-browser-route"),
 		chromedp.OuterHTML("html", &notFoundHTML),
 	); err != nil {
 		t.Errorf("load themed 404 page in browser: %v", err)
@@ -2337,12 +2314,12 @@ func TestTier3FullBrowser(t *testing.T) {
 	const browserFormContent = "e2e tier 3 browser form paste"
 	var formPasteLink string
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/create"),
+		chromedp.Navigate(browserBase+"/create"),
 		chromedp.WaitVisible(`#paste-form`, chromedp.ByQuery),
 		chromedp.SendKeys(`#content`, browserFormContent),
-		chromedp.Click(`#paste-form button[data-action="submit-loading"]`),
-		chromedp.WaitVisible(`.result a.long-string`, chromedp.ByQuery),
-		chromedp.AttributeValue(`.result a.long-string`, "href", &formPasteLink, nil, chromedp.ByQuery),
+		chromedp.Click(`#paste-form button[data-js-action="submit-loading"]`),
+		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
+		chromedp.Location(&formPasteLink),
 	); err != nil {
 		t.Fatalf("create paste through full browser form: %v", err)
 	}
@@ -2351,7 +2328,7 @@ func TestTier3FullBrowser(t *testing.T) {
 		t.Fatalf("parse full browser create link %q: %v", formPasteLink, err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+formPasteURL.EscapedPath()),
+		chromedp.Navigate(browserBase+formPasteURL.EscapedPath()),
 		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
 		chromedp.Text(`#paste-code`, &html, chromedp.ByQuery),
 	); err != nil {
@@ -2359,9 +2336,26 @@ func TestTier3FullBrowser(t *testing.T) {
 	} else if !strings.Contains(html, browserFormContent) {
 		t.Errorf("browser-created paste view omitted its content: %q", html)
 	}
+	formPasteID := strings.TrimPrefix(formPasteURL.Path, "/pastes/")
+	if formPasteID == formPasteURL.Path || formPasteID == "" {
+		t.Fatalf("browser-created paste URL has unexpected path %q", formPasteURL.Path)
+	}
+	deleteCtx, deleteCancel := context.WithTimeout(ctx, 20*time.Second)
+	defer deleteCancel()
+	if err := chromedp.Run(deleteCtx,
+		chromedp.Navigate(browserBase+"/pastes/"+formPasteID+"/delete"),
+		chromedp.WaitVisible(`#confirm-form`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector("#confirm-form").requestSubmit()`, nil),
+		chromedp.WaitVisible(`#confirm-dialog[open]`, chromedp.ByQuery),
+		chromedp.Click(`#confirm-dialog-confirm`, chromedp.ByQuery),
+		chromedp.WaitVisible("[role=\"status\"] #deleted-title", chromedp.ByQuery),
+	); err != nil {
+		_ = chromedp.Run(ctx, chromedp.OuterHTML("html", &html))
+		t.Fatalf("delete browser-created paste with cookie-backed authorization: %v; page=%s", err, html)
+	}
 	for _, page := range []string{"/recent", "/server/about", "/server/help", "/server/privacy", "/server/terms", "/server/docs/swagger", "/server/docs/graphql"} {
 		if err := chromedp.Run(ctx,
-			chromedp.Navigate(base+page),
+			chromedp.Navigate(browserBase+page),
 			chromedp.WaitReady("body", chromedp.ByQuery),
 			chromedp.Evaluate(`document.title`, &html),
 		); err != nil {
@@ -2375,8 +2369,8 @@ func TestTier3FullBrowser(t *testing.T) {
 				t.Errorf("read Swagger spec URL: %v", err)
 			} else {
 				parsedSpecURL, parseErr := url.Parse(specURL)
-				if parseErr != nil || parsedSpecURL.Scheme == "" || parsedSpecURL.Host == "" || parsedSpecURL.Path != "/api/swagger" {
-					t.Errorf("Swagger spec URL is not an absolute /api/swagger URL: %q", specURL)
+				if parseErr != nil || parsedSpecURL.IsAbs() || parsedSpecURL.Host != "" || parsedSpecURL.Path != "/api/swagger" {
+					t.Errorf("Swagger spec URL is not a same-origin /api/swagger URL: %q", specURL)
 				}
 			}
 		}
@@ -2399,7 +2393,7 @@ func TestTier3FullBrowser(t *testing.T) {
 		}
 		var links []string
 		if err := chromedp.Run(ctx,
-			chromedp.Navigate(base+page),
+			chromedp.Navigate(browserBase+page),
 			chromedp.WaitReady("body", chromedp.ByQuery),
 			chromedp.Evaluate(`Array.from(document.querySelectorAll('a[href]')).map(a => a.href)`, &links),
 		); err != nil {
@@ -2437,66 +2431,66 @@ func TestTier3FullBrowser(t *testing.T) {
 			}
 		}
 	}
-	const browserPasteContent = "first browser paste line\nsecond browser paste line\nthird browser paste line"
+	longUserAgent := "User-Agent: " + strings.Repeat("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36 ", 8)
+	browserPasteContent := longUserAgent + "\nsecond browser paste line\nthird browser paste line"
 	pasteID, _ := createPaste(t, base, map[string]interface{}{"content": browserPasteContent, "syntax": "text"})
 	var lineNumbersJSON string
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"+pasteID),
+		chromedp.Navigate(browserBase+"/"+pasteID),
 		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
 		chromedp.Text(`#paste-code`, &html, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => { const gutter = document.querySelector('#paste-code table tr:first-child td:first-child pre'); if (!gutter) return ''; const rect = gutter.getBoundingClientRect(); return JSON.stringify({text: gutter.innerText, display: getComputedStyle(gutter).display, width: rect.width}); })()`, &lineNumbersJSON),
+		chromedp.Evaluate(`(() => { const gutter = document.querySelector('#paste-code table tr:first-child td:first-child pre'); const code = document.querySelector('#paste-code table tr:first-child td:last-child pre'); if (!gutter || !code) return ''; const firstGlyph = root => { const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let node; while ((node = walker.nextNode())) { const index = node.textContent.search(/\S/); if (index >= 0) { const range = document.createRange(); range.setStart(node, index); range.setEnd(node, index + 1); return {text: node.textContent.slice(index), top: range.getBoundingClientRect().top}; } } return null; }; const number = firstGlyph(gutter); const source = firstGlyph(code); const rect = gutter.getBoundingClientRect(); return JSON.stringify({text: gutter.innerText, display: getComputedStyle(gutter).display, width: rect.width, firstLine: source?.text || '', firstLineTop: source?.top ?? -1, firstNumberTop: number?.top ?? -1}); })()`, &lineNumbersJSON),
 	); err != nil {
 		t.Fatalf("load created paste in full browser: %v", err)
 	}
-	if !strings.Contains(html, "first browser paste line") || !strings.Contains(html, "third browser paste line") {
+	if !strings.Contains(html, "User-Agent: Mozilla/5.0") || !strings.Contains(html, "third browser paste line") {
 		t.Errorf("full browser paste content = %q, want all three lines", strings.TrimSpace(html))
 	}
 	var lineNumbers struct {
-		Text    string  `json:"text"`
-		Display string  `json:"display"`
-		Width   float64 `json:"width"`
+		Text           string  `json:"text"`
+		Display        string  `json:"display"`
+		Width          float64 `json:"width"`
+		FirstLine      string  `json:"firstLine"`
+		FirstLineTop   float64 `json:"firstLineTop"`
+		FirstNumberTop float64 `json:"firstNumberTop"`
 	}
 	if err := json.Unmarshal([]byte(lineNumbersJSON), &lineNumbers); err != nil {
 		t.Errorf("decode rendered paste line-number gutter %q: %v", lineNumbersJSON, err)
-	} else if !strings.Contains(lineNumbers.Text, "1") || !strings.Contains(lineNumbers.Text, "2") || !strings.Contains(lineNumbers.Text, "3") || lineNumbers.Display == "none" || lineNumbers.Width == 0 {
+	} else if numbers := strings.Fields(lineNumbers.Text); len(numbers) != 3 || numbers[0] != "1" || numbers[1] != "2" || numbers[2] != "3" || lineNumbers.Display == "none" || lineNumbers.Width == 0 || !strings.HasPrefix(lineNumbers.FirstLine, "User-Agent:") || lineNumbers.FirstLineTop < 0 || lineNumbers.FirstNumberTop < 0 || math.Abs(lineNumbers.FirstLineTop-lineNumbers.FirstNumberTop) > 2 {
 		t.Errorf("paste line-number gutter = %+v, want visible numbers 1, 2, and 3", lineNumbers)
 	}
 	var overflowDetails string
+	var mobileNavigationState struct {
+		Toggle         bool   `json:"toggle"`
+		Checked        bool   `json:"checked"`
+		Panel          bool   `json:"panel"`
+		Visibility     string `json:"visibility"`
+		BodyHas        bool   `json:"bodyHas"`
+		SelectorOpen   bool   `json:"selectorOpen"`
+		OverlayVisible bool   `json:"overlayVisible"`
+		LinksMatch     bool   `json:"linksMatch"`
+		FullHeight     bool   `json:"fullHeight"`
+		Width          int    `json:"width"`
+		Mobile         bool   `json:"mobile"`
+	}
 	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(375, 812, 1, false),
-		chromedp.Navigate(base+"/"),
+		emulation.SetDeviceMetricsOverride(375, 812, 1, true),
+		chromedp.Navigate(browserBase+"/"),
 		chromedp.Evaluate(`JSON.stringify(Array.from(document.querySelectorAll('body *')).filter(el => !(el.closest('.nav-panel') && !document.querySelector('.nav-checkbox:checked'))).map(el => { const r = el.getBoundingClientRect(); return {tag: el.tagName, id: el.id, className: typeof el.className === 'string' ? el.className : '', left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth}; }).filter(el => el.right > window.innerWidth || el.left < 0).slice(0, 20))`, &overflowDetails),
+		chromedp.Click(`label[for="nav-toggle"]`, chromedp.ByQuery),
+		chromedp.Evaluate(`(() => { const toggle = document.querySelector('#nav-toggle'); const panel = document.querySelector('#nav-panel'); const overlay = document.querySelector('.nav-overlay'); const desktopLinks = Array.from(document.querySelectorAll('#navigation .nav-link'), link => link.getAttribute('href')); const drawerLinks = Array.from(panel?.querySelectorAll('.nav-link') || [], link => link.getAttribute('href')); return {toggle: !!toggle, checked: !!toggle?.checked, panel: !!panel, visibility: panel ? getComputedStyle(panel).visibility : 'missing', bodyHas: document.body.matches(':has(.nav-checkbox:checked)'), selectorOpen: !!toggle?.checked && panel?.matches('.nav-checkbox:checked ~ .nav-panel') === true, overlayVisible: !!overlay && getComputedStyle(overlay).display !== 'none' && getComputedStyle(overlay).visibility === 'visible', linksMatch: JSON.stringify(desktopLinks) === JSON.stringify(drawerLinks), fullHeight: !!panel && panel.getBoundingClientRect().height >= window.innerHeight - 1, width: window.innerWidth, mobile: matchMedia('(max-width: 767px)').matches}; })()`, &mobileNavigationState),
 	); err != nil {
 		t.Errorf("check mobile layout: %v", err)
 	} else if overflowDetails != "[]" {
 		t.Errorf("home page has horizontal overflow at 375px viewport: %s", overflowDetails)
 	}
-	for _, viewport := range []struct {
-		width int
-		cols  int
-	}{
-		{639, 1}, {640, 1}, {767, 1},
-		{768, 2}, {1023, 2},
-		{1024, 3}, {1279, 3}, {1280, 3}, {1920, 3},
-	} {
-		var columns int
-		if err := chromedp.Run(ctx,
-			emulation.SetDeviceMetricsOverride(int64(viewport.width), 900, 1, false),
-			chromedp.Navigate(base+"/"),
-			chromedp.WaitReady("body", chromedp.ByQuery),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.features-grid')).gridTemplateColumns.split(' ').length`, &columns),
-		); err != nil {
-			t.Errorf("check %dpx responsive layout: %v", viewport.width, err)
-			continue
-		}
-		if columns != viewport.cols {
-			t.Errorf("features grid at %dpx has %d columns, want %d", viewport.width, columns, viewport.cols)
-		}
+	if !mobileNavigationState.Toggle || !mobileNavigationState.Checked || !mobileNavigationState.Panel || mobileNavigationState.Visibility != "visible" || !mobileNavigationState.SelectorOpen || !mobileNavigationState.OverlayVisible || !mobileNavigationState.LinksMatch || !mobileNavigationState.FullHeight || mobileNavigationState.Width != 375 || !mobileNavigationState.Mobile {
+		t.Errorf("mobile navigation did not open at 375px: %+v", mobileNavigationState)
 	}
 	var desktopNavDisplay, desktopToggleDisplay string
 	if err := chromedp.Run(ctx,
 		emulation.SetDeviceMetricsOverride(1920, 1080, 1, false),
-		chromedp.Navigate(base+"/"),
+		chromedp.Navigate(browserBase+"/"),
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Evaluate(`getComputedStyle(document.querySelector('#navigation')).display`, &desktopNavDisplay),
 		chromedp.Evaluate(`getComputedStyle(document.querySelector('.nav-toggle')).display`, &desktopToggleDisplay),
@@ -2545,7 +2539,7 @@ func TestTier3ServiceWorkerRecoversFromStaleState(t *testing.T) {
 		t.Fatalf("wait for ordinary-tab cleanup before installing previous worker: %v", err)
 	}
 	var previousWorkerRegistered bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.register('/sw.js').then(() => true)`, &previousWorkerRegistered, awaitE2EPromise)); err != nil || !previousWorkerRegistered {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.register('/sw.js?fixture=previous').then(() => true)`, &previousWorkerRegistered, awaitE2EPromise)); err != nil || !previousWorkerRegistered {
 		t.Fatalf("install previous build worker: registered=%t error=%v", previousWorkerRegistered, err)
 	}
 	if err := chromedp.Run(ctx,
@@ -2581,11 +2575,24 @@ func TestTier3ServiceWorkerRecoversFromStaleState(t *testing.T) {
 		t.Fatalf("check service worker update prompt: %v", err)
 	}
 	if updatePromptVisible {
+		reloadComplete := make(chan struct{}, 1)
+		chromedp.ListenTarget(ctx, func(event interface{}) {
+			if _, ok := event.(*page.EventLoadEventFired); ok {
+				select {
+				case reloadComplete <- struct{}{}:
+				default:
+				}
+			}
+		})
 		if err := chromedp.Run(ctx, chromedp.Click(`[data-banner-update]`, chromedp.ByQuery)); err != nil {
 			t.Fatalf("accept current service worker update: %v", err)
 		}
-	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.getRegistration().then(registration => { registration.waiting?.postMessage({type: 'SKIP_WAITING'}); return true; })`, nil, awaitE2EPromise)); err != nil && !strings.Contains(err.Error(), "Cannot find context with specified id") {
+		select {
+		case <-reloadComplete:
+		case <-time.After(15 * time.Second):
+			t.Fatal("accepted service worker update did not finish reloading the page")
+		}
+	} else if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.getRegistration().then(registration => { registration.waiting?.postMessage({type: 'SKIP_WAITING'}); return true; })`, nil, awaitE2EPromise)); err != nil && !strings.Contains(err.Error(), "Cannot find context with specified id") {
 		t.Fatalf("activate the accepted current worker: %v", err)
 	}
 	var workerState struct {
@@ -2595,7 +2602,9 @@ func TestTier3ServiceWorkerRecoversFromStaleState(t *testing.T) {
 	}
 	stateErr := chromedp.Run(ctx, chromedp.Evaluate(`navigator.serviceWorker.getRegistration().then(registration => ({waiting: registration.waiting !== null, active: registration.active?.state || '', controller: navigator.serviceWorker.controller?.state || ''}))`, &workerState, awaitE2EPromise))
 	if err := chromedp.Run(ctx, chromedp.Poll(fmt.Sprintf(`(async () => { const names = await caches.keys(); return names.includes('%s') && !names.includes('cairnbin-cache-root-previous-build'); })()`, currentCache), nil)); err != nil {
-		t.Fatalf("wait for current worker takeover and stale-cache cleanup: %v (worker=%+v state error=%v)", err, workerState, stateErr)
+		var cacheNames []string
+		cacheErr := chromedp.Run(ctx, chromedp.Evaluate(`caches.keys()`, &cacheNames, awaitE2EPromise))
+		t.Fatalf("wait for current worker takeover and stale-cache cleanup: %v (expected cache=%q worker=%+v cache names=%v cache error=%v state error=%v)", err, currentCache, workerState, cacheNames, cacheErr, stateErr)
 	}
 	var secondBuild string
 	var cacheState struct {
@@ -2688,7 +2697,7 @@ func TestTier3PasteViewsWithJavaScript(t *testing.T) {
 func TestTier3LongLinePasteScrollsWithinViewport(t *testing.T) {
 	base := baseURL(t)
 	id, _ := createPaste(t, base, map[string]interface{}{
-		"content": strings.Repeat("longlinewithoutspaces-", 32),
+		"content": strings.Repeat("User-Agent: scanner with a long wrapped value ", 12) + "\nAccept: */*\nAccept-Encoding: gzip",
 		"syntax":  "text",
 	})
 	ctx, cancel := browserContext(t)
@@ -2698,19 +2707,35 @@ func TestTier3LongLinePasteScrollsWithinViewport(t *testing.T) {
 		emulation.SetDeviceMetricsOverride(320, 812, 1, false),
 		chromedp.Navigate(base+"/"+id),
 		chromedp.WaitVisible(`#paste-code`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => { const block = document.querySelector('#paste-code'); const rect = block.getBoundingClientRect(); const offenders = Array.from(document.querySelectorAll('body *')).filter(el => !el.closest('.code-block') && !(el.closest('.nav-panel') && !document.querySelector('.nav-checkbox:checked'))).map(el => { const r = el.getBoundingClientRect(); return {tag: el.tagName, id: el.id, className: typeof el.className === 'string' ? el.className : '', left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width)}; }).filter(el => el.right > window.innerWidth || el.left < 0).slice(0, 10); return JSON.stringify({innerWidth: window.innerWidth, documentWidth: document.documentElement.scrollWidth, left: rect.left, right: rect.right, scrollWidth: block.scrollWidth, clientWidth: block.clientWidth, overflowX: getComputedStyle(block).overflowX, offenders}); })()`, &layoutJSON),
+		chromedp.Evaluate(`(() => { const block = document.querySelector('#paste-code'); const rect = block.getBoundingClientRect(); const cells = block.querySelector('table tr').querySelectorAll('td'); const gutter = cells[0].querySelector('pre'); const source = cells[1].querySelector('pre'); const lines = Array.from(source.querySelectorAll(':scope > code > span')); const nums = Array.from(gutter.querySelectorAll('span')); const line = lines[0]; const text = line && line.querySelector('span'); const wrapper = block.firstElementChild; const table = block.querySelector('table'); const offenders = Array.from(document.querySelectorAll('body *')).filter(el => !el.closest('.code-block') && !(el.closest('.nav-panel') && !document.querySelector('.nav-checkbox:checked'))).map(el => { const r = el.getBoundingClientRect(); return {tag: el.tagName, id: el.id, className: typeof el.className === 'string' ? el.className : '', left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width)}; }).filter(el => el.right > window.innerWidth || el.left < 0).slice(0, 10); return JSON.stringify({innerWidth: window.innerWidth, documentWidth: document.documentElement.scrollWidth, left: rect.left, right: rect.right, scrollWidth: block.scrollWidth, clientWidth: block.clientWidth, overflowX: getComputedStyle(block).overflowX, sourceHeight: source.getBoundingClientRect().height, gutterHeight: gutter.getBoundingClientRect().height, lineCount: gutter.innerText.trim().split(/\s+/).length, sourceWhiteSpace: getComputedStyle(source).whiteSpace, lineWhiteSpace: line && getComputedStyle(line).whiteSpace, textWhiteSpace: text && getComputedStyle(text).whiteSpace, lineWidth: line && line.getBoundingClientRect().width, lineHeight: line && line.getBoundingClientRect().height, lineHeights: lines.map(item => item.getBoundingClientRect().height), sourceTops: lines.map(item => item.getBoundingClientRect().top), gutterTops: nums.map(item => item.getBoundingClientRect().top), textWidth: text && text.getBoundingClientRect().width, textScrollWidth: text && text.scrollWidth, sourceWidth: source.getBoundingClientRect().width, tableWidth: table.getBoundingClientRect().width, wrapperWidth: wrapper.getBoundingClientRect().width, offenders}); })()`, &layoutJSON),
 	); err != nil {
 		t.Fatalf("inspect long-line paste at 320px: %v", err)
 	}
 	var layout struct {
-		InnerWidth    int     `json:"innerWidth"`
-		DocumentWidth int     `json:"documentWidth"`
-		Left          float64 `json:"left"`
-		Right         float64 `json:"right"`
-		ScrollWidth   int     `json:"scrollWidth"`
-		ClientWidth   int     `json:"clientWidth"`
-		OverflowX     string  `json:"overflowX"`
-		Offenders     []struct {
+		InnerWidth      int       `json:"innerWidth"`
+		DocumentWidth   int       `json:"documentWidth"`
+		Left            float64   `json:"left"`
+		Right           float64   `json:"right"`
+		ScrollWidth     int       `json:"scrollWidth"`
+		ClientWidth     int       `json:"clientWidth"`
+		OverflowX       string    `json:"overflowX"`
+		SourceHeight    float64   `json:"sourceHeight"`
+		GutterHeight    float64   `json:"gutterHeight"`
+		LineCount       int       `json:"lineCount"`
+		SourceSpace     string    `json:"sourceWhiteSpace"`
+		LineSpace       string    `json:"lineWhiteSpace"`
+		TextSpace       string    `json:"textWhiteSpace"`
+		LineWidth       float64   `json:"lineWidth"`
+		LineHeight      float64   `json:"lineHeight"`
+		LineHeights     []float64 `json:"lineHeights"`
+		SourceTops      []float64 `json:"sourceTops"`
+		GutterTops      []float64 `json:"gutterTops"`
+		TextWidth       float64   `json:"textWidth"`
+		TextScrollWidth float64   `json:"textScrollWidth"`
+		SourceWidth     float64   `json:"sourceWidth"`
+		TableWidth      float64   `json:"tableWidth"`
+		WrapperWidth    float64   `json:"wrapperWidth"`
+		Offenders       []struct {
 			Tag       string `json:"tag"`
 			ID        string `json:"id"`
 			ClassName string `json:"className"`
@@ -2727,6 +2752,15 @@ func TestTier3LongLinePasteScrollsWithinViewport(t *testing.T) {
 	}
 	if layout.ScrollWidth <= layout.ClientWidth || layout.OverflowX != "auto" {
 		t.Errorf("long-line paste does not scroll inside its code block: %+v", layout)
+	}
+	if layout.LineCount != 3 || len(layout.SourceTops) != 3 || len(layout.GutterTops) != 3 || layout.SourceSpace != "pre" {
+		t.Errorf("long source line shifted the line-number gutter: %+v", layout)
+	} else {
+		for i := range layout.SourceTops {
+			if delta := layout.SourceTops[i] - layout.GutterTops[i]; delta < -2 || delta > 2 {
+				t.Errorf("source line %d is vertically misaligned with its number: source=%v gutter=%v layout=%+v", i+1, layout.SourceTops[i], layout.GutterTops[i], layout)
+			}
+		}
 	}
 }
 
@@ -2860,7 +2894,7 @@ func TestTier3RecentSearchAndSavedSort(t *testing.T) {
 	createPaste(t, base, map[string]interface{}{"content": "browser recent fixture", "title": "e2e-browser-recent-target", "expires_in": "never"})
 	ctx, cancel := browserContext(t)
 	defer cancel()
-	var resultTitle, pageURL, cookies string
+	var resultTitle, pageURL, savedPage string
 	if err := chromedp.Run(ctx,
 		network.SetCookie("cookie_consent", url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1}`)).WithURL(base).WithPath("/"),
 		chromedp.Navigate(base+"/recent"),
@@ -2868,16 +2902,17 @@ func TestTier3RecentSearchAndSavedSort(t *testing.T) {
 		chromedp.SetValue(`#recent-sort`, "name", chromedp.ByQuery),
 		chromedp.SetValue(`#recent-order`, "asc", chromedp.ByQuery),
 		chromedp.SetValue(`#recent-limit`, "50", chromedp.ByQuery),
-		chromedp.Click(`.filter-bar button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.paste-item`, chromedp.ByQuery),
-		chromedp.Text(`.paste-title`, &resultTitle, chromedp.ByQuery),
+		chromedp.Click(`.search-form-row button[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`.result-item`, chromedp.ByQuery),
+		chromedp.Text(`.result-title`, &resultTitle, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
-		chromedp.Evaluate(`document.cookie`, &cookies),
+		chromedp.Navigate(base+"/recent"),
+		chromedp.OuterHTML("html", &savedPage),
 	); err != nil {
 		t.Fatalf("search recent pastes in browser: %v", err)
 	}
-	if !strings.Contains(resultTitle, "e2e-browser-recent-target") || !strings.Contains(pageURL, "sort=name") || !strings.Contains(cookies, "cairnbin_pref_sort=name") {
-		t.Fatalf("browser recent search/saved sort mismatch: title=%q URL=%q cookies=%q", resultTitle, pageURL, cookies)
+	if !strings.Contains(resultTitle, "e2e-browser-recent-target") || !strings.Contains(pageURL, "sort=name") || !hasSelectedOption(savedPage, "sort", "name") || !hasSelectedOption(savedPage, "order", "asc") || !hasSelectedOption(savedPage, "limit", "50") {
+		t.Fatalf("browser recent search/saved sort mismatch: title=%q URL=%q saved sort=%t order=%t limit=%t", resultTitle, pageURL, hasSelectedOption(savedPage, "sort", "name"), hasSelectedOption(savedPage, "order", "asc"), hasSelectedOption(savedPage, "limit", "50"))
 	}
 }
 

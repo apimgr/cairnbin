@@ -10,7 +10,7 @@ import (
 
 func TestDetectedSMTPStaysInMemory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
-	original := []byte("server:\n  notifications:\n    email:\n      smtp_host: \"\"\n")
+	original := []byte("notify:\n  email:\n    smtp_host: \"\"\n")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}

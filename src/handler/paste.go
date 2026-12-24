@@ -1185,7 +1185,12 @@ func HighlightedContent(paste *model.Paste, lineNumbers bool) template.HTML {
 		return template.HTML(template.HTMLEscapeString(paste.Content))
 	}
 
-	return template.HTML(buf.String())
+	formatted := buf.String()
+	formatted = strings.Replace(formatted, `<div style=`, `<div class="code-content" style=`, 1)
+	if lineNumbers {
+		formatted = strings.Replace(formatted, ";width:100%", "", 1)
+	}
+	return template.HTML(formatted)
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

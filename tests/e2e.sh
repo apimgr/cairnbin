@@ -177,15 +177,12 @@ server:
   contact:
     admin:
       email: e2e-admin@example.test
-  notifications:
-    email:
-      enabled: true
-      smtp:
-        host: cairnbin-e2e-runner
-        port: 64981
-        tls: none
-      events:
-        scheduler_error: true
+notify:
+  email:
+    smtp_host: cairnbin-e2e-runner
+    smtp_port: 64981
+    smtp_tls: none
+    events_scheduler_error: true
 data:
   cve:
     source: http://cairnbin-e2e-runner:64980/cve
@@ -295,6 +292,20 @@ done
 if [[ "${E2E_READY}" != true ]]; then
   __fail "server did not become healthy"
   docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
+  docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
+  exit 1
+fi
+
+E2E_BROWSER_READY=false
+for _ in $(seq 1 30); do
+  if timeout 4s docker exec "${E2E_CONTAINER_NAME}" curl -q -LSs --max-time 2 -o /dev/null "http://127.0.0.1:9222/json/version" 2>/dev/null; then
+    E2E_BROWSER_READY=true
+    break
+  fi
+  sleep 1
+done
+if [[ "${E2E_BROWSER_READY}" != true ]]; then
+  __fail "headless browser did not become ready"
   docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
   exit 1
 fi

@@ -172,13 +172,24 @@ func (h *Handler) ServeSpec(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) embeddedSpec(base, lang string) (map[string]interface{}, error) {
 	asset, err := openAPISnapshot.ReadFile("openapi.json")
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	var spec map[string]interface{}
-	if err := json.Unmarshal(asset, &spec); err != nil { return nil, err }
+	if err := json.Unmarshal(asset, &spec); err != nil {
+		return nil, err
+	}
 	info, _ := spec["info"].(map[string]interface{})
-	if info == nil { info = map[string]interface{}{}; spec["info"] = info }
+	if info == nil {
+		info = map[string]interface{}{}
+		spec["info"] = info
+	}
 	info["title"], info["version"], info["description"] = h.title, h.version, i18n.Translate(lang, "swagger.info_description")
-	if base == "" { delete(spec, "servers") } else { spec["servers"] = []map[string]interface{}{{"url": base, "description": i18n.Translate(lang, "swagger.this_server")}} }
+	if base == "" {
+		delete(spec, "servers")
+	} else {
+		spec["servers"] = []map[string]interface{}{{"url": base, "description": i18n.Translate(lang, "swagger.this_server")}}
+	}
 	spec["tags"] = []map[string]interface{}{
 		{"name": i18n.Translate(lang, annotationKey("pastes")), "description": i18n.Translate(lang, "swagger.tag_pastes")},
 		{"name": i18n.Translate(lang, annotationKey("server")), "description": i18n.Translate(lang, "swagger.tag_server")},
@@ -187,12 +198,16 @@ func (h *Handler) embeddedSpec(base, lang string) (map[string]interface{}, error
 	for _, route := range LocalizedRoutes(h.apiVersion, lang) {
 		pathItem, _ := paths[route.Path].(map[string]interface{})
 		operation, _ := pathItem[strings.ToLower(route.Method)].(map[string]interface{})
-		if operation == nil { continue }
+		if operation == nil {
+			continue
+		}
 		operation["summary"], operation["description"], operation["tags"] = route.Summary, route.Description, []string{route.Tag}
 		params, _ := operation["parameters"].([]interface{})
 		for _, item := range params {
 			param, _ := item.(map[string]interface{})
-			if param == nil { continue }
+			if param == nil {
+				continue
+			}
 			for _, definition := range route.Params {
 				if param["name"] == definition.Name && param["in"] == definition.In {
 					param["description"], param["schema"] = definition.Description, definition.Schema
@@ -203,19 +218,29 @@ func (h *Handler) embeddedSpec(base, lang string) (map[string]interface{}, error
 		if requestBody, ok := operation["requestBody"].(map[string]interface{}); ok && route.Body != nil {
 			requestBody["description"] = route.Body.Description
 			if content, ok := requestBody["content"].(map[string]interface{}); ok {
-				if media, ok := content[route.Body.ContentType].(map[string]interface{}); ok { media["schema"] = route.Body.Schema }
+				if media, ok := content[route.Body.ContentType].(map[string]interface{}); ok {
+					media["schema"] = route.Body.Schema
+				}
 			}
 		}
 		if responses, ok := operation["responses"].(map[string]interface{}); ok {
 			for code, definition := range route.Responses {
 				response, ok := responses[strconv.Itoa(code)].(map[string]interface{})
-				if !ok { continue }
+				if !ok {
+					continue
+				}
 				response["description"] = definition.Description
 				if definition.ContentType != "" && definition.Schema != nil {
 					content, _ := response["content"].(map[string]interface{})
-					if content == nil { content = map[string]interface{}{}; response["content"] = content }
+					if content == nil {
+						content = map[string]interface{}{}
+						response["content"] = content
+					}
 					media, _ := content[definition.ContentType].(map[string]interface{})
-					if media == nil { media = map[string]interface{}{}; content[definition.ContentType] = media }
+					if media == nil {
+						media = map[string]interface{}{}
+						content[definition.ContentType] = media
+					}
 					media["schema"] = definition.Schema
 				}
 			}
@@ -228,8 +253,7 @@ func (h *Handler) embeddedSpec(base, lang string) (map[string]interface{}, error
 // remains visible to text browsers; interactive browsers load the pinned
 // vendor bundle and route-specific startup file from same-origin static assets.
 func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request) {
-	base := h.resolveBase(r)
-	specURL := base + "/api/swagger?lang=" + url.QueryEscape(i18n.LangFromRequest(r))
+	specURL := h.assetPrefix(r) + "/api/swagger?lang=" + url.QueryEscape(i18n.LangFromRequest(r))
 	if h.pageRenderer != nil {
 		lang := i18n.LangFromRequest(r)
 		var content string

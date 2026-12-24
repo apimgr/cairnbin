@@ -43,6 +43,13 @@ func TestRemoteDatabaseIntegration(t *testing.T) {
 	if err := db.Ping(); err != nil {
 		t.Fatalf("ping remote database: %v", err)
 	}
+	probe, ok := any(db).(ConnectionProbe)
+	if !ok {
+		t.Fatal("remote database does not expose the connection and integrity probe")
+	}
+	if err := probe.CheckConnection(context.Background()); err != nil {
+		t.Fatalf("check remote database integrity and schema: %v", err)
+	}
 	if got := db.db.Stats().MaxOpenConnections; got != pool.MaxOpen {
 		t.Fatalf("pool maximum = %d, want %d", got, pool.MaxOpen)
 	}
