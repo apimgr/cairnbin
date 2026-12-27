@@ -47,7 +47,9 @@ uses it as the default server; use `--server <url>` to target your own instance.
 
 ```bash
 # Docker
-docker run --rm --name "cairnbin-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -p 172.17.0.1:64580:80 -p 9999:9999 -v cairnbin-config:/config -v cairnbin-data:/data ghcr.io/apimgr/cairnbin:latest
+docker run -d --name cairnbin \
+  -p 172.17.0.1:64580:80 -p 9999:9999 \
+  -v cairnbin-config:/config -v cairnbin-data:/data ghcr.io/apimgr/cairnbin:latest
 
 # Binary
 ./cairnbin-linux-amd64

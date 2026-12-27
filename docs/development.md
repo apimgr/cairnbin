@@ -64,7 +64,9 @@ tests/             — integration test scripts
 # Build and start in development mode inside a container
 export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
 make build
-docker run --rm --name "cairnbin-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -p 8080:8080 \
+docker run --rm --no-healthcheck \
+  --name "cairnbin-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=8g --cpus=2 --cpu-shares=256 -p 8080:8080 \
   -v "$PROJECT_TMP_DIR/go/bin:/app:ro" \
   alpine:latest /app/cairnbin --mode development --port 8080
 

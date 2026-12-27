@@ -11,6 +11,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep lifecycle commands and service templates consistent across supported platforms.
+- The generated service unit includes `Documentation={docs_url}` only when the configured documentation URL answers; otherwise the unit omits `Documentation=`.
 - Keep privilege escalation explicit and report failures with actionable errors.
 - Detect runit, s6, systemd, OpenRC, and SysVinit in the exact precedence defined by PART 23; never misclassify OpenRC as SysVinit.
 

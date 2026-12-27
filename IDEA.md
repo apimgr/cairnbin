@@ -484,10 +484,10 @@ The listed compatibility routes work with existing scripts and clients that use 
 Yes. Rate limiting is always on: anonymous requests use per-IP counters, valid Bearer requests use per-token counters, and failed authentication is counted per IP. Read, write, health, global-burst, strict token-action, and auth-failure limits are configurable under `server.rate_limit`. Counters persist in `server.db` by default or use the configured Redis/Valkey cache; cache failure falls back to per-instance memory and degrades cache health.
 
 **Can I access it over Tor?**
-Yes, when the `tor` binary is present the server auto-enables a persistent `.onion` hidden service address, shown on `/server/help`. `/api/autodiscover` includes it only when `server.tor.expose: true` (default false).
+Yes, when the `tor` binary is present the server auto-enables a persistent `.onion` hidden service address. Public pages and `/api/autodiscover` show it, and `/server/healthz` reports its hostname, only when `server.tor.expose: true` (default false).
 
 **Can I access it over I2P?**
-In application containers by default, and elsewhere only when the operator opts in through `i2p.enabled`. `I2P_ENABLED` seeds that setting only on first run. When enabled and a provider (i2pd or a local SAM bridge) is available, a persistent `.b32.i2p` eepsite address is shown on `/server/help`. `/api/autodiscover` includes it only when `i2p.expose: true` (default false).
+In application containers by default, and elsewhere only when the operator opts in through `i2p.enabled`. `I2P_ENABLED` seeds that setting only on first run. When enabled and a provider (i2pd or a local SAM bridge) is available, a persistent `.b32.i2p` eepsite address is available. Public pages and `/api/autodiscover` show it, and `/server/healthz` reports its hostname, only when `i2p.expose: true` (default false).
 
 ### Roles & permissions
 

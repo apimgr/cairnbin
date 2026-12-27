@@ -20,6 +20,7 @@
 - A form prevents duplicate submissions while its POST is in flight; forms still work without JavaScript. Do not add a submit ID or replay token.
 - Every named submit button shows its spinner and loading text while pending. The single runtime styling exception is a CSSOM write to `--btn-hold-width`; server-rendered HTML has no inline style attributes or blocks.
 - No public-origin fallback may produce an absolute URL with an empty host; ordinary page links fall back to the bare path.
+- Shared footer and help-page overlay addresses follow the same explicit `tor.expose` / `i2p.expose` policy as autodiscovery and health; custom footer placeholders must not bypass it.
 - Preserve mounted-base-path correctness for links, assets, forms, and the PWA.
 - Use `docs-{tool}.js` only for the documented API-tool startup exception; keep templates, tokens, and user-facing behavior aligned with IDEA.md.
 - Page and component scripts must use the documented `page-{name}.js` and `component-{name}.js` names, stay under the static JavaScript directory, and load only on pages that need them; they remain progressive enhancements.

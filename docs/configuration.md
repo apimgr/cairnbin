@@ -274,7 +274,7 @@ Other settings hot-reload after a configuration file change.
 | `i18n.default_language` | `string` | &#96;en&#96; | No | Language used when the visitor has no preference |
 | `i2p.binary` | `string` | &#96;""&#96; | No | Path of `i2pd`; empty = detect |
 | `i2p.enabled` | `bool` | &#96;false&#96; | No | Truthy or falsy; the default is true in an application container and false elsewhere |
-| `i2p.expose` | `bool` | &#96;false&#96; | No | Publish the `.b32.i2p` address in `/api/autodiscover` |
+| `i2p.expose` | `bool` | &#96;false&#96; | No | Publish the `.b32.i2p` address in public pages and `/api/autodiscover`, and its hostname in `/server/healthz` |
 | `i2p.sam_address` | `string` | &#96;""&#96; | No | External SAM bridge `host:port`, used only when no `i2pd` binary exists |
 | `import.max_archive_size` | `string` | &#96;1G&#96; | No | Largest archive accepted by a user-facing import (only when IDEA.md declares one) |
 | `import.max_expanded_size` | `string` | &#96;4G&#96; | No | Largest total expanded size of an import |
@@ -528,7 +528,7 @@ Other settings hot-reload after a configuration file change.
 | `tor.binary` | `string` | &#96;""&#96; | No | Path to Tor binary (auto-detected if empty) Leave empty for auto-detection (recommended) |
 | `tor.contact_email` | `string` | &#96;""&#96; | No | E-mail shown on Tor responses; empty = none |
 | `tor.enabled` | `bool` | &#96;true&#96; | No | Truthy or falsy: start the hidden service when the `tor` binary exists; false never starts Tor |
-| `tor.expose` | `bool` | &#96;false&#96; | No | Publish the `.onion` address in `/api/autodiscover` |
+| `tor.expose` | `bool` | &#96;false&#96; | No | Publish the `.onion` address in public pages and `/api/autodiscover`, and its hostname in `/server/healthz` |
 | `tor.use_network` | `bool` | &#96;false&#96; | No | Send outbound requests through Tor |
 | `tracking.id` | `string` | &#96;""&#96; | No | Tracking/Site ID (format depends on type) |
 | `tracking.type` | `string` | &#96;""&#96; | No | `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, `cloudflare` or `none` |
@@ -708,7 +708,7 @@ available. The onion hostname is read from the HiddenServiceDir
 
 | Key | Behavior |
 |-----|----------|
-| `tor.expose` | Defaults to `false`; when true, publishes the live onion address in `/api/autodiscover` while Tor is enabled and the address is available. |
+| `tor.expose` | Defaults to `false`; when true, publishes the live onion address on public pages and in `/api/autodiscover`, and its hostname in `/server/healthz`, while Tor is enabled and the address is available. |
 | `tor.contact_email` | Contact address shown on Tor responses. When unset, no email is shown on Tor — the clearnet contact/security/abuse emails are never disclosed to Tor visitors. |
 
 ### Logging (`log`)

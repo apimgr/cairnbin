@@ -13,6 +13,8 @@
 - ALWAYS enforce security headers, request limits, rate limits, safe logging, and audit integrity.
 - Store security-report content encrypted and researcher contact separately under AES-256-GCM; persist the canonical researcher locale for acknowledgments and later status notices. Re-encrypt both report content and contact records during encryption-key rotation.
 - ALWAYS keep Tor non-fatal and auto-enabled when available; I2P follows container-aware defaults and explicit overrides.
+- I2P support is built into the code, image and tests for every project; only runtime activation follows `i2p.enabled` and its container-aware default.
+- Use `tor.expose` and `i2p.expose` as the sole address-disclosure switches across autodiscovery, health hostnames, shared footers and help pages; disabled exposure means empty or omitted addresses.
 - Own-origin checks (MCP/WebSocket) use configured DOMAIN hosts, exposed Tor/I2P addresses, trusted-proxy-learned hosts, and—only when DOMAIN is empty—the node's localhost, loopback, system hostname, and interface addresses. Never trust the request Host alone; wildcard CORS does not add an origin.
 - Keep paste content escaped/sanitized and metrics private as specified.
 - Cache warming stores only security metadata (blocklist summaries and GeoIP database metadata), never raw rules, credentials, or database contents; use the PART 9 one-hour blocklist and seven-day GeoIP TTLs.

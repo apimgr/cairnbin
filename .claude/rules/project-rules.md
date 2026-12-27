@@ -14,6 +14,7 @@
 - ALWAYS keep LICENSE.md and third-party license attribution aligned with embedded dependencies.
 - Verify third-party content permissions and item provenance before embedding; attribution alone does not grant redistribution rights.
 - Keep docs/ for ReadTheDocs material and tests/ for test helpers.
+- Source code is MIT and built binaries are GPL-3.0-or-later; AGPL dependencies are allowed only when IDEA.md names them, and all third-party assets retain their own licenses.
 
 ## KEY RULES SUMMARY
 - Runtime config/data/logs belong in OS-specific locations, not source directories.

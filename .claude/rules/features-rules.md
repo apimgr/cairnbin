@@ -10,9 +10,11 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep GeoIP local, fail open when data is unavailable, and apply documented country rules.
 - ALWAYS verify backup manifests and incremental bases before restore; derive backup keys with Argon2id.
+- The configured backup directory has one canonical resolved startup path and documented fallback; backup runs recreate a missing selected directory before writing, while normal cleanup does not re-resolve it.
 - Every backup manifest records `source_driver`; encrypted manifests are authenticated with the archive and plain manifests are used only to decide seeding, never to skip restore checks.
 - Security alert webhooks carry summaries only and never include report bodies, contacts, or report links. Security email fallback to admin is summary-only; full encrypted reports go only to the explicit security recipient.
 - ALWAYS verify release checksums before applying self-updates.
+- A restart-managed update attempt must be handed to the candidate through the specified one-shot marker; a service manager does not inherit an updater process's environment.
 - Cache metadata is warmed at startup and after configuration, blocklist, or GeoIP refreshes with the exact PART 9 keys and TTLs; never cache private rule contents.
 - Use canonical `metrics.root.enabled` for the metrics root alias and canonical service auth keys (`metrics.allow_unauthenticated`, `metrics.{prometheus,grafana,loki}.token`).
 - Keep scheduled backup/update/GeoIP/CVE tasks and CLI maintenance behavior aligned with their PARTs.

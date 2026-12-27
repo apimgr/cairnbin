@@ -13,6 +13,7 @@
 - Build an IDEA.md-only route only when IDEA.md supplies its full contract (method/path, auth, fields/limits, response/status, persistence, failure behavior, and audit event); otherwise omit it and record the missing contract in TODO.AI.md.
 - Parse the methoded AI.md route tables by their column headers; do not infer routes from prose or methodless tables.
 - ALWAYS apply specified content negotiation, status codes, error shapes, CORS, and auth behavior.
+- Treat a methoded AI.md table as the route inventory only when its path and method columns match the declared format; prose and methodless overview tables never create routes.
 - Keep public endpoints public only where specified; enforce ownership/operator token rules on protected actions.
 - Use TLS 1.2+ and the documented certificate/Let's Encrypt lifecycle.
 - MCP `Origin` checks use the server's explicit own-origin set (never the request `Host` by itself); configured public origins or explicit CORS entries are allowed, while `*` never authorizes an origin.

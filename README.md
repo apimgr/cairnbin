@@ -351,7 +351,10 @@ E2E_TEST_REGEX=TestTier3LongLinePasteScrollsWithinViewport bash tests/e2e.sh
 
 ```bash
 PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/cairnbin"
-docker run --rm --name "cairnbin-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest /app/cairnbin --version
+docker run --rm --no-healthcheck \
+  --name "cairnbin-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=8g --cpus=2 --cpu-shares=256 \
+  -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest /app/cairnbin --version
 ```
 
 ## Disclaimer
