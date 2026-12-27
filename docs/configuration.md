@@ -11,7 +11,9 @@ The server uses built-in defaults and merges optional configuration files with p
 | macOS | `/Library/Application Support/apimgr/cairnbin/` (system) or `~/Library/Application Support/apimgr/cairnbin/` (user) |
 | Container | `/config/cairnbin/` |
 
-`--config /path/to/config-dir` overrides the directory. `server.yml` is the base and is created on first run. Optional `server.d/*.yml` and `server.d/*.yaml` regular files override it in byte-wise filename order. `server.d/` may itself be a symlink; an individual drop-in symlink may point anywhere and is read through the link without being changed. Hidden files, backups, other extensions and subdirectories are ignored. `secrets.yml` is the single credentials file and is merged after the drop-ins. The server never creates files in `server.d/`.
+`--config /path/to/config-dir` overrides the directory. `server.yml` is the base and is created on first run. Optional `server.d/*.yml` and `server.d/*.yaml` regular files override it in byte-wise filename order. `server.d/` may itself be a symlink; an individual drop-in symlink may point anywhere and is read through the link without being changed, but its target must be private. Hidden files, backups, other extensions and subdirectories are ignored. `secrets.yml` is the single credentials file and is merged after the drop-ins. The server never creates files in `server.d/`.
+
+`server.yml`, `secrets.yml` and each drop-in use mode `0600`; `server.d/` uses `0700`. Startup repairs modes when it can. If a file cannot be changed, the server accepts it only when group and other users have no access, with one warning. A group/world-readable file or directory that cannot be secured stops startup. During reload, an insecure edit is rejected and the last good configuration remains active.
 
 ## Precedence (lowest to highest)
 
@@ -57,6 +59,8 @@ These settings define an explicit meaning for empty values:
 ## Where changes are saved
 
 Server-generated changes and CLI-managed settings are saved to the file that currently supplies the setting. When only a built-in default supplies it, the server uses `server.yml`. Credentials are written to `secrets.yml`. The server preserves unrelated keys and comments, writes atomically with mode `0600`, and refuses a change when its supplying file is read-only. It does not move settings between files, except that credentials found outside `secrets.yml` are moved there.
+
+The `geoip_update`, `blocklist_update`, `cve_update` and `update_check` tasks get independent cryptographically random start minutes from 03:00 through 05:59. Their schedules are saved on first run and remain stable across restarts. GeoIP runs weekly on Sunday; the other tasks run daily. A missing schedule is generated, and the former fixed defaults are migrated to randomized schedules. Any other configured schedule is preserved.
 
 ## Environment variables
 
@@ -426,18 +430,18 @@ Other settings hot-reload after a configuration file change.
 | `scheduler.blocklist_update.enabled` | `bool` | &#96;true&#96; | No | Run the blocklist update task |
 | `scheduler.blocklist_update.retry_delay` | `string` | &#96;1h&#96; | No | Wait before the retry |
 | `scheduler.blocklist_update.retry_on_fail` | `bool` | &#96;true&#96; | No | Retry the blocklist update task after a failure |
-| `scheduler.blocklist_update.schedule` | `string` | &#96;"0 4 * * *"&#96; | No | Cron expression or `@every {duration}` |
+| `scheduler.blocklist_update.schedule` | `string` | randomized minute from 03:00 through 05:59, saved at first run | No | Cron expression or `@every {duration}` |
 | `scheduler.catch_up_window` | `string` | &#96;1h&#96; | No | Catch-up window |
 | `scheduler.cve_update.enabled` | `bool` | &#96;true&#96; | No | Run the cve update task |
 | `scheduler.cve_update.retry_delay` | `string` | &#96;5m&#96; | No | Wait before the retry |
 | `scheduler.cve_update.retry_on_fail` | `bool` | &#96;true&#96; | No | Retry the cve update task after a failure |
-| `scheduler.cve_update.schedule` | `string` | &#96;"0 5 * * *"&#96; | No | Cron expression or `@every {duration}` |
+| `scheduler.cve_update.schedule` | `string` | randomized minute from 03:00 through 05:59, saved at first run | No | Cron expression or `@every {duration}` |
 | `scheduler.database_check.schedule` | `string` | &#96;"@every 1m"&#96; | No | Cron expression or `@every {duration}` |
 | `scheduler.disk_check.schedule` | `string` | &#96;"@every 5m"&#96; | No | Cron expression or `@every {duration}` |
 | `scheduler.geoip_update.enabled` | `bool` | &#96;true&#96; | No | Run the geoip update task |
 | `scheduler.geoip_update.retry_delay` | `string` | &#96;1h&#96; | No | Wait before the retry |
 | `scheduler.geoip_update.retry_on_fail` | `bool` | &#96;true&#96; | No | Retry the geoip update task after a failure |
-| `scheduler.geoip_update.schedule` | `string` | &#96;"0 3 * * 0"&#96; | No | Cron expression or `@every {duration}` |
+| `scheduler.geoip_update.schedule` | `string` | randomized minute from 03:00 through 05:59 on Sunday, saved at first run | No | Cron expression or `@every {duration}` |
 | `scheduler.healthcheck_self.enabled` | `bool` | &#96;true&#96; | No | Run the healthcheck self task |
 | `scheduler.healthcheck_self.schedule` | `string` | &#96;"@every 5m"&#96; | No | Cron expression or `@every {duration}` |
 | `scheduler.keyserver_retry.enabled` | `bool` | &#96;true&#96; | No | Run the keyserver retry task |
@@ -448,6 +452,7 @@ Other settings hot-reload after a configuration file change.
 | `scheduler.public_ip_refresh.schedule` | `string` | &#96;"@every 12h"&#96; | No | Cron expression or `@every {duration}` |
 | `scheduler.ssl_renewal.enabled` | `bool` | &#96;true&#96; | No | Run the ssl renewal task |
 | `scheduler.ssl_renewal.schedule` | `string` | &#96;"0 3 * * *"&#96; | No | Cron expression or `@every {duration}` |
+| `scheduler.update_check.schedule` | `string` | randomized minute from 03:00 through 05:59, saved at first run | No | Cron expression or `@every {duration}` |
 | `scheduler.timezone` | `string` | &#96;America/New_York&#96; | No | Timezone of scheduled tasks |
 | `scheduler.token_cleanup.enabled` | `bool` | &#96;true&#96; | No | Run the token cleanup task |
 | `scheduler.token_cleanup.schedule` | `string` | &#96;"@every 15m"&#96; | No | Cron expression or `@every {duration}` |
@@ -884,7 +889,7 @@ remain empty rather than substituting `localhost`.
 
 | Variable | Description |
 |----------|-------------|
-| `PORT`   | Override listen port (dual format `"8090,8443"` supported) |
+| `PORT`   | Override listen port (dual format `"8090,8443"` or `"8090:8443"`; a falsey HTTP half such as `"0:8443"` selects HTTPS-only mode) |
 | `LISTEN` | Listen address (default `[::]`, dual-stack; falls back only if IPv6 is unsupported; `0.0.0.0` is IPv4-only) |
 | `DOMAIN` | Optional comma-separated domain list for public URLs and certificates; an `http://` or `https://` scheme, path, query, fragment, port, and trailing dot are removed, names are lowercased and deduplicated, and the first valid entry is primary. Other schemes and URL userinfo are invalid. Without it, the server detects a domain from a trusted request source, machine hostname, `HOSTNAME`, or a public IP. |
 | `HOSTNAME` | OS/container-provided fallback after `os.Hostname()`; never set by the operator for this application and never persisted |

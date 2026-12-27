@@ -79,4 +79,4 @@ On first run the server binds all interfaces on a random port in the 64000-64999
 
 ## License
 
-MIT - See [LICENSE.md](https://github.com/apimgr/cairnbin/blob/main/LICENSE.md)
+Source code: MIT; built binaries and images: GPL-3.0-or-later. See [LICENSE.md](https://github.com/apimgr/cairnbin/blob/main/LICENSE.md).

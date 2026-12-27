@@ -3,7 +3,7 @@
 [![CI](https://github.com/apimgr/cairnbin/actions/workflows/ci.yml/badge.svg)](https://github.com/apimgr/cairnbin/actions/workflows/ci.yml)
 [![Documentation](https://readthedocs.org/projects/apimgr-cairnbin/badge/?version=latest)](https://apimgr-cairnbin.readthedocs.io/en/latest/)
 [![Release](https://img.shields.io/github/v/release/apimgr/cairnbin)](https://github.com/apimgr/cairnbin/releases)
-[![License](https://img.shields.io/github/license/apimgr/cairnbin)](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 
 ## About
 
@@ -371,4 +371,4 @@ By using this software, you acknowledge that you have read and understood this d
 
 ## License
 
-MIT — see [LICENSE.md](LICENSE.md)
+Source code: MIT; built binaries and images: GPL-3.0-or-later — see [LICENSE.md](LICENSE.md).
