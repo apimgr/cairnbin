@@ -73,8 +73,7 @@ func (s *Server) tokenViewRedirect(w http.ResponseWriter, r *http.Request, targe
 	if target != "primary" {
 		anchor = "#token-" + target
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, s.tokenPagePath(r)+anchor, http.StatusSeeOther)
+	redirectSeeOther(w, s.tokenPagePath(r)+anchor)
 }
 
 func (s *Server) createTokenViewCookie(card string) (value, nonce string, expiresAt time.Time, err error) {
@@ -238,7 +237,7 @@ func (s *Server) requirePrimaryOwner(w http.ResponseWriter, r *http.Request) (*d
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "errors.unauthorized")
 		} else {
-			http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
+			redirectSeeOther(w, s.tokenPagePath(r))
 		}
 		return nil, db, false
 	}
@@ -350,7 +349,7 @@ func (s *Server) handleOwnerTokenRevealAPI(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleOwnerTokenRevealWeb(w http.ResponseWriter, r *http.Request) {
 	if httputil.IsHeadRequest(r) {
-		http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
+		redirectSeeOther(w, s.tokenPagePath(r))
 		return
 	}
 	_, _, ok := s.requirePrimaryOwner(w, r)
@@ -568,7 +567,7 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	}
 	s.clearTokenViewCookie(w, r)
-	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
+	redirectSeeOther(w, s.tokenPagePath(r))
 }
 
 func (s *Server) tokenAuditIssue(r *http.Request, ownerID, prefix string) {
@@ -746,18 +745,16 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		s.setOwnerCookie(w, r, value)
-		w.Header().Set("Cache-Control", "no-store")
 		s.tokenAuditOwnerDetails(r, rec.OwnerID, "token.merged", map[string]any{
 			"source_owner_id": current.OwnerID, "target_owner_id": rec.OwnerID,
 			"source_token_prefix": current.TokenPrefix, "target_token_prefix": rec.TokenPrefix,
 			"resources_moved": resourcesMoved, "tokens_moved": tokensMoved,
 		})
 		returnTo := s.tokenPagePath(r) + "?merge_resources=" + strconv.FormatInt(resourcesMoved, 10) + "&merge_tokens=" + strconv.FormatInt(tokensMoved, 10)
-		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		redirectSeeOther(w, returnTo)
 		return
 	}
 	s.setOwnerCookie(w, r, value)
-	w.Header().Set("Cache-Control", "no-store")
 	s.tokenAuditOwner(r, rec.OwnerID, "token.restored", "primary", rec.TokenPrefix)
 	returnTo := s.tokenPagePath(r)
 	if raw := strings.TrimSpace(r.FormValue("return_to")); raw != "" {
@@ -767,7 +764,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	http.Redirect(w, r, returnTo, http.StatusSeeOther)
+	redirectSeeOther(w, returnTo)
 }
 
 func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) {
@@ -779,7 +776,7 @@ func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) 
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	}
 	s.clearTokenViewCookie(w, r)
-	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
+	redirectSeeOther(w, s.tokenPagePath(r))
 }
 
 // ownerRestoreFailureLimited counts only failed restore attempts, separately
@@ -1213,7 +1210,7 @@ func (s *Server) tokenActionSuccess(w http.ResponseWriter, r *http.Request, data
 			return
 		}
 	}
-	http.Redirect(w, r, s.tokenPagePath(r), http.StatusSeeOther)
+	redirectSeeOther(w, s.tokenPagePath(r))
 }
 
 // ownerCookieMiddleware slides valid primary cookies and clears invalid or

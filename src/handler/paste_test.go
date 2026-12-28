@@ -261,6 +261,9 @@ func TestCreatePaste_Form(t *testing.T) {
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("status: got %d, want 303", rr.Code)
 	}
+	if got := rr.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 	loc := rr.Header().Get("Location")
 	parsedLocation, err := url.Parse(loc)
 	if err != nil || parsedLocation.Path == "" {

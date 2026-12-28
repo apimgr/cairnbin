@@ -700,6 +700,7 @@ func (h *PasteHandler) CreatePaste(w http.ResponseWriter, r *http.Request) {
 	// Browser form submit without JS that reaches the API handler directly:
 	// redirect to the paste view (the /create web route renders a confirmation).
 	if !isAPI && !isJSON && strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, h.NativePasteURL(r, resp.ID), http.StatusSeeOther)
 		return
 	}

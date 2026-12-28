@@ -257,9 +257,8 @@ func preferencesConsentRedirect(dest string, required bool) string {
 	return u.String()
 }
 
-// prefSeeOther answers 303 with an empty body and no-store caching, so a
-// preference change is never cached or replayed.
-func prefSeeOther(w http.ResponseWriter, dest string) {
+// redirectSeeOther sends an uncacheable 303 response without a replayable body.
+func redirectSeeOther(w http.ResponseWriter, dest string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Location", dest)
 	w.WriteHeader(http.StatusSeeOther)

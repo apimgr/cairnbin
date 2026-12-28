@@ -445,7 +445,7 @@ func (s *Server) handlePreferencesSyncPost(w http.ResponseWriter, r *http.Reques
 	applied, blocked := s.applyGuestPrefs(w, r, valid)
 	dest := s.prefRedirectDest(r, r.PostFormValue("redirect"), "/server/preferences/sync")
 	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(r))
-	prefSeeOther(w, dest)
+	redirectSeeOther(w, dest)
 }
 
 // sortedPrefKeys returns the app-preference keys in a stable order so plain-text
@@ -492,7 +492,7 @@ func (s *Server) handlePreferencesImport(w http.ResponseWriter, r *http.Request)
 	}
 	dest := s.prefRedirectDest(r, q.Get("redirect"), "/")
 	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(r))
-	prefSeeOther(w, dest)
+	redirectSeeOther(w, dest)
 }
 
 // handlePreferencesSetAPI is the JSON mirror of the preferences form

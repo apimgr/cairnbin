@@ -5102,8 +5102,7 @@ func (s *Server) handleWebCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, resourcePath, http.StatusSeeOther)
+	redirectSeeOther(w, resourcePath)
 }
 
 type recentPageLink struct {
@@ -5158,7 +5157,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 			if detectClientType(r) == "html" {
 				returnTo := r.URL.Path + "?scope=owned"
 				query := url.Values{"return_to": []string{returnTo}}
-				http.Redirect(w, r, s.tokenPagePath(r)+"?"+query.Encode(), http.StatusSeeOther)
+				redirectSeeOther(w, s.tokenPagePath(r)+"?"+query.Encode())
 				return
 			}
 			writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "errors.unauthorized")
@@ -6538,7 +6537,7 @@ func (s *Server) handleCCPAOptOut(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	redirectSeeOther(w, dest)
 }
 
 // consentState mirrors the JSON persisted in the server-readable cookie_consent
@@ -6697,7 +6696,7 @@ func (s *Server) handleConsentSet(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	redirectSeeOther(w, dest)
 }
 
 // announcementView is the template-facing shape of one active, non-dismissed
@@ -6841,7 +6840,7 @@ func (s *Server) handleAnnouncementDismiss(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	redirectSeeOther(w, dest)
 }
 
 // validThemes is the closed set of theme modes the server will render as a
@@ -6896,7 +6895,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 			setFlash(w, r, "preferences_save_failed", s.cookieSecure(r))
 		}
 		w.Header().Set("Clear-Site-Data", `"storage"`)
-		prefSeeOther(w, s.prefRedirectDest(r, r.PostFormValue("redirect"), "/"))
+		redirectSeeOther(w, s.prefRedirectDest(r, r.PostFormValue("redirect"), "/"))
 		return
 	}
 
@@ -6992,7 +6991,7 @@ func (s *Server) handlePreferencesSet(w http.ResponseWriter, r *http.Request) {
 	}
 	dest := s.prefRedirectDest(r, r.PostFormValue("redirect"), "/")
 	dest = preferencesConsentRedirect(dest, len(applied) == 0 && len(blocked) > 0 && s.preferenceConsentMissing(prefsReq))
-	prefSeeOther(w, dest)
+	redirectSeeOther(w, dest)
 }
 
 func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) bool {

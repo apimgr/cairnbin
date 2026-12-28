@@ -351,6 +351,57 @@ func TestConsentSaveUsesPreferenceControlFieldNames(t *testing.T) {
 	}
 }
 
+func TestConsentPOSTUsesRenderedCSRFTokenAndNoStoreRedirect(t *testing.T) {
+	s := New(&stubDB{}, config.DefaultConfig(), nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	s.csrfSecret = []byte("test-csrf-secret-key-for-unit-tests")
+
+	pageRequest := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	pageRequest.Header.Set("Accept", "text/html")
+	pageRequest.Header.Set("Sec-Fetch-Dest", "document")
+	pageResponse := httptest.NewRecorder()
+	s.router.ServeHTTP(pageResponse, pageRequest)
+	if pageResponse.Code != http.StatusOK {
+		t.Fatalf("consent page status = %d, want 200", pageResponse.Code)
+	}
+
+	var csrfCookie *http.Cookie
+	for _, cookie := range pageResponse.Result().Cookies() {
+		if cookie.Name == s.liveCfg().Server.CSRF.CookieName {
+			csrfCookie = cookie
+			break
+		}
+	}
+	if csrfCookie == nil || csrfCookie.Value == "" {
+		t.Fatal("consent page did not set a CSRF cookie")
+	}
+	field := `name="csrf_token" value="` + csrfCookie.Value + `"`
+	if !strings.Contains(pageResponse.Body.String(), field) {
+		t.Fatal("consent form does not contain the CSRF cookie value")
+	}
+
+	form := url.Values{"choice": {"decline"}, "csrf_token": {csrfCookie.Value}}
+	request := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader(form.Encode()))
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Referer", "http://example.com/server/about")
+	request.AddCookie(csrfCookie)
+	response := httptest.NewRecorder()
+	s.router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("consent POST status = %d, want 303", response.Code)
+	}
+	if got := response.Header().Get("Location"); got != "/server/about" {
+		t.Errorf("consent redirect = %q, want /server/about", got)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("consent redirect Cache-Control = %q, want no-store", got)
+	}
+	if response.Body.Len() != 0 {
+		t.Errorf("consent redirect body length = %d, want 0", response.Body.Len())
+	}
+}
+
 func TestConsentOfferFlagsIgnoreUnofferedChoices(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Privacy.Cookies.PreferencesEnabled = false
