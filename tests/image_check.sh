@@ -6,12 +6,18 @@ set -eu
 
 IMAGE_CHECK_PROJECT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 IMAGE_CHECK_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${IMAGE_CHECK_PROJECT_DIR}/IDEA.md")"
+IMAGE_CHECK_PROJECT_ORG="$(awk -F': *' '$1 == "project_org" { print $2; exit }' "${IMAGE_CHECK_PROJECT_DIR}/IDEA.md")"
+IMAGE_CHECK_INTERNAL_NAME="$(awk -F': *' '$1 == "internal_name" { print $2; exit }' "${IMAGE_CHECK_PROJECT_DIR}/IDEA.md")"
+IMAGE_CHECK_TMP_ROOT="${TMPDIR:-${HOME}/.local/tmp}"
+IMAGE_CHECK_PROJECT_TMP_DIR="${IMAGE_CHECK_TMP_ROOT}/${IMAGE_CHECK_PROJECT_ORG}/${IMAGE_CHECK_INTERNAL_NAME}"
 IMAGE_CHECK_TIMEOUT="${TOR_BOOTSTRAP_TIMEOUT:-180}"
 IMAGE_CHECK_RUN_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
 IMAGE_CHECK_MEM="${DOCKER_MEM:-8g}"
 IMAGE_CHECK_CPUS="${DOCKER_CPUS:-2}"
+IMAGE_CHECK_HOST_UID="$(id -u)"
 IMAGE_CHECK_CONTAINER=""
 IMAGE_CHECK_NETWORK=""
+IMAGE_CHECK_RUN_DIR=""
 IMAGE_CHECK_SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 IMAGE_CHECK_NAME="${IMAGE_CHECK_PROJECT_NAME}-${IMAGE_CHECK_SUFFIX}"
 IMAGE_CHECK_CONTRACT_NAME="${IMAGE_CHECK_PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
@@ -37,6 +43,10 @@ __cleanup() {
     timeout -k 5 60 docker network rm -- "${IMAGE_CHECK_NETWORK}" >/dev/null 2>&1 || true
     IMAGE_CHECK_NETWORK=""
   fi
+  if [ -n "${IMAGE_CHECK_RUN_DIR}" ] && [ -d "${IMAGE_CHECK_RUN_DIR}" ]; then
+    rm -r -- "${IMAGE_CHECK_RUN_DIR}"
+    IMAGE_CHECK_RUN_DIR=""
+  fi
 }
 trap __cleanup EXIT
 trap '__cleanup; exit 129' HUP
@@ -57,6 +67,11 @@ if ! timeout -k 5 60 docker info >/dev/null 2>&1; then
 fi
 
 IMAGE_CHECK_IMAGE="$1"
+mkdir -p "${IMAGE_CHECK_PROJECT_TMP_DIR}/runs"
+IMAGE_CHECK_RUN_DIR="$(mktemp -d "${IMAGE_CHECK_PROJECT_TMP_DIR}/runs/${IMAGE_CHECK_INTERNAL_NAME}-XXXXXX")"
+mkdir -p \
+  "${IMAGE_CHECK_RUN_DIR}/volumes/config/${IMAGE_CHECK_INTERNAL_NAME}" \
+  "${IMAGE_CHECK_RUN_DIR}/volumes/data/${IMAGE_CHECK_INTERNAL_NAME}"
 IMAGE_CHECK_NETWORK="${IMAGE_CHECK_PROJECT_NAME}-${IMAGE_CHECK_SUFFIX}"
 timeout -k 5 60 docker network create "${IMAGE_CHECK_NETWORK}" >/dev/null
 # The single-quoted command is evaluated inside the image container.
@@ -68,10 +83,16 @@ timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --rm --no-healthcheck \
   'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'
 
 IMAGE_CHECK_CONTAINER="${IMAGE_CHECK_NAME}"
-timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --no-healthcheck \
+# The command is evaluated inside the image container.
+# shellcheck disable=SC2016
+timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --user 0:0 --no-healthcheck \
   --memory="${IMAGE_CHECK_MEM}" --cpus="${IMAGE_CHECK_CPUS}" --cpu-shares=256 \
   --detach --name "${IMAGE_CHECK_CONTAINER}" --network "${IMAGE_CHECK_NETWORK}" \
-  "${IMAGE_CHECK_IMAGE}" >/dev/null
+  --volume "${IMAGE_CHECK_RUN_DIR}/volumes/config/${IMAGE_CHECK_INTERNAL_NAME}:/config/${IMAGE_CHECK_INTERNAL_NAME}" \
+  --volume "${IMAGE_CHECK_RUN_DIR}/volumes/data/${IMAGE_CHECK_INTERNAL_NAME}:/data/${IMAGE_CHECK_INTERNAL_NAME}" \
+  --entrypoint sh "${IMAGE_CHECK_IMAGE}" -c \
+  'set -eu; chown "$1:899" "/config/$2" "/data/$2"; chmod 0770 "/config/$2" "/data/$2"; exec /usr/local/bin/entrypoint.sh' \
+  sh "${IMAGE_CHECK_HOST_UID}" "${IMAGE_CHECK_INTERNAL_NAME}" >/dev/null
 IMAGE_CHECK_STARTED="$(date +%s)"
 IMAGE_CHECK_DEADLINE=$((IMAGE_CHECK_STARTED + IMAGE_CHECK_TIMEOUT))
 IMAGE_CHECK_TOR_STATUS="starting"
