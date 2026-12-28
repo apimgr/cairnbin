@@ -1,5 +1,10 @@
 # Installation
 
+The commands below are for an operator installing Cairnbin on the intended
+machine. Run the system installation and service-management commands on the
+target machine yourself — not by AI. Automated tests use disposable containers
+or virtual machines.
+
 ## Docker (recommended)
 
 ```bash
