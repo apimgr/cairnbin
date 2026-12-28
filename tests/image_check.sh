@@ -15,12 +15,15 @@ IMAGE_CHECK_RUN_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
 IMAGE_CHECK_MEM="${DOCKER_MEM:-8g}"
 IMAGE_CHECK_CPUS="${DOCKER_CPUS:-2}"
 IMAGE_CHECK_HOST_UID="$(id -u)"
+IMAGE_CHECK_HOST_GID="$(id -g)"
 IMAGE_CHECK_CONTAINER=""
 IMAGE_CHECK_NETWORK=""
 IMAGE_CHECK_RUN_DIR=""
+IMAGE_CHECK_IMAGE=""
 IMAGE_CHECK_SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 IMAGE_CHECK_NAME="${IMAGE_CHECK_PROJECT_NAME}-${IMAGE_CHECK_SUFFIX}"
 IMAGE_CHECK_CONTRACT_NAME="${IMAGE_CHECK_PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+IMAGE_CHECK_CLEANUP_NAME="${IMAGE_CHECK_PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 case "${IMAGE_CHECK_TIMEOUT}" in
   '' | *[!0-9]*)
     printf 'TOR_BOOTSTRAP_TIMEOUT must be an integer number of seconds\n' >&2
@@ -44,6 +47,18 @@ __cleanup() {
     IMAGE_CHECK_NETWORK=""
   fi
   if [ -n "${IMAGE_CHECK_RUN_DIR}" ] && [ -d "${IMAGE_CHECK_RUN_DIR}" ]; then
+    if [ -n "${IMAGE_CHECK_IMAGE}" ]; then
+      # The command is evaluated inside the image container.
+      # shellcheck disable=SC2016
+      timeout -k 5 60 docker run --rm --no-healthcheck --user 0:0 \
+        --memory="${IMAGE_CHECK_MEM}" --cpus="${IMAGE_CHECK_CPUS}" --cpu-shares=256 \
+        --network none --name "${IMAGE_CHECK_CLEANUP_NAME}" \
+        --volume "${IMAGE_CHECK_RUN_DIR}/volumes/config/${IMAGE_CHECK_INTERNAL_NAME}:/config/${IMAGE_CHECK_INTERNAL_NAME}" \
+        --volume "${IMAGE_CHECK_RUN_DIR}/volumes/data/${IMAGE_CHECK_INTERNAL_NAME}:/data/${IMAGE_CHECK_INTERNAL_NAME}" \
+        --entrypoint sh "${IMAGE_CHECK_IMAGE}" -c \
+        'set -eu; chown -R "$1:$2" "/config/$3" "/data/$3"; chmod -R u+rwX "/config/$3" "/data/$3"' \
+        sh "${IMAGE_CHECK_HOST_UID}" "${IMAGE_CHECK_HOST_GID}" "${IMAGE_CHECK_INTERNAL_NAME}" >/dev/null 2>&1 || true
+    fi
     rm -r -- "${IMAGE_CHECK_RUN_DIR}"
     IMAGE_CHECK_RUN_DIR=""
   fi
