@@ -37,9 +37,11 @@ E2E_RUN_SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 E2E_COMPOSE_PROJECT="${E2E_PROJECT_NAME}-${E2E_RUN_SUFFIX}"
 TEST_RUN_NAME="${E2E_COMPOSE_PROJECT}"
 export TEST_RUN_NAME
-E2E_CONTAINER_NAME="${TEST_RUN_NAME}-app"
-E2E_BROWSER_CONTAINER_NAME="${TEST_RUN_NAME}-e2e-browser"
-E2E_RUNNER_CONTAINER_NAME="${TEST_RUN_NAME}-runner"
+E2E_CONTAINER_NAME="${E2E_PROJECT_NAME}-app-${E2E_RUN_SUFFIX}"
+E2E_CACHE_CONTAINER_NAME="${E2E_PROJECT_NAME}-cache-${E2E_RUN_SUFFIX}"
+E2E_BROWSER_CONTAINER_NAME="${E2E_PROJECT_NAME}-browser-${E2E_RUN_SUFFIX}"
+E2E_RUNNER_CONTAINER_NAME="${E2E_PROJECT_NAME}-runner-${E2E_RUN_SUFFIX}"
+export E2E_CONTAINER_NAME E2E_CACHE_CONTAINER_NAME E2E_BROWSER_CONTAINER_NAME
 E2E_PORT="80"
 TEST_HOST_PORT=""
 E2E_BASE_URL=""
@@ -192,7 +194,7 @@ __info "Temp dir: ${E2E_TEMP_DIR}"
 
 __info "Preparing the shared project Go caches..."
 timeout 300s docker run --rm --no-healthcheck \
-  --name "${E2E_PROJECT_NAME}-e2e-deps-$$" \
+  --name "${E2E_PROJECT_NAME}-e2e-deps-${E2E_RUN_SUFFIX}" \
   -v "${E2E_PROJECT_DIR}:/app" \
   -v "${E2E_PROJECT_TMP_DIR}/go/mod:/go/pkg/mod" \
   -v "${E2E_PROJECT_TMP_DIR}/go/build:/go/build-cache" \

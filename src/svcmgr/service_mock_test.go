@@ -18,6 +18,8 @@ func TestInstallSystemd_WithMockPaths(t *testing.T) {
 	// generated unit file content.
 	binaryPath := GetBinaryPath()
 
+	dataDir := filepath.Join(t.TempDir(), "service-data")
+	t.Setenv("DATA_DIR", dataDir)
 	unit := buildSystemdUnit(binaryPath)
 
 	// PART 24 requirements
@@ -30,6 +32,7 @@ func TestInstallSystemd_WithMockPaths(t *testing.T) {
 		{"Restart=on-failure", "Restart=on-failure"},
 		{"ProtectSystem=true", "ProtectSystem=true"},
 		{"PrivateTmp=yes", "PrivateTmp=yes"},
+		{"resolved HOME", `Environment="HOME=` + dataDir + `"`},
 	}
 
 	for _, tc := range checks {
@@ -175,6 +178,8 @@ func TestInstallOpenRC_WithMockPaths(t *testing.T) {
 
 	// Test OpenRC script content
 	binaryPath := GetBinaryPath()
+	dataDir := filepath.Join(tmp, "service-data")
+	t.Setenv("DATA_DIR", dataDir)
 	rcScript := buildOpenRCScript(binaryPath)
 
 	// Verify OpenRC structure
@@ -186,6 +191,7 @@ func TestInstallOpenRC_WithMockPaths(t *testing.T) {
 		"pidfile=",
 		"depend()",
 		"need net",
+		"export HOME='" + dataDir + "'",
 	}
 
 	for _, check := range checks {

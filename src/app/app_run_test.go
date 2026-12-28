@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/user"
@@ -287,6 +288,36 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("app.Run did not return after context cancellation")
+	}
+}
+
+func TestHealthcheckSelfRequestsHealthzAndAcceptsMaintenance(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/server/healthz" {
+					t.Errorf("request = %s %s, want GET /api/v1/server/healthz", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+
+			cfg := config.DefaultConfig()
+			if err := healthcheckSelf(context.Background(), server.Listener.Addr().String(), cfg); err != nil {
+				t.Fatalf("healthcheckSelf(%d): %v", status, err)
+			}
+		})
+	}
+}
+
+func TestHealthcheckSelfRejectsUnexpectedStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	if err := healthcheckSelf(context.Background(), server.Listener.Addr().String(), config.DefaultConfig()); err == nil {
+		t.Fatal("healthcheckSelf accepted HTTP 500")
 	}
 }
 

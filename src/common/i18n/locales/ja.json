@@ -1746,6 +1746,7 @@
     "title_optional": "タイトル (任意)",
     "views": "閲覧",
     "visibility_label": "公開範囲",
+    "options_title": "ペーストのオプション",
     "visibility_public": "公開 (一覧表示)",
     "visibility_unlisted": "非公開 (リンクのみ)",
     "owner_token_label": "オーナートークン",

@@ -36,6 +36,7 @@ type databaseMirrorStub struct {
 	replaying bool
 	conflicts uint64
 	replayed  uint64
+	items     []database.MirrorConflict
 }
 
 func (m *databaseMirrorStub) MirrorStatus() (bool, bool, bool) {
@@ -47,8 +48,23 @@ func (m *databaseMirrorStub) ConflictCount() uint64                           { 
 func (m *databaseMirrorStub) MirrorReplayCount() uint64                       { return m.replayed }
 func (m *databaseMirrorStub) MirrorDegradedSince() time.Time                  { return time.Time{} }
 func (m *databaseMirrorStub) MirrorOutageCounts() (uint64, uint64)            { return 0, 0 }
-func (m *databaseMirrorStub) DrainMirrorConflicts() []database.MirrorConflict { return nil }
-func (m *databaseMirrorStub) AcknowledgeMirrorConflicts([]int64)              {}
+func (m *databaseMirrorStub) DrainMirrorConflicts() ([]database.MirrorConflict, error) {
+	return append([]database.MirrorConflict(nil), m.items...), nil
+}
+func (m *databaseMirrorStub) AcknowledgeMirrorConflicts(ids []int64) error {
+	acknowledged := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		acknowledged[id] = struct{}{}
+	}
+	remaining := m.items[:0]
+	for _, item := range m.items {
+		if _, ok := acknowledged[item.ID]; !ok {
+			remaining = append(remaining, item)
+		}
+	}
+	m.items = remaining
+	return nil
+}
 
 type databaseMirrorMailer struct {
 	calls []struct {
@@ -105,5 +121,21 @@ func TestDatabaseMirrorMonitorWaitsForFullSyncAndReportsLifecycle(t *testing.T) 
 	}
 	if !strings.Contains(strings.Join(logs, "\n"), "Database connection recovered, mirror synced") {
 		t.Fatalf("logs = %v, want full-sync recovery", logs)
+	}
+}
+
+func TestDatabaseMirrorMonitorAcknowledgesConflictsWhenAuditIsDisabled(t *testing.T) {
+	mirror := &databaseMirrorStub{items: []database.MirrorConflict{{ID: 7, Table: "pastes", RowKey: "item"}}}
+	var logged []string
+	monitor := &databaseMirrorMonitor{
+		mirror: mirror,
+		log: func(level, message string, fields ...string) {
+			logged = append(logged, level+":"+message)
+		},
+	}
+	monitor.emitConflicts(time.Now().UTC())
+	monitor.emitConflicts(time.Now().UTC())
+	if len(logged) != 1 || len(mirror.items) != 0 {
+		t.Fatalf("conflict logs = %v, remaining conflicts = %v; want one log and no queued conflicts", logged, mirror.items)
 	}
 }

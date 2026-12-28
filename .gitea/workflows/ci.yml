@@ -119,6 +119,14 @@ jobs:
             esac
           fi
 
+  browser-ui-conformance:
+    runs-on: ubuntu-26.04
+    if: gitea.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Run registered-page browser conformance
+        run: E2E_TEST_REGEX=TestTier3RegisteredPageRoutes bash tests/e2e.sh
+
   build:
     needs: [lint, test]
     runs-on: ubuntu-26.04

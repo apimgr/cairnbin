@@ -60,6 +60,7 @@ sudo systemctl enable cairnbin
 ```
 
 `--service --install` creates the `cairnbin` service account and its directories before installing, enabling, and starting the service. On startup the binary binds its port and drops privileges to that account. Other init systems (OpenRC, SysVinit, runit, rc.d, launchd and Windows services) use the same command.
+Generated systemd and OpenRC definitions set the service process `HOME` to the resolved data directory, which is owned by the service account and remains the process home after privilege drop.
 
 ## Build from Source
 

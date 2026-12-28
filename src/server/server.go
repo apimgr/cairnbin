@@ -4198,7 +4198,10 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	s.setTLSHealth(true)
 
 	httpsAddr := net.JoinHostPort(host, httpsPort)
-	httpAddr := net.JoinHostPort(host, httpPort)
+	httpAddr := ""
+	if httpPort != "" {
+		httpAddr = net.JoinHostPort(host, httpPort)
+	}
 
 	// HTTPS server serves the application router with TLS on the second port.
 	httpsSrv := &http.Server{
@@ -4208,47 +4211,64 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 		ConnState: s.httpConnState,
 	}
 
-	// HTTP server serves the ACME HTTP-01 challenge on the first port and
-	// redirects every other request to HTTPS. GetHTTPHandler wraps the redirect
-	// fallback with autocert's challenge handler when Let's Encrypt is managing
-	// certificates; with static certs it returns the redirect fallback directly.
-	httpSrv := &http.Server{
-		Addr:      httpAddr,
-		Handler:   sslMgr.GetHTTPHandler(s.redirectToHTTPS(httpsPort)),
-		ConnState: s.httpConnState,
+	var httpSrv *http.Server
+	if httpAddr != "" {
+		// HTTP serves ACME challenges and redirects all other requests to HTTPS.
+		httpSrv = &http.Server{
+			Addr:      httpAddr,
+			Handler:   sslMgr.GetHTTPHandler(s.redirectToHTTPS(httpsPort)),
+			ConnState: s.httpConnState,
+		}
 	}
 
 	// Bind only privileged sockets as root; drop privileges before overlays and
 	// bind unprivileged ports afterward as the service account.
-	listeners, err := s.bindPrivilegedListenersAndDrop(httpAddr, httpsAddr)
+	addresses := []string{httpsAddr}
+	if httpAddr != "" {
+		addresses = []string{httpAddr, httpsAddr}
+	}
+	listeners, err := s.bindPrivilegedListenersAndDrop(addresses...)
 	if err != nil {
 		return fmt.Errorf("dual-port: %w", err)
 	}
 	s.afterPrivilegeDrop(ctx, cfg)
 	s.startManagedNetworkServices(ctx)
-	httpLn, err := bindListenerAfterDrop(httpAddr, listeners[0])
-	if err != nil {
-		return fmt.Errorf("dual-port: listen HTTP %s: %w", httpAddr, err)
+	httpsIndex := 0
+	var httpLn net.Listener
+	if httpAddr != "" {
+		httpLn, err = bindListenerAfterDrop(httpAddr, listeners[0])
+		if err != nil {
+			return fmt.Errorf("dual-port: listen HTTP %s: %w", httpAddr, err)
+		}
+		httpsIndex = 1
 	}
-	httpsLn, err := bindListenerAfterDrop(httpsAddr, listeners[1])
+	httpsLn, err := bindListenerAfterDrop(httpsAddr, listeners[httpsIndex])
 	if err != nil {
-		_ = httpLn.Close()
+		if httpLn != nil {
+			_ = httpLn.Close()
+		}
 		return fmt.Errorf("dual-port: listen HTTPS %s: %w", httpsAddr, err)
 	}
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 1+httpsIndex)
 	go func() {
 		if serveErr := httpsSrv.ServeTLS(httpsLn, "", ""); serveErr != nil && serveErr != http.ErrServerClosed {
 			errCh <- fmt.Errorf("dual-port: HTTPS server: %w", serveErr)
 		}
 	}()
-	go func() {
-		if serveErr := httpSrv.Serve(httpLn); serveErr != nil && serveErr != http.ErrServerClosed {
-			errCh <- fmt.Errorf("dual-port: HTTP server: %w", serveErr)
-		}
-	}()
+	if httpSrv != nil {
+		go func() {
+			if serveErr := httpSrv.Serve(httpLn); serveErr != nil && serveErr != http.ErrServerClosed {
+				errCh <- fmt.Errorf("dual-port: HTTP server: %w", serveErr)
+			}
+		}()
+	}
 	s.printStartupBanner()
-	s.serverStarted(cfg, httpAddr+","+httpsAddr)
+	listenerSummary := httpsAddr
+	if httpAddr != "" {
+		listenerSummary = httpAddr + "," + httpsAddr
+	}
+	s.serverStarted(cfg, listenerSummary)
 	s.signalUpdateReady()
 
 	select {
@@ -4256,7 +4276,10 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 		s.shuttingDown.Store(true)
 		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		httpErr := httpSrv.Shutdown(shut)
+		var httpErr error
+		if httpSrv != nil {
+			httpErr = httpSrv.Shutdown(shut)
+		}
 		httpsErr := httpsSrv.Shutdown(shut)
 		if httpsErr != nil {
 			return httpsErr
@@ -4299,9 +4322,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *Server) RefreshCoreHealthChecks() {
 	checks := ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok"}
-	if probe, ok := s.db.(database.ConnectionProbe); ok {
+	if probe, ok := s.db.(database.ConnectionHealthProbe); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if err := probe.CheckConnection(ctx); err != nil {
+		if err := probe.CheckHealth(ctx); err != nil {
 			if fallback, ok := s.db.(interface{ OfflineFallbackAvailable() bool }); ok && fallback.OfflineFallbackAvailable() {
 				checks.Database = "degraded"
 			} else {
@@ -4442,8 +4465,8 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		}
 	}
 
-	// Maintenance mode overrides both status and mode (PART 20).
-	appMode := mode.GetAppModeString()
+	// Maintenance changes health status while mode continues to report the configured app mode (PART 13).
+	appMode := mode.Get().String()
 	var maint *MaintenanceInfo
 	if s.maintenance != nil && s.maintenance.InMaintenance() {
 		snap := s.maintenance.Snapshot()
@@ -7113,12 +7136,12 @@ self.addEventListener('install', event => {
 // ACTIVATE — purge stale caches and claim all clients
 self.addEventListener('activate', event => {
   event.waitUntil(
-    withTimeout(caches.keys(), CACHE_OPERATION_TIMEOUT_MS)
+    withTimeout(caches.keys(), CACHE_CLEANUP_TIMEOUT_MS)
       .catch(() => [])
       .then(keys => Promise.all(
         keys
           .filter(k => belongsToAppCache(k) && k !== CACHE_NAME)
-          .map(k => withTimeout(caches.delete(k), CACHE_OPERATION_TIMEOUT_MS).catch(() => false))
+          .map(k => withTimeout(caches.delete(k), CACHE_CLEANUP_TIMEOUT_MS).catch(() => false))
       ))
       .then(() => self.clients.claim())
   );
@@ -7142,6 +7165,7 @@ self.addEventListener('message', event => {
 // after NAV_TIMEOUT_MS so the cache/offline fallbacks can render.
 const NAV_TIMEOUT_MS = 8000;
 const CACHE_OPERATION_TIMEOUT_MS = 1000;
+const CACHE_CLEANUP_TIMEOUT_MS = 5000;
 function withTimeout(promise, ms) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -7730,11 +7754,15 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 	}
 	setHTMLCacheHeaders(w)
 	s.versionPurge(w, r, statusCode)
-	// Onion-Location (PART 12): advertise the hidden service on clearnet 2xx
-	// HTML document responses only — never on the onion's own responses.
+	// Onion-Location (PART 12): advertise only an exposed, running hidden service
+	// on clearnet 2xx HTML document responses, never on the onion's own responses.
 	if statusCode >= 200 && statusCode < 300 && r.Method == http.MethodGet && !s.isOverlayRequest(r) {
-		if onion := strings.TrimSpace(s.liveCfg().Server.Tor.OnionAddress); onion != "" {
-			w.Header().Set("Onion-Location", "http://"+onion+r.URL.RequestURI())
+		cfg := s.liveCfg()
+		onion := publicOverlayAddress(s.TorOnionAddress(), s.TorEnabled(), s.TorRunning(), cfg.Server.Tor.Expose)
+		if onion != "" {
+			onionRequest := r.Clone(r.Context())
+			onionRequest.Host = onion
+			w.Header().Set("Onion-Location", s.BuildURL(onionRequest, r.URL.RequestURI()))
 		}
 	}
 	w.WriteHeader(statusCode)
@@ -7833,11 +7861,13 @@ func (s *Server) expandFooterVars(html string) string {
 		return html
 	}
 	onion, i2p := "", ""
-	if s.torManager != nil && s.TorRunning() {
-		onion = s.TorOnionAddress()
+	if s.torManager != nil {
+		cfg := s.liveCfg()
+		onion = publicOverlayAddress(s.TorOnionAddress(), s.TorEnabled(), s.TorRunning(), cfg.Server.Tor.Expose)
 	}
-	if s.i2pManager != nil && s.I2PRunning() {
-		i2p = s.I2PAddress()
+	if s.i2pManager != nil {
+		cfg := s.liveCfg()
+		i2p = publicOverlayAddress(s.I2PAddress(), s.i2pManager.Enabled(), s.I2PRunning(), cfg.Server.I2P.Expose)
 	}
 	return strings.NewReplacer(
 		"{current_year}", strconv.Itoa(time.Now().Year()),
@@ -7856,13 +7886,13 @@ func (s *Server) expandFooterVars(html string) string {
 // onion address is only meaningful while running.
 func (s *Server) injectTorData(data map[string]interface{}) {
 	running := s.TorRunning()
-	data["TorEnabled"] = s.torManager != nil
+	cfg := s.liveCfg()
+	expose := cfg.Server.Tor.Expose
+	enabled := s.TorEnabled()
+	data["TorEnabled"] = enabled
 	data["TorRunning"] = running
-	if running {
-		data["OnionAddress"] = s.TorOnionAddress()
-	} else {
-		data["OnionAddress"] = ""
-	}
+	data["TorExpose"] = expose
+	data["OnionAddress"] = publicOverlayAddress(s.TorOnionAddress(), enabled, running, expose)
 }
 
 // injectI2PData adds the I2P eepsite status fields used by page footers and
@@ -7871,13 +7901,20 @@ func (s *Server) injectTorData(data map[string]interface{}) {
 // active; the .b32.i2p address is only meaningful while running.
 func (s *Server) injectI2PData(data map[string]interface{}) {
 	running := s.I2PRunning()
-	data["I2PEnabled"] = s.i2pManager != nil && s.i2pManager.Enabled()
+	cfg := s.liveCfg()
+	expose := cfg.Server.I2P.Expose
+	enabled := s.i2pManager != nil && s.i2pManager.Enabled()
+	data["I2PEnabled"] = enabled
 	data["I2PRunning"] = running
-	if running {
-		data["I2PAddress"] = s.I2PAddress()
-	} else {
-		data["I2PAddress"] = ""
+	data["I2PExpose"] = expose
+	data["I2PAddress"] = publicOverlayAddress(s.I2PAddress(), enabled, running, expose)
+}
+
+func publicOverlayAddress(address string, enabled, running, expose bool) string {
+	if !enabled || !running || !expose {
+		return ""
 	}
+	return strings.TrimSpace(address)
 }
 
 // injectOwnerTokenData adds the owner-token state used by the preferences

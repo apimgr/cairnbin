@@ -656,10 +656,14 @@ func (c *Collector) authorize(service string, r *http.Request) authzResult {
 	if want == "" {
 		return authzDisabled
 	}
-	auth := r.Header.Get("Authorization")
-	// Hash both values before comparing so the comparison itself always uses
-	// equal-length inputs; ConstantTimeCompare returns early on length mismatch.
-	authHash := sha256.Sum256([]byte(auth))
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	scheme, token, found := strings.Cut(auth, " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
+		return authzUnauthorized
+	}
+	// Canonicalize the case-insensitive HTTP auth scheme, then hash both values
+	// before comparing so the comparison always uses equal-length inputs.
+	authHash := sha256.Sum256([]byte("Bearer " + strings.TrimSpace(token)))
 	wantHash := sha256.Sum256([]byte("Bearer " + want))
 	if subtle.ConstantTimeCompare(authHash[:], wantHash[:]) != 1 {
 		return authzUnauthorized

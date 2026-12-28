@@ -297,7 +297,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
           </div>
 
       </section>
-      {{if and .TorEnabled .TorRunning .OnionAddress}}
+      {{if and .TorEnabled .TorRunning .TorExpose .OnionAddress}}
       <section class="section-card" aria-labelledby="tor-access">
           <h2 id="tor-access">{{t .Lang "help.tor_access"}}</h2>
           <p>{{t .Lang "help.tor_intro"}}</p>
@@ -318,7 +318,7 @@ cat file.txt | nc {{.TermbinHost}} {{.TermbinPort}}</code></pre>
       </section>
           {{end}}
 
-          {{if and .I2PEnabled .I2PRunning .I2PAddress}}
+          {{if and .I2PEnabled .I2PRunning .I2PExpose .I2PAddress}}
       <section class="section-card" aria-labelledby="i2p-access">
           <h2 id="i2p-access">{{t .Lang "help.i2p_title"}}</h2>
           <p>{{t .Lang "help.i2p_intro"}}</p>

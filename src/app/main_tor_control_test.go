@@ -85,6 +85,58 @@ func TestTorServerBaseURL_ServerRunning(t *testing.T) {
 	}
 }
 
+func TestTorServerBaseURL_HTTPSOnlyPort(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/server/healthz" {
+			t.Errorf("health path = %q, want /api/v1/server/healthz", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("parse test server URL: %v", err)
+	}
+	_, port, err := netSplitHostPort(u.Host)
+	if err != nil {
+		t.Fatalf("split host:port %q: %v", u.Host, err)
+	}
+	dir := appTestTempDir(t)
+	writeTorTestServerYML(t, dir, "none:"+port)
+
+	baseURL, up := torServerBaseURL(dir)
+	if !up || baseURL != "https://127.0.0.1:"+port {
+		t.Fatalf("torServerBaseURL(HTTPS-only) = (%q, %v), want HTTPS loopback", baseURL, up)
+	}
+}
+
+func TestTorServerBaseURL_ColonPairUsesHTTPListener(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/server/healthz" {
+			t.Errorf("health path = %q, want /api/v1/server/healthz", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("parse test server URL: %v", err)
+	}
+	_, port, err := netSplitHostPort(u.Host)
+	if err != nil {
+		t.Fatalf("split host:port %q: %v", u.Host, err)
+	}
+	dir := appTestTempDir(t)
+	writeTorTestServerYML(t, dir, port+":8443")
+
+	baseURL, up := torServerBaseURL(dir)
+	if !up || baseURL != "http://127.0.0.1:"+port {
+		t.Fatalf("torServerBaseURL(dual-port) = (%q, %v), want HTTP loopback", baseURL, up)
+	}
+}
+
 func TestRunTorVanityUnknownActionUsesRequestedLanguage(t *testing.T) {
 	var stdout, stderr strings.Builder
 	code := runTorVanity("cairnbin", "bogus", nil, "", true, &stdout, &stderr, "es")

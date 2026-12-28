@@ -23,7 +23,10 @@ services:
   cairnbin:
     image: ghcr.io/apimgr/cairnbin:devel
     pull_policy: always
-    container_name: ${TEST_RUN_NAME:?}-app
+    container_name: ${E2E_CONTAINER_NAME:?set by the test script}
+    mem_limit: 8g
+    cpus: 2.0
+    cpu_shares: 256
     hostname: cairnbin
     restart: "no"
     logging: *default-logging
@@ -59,7 +62,10 @@ services:
   cairnbin-e2e-browser:
     image: chromedp/headless-shell:latest
     pull_policy: always
-    container_name: ${TEST_RUN_NAME:?}-e2e-browser
+    container_name: ${E2E_BROWSER_CONTAINER_NAME:?set by the test script}
+    mem_limit: 4g
+    cpus: 2.0
+    cpu_shares: 256
     restart: "no"
     logging: *default-logging
     network_mode: service:cairnbin
@@ -69,7 +75,10 @@ services:
   cairnbin-cache:
     image: valkey/valkey:alpine
     pull_policy: always
-    container_name: ${TEST_RUN_NAME:?}-cache
+    container_name: ${E2E_CACHE_CONTAINER_NAME:?set by the test script}
+    mem_limit: 1g
+    cpus: 1.0
+    cpu_shares: 256
     restart: "no"
     logging: *default-logging
     tmpfs:

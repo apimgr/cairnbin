@@ -189,6 +189,7 @@
     "syntax_label": "Syntax",
     "expires_label": "Expires",
     "visibility_label": "Visibility",
+    "options_title": "Paste options",
     "burn_after_label": "Burn after views (0 = off)",
     "burn_after_none": "No limit",
     "burn_after_first": "First read",

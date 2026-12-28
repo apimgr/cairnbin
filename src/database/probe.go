@@ -7,8 +7,15 @@ import (
 	"time"
 )
 
+// ConnectionProbe runs the scheduled database integrity and schema checks.
 type ConnectionProbe interface {
 	CheckConnection(context.Context) error
+}
+
+// ConnectionHealthProbe runs the bounded read and write connection checks
+// used by the cached health response.
+type ConnectionHealthProbe interface {
+	CheckHealth(context.Context) error
 }
 
 // DatabaseAnomaly reports a sticky integrity or engine-code failure that
@@ -16,6 +23,35 @@ type ConnectionProbe interface {
 func (s *SQLiteDB) DatabaseAnomaly() error {
 	if failure := s.databaseAnomaly.Load(); failure != nil {
 		return failure.err
+	}
+	return nil
+}
+
+// CheckHealth performs bounded trivial queries on the database read and write
+// handles without running the scheduled integrity scan.
+func (s *SQLiteDB) CheckHealth(parent context.Context) error {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	if anomaly := s.databaseAnomaly.Load(); anomaly != nil {
+		return anomaly.err
+	}
+	if failure := s.schemaErr.Load(); failure != nil {
+		return failure.err
+	}
+	for _, handle := range []*instrumentedSQLDB{s.db, s.readDB} {
+		if handle == nil {
+			return fmt.Errorf("database handle is unavailable")
+		}
+		var one int
+		if err := handle.QueryRowContext(ctx, "SELECT 1").Scan(&one); err != nil {
+			return fmt.Errorf("database health probe: %w", err)
+		}
+		if one != 1 {
+			return fmt.Errorf("database health probe returned an unexpected value")
+		}
 	}
 	return nil
 }

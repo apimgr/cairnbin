@@ -191,10 +191,7 @@ func (s *Server) ownerCredential(r *http.Request) (*database.APITokenRecord, err
 	}
 	var raw string
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		auth := r.Header.Get("Authorization")
-		if strings.HasPrefix(auth, "Bearer ") {
-			raw = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		}
+		raw, _ = extractRequestToken(r)
 	} else {
 		for _, cookie := range s.ownerTokenCookies(r) {
 			rec, err := s.ownerTokenRecordByHash(db, sha256.Sum256([]byte(cookie.Value)), httputil.IsHeadRequest(r))
@@ -499,12 +496,7 @@ func (s *Server) hasOperatorCredential(r *http.Request) bool {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return false
 	}
-	const prefix = "Bearer "
-	authorization := r.Header.Get("Authorization")
-	if !strings.HasPrefix(authorization, prefix) {
-		return false
-	}
-	incoming := strings.TrimSpace(strings.TrimPrefix(authorization, prefix))
+	incoming, _ := extractRequestToken(r)
 	if incoming == "" {
 		return false
 	}

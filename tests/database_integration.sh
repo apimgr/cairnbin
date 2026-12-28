@@ -151,8 +151,8 @@ __run_engine() {
     url_value="${url//__HOST__/${service_ip}}"
     url_value="${url_value//__PASSWORD__/${DB_TEST_PASSWORD}}"
   fi
-  if timeout -k 30 600 docker run --rm --name "cairnbin-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)" \
-    --no-healthcheck --network "${DB_TEST_NETWORK}" --memory=8g --cpus=2 --cpu-shares=256 \
+  if timeout -k 30 600 docker run --rm --no-healthcheck --name "cairnbin-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)" \
+    --network "${DB_TEST_NETWORK}" --memory=8g --cpus=2 --cpu-shares=256 \
     -v "${DB_TEST_PROJECT_DIR}:/app:ro" \
     -v "${DB_TEST_PROJECT_TMP}/go/mod:/usr/local/share/go/pkg/mod" \
     -v "${DB_TEST_PROJECT_TMP}/go/build:/usr/local/share/go/cache" \

@@ -58,6 +58,16 @@ func TestSystemdUnitContent_HasUnitSection(t *testing.T) {
 	}
 }
 
+func TestSystemdUnitContent_UsesResolvedDataDirForHome(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), `service "data"%`)
+	t.Setenv("DATA_DIR", dataDir)
+	serviceContent := buildSystemdUnit(GetBinaryPath())
+	want := `Environment="HOME=` + strings.NewReplacer("\\", "\\\\", `"`, `\"`, "%", "%%").Replace(dataDir) + `"`
+	if !strings.Contains(serviceContent, want) {
+		t.Fatalf("systemd unit missing escaped HOME environment %q", want)
+	}
+}
+
 func TestSystemdUnitContent_HasDocumentation(t *testing.T) {
 	binaryPath := GetBinaryPath()
 	serviceContent := buildSystemdUnit(binaryPath)
@@ -217,6 +227,16 @@ func TestOpenRCScriptContent_RequiredElements(t *testing.T) {
 		if !strings.Contains(rcContent, elem) {
 			t.Errorf("OpenRC script missing required element %q", elem)
 		}
+	}
+}
+
+func TestOpenRCScriptContent_QuotesResolvedDataDirForHome(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "service'home")
+	t.Setenv("DATA_DIR", dataDir)
+	rcContent := buildOpenRCScript(GetBinaryPath())
+	want := "export HOME='" + strings.ReplaceAll(dataDir, "'", "'\\''") + "'"
+	if !strings.Contains(rcContent, want) {
+		t.Fatalf("OpenRC script missing safely quoted HOME environment %q", want)
 	}
 }
 

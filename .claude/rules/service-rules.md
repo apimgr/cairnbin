@@ -12,6 +12,7 @@
 ## CRITICAL - ALWAYS DO
 - ALWAYS keep lifecycle commands and service templates consistent across supported platforms.
 - The generated service unit includes `Documentation={docs_url}` only when the configured documentation URL answers; otherwise the unit omits `Documentation=`.
+- Generated systemd units and OpenRC scripts set `HOME` to the resolved data directory. Preserve that environment value through privilege drop, and ensure the service account owns the data directory.
 - Keep privilege escalation explicit and report failures with actionable errors.
 - Detect runit, s6, systemd, OpenRC, and SysVinit in the exact precedence defined by PART 23; never misclassify OpenRC as SysVinit.
 

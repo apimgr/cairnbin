@@ -18,11 +18,9 @@ import (
 )
 
 type yamlConfigSource struct {
-	path           string
-	data           []byte
-	dropIn         bool
-	mode           fs.FileMode
-	containsSecret bool
+	path string
+	data []byte
+	mode fs.FileMode
 }
 
 const serverYAMLHeader = "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n"
@@ -33,6 +31,73 @@ func warnConfigOnce(key, message string) {
 	if _, loaded := configWarnings.LoadOrStore(key, struct{}{}); !loaded {
 		log.Print(message)
 	}
+}
+
+func validatePrivateConfigMode(path string, mode fs.FileMode) error {
+	if mode.Perm()&0o077 != 0 {
+		return fmt.Errorf("private path enforcement: %s has mode %04o; group and other access are not allowed", path, mode.Perm())
+	}
+	if mode.Perm() != 0o600 {
+		warnConfigOnce("private-file-mode:"+path, fmt.Sprintf("[config] warning: using read-only private file %s with mode %04o", path, mode.Perm()))
+	}
+	return nil
+}
+
+func validateConfigPrivatePaths(configPath string) error {
+	for _, path := range []string{configPath, filepath.Join(filepath.Dir(configPath), "secrets.yml")} {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("private path enforcement: config file %s must resolve to a regular file", path)
+		}
+		if err := validatePrivateConfigMode(path, info.Mode()); err != nil {
+			return err
+		}
+	}
+
+	dropInDir, err := resolveDropInDir(configPath, true)
+	if err != nil {
+		return err
+	}
+	dirInfo, err := os.Stat(dropInDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !dirInfo.IsDir() {
+		return fmt.Errorf("private path enforcement: drop-in path %s must resolve to a directory", dropInDir)
+	}
+	if dirInfo.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("private path enforcement: drop-in directory %s has mode %04o; group and other access are not allowed", dropInDir, dirInfo.Mode().Perm())
+	}
+	entries, err := os.ReadDir(dropInDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if ignoredConfigName(entry.Name()) || !yamlConfigExtension(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(dropInDir, entry.Name())
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("private path enforcement: stat drop-in %s: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if err := validatePrivateConfigMode(path, info.Mode()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func enforceConfigPrivatePaths(configPath string) error {
@@ -48,7 +113,14 @@ func enforceConfigPrivatePaths(configPath string) error {
 		return err
 	}
 	if err := os.Chmod(configTarget, 0o700); err != nil {
-		log.Printf("[config] warning: could not secure config directory %s: %v", configDir, err)
+		info, statErr := os.Stat(configTarget)
+		if statErr != nil {
+			return statErr
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("private path enforcement: config directory %s is not private and permissions could not be secured: %w", configDir, err)
+		}
+		warnConfigOnce("private-config-dir:"+configDir, fmt.Sprintf("[config] warning: using read-only private directory %s with mode %04o", configDir, info.Mode().Perm()))
 	}
 	for _, path := range []string{
 		configPath,
@@ -65,7 +137,12 @@ func enforceConfigPrivatePaths(configPath string) error {
 			return fmt.Errorf("private config file %s must resolve to a regular file", path)
 		}
 		if err := os.Chmod(path, 0o600); err != nil {
-			log.Printf("[config] warning: could not secure config file %s: %v", path, err)
+			if info.Mode().Perm()&0o077 != 0 {
+				return fmt.Errorf("private path enforcement: %s is not private and permissions could not be secured: %w", path, err)
+			}
+			if err := validatePrivateConfigMode(path, info.Mode()); err != nil {
+				return err
+			}
 		}
 	}
 	for _, name := range []string{"server.d", "assets", "ssl", "tor", "i2p"} {
@@ -108,7 +185,10 @@ func enforcePrivateTree(root string) error {
 		return fmt.Errorf("private path %s must resolve to a directory", root)
 	}
 	if err := os.Chmod(target, 0o700); err != nil {
-		log.Printf("[config] warning: could not secure private directory %s: %v", root, err)
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("private path enforcement: %s is not private and permissions could not be secured: %w", root, err)
+		}
+		warnConfigOnce("private-dir-mode:"+root, fmt.Sprintf("[config] warning: using read-only private directory %s with mode %04o", root, info.Mode().Perm()))
 	}
 	return filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -122,7 +202,16 @@ func enforcePrivateTree(root string) error {
 			mode = 0o700
 		}
 		if err := os.Chmod(path, mode); err != nil {
-			log.Printf("[config] warning: could not secure private path %s: %v", path, err)
+			info, statErr := entry.Info()
+			if statErr != nil {
+				return statErr
+			}
+			if info.Mode().Perm()&0o077 != 0 {
+				return fmt.Errorf("private path enforcement: %s is not private and permissions could not be secured: %w", path, err)
+			}
+			if err := validatePrivateConfigMode(path, info.Mode()); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -162,14 +251,26 @@ func inspectSecretsFile(path string) (bool, error) {
 
 func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configLoadLayers, includeSecrets ...bool) (map[string]string, error) {
 	readOnly := len(includeSecrets) > 1 && includeSecrets[1]
-	rootData, rootErr := os.ReadFile(configPath)
+	rootInfo, rootErr := os.Stat(configPath)
+	if rootErr == nil {
+		if err := validatePrivateConfigMode(configPath, rootInfo.Mode()); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(rootErr) {
+		return nil, rootErr
+	}
+	var rootData []byte
+	if rootInfo != nil {
+		rootData, rootErr = os.ReadFile(configPath)
+	} else if os.IsNotExist(rootErr) {
+		rootData = nil
+	}
 	if rootErr != nil && !os.IsNotExist(rootErr) {
 		return nil, rootErr
 	}
 	if os.IsNotExist(rootErr) {
 		rootData = nil
 	}
-	rootInfo, _ := os.Stat(configPath)
 	sources := []yamlConfigSource{{path: configPath, data: rootData}}
 	if rootInfo != nil {
 		sources[0].mode = rootInfo.Mode()
@@ -182,13 +283,32 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 	loadSecrets := len(includeSecrets) == 0 || includeSecrets[0]
 	if loadSecrets {
 		secretsPath := filepath.Join(filepath.Dir(configPath), "secrets.yml")
-		secretData, secretErr := os.ReadFile(secretsPath)
+		secretInfo, secretErr := os.Stat(secretsPath)
+		if secretErr == nil {
+			if err := validatePrivateConfigMode(secretsPath, secretInfo.Mode()); err != nil {
+				cfg.SecretsUnreadable = true
+				return nil, err
+			}
+		} else if !os.IsNotExist(secretErr) {
+			cfg.SecretsUnreadable = true
+			return nil, fmt.Errorf("stat secrets file %s: %w", secretsPath, secretErr)
+		}
+		var secretData []byte
+		if secretInfo != nil {
+			secretData, secretErr = os.ReadFile(secretsPath)
+		}
 		if secretErr != nil && !os.IsNotExist(secretErr) {
 			cfg.SecretsUnreadable = true
 			return nil, fmt.Errorf("read secrets file %s: %w", secretsPath, secretErr)
 		}
 		if secretErr == nil {
-			info, _ := os.Stat(secretsPath)
+			info := secretInfo
+			if info != nil {
+				if err := validatePrivateConfigMode(secretsPath, info.Mode()); err != nil {
+					cfg.SecretsUnreadable = true
+					return nil, err
+				}
+			}
 			if !readOnly && info != nil && info.Mode().Perm() != 0o600 {
 				if err := os.Chmod(secretsPath, 0o600); err != nil {
 					log.Printf("[config] warning: could not secure %s permissions: %v", secretsPath, err)
@@ -233,7 +353,7 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 			log.Printf("[config] warning: ignored invalid configuration file %s:1 (expected a mapping)", source.path)
 			continue
 		}
-		if err := validateConfigNode(&doc, "", source.path); err != nil {
+		if err := sanitizeConfigNode(doc.Content[0], "", source.path); err != nil {
 			log.Printf("[config] warning: ignored invalid configuration file %s: %v", source.path, err)
 			continue
 		}
@@ -242,12 +362,8 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 		if err != nil {
 			return nil, fmt.Errorf("encode recognized configuration keys in %s: %w", source.path, err)
 		}
-		source.containsSecret = yamlNodeContainsSecret(&doc)
-		if source.mode.Perm()&0o022 != 0 {
-			return nil, fmt.Errorf("%s: config must not be group- or world-writable", source.path)
-		}
-		if source.containsSecret && source.mode.Perm() != 0o600 {
-			log.Printf("[config] warning: %s contains secrets but has mode %04o, expected 0600", source.path, source.mode.Perm())
+		if source.mode.Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("private path enforcement: %s has mode %04o; group and other access are not allowed", source.path, source.mode.Perm())
 		}
 		probe := DefaultConfig()
 		var boolWarnings []invalidBoolConfigValue
@@ -607,15 +723,14 @@ func readYAMLDropIns(configPath string, readOnly ...bool) ([]yamlConfigSource, e
 		} else if info.Mode().Perm() != 0o600 {
 			warnConfigOnce("drop-in-readonly-mode:"+path, fmt.Sprintf("[config] warning: using read-only drop-in %s with mode %04o", path, info.Mode().Perm()))
 		}
-		if info.Mode().Perm()&0o022 != 0 {
-			log.Printf("[config] warning: ignoring group/world-writable drop-in %s: permissions could not be secured", path)
-			continue
+		if err := validatePrivateConfigMode(path, info.Mode()); err != nil {
+			return nil, err
 		}
 		data, err := os.ReadFile(resolved)
 		if err != nil {
 			return nil, fmt.Errorf("read drop-in %s: %w", path, err)
 		}
-		out = append(out, yamlConfigSource{path: path, data: data, dropIn: true, mode: info.Mode()})
+		out = append(out, yamlConfigSource{path: path, data: data, mode: info.Mode()})
 	}
 	return out, nil
 }
@@ -669,70 +784,56 @@ func yamlConfigExtension(name string) bool {
 	return strings.HasSuffix(lower, ".yml") || strings.HasSuffix(lower, ".yaml")
 }
 
-func validateConfigNode(node *yaml.Node, parent, source string) error {
+func sanitizeConfigNode(node *yaml.Node, parent, source string) error {
 	if node == nil {
 		return nil
 	}
-	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
-		key := parent
-		if key == "" {
-			key = "<root>"
-		}
-		return fmt.Errorf("%s:%d: explicit null is not allowed for %s", source, node.Line, key)
-	}
 	if node.Kind == yaml.MappingNode {
-		seen := make(map[string]bool, len(node.Content)/2)
+		counts := make(map[string]int, len(node.Content)/2)
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			keyNode, valueNode := node.Content[i], node.Content[i+1]
+			keyNode := node.Content[i]
 			if keyNode.Kind != yaml.ScalarNode || keyNode.Tag == "!!null" {
 				return fmt.Errorf("%s:%d: config key under %s must be a string", source, keyNode.Line, parent)
 			}
-			key := keyNode.Value
-			fullKey := key
+			counts[keyNode.Value]++
+		}
+		duplicates := make(map[string]bool)
+		warned := make(map[string]bool)
+		for key, count := range counts {
+			duplicates[key] = count > 1
+		}
+		retained := make([]*yaml.Node, 0, len(node.Content))
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			keyNode, valueNode := node.Content[i], node.Content[i+1]
+			fullKey := keyNode.Value
 			if parent != "" {
-				fullKey = parent + "." + key
+				fullKey = parent + "." + keyNode.Value
 			}
-			if seen[key] {
-				return fmt.Errorf("%s:%d: duplicate config key %s", source, keyNode.Line, fullKey)
+			if duplicates[keyNode.Value] {
+				if !warned[keyNode.Value] {
+					log.Printf("[config] warning: invalid duplicate value in %s:%d (%s); falling through to the next layer", source, keyNode.Line, fullKey)
+					warned[keyNode.Value] = true
+				}
+				continue
 			}
-			seen[key] = true
-			if err := validateConfigNode(valueNode, fullKey, source); err != nil {
+			if valueNode.Kind == yaml.ScalarNode && valueNode.Tag == "!!null" {
+				log.Printf("[config] warning: invalid null value in %s:%d (%s); falling through to the next layer", source, valueNode.Line, fullKey)
+				continue
+			}
+			if err := sanitizeConfigNode(valueNode, fullKey, source); err != nil {
 				return err
 			}
+			retained = append(retained, keyNode, valueNode)
 		}
+		node.Content = retained
 		return nil
 	}
 	for _, child := range node.Content {
-		if err := validateConfigNode(child, parent, source); err != nil {
+		if err := sanitizeConfigNode(child, parent, source); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func yamlNodeContainsSecret(node *yaml.Node) bool {
-	if node == nil {
-		return false
-	}
-	if node.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			key := strings.ToLower(strings.ReplaceAll(node.Content[i].Value, "-", "_"))
-			if strings.Contains(key, "token") || strings.Contains(key, "password") ||
-				strings.Contains(key, "secret") || strings.Contains(key, "credential") ||
-				strings.Contains(key, "private_key") || strings.Contains(key, "api_key") {
-				return true
-			}
-			if yamlNodeContainsSecret(node.Content[i+1]) {
-				return true
-			}
-		}
-	}
-	for _, child := range node.Content {
-		if yamlNodeContainsSecret(child) {
-			return true
-		}
-	}
-	return false
 }
 
 func cloneYAMLNode(node *yaml.Node) *yaml.Node {

@@ -5,7 +5,7 @@
 
 {{define "content"}}
     <section>
-      <div class="container container-sm">
+      <div class="container container-lg">
         <header class="page-header">
           <h1 class="page-title">{{t .Lang "paste.create_new"}}</h1>
           <p class="page-lead">{{t .Lang "paste.create_desc"}}</p>
@@ -44,11 +44,12 @@
         </section>
         {{end}}
 
-        <form id="{{if .MicrobinCompat}}pasta-form{{else}}paste-form{{end}}" class="stack" action="{{if .MicrobinCompat}}{{path "/upload"}}{{else}}{{path "/pastes"}}{{end}}" method="POST" enctype="multipart/form-data">
+        <form id="{{if .MicrobinCompat}}pasta-form{{else}}paste-form{{end}}" class="page-grid page-grid--aside" action="{{if .MicrobinCompat}}{{path "/upload"}}{{else}}{{path "/pastes"}}{{end}}" method="POST" enctype="multipart/form-data">
           {{if not .MicrobinCompat}}
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           {{end}}
-          <div class="grid">
+          <div class="page-grid-main stack">
+          <div class="form-grid">
             {{if not .MicrobinCompat}}
             <div class="form-group">
               <label for="title" class="form-group-label">{{t .Lang "paste.title_optional"}}</label>
@@ -106,7 +107,53 @@
               <span id="language-error" class="form-group-error" role="alert" hidden></span>
             </div>
           </div>
-          <div class="grid">
+          {{if and (not .MicrobinCompat) .OwnerTokenSaved}}
+          <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
+            <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
+            <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
+            <span class="badge badge-ok">{{t .Lang "preferences.token_saved_badge"}}</span>
+            <p><a href="{{ path "/server/preferences/tokens" }}">{{t .Lang "preferences.token_manage"}}</a></p>
+          </section>
+          {{else if not .MicrobinCompat}}
+          <p class="form-group-help">{{t .Lang "preferences.token_create_notice"}}</p>
+          {{end}}
+          <div class="form-group">
+            <label for="content" class="form-group-label" id="content-label" data-link-label="{{t .Lang "js.content_link_label"}}">{{t .Lang "paste.content_label"}}</label>
+            <textarea
+              id="content"
+              name="content"
+              class="input"
+              rows="20"
+              placeholder="{{t .Lang "paste.content_placeholder"}}"
+              aria-describedby="content-max-size-hint content-error"
+              aria-invalid="false"
+            ></textarea>
+            <small id="content-max-size-hint" class="form-group-help">{{tf .Lang "paste.max_size_hint" "size" .MaxPasteSize}}</small>
+            <span id="content-error" class="form-group-error" role="alert" hidden></span>
+          </div>
+          <div class="form-group">
+            <label for="file-upload" class="form-group-label">{{t .Lang "paste.file_upload_label"}}</label>
+            <input
+              type="file"
+              id="file-upload"
+              name="{{if .MicrobinCompat}}file{{else}}files{{end}}"
+              class="input"
+              {{if .MicrobinCompat}}multiple{{end}}
+              aria-describedby="file-upload-hint file-upload-error"
+              aria-invalid="false"
+            >
+            <small id="file-upload-hint" class="form-group-help">{{t .Lang "paste.file_upload_hint"}}</small>
+            <span id="file-upload-error" class="form-group-error" role="alert" hidden></span>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-lg" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.creating"}}">
+              <span aria-hidden="true">📝</span>
+              {{t .Lang "paste.create_btn"}}
+            </button>
+          </div>
+          </div>
+          <aside class="page-grid-aside section-card stack" aria-labelledby="paste-options-heading">
+            <h2 id="paste-options-heading">{{t .Lang "paste.options_title"}}</h2>
             <div class="form-group">
               <label for="expires" class="form-group-label">{{t .Lang "paste.expires_label"}}</label>
               <select id="expires" name="{{if .MicrobinCompat}}expiration{{else}}expires_in{{end}}" class="input"
@@ -177,51 +224,7 @@
               {{end}}
               <span id="burn_after-error" class="form-group-error" role="alert" hidden></span>
             </div>
-          </div>
-          {{if and (not .MicrobinCompat) .OwnerTokenSaved}}
-          <section class="section-card token-field-state" aria-labelledby="saved-owner-token-heading">
-            <h2 id="saved-owner-token-heading">{{t .Lang "preferences.token_saved_title"}}</h2>
-            <div class="copy-value long-string">own_••••••••••••••••••••••••{{.OwnerTokenLast4}}</div>
-            <span class="badge badge-ok">{{t .Lang "preferences.token_saved_badge"}}</span>
-            <p><a href="{{ path "/server/preferences/tokens" }}">{{t .Lang "preferences.token_manage"}}</a></p>
-          </section>
-          {{else if not .MicrobinCompat}}
-          <p class="form-group-help">{{t .Lang "preferences.token_create_notice"}}</p>
-          {{end}}
-          <div class="form-group">
-            <label for="content" class="form-group-label" id="content-label" data-link-label="{{t .Lang "js.content_link_label"}}">{{t .Lang "paste.content_label"}}</label>
-            <textarea
-              id="content"
-              name="content"
-              class="input"
-              rows="20"
-              placeholder="{{t .Lang "paste.content_placeholder"}}"
-              aria-describedby="content-max-size-hint content-error"
-              aria-invalid="false"
-            ></textarea>
-            <small id="content-max-size-hint" class="form-group-help">{{tf .Lang "paste.max_size_hint" "size" .MaxPasteSize}}</small>
-            <span id="content-error" class="form-group-error" role="alert" hidden></span>
-          </div>
-          <div class="form-group">
-            <label for="file-upload" class="form-group-label">{{t .Lang "paste.file_upload_label"}}</label>
-            <input
-              type="file"
-              id="file-upload"
-              name="{{if .MicrobinCompat}}file{{else}}files{{end}}"
-              class="input"
-              {{if .MicrobinCompat}}multiple{{end}}
-              aria-describedby="file-upload-hint file-upload-error"
-              aria-invalid="false"
-            >
-            <small id="file-upload-hint" class="form-group-help">{{t .Lang "paste.file_upload_hint"}}</small>
-            <span id="file-upload-error" class="form-group-error" role="alert" hidden></span>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary btn-lg" data-js-action="submit-loading" data-loading-text="{{t .Lang "js.creating"}}">
-              <span aria-hidden="true">📝</span>
-              {{t .Lang "paste.create_btn"}}
-            </button>
-          </div>
+          </aside>
         </form>
       </div>
     </section>

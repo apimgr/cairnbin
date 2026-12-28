@@ -77,12 +77,14 @@ func TestAuthCheckReturnsOperatorKindWithoutToken(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Token = "operator-secret-value"
 	s := New(&stubDB{}, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
-	r := httptest.NewRequest("GET", "/api/v1/server/auth/check", nil)
-	r.Header.Set("Authorization", "Bearer "+cfg.Server.Token)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"kind"`) || !strings.Contains(w.Body.String(), `"operator"`) || strings.Contains(w.Body.String(), cfg.Server.Token) {
-		t.Fatalf("operator check status=%d response=%q", w.Code, w.Body.String())
+	for _, scheme := range []string{"Bearer", "bearer", "BEARER", "bEaReR"} {
+		r := httptest.NewRequest("GET", "/api/v1/server/auth/check", nil)
+		r.Header.Set("Authorization", scheme+" "+cfg.Server.Token)
+		w := httptest.NewRecorder()
+		s.router.ServeHTTP(w, r)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"kind"`) || !strings.Contains(w.Body.String(), `"operator"`) || strings.Contains(w.Body.String(), cfg.Server.Token) {
+			t.Fatalf("scheme %q operator check status=%d response=%q", scheme, w.Code, w.Body.String())
+		}
 	}
 }
 

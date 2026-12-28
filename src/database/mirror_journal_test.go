@@ -71,15 +71,20 @@ func TestMirrorReplayKeepsRemoteConflict(t *testing.T) {
 	if paste.Title != "remote value" {
 		t.Fatalf("remote conflict winner title = %q, want remote value", paste.Title)
 	}
-	conflicts := cached.DrainMirrorConflicts()
+	conflicts, err := cached.DrainMirrorConflicts()
+	if err != nil {
+		t.Fatalf("read mirror conflicts: %v", err)
+	}
 	if len(conflicts) != 1 || conflicts[0].Table != "pastes" || conflicts[0].RowKey == "" {
 		t.Fatalf("durable conflict events = %#v, want the paste conflict", conflicts)
 	}
-	if again := cached.DrainMirrorConflicts(); len(again) != 1 {
+	if again, err := cached.DrainMirrorConflicts(); err != nil || len(again) != 1 {
 		t.Fatalf("conflict disappeared before audit acknowledgement: %#v", again)
 	}
-	cached.AcknowledgeMirrorConflicts([]int64{conflicts[0].ID})
-	if remaining := cached.DrainMirrorConflicts(); len(remaining) != 0 {
+	if err := cached.AcknowledgeMirrorConflicts([]int64{conflicts[0].ID}); err != nil {
+		t.Fatalf("acknowledge mirror conflict: %v", err)
+	}
+	if remaining, err := cached.DrainMirrorConflicts(); err != nil || len(remaining) != 0 {
 		t.Fatalf("acknowledged conflicts remain queued: %#v", remaining)
 	}
 }

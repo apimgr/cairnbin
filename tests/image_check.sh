@@ -7,6 +7,9 @@ set -eu
 IMAGE_CHECK_PROJECT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 IMAGE_CHECK_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${IMAGE_CHECK_PROJECT_DIR}/IDEA.md")"
 IMAGE_CHECK_TIMEOUT="${TOR_BOOTSTRAP_TIMEOUT:-180}"
+IMAGE_CHECK_RUN_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
+IMAGE_CHECK_MEM="${DOCKER_MEM:-8g}"
+IMAGE_CHECK_CPUS="${DOCKER_CPUS:-2}"
 IMAGE_CHECK_CONTAINER=""
 IMAGE_CHECK_NETWORK=""
 IMAGE_CHECK_SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
@@ -26,12 +29,12 @@ esac
 # shellcheck disable=SC2329 # Invoked by the EXIT and signal traps below.
 __cleanup() {
   if [ -n "${IMAGE_CHECK_CONTAINER}" ]; then
-    docker stop "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
-    docker rm -v "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+    timeout -k 30 60 docker stop --time 10 "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+    timeout -k 30 60 docker rm -v -- "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
     IMAGE_CHECK_CONTAINER=""
   fi
   if [ -n "${IMAGE_CHECK_NETWORK}" ]; then
-    docker network rm "${IMAGE_CHECK_NETWORK}" >/dev/null 2>&1 || true
+    timeout -k 5 60 docker network rm -- "${IMAGE_CHECK_NETWORK}" >/dev/null 2>&1 || true
     IMAGE_CHECK_NETWORK=""
   fi
 }
@@ -55,13 +58,19 @@ fi
 
 IMAGE_CHECK_IMAGE="$1"
 IMAGE_CHECK_NETWORK="${IMAGE_CHECK_PROJECT_NAME}-${IMAGE_CHECK_SUFFIX}"
-docker network create "${IMAGE_CHECK_NETWORK}" >/dev/null
-docker run --rm --name "${IMAGE_CHECK_CONTRACT_NAME}" --network "${IMAGE_CHECK_NETWORK}" \
+timeout -k 5 60 docker network create "${IMAGE_CHECK_NETWORK}" >/dev/null
+# The single-quoted command is evaluated inside the image container.
+# shellcheck disable=SC2016
+timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --rm --no-healthcheck \
+  --memory="${IMAGE_CHECK_MEM}" --cpus="${IMAGE_CHECK_CPUS}" --cpu-shares=256 \
+  --name "${IMAGE_CHECK_CONTRACT_NAME}" --network "${IMAGE_CHECK_NETWORK}" \
   --entrypoint sh "${IMAGE_CHECK_IMAGE}" -c \
   'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'
 
 IMAGE_CHECK_CONTAINER="${IMAGE_CHECK_NAME}"
-docker run --detach --name "${IMAGE_CHECK_CONTAINER}" --network "${IMAGE_CHECK_NETWORK}" \
+timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --no-healthcheck \
+  --memory="${IMAGE_CHECK_MEM}" --cpus="${IMAGE_CHECK_CPUS}" --cpu-shares=256 \
+  --detach --name "${IMAGE_CHECK_CONTAINER}" --network "${IMAGE_CHECK_NETWORK}" \
   "${IMAGE_CHECK_IMAGE}" >/dev/null
 IMAGE_CHECK_STARTED="$(date +%s)"
 IMAGE_CHECK_DEADLINE=$((IMAGE_CHECK_STARTED + IMAGE_CHECK_TIMEOUT))

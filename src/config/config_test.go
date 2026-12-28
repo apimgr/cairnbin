@@ -1105,8 +1105,8 @@ func TestResolvePort_RandomPort(t *testing.T) {
 // ─── SplitPorts ───────────────────────────────────────────────────────────────
 
 // TestSplitPorts verifies the PART 15 dual-port rule: a single value returns
-// (value, ""), while a comma-separated pair returns the first as the plain-HTTP
-// port and the second as the HTTPS port. Whitespace on each field is trimmed.
+// (value, ""), while a comma- or colon-separated pair returns the first as the
+// plain-HTTP port and the second as the HTTPS port. Whitespace is trimmed.
 func TestSplitPorts(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -1118,6 +1118,10 @@ func TestSplitPorts(t *testing.T) {
 		{"single https port", "443", "443", ""},
 		{"dual privileged", "80,443", "80", "443"},
 		{"dual high", "8080,8443", "8080", "8443"},
+		{"colon dual", "8080:8443", "8080", "8443"},
+		{"HTTPS only zero", "0:8443", "", "8443"},
+		{"HTTPS only none", "none:8443", "", "8443"},
+		{"HTTPS only false", "false,8443", "", "8443"},
 		{"whitespace trimmed", " 80 , 443 ", "80", "443"},
 		{"empty", "", "", ""},
 		{"trailing comma", "80,", "80", ""},
@@ -1130,6 +1134,28 @@ func TestSplitPorts(t *testing.T) {
 					tc.spec, gotHTTP, gotHTTPS, tc.wantHTTP, tc.wantHTTPS)
 			}
 		})
+	}
+}
+
+func TestResolvePortKeepsValidHTTPSOnlySpecAndReplacesFalseySinglePort(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Port = "0:8443"
+	if err := config.ResolvePort("", cfg, false); err != nil {
+		t.Fatalf("ResolvePort rejected HTTPS-only port spec: %v", err)
+	}
+	if cfg.Server.Port != "0:8443" {
+		t.Fatalf("HTTPS-only port spec changed to %q", cfg.Server.Port)
+	}
+
+	for _, invalid := range []string{"0", "none", "8080:0", "8080:none", "false:8443:9443", "8080,8443:9443"} {
+		cfg := config.DefaultConfig()
+		cfg.Server.Port = invalid
+		if err := config.ResolvePort("", cfg, true); err != nil {
+			t.Fatalf("ResolvePort(%q): %v", invalid, err)
+		}
+		if cfg.Server.Port != "80" {
+			t.Errorf("invalid port %q resolved to %q, want container default 80", invalid, cfg.Server.Port)
+		}
 	}
 }
 
@@ -2448,7 +2474,7 @@ func TestResolveFQDNUsesDomainNotReferenceValue(t *testing.T) {
 // configuration loading or secret generation, and the file is not rewritten.
 func TestLoad_UnknownKeyStillGeneratesSecrets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
-	in := "server:\n  port: \"12345\"\n  unknown_option: true\n"
+	in := "server:\n  port: \"12345\"\n  unknown_option: true\nscheduler:\n  geoip_update:\n    schedule: \"17 4 * * 0\"\n  blocklist_update:\n    schedule: \"42 3 * * *\"\n  cve_update:\n    schedule: \"8 5 * * *\"\n  update_check:\n    schedule: \"31 3 * * *\"\n"
 	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -2485,6 +2511,9 @@ func TestStartupBaseURL(t *testing.T) {
 		{"port 80 stripped", func(c *config.Config) { c.Server.Domain = "paste.example.com"; c.Server.Port = "80" }, "http://paste.example.com"},
 		{"port 443 is https and stripped", func(c *config.Config) { c.Server.Domain = "paste.example.com"; c.Server.Port = "443" }, "https://paste.example.com"},
 		{"dual port omits port", func(c *config.Config) { c.Server.Domain = "paste.example.com"; c.Server.Port = "80,443" }, "https://paste.example.com"},
+		{"dual colon port keeps HTTPS port", func(c *config.Config) { c.Server.Domain = "paste.example.com"; c.Server.Port = "8080:8443" }, "https://paste.example.com:8443"},
+		{"HTTPS only zero uses HTTPS port", func(c *config.Config) { c.Server.Domain = "paste.example.com"; c.Server.Port = "0:8443" }, "https://paste.example.com:8443"},
+		{"HTTPS only none strips default HTTPS port", func(c *config.Config) { c.Server.Domain = "paste.example.com"; c.Server.Port = "none:443" }, "https://paste.example.com"},
 	}
 	for _, tc := range cases {
 		t.Setenv("DOMAIN", "")
@@ -2659,7 +2688,7 @@ func TestLoadFileReadOnlyDoesNotCreateMissingConfig(t *testing.T) {
 	}
 }
 
-func TestLoadFileReadOnlyDoesNotMigrateDropInsOrChangeSecretsMode(t *testing.T) {
+func TestLoadFileReadOnlyRejectsInsecureSecretsWithoutMigratingDropIns(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "server.yml")
 	if err := os.WriteFile(configPath, []byte("server:\n  port: '8080'\n"), 0o600); err != nil {
@@ -2676,8 +2705,8 @@ func TestLoadFileReadOnlyDoesNotMigrateDropInsOrChangeSecretsMode(t *testing.T) 
 	if err := os.WriteFile(secretsPath, []byte("server:\n  token: invalid-fixture\n"), 0o644); err != nil {
 		t.Fatalf("write secrets.yml: %v", err)
 	}
-	if _, err := config.LoadFileReadOnly(configPath); err != nil {
-		t.Fatalf("LoadFileReadOnly: %v", err)
+	if _, err := config.LoadFileReadOnly(configPath); err == nil || !strings.Contains(err.Error(), "secrets.yml") {
+		t.Fatalf("LoadFileReadOnly error = %v, want an insecure secrets.yml rejection", err)
 	}
 	if _, err := os.Stat(legacyDir); err != nil {
 		t.Fatalf("read-only load removed legacy drop-in directory: %v", err)

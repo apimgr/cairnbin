@@ -56,13 +56,14 @@ type NotifyFunc func(Outcome)
 
 // taskEntry is an in-memory representation of a registered task.
 type taskEntry struct {
-	id       string
-	name     string
-	schedule Schedule
-	fn       TaskFunc
-	enabled  bool
-	location *time.Location
-	timeout  time.Duration
+	id              string
+	name            string
+	schedule        Schedule
+	fn              TaskFunc
+	enabled         bool
+	location        *time.Location
+	timeout         time.Duration
+	timeoutExplicit bool
 
 	// retry policy (PART 18) — configured via SetRetry.
 	retryOnFail bool
@@ -230,7 +231,7 @@ func (s *Scheduler) RegisterInLocation(id, name, schedExpr string, enabled bool,
 		fn:         fn,
 		enabled:    enabled,
 		location:   loc,
-		timeout:    defaultTaskTimeout,
+		timeout:    defaultTaskTimeoutFor(sched, time.Now(), loc),
 		lastStatus: "pending",
 	}
 	s.tasks[id] = e
@@ -250,6 +251,7 @@ func (s *Scheduler) SetTimeout(id string, timeout time.Duration) error {
 		return fmt.Errorf("scheduler: task %s is not registered", id)
 	}
 	e.timeout = timeout
+	e.timeoutExplicit = true
 	return nil
 }
 
@@ -458,6 +460,9 @@ func (s *Scheduler) SetSchedule(id, expression string) error {
 		return fmt.Errorf("task %q not found", id)
 	}
 	e.schedule = schedule
+	if !e.timeoutExplicit {
+		e.timeout = defaultTaskTimeoutFor(schedule, time.Now(), e.location)
+	}
 	if e.lastRun.IsZero() {
 		e.nextRun = s.nextRun(schedule, time.Now(), e.location)
 	} else {
@@ -465,6 +470,29 @@ func (s *Scheduler) SetSchedule(id, expression string) error {
 	}
 	s.persistState(e)
 	return nil
+}
+
+func defaultTaskTimeoutFor(schedule Schedule, now time.Time, locations ...*time.Location) time.Duration {
+	if len(locations) > 0 && locations[0] != nil {
+		now = now.In(locations[0])
+	}
+	first := schedule.Next(now)
+	second := schedule.Next(first)
+	if first.IsZero() || second.IsZero() {
+		return defaultTaskTimeout
+	}
+	interval := second.Sub(first)
+	if interval <= 0 {
+		return defaultTaskTimeout
+	}
+	timeout := interval / 2
+	if timeout > defaultTaskTimeout {
+		return defaultTaskTimeout
+	}
+	if timeout < 10*time.Second {
+		return 10 * time.Second
+	}
+	return timeout
 }
 
 // EnableTask enables a registered task.

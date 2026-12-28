@@ -136,7 +136,7 @@ jobs:
             org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=GPL-3.0-or-later
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
             com.github.containers.toolbox=false
@@ -153,7 +153,7 @@ jobs:
             manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
-            manifest:org.opencontainers.image.licenses=MIT
+            manifest:org.opencontainers.image.licenses=GPL-3.0-or-later
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git
             manifest:com.github.containers.toolbox=false
@@ -232,7 +232,7 @@ jobs:
             org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=GPL-3.0-or-later
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
@@ -249,7 +249,7 @@ jobs:
             manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
-            manifest:org.opencontainers.image.licenses=MIT
+            manifest:org.opencontainers.image.licenses=GPL-3.0-or-later
             manifest:org.opencontainers.image.version=${{ env.VERSION }}
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git

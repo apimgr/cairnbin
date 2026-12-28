@@ -192,6 +192,11 @@ func (c *CachedDB) CheckConnection(ctx context.Context) error {
 	return err
 }
 
+// CheckHealth delegates the bounded connection probe to the remote database.
+func (c *CachedDB) CheckHealth(ctx context.Context) error {
+	return c.remote.CheckHealth(ctx)
+}
+
 func (c *CachedDB) MirrorStatus() (degraded, syncing, usable bool) {
 	return c.IsDegraded(), c.syncing.Load(), !c.dirty.Load() && c.hasCompletedSync()
 }

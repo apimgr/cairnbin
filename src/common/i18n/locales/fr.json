@@ -1755,6 +1755,7 @@
     "title_optional": "Titre (facultatif)",
     "views": "vues",
     "visibility_label": "Visibilité",
+    "options_title": "Options du paste",
     "visibility_public": "Public (listé)",
     "visibility_unlisted": "Non listé (lien uniquement)",
     "owner_token_label": "Jeton propriétaire",

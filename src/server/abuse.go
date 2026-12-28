@@ -521,8 +521,8 @@ func safeAbuseThreshold(requests, window int) int {
 }
 
 func bearerDigest(r *http.Request) [32]byte {
-	const prefix = "Bearer "
-	return sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), prefix))))
+	token, _ := extractRequestToken(r)
+	return sha256.Sum256([]byte(token))
 }
 
 func (s *Server) auditIPBlocked(r *http.Request, ip, reason string, dur time.Duration, offenses int) {

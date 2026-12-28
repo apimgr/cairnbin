@@ -192,12 +192,19 @@ func TestBuildUpdateRecoveryContract(t *testing.T) {
 		"const FETCH_TIMEOUT_MS = 30000",
 		"function pageHasDirtyForm()",
 		"function reloadForNewBuild(explicit)",
-		"response.headers.get('Retry-After')",
-		"buildPollDelay = Math.min(30000, buildPollDelay * 2)",
-		"scheduleBuildPoll(1000)",
 	} {
 		if !strings.Contains(script, required) {
 			t.Errorf("app.js is missing update recovery contract %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"checkServerBuild",
+		"scheduleBuildPoll",
+		"buildPollTimer",
+		"/server/version",
+	} {
+		if strings.Contains(script, forbidden) {
+			t.Errorf("app.js must not poll the rendered server version for build changes: found %q", forbidden)
 		}
 	}
 	if strings.Count(script, "await fetch(") != 1 {
@@ -324,12 +331,22 @@ func TestBootCacheRecoveryAndBannerOrder(t *testing.T) {
 	if !strings.Contains(head, `name="app-baseurl" content="{{.AssetPrefix}}"`) {
 		t.Error("head template is missing the request baseurl for frontend PWA registration")
 	}
-	if !strings.Contains(head, `name="api-base" content="{{.APIBase}}"`) {
-		t.Error("head template is missing the configured API base for update detection")
+	if strings.Contains(head, `name="api-base"`) {
+		t.Error("head template must not expose the unused API base after build polling was removed")
 	}
 	styles := read("static/css/components.css")
 	if !strings.Contains(styles, `.banner-dock {`+"\n"+`  position: fixed;`) {
 		t.Error("banner dock must be fixed to the bottom of the viewport")
+	}
+	for _, required := range []string{
+		"padding-inline-start: calc(var(--space-4) + var(--safe-area-inline-start));",
+		"padding-inline-end: calc(var(--space-4) + var(--safe-area-inline-end));",
+		"--safe-area-inline-start: env(safe-area-inset-right);",
+		"--safe-area-inline-end: env(safe-area-inset-left);",
+	} {
+		if !strings.Contains(styles, required) {
+			t.Errorf("fixed UI safe-area contract missing %q", required)
+		}
 	}
 	if !strings.Contains(styles, `.cookie-banner {`+"\n"+`  position: static;`) {
 		t.Error("cookie consent must participate in the banner dock layout")

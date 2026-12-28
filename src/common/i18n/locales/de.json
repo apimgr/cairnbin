@@ -1755,6 +1755,7 @@
     "title_optional": "Titel (optional)",
     "views": "Aufrufe",
     "visibility_label": "Sichtbarkeit",
+    "options_title": "Paste-Optionen",
     "visibility_public": "Öffentlich (gelistet)",
     "visibility_unlisted": "Nicht gelistet (nur per Link)",
     "owner_token_label": "Eigentümer-Token",

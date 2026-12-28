@@ -55,6 +55,48 @@ func TestExecuteAppliesTaskTimeout(t *testing.T) {
 	}
 }
 
+func TestRegisterUsesScheduleBoundedDefaultTimeout(t *testing.T) {
+	s := New(nil)
+	for _, test := range []struct {
+		expression string
+		want       time.Duration
+	}{
+		{expression: "@every 30s", want: 15 * time.Second},
+		{expression: "@every 15m", want: 7*time.Minute + 30*time.Second},
+		{expression: "0 3 * * *", want: time.Hour},
+	} {
+		if err := s.Register(test.expression, test.expression, test.expression, true, func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("Register(%q): %v", test.expression, err)
+		}
+		entry := s.tasks[test.expression]
+		if entry.timeout != test.want {
+			t.Errorf("timeout for %q = %s, want %s", test.expression, entry.timeout, test.want)
+		}
+	}
+}
+
+func TestSetScheduleUpdatesOnlyImplicitTimeout(t *testing.T) {
+	s := New(nil)
+	if err := s.Register("probe", "Probe", "@every 1h", true, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := s.SetSchedule("probe", "@every 30s"); err != nil {
+		t.Fatalf("SetSchedule: %v", err)
+	}
+	if got, want := s.tasks["probe"].timeout, 15*time.Second; got != want {
+		t.Fatalf("implicit timeout after schedule change = %s, want %s", got, want)
+	}
+	if err := s.SetTimeout("probe", 25*time.Second); err != nil {
+		t.Fatalf("SetTimeout: %v", err)
+	}
+	if err := s.SetSchedule("probe", "@every 1m"); err != nil {
+		t.Fatalf("second SetSchedule: %v", err)
+	}
+	if got, want := s.tasks["probe"].timeout, 25*time.Second; got != want {
+		t.Fatalf("explicit timeout after schedule change = %s, want %s", got, want)
+	}
+}
+
 // TestTick_SkipsNotYetDueTasks verifies that tick() does not execute a task
 // whose nextRun is in the future.
 func TestTick_SkipsNotYetDueTasks(t *testing.T) {

@@ -70,7 +70,6 @@ const APP_BUILD = (() => {
     }
 })();
 
-const APP_API_BASE = APP_BASE_PATH + (document.querySelector('meta[name="api-base"]')?.content || '');
 const BUILD_RELOAD_QUERY = 'cairnbin_build_reload';
 const BUILD_RELOAD_STORAGE = 'cairnbin_build_reload';
 const FETCH_TIMEOUT_MS = 30000;
@@ -260,72 +259,6 @@ function finishBuildAwareAction(response) {
     }
     if (activeFetchCount === 0 && pendingBuildStamp && serverOnline) reloadForNewBuild(false);
 }
-
-let buildPollTimer = 0;
-let buildPollDelay = 1000;
-
-function scheduleBuildPoll(delay, respectRetryAfter) {
-    window.clearTimeout(buildPollTimer);
-    const jitter = delay * (0.8 + Math.random() * 0.4);
-    const jittered = respectRetryAfter ? Math.max(delay, Math.round(jitter)) : Math.max(1000, Math.round(jitter));
-    buildPollTimer = window.setTimeout(checkServerBuild, jittered);
-}
-
-function retryAfterMilliseconds(value) {
-    if (!value) return 0;
-    const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
-    const date = Date.parse(value);
-    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
-}
-
-async function checkServerBuild() {
-    if (!APP_API_BASE) {
-        scheduleBuildPoll(15000);
-        return;
-    }
-    if (document.visibilityState === 'hidden') {
-        scheduleBuildPoll(15000);
-        return;
-    }
-    let nextDelay = 15000;
-    let respectRetryAfter = false;
-    let response;
-    try {
-        response = await appFetch(`${APP_API_BASE}/server/version`, {
-            headers: { Accept: 'application/json' },
-        });
-        if (!response.ok) {
-            const retryAfter = retryAfterMilliseconds(response.headers.get('Retry-After'));
-            respectRetryAfter = retryAfter > 0;
-            nextDelay = retryAfter > 0
-                ? retryAfter
-                : Math.min(30000, Math.max(1000, buildPollDelay * 2));
-            if (response.body) await response.body.cancel().catch(() => {});
-            const error = new Error(`server status ${response.status}`);
-            error.retryAfter = retryAfter;
-            throw error;
-        }
-        await response.arrayBuffer();
-        buildPollDelay = 1000;
-        finishBuildAwareAction(response);
-    } catch (error) {
-        finishBuildAwareAction(response);
-        const retryAfter = Number(error.retryAfter);
-        respectRetryAfter = Number.isFinite(retryAfter) && retryAfter > 0;
-        nextDelay = Number.isFinite(retryAfter) && retryAfter > 0
-            ? retryAfter
-            : Math.min(30000, Math.max(1000, buildPollDelay));
-        buildPollDelay = Math.min(30000, buildPollDelay * 2);
-    }
-    scheduleBuildPoll(nextDelay, respectRetryAfter);
-}
-
-document.addEventListener('DOMContentLoaded', () => scheduleBuildPoll(1000), { once: true });
-document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') scheduleBuildPoll(1000);
-});
-window.addEventListener('online', () => scheduleBuildPoll(1000));
 
 function showBootOfflineFallback() {
     const main = cloneTemplate('pb-offline-main-template');

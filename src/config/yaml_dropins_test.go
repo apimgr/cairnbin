@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -68,6 +69,31 @@ func TestLoadSkipsInvalidDropInValuesAndUsesLowerLayer(t *testing.T) {
 		if cfg.Server.Address != "[::]" {
 			t.Fatalf("invalid drop-in overrode lower-layer default: %q", cfg.Server.Address)
 		}
+	}
+}
+
+func TestNullConfigValueFallsThroughWithoutDiscardingSiblingValues(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(root, []byte("server:\n  address: 127.0.0.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropDir, "10-partial.yml"), []byte("server:\n  address: null\n  baseurl: /docs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Address != "127.0.0.1" || cfg.SourceFile("server.address") != root {
+		t.Fatalf("null did not fall through to root: address=%q source=%q", cfg.Server.Address, cfg.SourceFile("server.address"))
+	}
+	if cfg.Server.BaseURL != "/docs" || cfg.SourceFile("server.baseurl") != filepath.Join(dropDir, "10-partial.yml") {
+		t.Fatalf("valid sibling value was discarded: baseurl=%q source=%q", cfg.Server.BaseURL, cfg.SourceFile("server.baseurl"))
 	}
 }
 
@@ -146,7 +172,7 @@ func TestLoadSecuresWritableDropInBeforeReading(t *testing.T) {
 	}
 }
 
-func TestLoadReadsExternalSymlinkedDropInWithoutChangingTarget(t *testing.T) {
+func TestLoadRejectsInsecureSymlinkedDropInWithoutChangingTarget(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
 	if err := os.WriteFile(root, []byte("server:\n  address: 127.0.0.1\n"), 0o600); err != nil {
@@ -164,12 +190,8 @@ func TestLoadReadsExternalSymlinkedDropInWithoutChangingTarget(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadFile(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Server.Address != "127.0.0.2" {
-		t.Errorf("address = %q, want external symlink value", cfg.Server.Address)
+	if _, err := loadFileWithPermissionRepair(root, false, false); err == nil {
+		t.Fatal("insecure read-only symlinked drop-in was accepted")
 	}
 	got, err := os.ReadFile(target)
 	if err != nil {
@@ -184,6 +206,103 @@ func TestLoadReadsExternalSymlinkedDropInWithoutChangingTarget(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o644 {
 		t.Errorf("symlink target mode = %04o, want unchanged 0644", got)
+	}
+}
+
+func TestReloadRejectsInsecureConfigFilesWithoutRepairingThem(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		file  string
+		write func(string) error
+	}{
+		{
+			name: "server config",
+			file: "server.yml",
+			write: func(path string) error {
+				return os.WriteFile(path, []byte("server:\n  address: 127.0.0.2\n"), 0o644)
+			},
+		},
+		{
+			name: "secrets",
+			file: "secrets.yml",
+			write: func(path string) error {
+				return os.WriteFile(path, []byte("server:\n  token: invalid\n"), 0o644)
+			},
+		},
+		{
+			name: "drop-in",
+			file: filepath.Join("server.d", "10-listener.yml"),
+			write: func(path string) error {
+				return os.WriteFile(path, []byte("server:\n  address: 127.0.0.2\n"), 0o644)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "server.d"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, tc.file)
+			if err := tc.write(path); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadFileWithPermissionRepair(filepath.Join(dir, "server.yml"), false, false); err == nil {
+				t.Fatal("reload accepted a config file with group or other access")
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o644 {
+				t.Fatalf("reload changed mode to %04o; want 0644 to remain untouched", got)
+			}
+		})
+	}
+}
+
+func TestLoadPersistsRandomizedThirdPartyTaskSchedulesAndKeepsOverrides(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	data := "scheduler:\n  geoip_update:\n    schedule: \"0 3 * * 0\"\n  blocklist_update:\n    schedule: \"0 4 * * *\"\n  cve_update:\n    schedule: \"0 5 * * *\"\n  update_check:\n    schedule: \"0 6 * * *\"\n  log_rotation:\n    schedule: \"7 1 * * *\"\n"
+	if err := os.WriteFile(root, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for taskID, weekday := range map[string]string{
+		"geoip_update":     "0",
+		"blocklist_update": "*",
+		"cve_update":       "*",
+		"update_check":     "*",
+	} {
+		parts := strings.Fields(cfg.Server.Scheduler.Tasks[taskID].Schedule)
+		if len(parts) != 5 || parts[2] != "*" || parts[3] != "*" || parts[4] != weekday {
+			t.Errorf("%s schedule = %q, want a randomized 03:00–05:59 schedule with weekday %s", taskID, cfg.Server.Scheduler.Tasks[taskID].Schedule, weekday)
+			continue
+		}
+		minute, minErr := strconv.Atoi(parts[0])
+		hour, hourErr := strconv.Atoi(parts[1])
+		if minErr != nil || hourErr != nil || minute < 0 || minute > 59 || hour < 3 || hour > 5 {
+			t.Errorf("%s schedule = %q, outside randomized window", taskID, cfg.Server.Scheduler.Tasks[taskID].Schedule)
+		}
+	}
+	if got := cfg.Server.Scheduler.Tasks["log_rotation"].Schedule; got != "7 1 * * *" {
+		t.Errorf("operator schedule changed to %q", got)
+	}
+	firstSchedules := make(map[string]string, 4)
+	for _, taskID := range []string{"geoip_update", "blocklist_update", "cve_update", "update_check"} {
+		firstSchedules[taskID] = cfg.Server.Scheduler.Tasks[taskID].Schedule
+	}
+	second, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for taskID, schedule := range firstSchedules {
+		if got := second.Server.Scheduler.Tasks[taskID].Schedule; got != schedule {
+			t.Errorf("%s schedule changed across reload: got %q, want persisted %q", taskID, got, schedule)
+		}
 	}
 }
 
@@ -209,7 +328,7 @@ func TestSettingsRemainInTheirOriginalConfigurationFiles(t *testing.T) {
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rootData := []byte("branding:\n  title: Base\n")
+	rootData := []byte("branding:\n  title: Base\nscheduler:\n  geoip_update:\n    schedule: \"17 4 * * 0\"\n  blocklist_update:\n    schedule: \"42 3 * * *\"\n  cve_update:\n    schedule: \"8 5 * * *\"\n  update_check:\n    schedule: \"31 3 * * *\"\n")
 	dropData := []byte("branding:\n  tagline: Override\n")
 	if err := os.WriteFile(root, rootData, 0o600); err != nil {
 		t.Fatal(err)

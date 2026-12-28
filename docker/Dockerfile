@@ -51,7 +51,6 @@ ARG VERSION=dev
 ARG BUILD_DATE
 ARG BUILD_EPOCH
 ARG COMMIT_ID
-ARG LICENSE=MIT
 
 # Required runtime packages per PART 26: git, curl, bash, tini, tor, i2pd,
 # tzdata, and ca-certificates.

@@ -1746,6 +1746,7 @@
     "title_optional": "标题 (可选)",
     "views": "次浏览",
     "visibility_label": "可见性",
+    "options_title": "粘贴选项",
     "visibility_public": "公开 (列出)",
     "visibility_unlisted": "未列出 (仅链接)",
     "owner_token_label": "所有者令牌",

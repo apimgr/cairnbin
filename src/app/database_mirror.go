@@ -15,8 +15,8 @@ type databaseMirrorLifecycle interface {
 	MirrorStatus() (degraded, syncing, usable bool)
 	MirrorReplaying() bool
 	ConflictCount() uint64
-	DrainMirrorConflicts() []database.MirrorConflict
-	AcknowledgeMirrorConflicts([]int64)
+	DrainMirrorConflicts() ([]database.MirrorConflict, error)
+	AcknowledgeMirrorConflicts([]int64) error
 	MirrorReplayCount() uint64
 	MirrorDegradedSince() time.Time
 	MirrorOutageCounts() (uint64, uint64)
@@ -144,8 +144,15 @@ func (m *databaseMirrorMonitor) alert(now time.Time, initial bool) {
 }
 
 func (m *databaseMirrorMonitor) emitConflicts(now time.Time) {
+	conflicts, err := m.mirror.DrainMirrorConflicts()
+	if err != nil {
+		if m.log != nil {
+			m.log("error", "Read database mirror conflicts failed", "error", err.Error())
+		}
+		return
+	}
 	var acknowledged []int64
-	for _, conflict := range m.mirror.DrainMirrorConflicts() {
+	for _, conflict := range conflicts {
 		acknowledged = append(acknowledged, conflict.ID)
 		fields := []string{
 			"table", conflict.Table,
@@ -169,8 +176,8 @@ func (m *databaseMirrorMonitor) emitConflicts(now time.Time) {
 			},
 		})
 	}
-	if m.audit != nil && m.audit.Enabled() {
-		m.mirror.AcknowledgeMirrorConflicts(acknowledged)
+	if err := m.mirror.AcknowledgeMirrorConflicts(acknowledged); err != nil && m.log != nil {
+		m.log("error", "Acknowledge database mirror conflicts failed", "error", err.Error())
 	}
 }
 

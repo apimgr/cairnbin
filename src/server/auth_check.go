@@ -15,13 +15,11 @@ func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "errors.method_not_allowed")
 		return
 	}
-	const prefix = "Bearer "
-	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, prefix) || strings.TrimSpace(strings.TrimPrefix(auth, prefix)) == "" {
+	raw, _ := extractRequestToken(r)
+	if raw == "" {
 		writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "errors.unauthorized")
 		return
 	}
-	raw := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
 	hash := sha256.Sum256([]byte(raw))
 	var emptyHash [32]byte
 	if subtle.ConstantTimeCompare(hash[:], s.operatorTokenHash[:]) == 1 && s.operatorTokenHash != emptyHash {
@@ -40,12 +38,11 @@ func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 // validBearer reports whether a request carries the operator token or a live
 // owner token. It is shared by MCP's protocol handshake and the auth-check API.
 func (s *Server) validBearer(r *http.Request) bool {
-	const prefix = "Bearer "
-	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, prefix) || strings.TrimSpace(strings.TrimPrefix(auth, prefix)) == "" {
+	raw, _ := extractRequestToken(r)
+	if raw == "" {
 		return false
 	}
-	hash := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(auth, prefix))))
+	hash := sha256.Sum256([]byte(raw))
 	var emptyHash [32]byte
 	if s.operatorTokenHash != emptyHash && subtle.ConstantTimeCompare(hash[:], s.operatorTokenHash[:]) == 1 {
 		return true
@@ -64,27 +61,23 @@ func (s *Server) rateLimitKey(r *http.Request, ip, class string) string {
 			return "owner:" + owner.OwnerID + ":" + class
 		}
 	}
-	const prefix = "Bearer "
-	auth := r.Header.Get("Authorization")
-	if strings.HasPrefix(auth, prefix) {
-		raw := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
-		if raw != "" && s.validBearer(r) {
-			hash := sha256.Sum256([]byte(raw))
-			var zero [32]byte
-			if subtle.ConstantTimeCompare(hash[:], s.operatorTokenHash[:]) == 1 && s.operatorTokenHash != zero {
-				return "key:" + raw[:min(len(raw), 12)] + ":" + class
-			}
-			if db, ok := s.ownerDB(); ok {
-				if token, err := db.GetOwnerTokenByHashReadOnly(hash); err == nil {
-					if class == "strict" {
-						return "owner:" + token.OwnerID + ":" + class
-					}
-					prefix := token.TokenPrefix
-					if prefix == "" {
-						prefix = raw[:min(len(raw), 12)]
-					}
-					return "key:" + prefix + ":" + class
+	raw, _ := extractRequestToken(r)
+	if raw != "" && s.validBearer(r) {
+		hash := sha256.Sum256([]byte(raw))
+		var zero [32]byte
+		if subtle.ConstantTimeCompare(hash[:], s.operatorTokenHash[:]) == 1 && s.operatorTokenHash != zero {
+			return "key:" + raw[:min(len(raw), 12)] + ":" + class
+		}
+		if db, ok := s.ownerDB(); ok {
+			if token, err := db.GetOwnerTokenByHashReadOnly(hash); err == nil {
+				if class == "strict" {
+					return "owner:" + token.OwnerID + ":" + class
 				}
+				prefix := token.TokenPrefix
+				if prefix == "" {
+					prefix = raw[:min(len(raw), 12)]
+				}
+				return "key:" + prefix + ":" + class
 			}
 		}
 	}

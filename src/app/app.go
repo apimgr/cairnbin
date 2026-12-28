@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,7 @@ import (
 	"github.com/apimgr/cairnbin/src/server/banner"
 	"github.com/apimgr/cairnbin/src/shell"
 	platformsignal "github.com/apimgr/cairnbin/src/signal"
+	"github.com/apimgr/cairnbin/src/ssl"
 	"github.com/apimgr/cairnbin/src/svcmgr"
 	"github.com/apimgr/cairnbin/src/task"
 	"github.com/apimgr/cairnbin/src/tor"
@@ -1470,6 +1472,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			cfg.Server.Port = "64080"
 		}
 	}
+	if normalizeHTTPSOnlyPort(cfg) && cfg.Server.TLS.LetsEncrypt.Enabled && ssl.ParseChallenge(cfg.Server.TLS.LetsEncrypt.Challenge) == "http-01" {
+		log.Printf("WARN: HTTPS-only mode has no HTTP listener; replacing Let's Encrypt http-01 with tls-alpn-01")
+		cfg.Server.TLS.LetsEncrypt.Challenge = "tls-alpn-01"
+	}
 
 	// ── SMTP auto-detect (first run, host not yet configured) ─────────────────
 
@@ -2043,11 +2049,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return nil
 	}))
 	logSchedErr(sched.Register("healthcheck_self", "Health Check", "@every 5m", true, func(ctx context.Context) error {
-		if err := db.Ping(); err != nil {
-			return fmt.Errorf("healthcheck_self: database ping failed: %w", err)
-		}
-		log.Printf("healthcheck_self: ok")
-		return nil
+		addr := net.JoinHostPort(strings.Trim(cfg.Server.Address, "[]"), cfg.Server.Port)
+		return healthcheckSelf(ctx, addr, cfg)
 	}))
 
 	// ── Runtime detection (PART 7/8) ──────────────────────────────────────────
@@ -2169,12 +2172,13 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			}
 		}
 		sched.SetRetry(id, retryEnabled, delay, 0)
-		timeout := time.Hour
 		if tc.Timeout != "" {
-			timeout, _ = time.ParseDuration(tc.Timeout)
-		}
-		if err := sched.SetTimeout(id, timeout); err != nil {
-			log.Printf("scheduler: invalid configured timeout for %s: %v", id, err)
+			timeout, parseErr := time.ParseDuration(tc.Timeout)
+			if parseErr != nil {
+				log.Printf("scheduler: invalid configured timeout for %s: %v", id, parseErr)
+			} else if err := sched.SetTimeout(id, timeout); err != nil {
+				log.Printf("scheduler: invalid configured timeout for %s: %v", id, err)
+			}
 		}
 	}
 
@@ -2362,12 +2366,13 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 					delay, _ = time.ParseDuration(taskConfig.RetryDelay)
 				}
 				sched.SetRetry(id, retryEnabled, delay, 0)
-				timeout := time.Hour
 				if taskConfig.Timeout != "" {
-					timeout, _ = time.ParseDuration(taskConfig.Timeout)
-				}
-				if err := sched.SetTimeout(id, timeout); err != nil {
-					log.Printf("scheduler: invalid reloaded timeout for %s: %v", id, err)
+					timeout, parseErr := time.ParseDuration(taskConfig.Timeout)
+					if parseErr != nil {
+						log.Printf("scheduler: invalid reloaded timeout for %s: %v", id, parseErr)
+					} else if err := sched.SetTimeout(id, timeout); err != nil {
+						log.Printf("scheduler: invalid reloaded timeout for %s: %v", id, err)
+					}
 				}
 			}
 		})
@@ -2587,21 +2592,96 @@ type torControlEnvelope struct {
 // loopback-gated.
 func torServerBaseURL(tcConfigDir string) (string, bool) {
 	statusCfg, _ := config.LoadFile(filepath.Join(tcConfigDir, "server.yml"))
-	port := statusCfg.Server.Port
+	portSpec := statusCfg.Server.Port
+	if portSpec == "" {
+		portSpec = "80"
+	}
+	httpPort, httpsPort := config.SplitPorts(portSpec)
+	port, scheme := httpPort, "http"
+	if httpsPort != "" && httpPort == "" {
+		port, scheme = httpsPort, "https"
+	} else if httpsPort == "" && (statusCfg.Server.TLS.Enabled || port == "443") {
+		scheme = "https"
+	}
 	if port == "" {
-		port = "80"
+		return "", false
 	}
 	apiVersion := strings.TrimSpace(statusCfg.Server.APIVersion)
 	if apiVersion == "" {
 		apiVersion = "v1"
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/api/" + apiVersion + "/server/healthz")
-	if err != nil || resp.StatusCode >= 500 {
+	baseURL := scheme + "://127.0.0.1:" + port
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		Proxy: nil,
+		// HTTPS-only loopback probes cannot validate an operator-managed certificate.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}}
+	resp, err := client.Get(baseURL + "/api/" + apiVersion + "/server/healthz")
+	if err != nil {
 		return "", false
 	}
 	_ = resp.Body.Close()
-	return "http://127.0.0.1:" + port, true
+	if resp.StatusCode >= 500 {
+		return "", false
+	}
+	return baseURL, true
+}
+
+func healthcheckSelf(ctx context.Context, addr string, cfg *config.Config) error {
+	host, portSpec, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("healthcheck_self: invalid bound address: %w", err)
+	}
+	httpPort, httpsPort := config.SplitPorts(portSpec)
+	port := httpPort
+	scheme := "http"
+	if httpsPort != "" {
+		port, scheme = httpsPort, "https"
+	} else if cfg.Server.TLS.Enabled {
+		scheme = "https"
+	}
+	if port == "" {
+		return fmt.Errorf("healthcheck_self: bound listener has no port")
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::", "[::]":
+		host = "::1"
+	}
+	apiVersion := strings.TrimSpace(cfg.Server.APIVersion)
+	if apiVersion == "" {
+		apiVersion = "v1"
+	}
+	u := url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(host, port),
+		Path:   "/api/" + apiVersion + "/server/healthz",
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return fmt.Errorf("healthcheck_self: create request: %w", err)
+	}
+	// Certificate verification is disabled because the probe calls its own listener.
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           nil,
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
+	}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("healthcheck_self: request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusServiceUnavailable {
+		return fmt.Errorf("healthcheck_self: unexpected HTTP status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // torControlRequest issues an HTTP request to one of the running server's
@@ -3723,11 +3803,13 @@ func earlyListenAddresses(address, portSpec string) []string {
 	}
 	httpPort, httpsPort := config.SplitPorts(portSpec)
 	ports := []string{httpPort}
-	if strings.Contains(portSpec, ",") {
-		if httpsPort == "" {
-			return nil
+	if httpsPort != "" {
+		ports = []string{httpsPort}
+		if httpPort != "" {
+			ports = append([]string{httpPort}, ports...)
 		}
-		ports = append(ports, httpsPort)
+	} else if httpPort == "" {
+		return nil
 	}
 	for _, value := range ports {
 		port, err := strconv.Atoi(value)
@@ -3741,6 +3823,16 @@ func earlyListenAddresses(address, portSpec string) []string {
 		addrs = append(addrs, net.JoinHostPort(address, port))
 	}
 	return addrs
+}
+
+func normalizeHTTPSOnlyPort(cfg *config.Config) bool {
+	httpPort, httpsPort := config.SplitPorts(cfg.Server.Port)
+	if httpPort != "" || httpsPort == "" {
+		return false
+	}
+	cfg.Server.Port = httpsPort
+	cfg.Server.TLS.Enabled = true
+	return true
 }
 
 // startupBaseURL builds the canonical base URL from config when no HTTP

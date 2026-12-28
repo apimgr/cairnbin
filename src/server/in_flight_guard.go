@@ -122,8 +122,8 @@ func (s *Server) inFlightGuardMiddleware(next http.Handler) http.Handler {
 }
 
 func inFlightRequestIdentity(r *http.Request) string {
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		hash := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))))
+	if token, _ := extractRequestToken(r); token != "" {
+		hash := sha256.Sum256([]byte(token))
 		return "bearer:" + hex.EncodeToString(hash[:])
 	}
 	if cookie, err := r.Cookie(ownerCookieName); err == nil && cookie.Value != "" {

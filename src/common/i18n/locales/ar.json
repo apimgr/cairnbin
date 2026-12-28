@@ -189,6 +189,7 @@
     "syntax_label": "بناء الجملة",
     "expires_label": "تنتهي",
     "visibility_label": "الرؤية",
+    "options_title": "خيارات اللصق",
     "burn_after_label": "حذف بعد المشاهدات (0 = إيقاف)",
     "burn_after_none": "بلا حد",
     "burn_after_first": "بعد القراءة الأولى",

@@ -212,6 +212,9 @@ func TestEarlyListenAddresses(t *testing.T) {
 	}{
 		{name: "single privileged", address: "[::]", ports: "443", want: []string{"[::]:443"}},
 		{name: "dual ports", address: "0.0.0.0", ports: "80,443", want: []string{"0.0.0.0:80", "0.0.0.0:443"}},
+		{name: "dual colon ports", address: "0.0.0.0", ports: "8090:8443", want: []string{"0.0.0.0:8090", "0.0.0.0:8443"}},
+		{name: "https only zero", address: "[::]", ports: "0:8443", want: []string{"[::]:8443"}},
+		{name: "https only none", address: "[::]", ports: "none:8443", want: []string{"[::]:8443"}},
 		{name: "no known port", address: "[::]", ports: "", want: nil},
 		{name: "invalid port", address: "[::]", ports: "80,invalid", want: nil},
 	}
@@ -221,6 +224,25 @@ func TestEarlyListenAddresses(t *testing.T) {
 				t.Errorf("earlyListenAddresses(%q, %q) = %v, want %v", tc.address, tc.ports, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeHTTPSOnlyPort(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Port = "none:8443"
+	if !normalizeHTTPSOnlyPort(cfg) {
+		t.Fatal("normalizeHTTPSOnlyPort returned false for HTTPS-only configuration")
+	}
+	if cfg.Server.Port != "8443" || !cfg.Server.TLS.Enabled {
+		t.Fatalf("normalized port/TLS = %q/%v, want 8443/true", cfg.Server.Port, cfg.Server.TLS.Enabled)
+	}
+
+	cfg.Server.Port = "8090:8443"
+	if normalizeHTTPSOnlyPort(cfg) {
+		t.Fatal("normalizeHTTPSOnlyPort changed a dual-listener configuration")
+	}
+	if cfg.Server.Port != "8090:8443" {
+		t.Fatalf("dual port changed to %q", cfg.Server.Port)
 	}
 }
 

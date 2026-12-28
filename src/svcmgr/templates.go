@@ -1,6 +1,11 @@
 package svcmgr
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/apimgr/cairnbin/src/paths"
+)
 
 // appTitle is the human-readable application name ({app_name} in PART 24).
 const appTitle = "Cairnbin API Server"
@@ -9,6 +14,7 @@ const appTitle = "Cairnbin API Server"
 // starts elevated only when it needs to, binds its ports, then drops to the
 // service user itself, so no User= directive is present.
 func buildSystemdUnit(binaryPath string) string {
+	dataDir := systemdEscape(paths.GetDataDir(appName))
 	return fmt.Sprintf(`[Unit]
 Description=%s service
 Documentation=https://%s.github.io/%s
@@ -23,6 +29,7 @@ RestartSec=5
 TimeoutStopSec=120s
 StandardOutput=journal
 StandardError=journal
+Environment="HOME=%s"
 
 # Security hardening (binary drops privileges after port binding)
 ProtectSystem=true
@@ -44,12 +51,14 @@ ReadWritePaths=-/usr/local/bin
 [Install]
 WantedBy=multi-user.target
 `, appName, orgName, appName, binaryPath,
+		dataDir,
 		orgName, appName, orgName, appName, orgName, appName, orgName, appName, orgName, appName,
 		orgName, appName, orgName, appName, orgName, appName, orgName, appName, orgName, appName, orgName, appName)
 }
 
 // buildOpenRCScript returns the OpenRC init script (PART 24).
 func buildOpenRCScript(binaryPath string) string {
+	dataDir := shellSingleQuote(paths.GetDataDir(appName))
 	return fmt.Sprintf(`#!/sbin/openrc-run
 # Service identity comes from %[1]s so config_dir/data_dir paths stay
 # stable across binary renames.
@@ -59,6 +68,7 @@ description="%[2]s"
 # actual binary (may differ from %[1]s after rename)
 command="%[3]s"
 command_args=""
+export HOME=%[6]s
 pidfile="/var/run/%[5]s-%[1]s.pid"
 retry="SIGTERM/120/SIGKILL/5"
 command_background=true
@@ -77,7 +87,15 @@ start_pre() {
     checkpath -d -m 0755 -o %[4]s:%[4]s /var/log/%[5]s/%[1]s
     checkpath -d -m 0755 -o %[4]s:%[4]s /var/run/%[5]s/%[1]s
 }
-`, appName, appTitle, binaryPath, serviceUser, orgName)
+`, appName, appTitle, binaryPath, serviceUser, orgName, dataDir)
+}
+
+func systemdEscape(value string) string {
+	return strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "%", "%%", "\n", "\\n", "\r", "\\r", "\t", "\\t").Replace(value)
+}
+
+func shellSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 // buildSysVScript returns the SysVinit init.d script (PART 24).

@@ -78,6 +78,28 @@ func TestDatabaseSchemaAnomalyBlocksWritesUntilIntegrityRecovers(t *testing.T) {
 	}
 }
 
+func TestCheckHealthUsesOnlyBoundedConnectionQueries(t *testing.T) {
+	db, err := NewDatabase("sqlite", t.TempDir()+"/health-probe.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	store := db.(*SQLiteDB)
+	if _, err := store.db.ExecContext(context.Background(), `DROP TABLE owners`); err != nil {
+		t.Fatalf("remove required schema table: %v", err)
+	}
+	if err := store.CheckHealth(context.Background()); err != nil {
+		t.Fatalf("bounded health probe must remain a connection check: %v", err)
+	}
+	if err := store.CheckConnection(context.Background()); err == nil {
+		t.Fatal("scheduled integrity probe accepted a missing required table")
+	}
+}
+
 func TestSQLiteUsesWALAndSeparateReadWriteHandles(t *testing.T) {
 	db, err := newSQLiteDB(t.TempDir()+"/handles.db", DefaultPool())
 	if err != nil {

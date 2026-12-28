@@ -185,6 +185,18 @@ func (u *unavailableDB) CheckConnection(ctx context.Context) error {
 	return db.Ping()
 }
 
+// CheckHealth reconnects if possible and runs the bounded connection probe.
+func (u *unavailableDB) CheckHealth(ctx context.Context) error {
+	db, err := u.active()
+	if err != nil {
+		return err
+	}
+	if probe, ok := db.(ConnectionHealthProbe); ok {
+		return probe.CheckHealth(ctx)
+	}
+	return db.Ping()
+}
+
 func (u *unavailableDB) CreatePaste(paste *model.Paste) error {
 	db, err := u.use()
 	if err != nil {

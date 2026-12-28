@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -2773,19 +2774,24 @@ func Load(args []string) (*ServerConfig, error) {
 // On first run (or when encryption_key is empty) an AES-256-GCM key is
 // auto-generated and persisted to server.yml immediately.
 func LoadFile(path string) (*Config, error) {
-	return loadFile(path, false)
+	return loadFileWithPermissionRepair(path, false, true)
 }
 
 // LoadFileReadOnly loads the effective configuration without creating files,
 // migrating layouts or persisting generated values.
 func LoadFileReadOnly(path string) (*Config, error) {
-	return loadFile(path, true)
+	return loadFileWithPermissionRepair(path, true, false)
 }
 
-func loadFile(path string, readOnly bool) (*Config, error) {
+func loadFileWithPermissionRepair(path string, readOnly, repairPrivatePaths bool) (*Config, error) {
 	cfg := DefaultConfig()
 	cfg.configPath = path
 	cfg.loadEnv()
+	if !repairPrivatePaths {
+		if err := validateConfigPrivatePaths(path); err != nil {
+			return cfg, err
+		}
+	}
 	_, statErr := os.Stat(path)
 	if statErr != nil && !os.IsNotExist(statErr) {
 		return cfg, statErr
@@ -2799,10 +2805,12 @@ func loadFile(path string, readOnly bool) (*Config, error) {
 			return cfg, err
 		}
 	}
-	if !readOnly {
+	if !readOnly && repairPrivatePaths {
 		if err := enforceConfigPrivatePaths(path); err != nil {
 			return cfg, err
 		}
+	}
+	if !readOnly {
 		if err := migrateLegacyTLSFiles(path); err != nil {
 			return cfg, err
 		}
@@ -2827,7 +2835,7 @@ func loadFile(path string, readOnly bool) (*Config, error) {
 		}
 	}
 	layers := configLoadLayers{}
-	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers, !secretsUnreadable, readOnly)
+	fieldSources, decodeErr := decodeConfigFilesWithLayers(path, cfg, &layers, !secretsUnreadable, readOnly || !repairPrivatePaths)
 	if decodeErr != nil {
 		var typeErr *yaml.TypeError
 		if !errors.As(decodeErr, &typeErr) {
@@ -2864,6 +2872,11 @@ func loadFile(path string, readOnly bool) (*Config, error) {
 		log.Printf("config: db.ssl_ca is ignored for libSQL; install the CA in the host system trust store")
 	}
 	validateWithLayerFallback(cfg)
+	if !readOnly {
+		if err := ensureRandomizedTaskSchedules(path, cfg); err != nil {
+			return cfg, err
+		}
+	}
 	if err := validateLibSQLHTTPURL(cfg.Server.Database.Type, cfg.Server.Database.Path); err != nil {
 		log.Printf("config: %v; database will remain unavailable until the URL is corrected", err)
 	}
@@ -2989,6 +3002,56 @@ func loadFile(path string, readOnly bool) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func ensureRandomizedTaskSchedules(configPath string, cfg *Config) error {
+	legacyDefaults := map[string]string{
+		"geoip_update":     "0 3 * * 0",
+		"blocklist_update": "0 4 * * *",
+		"cve_update":       "0 5 * * *",
+		"update_check":     "0 6 * * *",
+	}
+	if cfg.Server.Scheduler.Tasks == nil {
+		cfg.Server.Scheduler.Tasks = make(map[string]SchedulerTask)
+	}
+	for taskID, oldDefault := range legacyDefaults {
+		task := cfg.Server.Scheduler.Tasks[taskID]
+		if task.Schedule != "" && task.Schedule != oldDefault {
+			continue
+		}
+		minute, err := crand.Int(crand.Reader, big.NewInt(180))
+		if err != nil {
+			return fmt.Errorf("config: could not choose randomized schedule for %s: %w", taskID, err)
+		}
+		hour := 3 + minute.Int64()/60
+		expression := fmt.Sprintf("%d %d * * *", minute.Int64()%60, hour)
+		if taskID == "geoip_update" {
+			expression = fmt.Sprintf("%d %d * * 0", minute.Int64()%60, hour)
+		}
+		task.Schedule = expression
+		cfg.Server.Scheduler.Tasks[taskID] = task
+		key := "scheduler." + taskID + ".schedule"
+		source := cfg.SourceFile(key)
+		if source == "" || source == "generated" {
+			source = configPath
+		}
+		if source == "secrets.yml" || strings.HasSuffix(filepath.Clean(source), string(filepath.Separator)+"secrets.yml") {
+			return fmt.Errorf("config: randomized schedule %s cannot be persisted to secrets.yml", taskID)
+		}
+		if info, statErr := os.Lstat(source); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("config: randomized schedule %s cannot be persisted to read-only symlink %s", taskID, source)
+		} else if statErr != nil && !os.IsNotExist(statErr) {
+			return fmt.Errorf("config: could not inspect schedule source %s: %w", source, statErr)
+		}
+		if err := SetConfigValue(source, key, expression); err != nil {
+			return fmt.Errorf("config: could not persist randomized schedule %s to %s: %w", taskID, source, err)
+		}
+		if cfg.fieldSources == nil {
+			cfg.fieldSources = make(map[string]string)
+		}
+		cfg.fieldSources[key] = source
+	}
+	return nil
 }
 
 // seedDatabaseEnvironment applies connection variables only while creating a
@@ -6410,17 +6473,40 @@ func ResolvePort(cfgPath string, cfg *Config, inContainer bool) error {
 }
 
 func validPortSpec(spec string) bool {
-	parts := strings.Split(spec, ",")
-	if len(parts) > 2 {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
 		return false
 	}
-	for _, part := range parts {
-		port, err := strconv.Atoi(strings.TrimSpace(part))
-		if err != nil || port < 1 || port > 65535 {
-			return false
-		}
+	commaCount := strings.Count(spec, ",")
+	colonCount := strings.Count(spec, ":")
+	if commaCount > 0 && colonCount > 0 || commaCount > 1 || colonCount > 1 {
+		return false
+	}
+	if commaCount+colonCount == 0 {
+		return validListenerPort(spec)
+	}
+	separator := ","
+	if colonCount == 1 {
+		separator = ":"
+	}
+	parts := strings.Split(spec, separator)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || !validListenerPort(strings.TrimSpace(parts[1])) {
+		return false
+	}
+	first := strings.TrimSpace(parts[0])
+	if !isFalseyHTTPPort(first) && !validListenerPort(first) {
+		return false
 	}
 	return true
+}
+
+func validListenerPort(value string) bool {
+	port, err := strconv.Atoi(strings.TrimSpace(value))
+	return err == nil && port >= 1 && port <= 65535
+}
+
+func isFalseyHTTPPort(value string) bool {
+	return strings.EqualFold(strings.TrimSpace(value), "none") || IsFalsy(value)
 }
 
 // PeekServerPort reads only the top-level server.port scalar from an existing
@@ -6555,16 +6641,30 @@ func decodeConfig(data []byte, cfg *Config) error {
 // SplitPorts parses a port specification into an optional plain-HTTP port and an
 // optional HTTPS port following the PART 15 dual-port rule ("First = HTTP,
 // Second = HTTPS"). A single value (e.g. "8080") returns (value, "") and the
-// caller applies the existing single-port TLS logic. A comma-separated pair
-// (e.g. "80,443") returns the first field as the plain-HTTP port and the second
-// as the HTTPS port. Surrounding whitespace on each field is trimmed.
+// caller applies the existing single-port TLS logic. A comma- or colon-separated
+// pair returns the first field as HTTP and the second as HTTPS. A falsey HTTP
+// field is returned empty to represent HTTPS-only service.
 func SplitPorts(spec string) (httpPort, httpsPort string) {
-	parts := strings.SplitN(strings.TrimSpace(spec), ",", 2)
-	first := strings.TrimSpace(parts[0])
-	if len(parts) == 2 {
-		return first, strings.TrimSpace(parts[1])
+	spec = strings.TrimSpace(spec)
+	commaCount := strings.Count(spec, ",")
+	colonCount := strings.Count(spec, ":")
+	if commaCount == 1 && colonCount == 0 {
+		parts := strings.SplitN(spec, ",", 2)
+		first, second := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		if isFalseyHTTPPort(first) {
+			first = ""
+		}
+		return first, second
 	}
-	return first, ""
+	if colonCount == 1 && commaCount == 0 {
+		parts := strings.SplitN(spec, ":", 2)
+		first, second := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		if isFalseyHTTPPort(first) {
+			first = ""
+		}
+		return first, second
+	}
+	return spec, ""
 }
 
 // randomUnusedPort picks a random port in [lo, hi] that can be bound.
@@ -6656,7 +6756,7 @@ func (m *ConfigManager) checkFileChanges() *Config {
 		return nil
 	}
 
-	next, err := LoadFile(m.configPath)
+	next, err := loadFileWithPermissionRepair(m.configPath, false, false)
 	if err != nil {
 		m.mu.Lock()
 		m.lastFingerprint = fingerprint
@@ -6843,13 +6943,15 @@ func (m *ConfigManager) applyHotSettings(prev, next *Config) {
 // "http" otherwise. Without a live request the protocol comes from config:
 // server.tls.enabled, Let's Encrypt, or port 443 all imply HTTPS (PART 12/15).
 func (c *Config) StartupScheme() string {
+	_, httpsPort := SplitPorts(c.Server.Port)
+	if httpsPort != "" {
+		return "https"
+	}
 	if c.Server.TLS.Enabled || c.Server.TLS.LetsEncrypt.Enabled {
 		return "https"
 	}
-	for _, p := range strings.Split(c.Server.Port, ",") {
-		if strings.TrimSpace(p) == "443" {
-			return "https"
-		}
+	if strings.TrimSpace(c.Server.Port) == "443" {
+		return "https"
 	}
 	return "http"
 }
@@ -6863,9 +6965,10 @@ func (c *Config) StartupBaseURL() string {
 	if fqdn == "" {
 		return ""
 	}
-	port := c.Server.Port
-	if strings.Contains(port, ",") {
-		port = ""
+	httpPort, httpsPort := SplitPorts(c.Server.Port)
+	port := httpPort
+	if httpsPort != "" {
+		port = httpsPort
 	}
 	if (proto == "http" && port == "80") || (proto == "https" && port == "443") {
 		port = ""

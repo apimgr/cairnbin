@@ -1160,13 +1160,6 @@ func (h *PasteHandler) DeletePaste(w http.ResponseWriter, r *http.Request) {
 // routes use an Authorization bearer token only; web forms may use a token
 // field or the project owner cookie.
 func extractOwnerToken(r *http.Request) string {
-	if strings.HasPrefix(r.URL.Path, "/api/") {
-		auth := r.Header.Get("Authorization")
-		if strings.HasPrefix(auth, "Bearer ") {
-			return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		}
-		return ""
-	}
 	return extractToken(r)
 }
 

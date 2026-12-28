@@ -37,7 +37,7 @@ type MirrorConflict struct {
 	RemoteUpdatedAt string
 }
 
-func (c *CachedDB) DrainMirrorConflicts() []MirrorConflict {
+func (c *CachedDB) DrainMirrorConflicts() ([]MirrorConflict, error) {
 	c.conflictMu.Lock()
 	defer c.conflictMu.Unlock()
 	ctx, cancel := dbCtx(dbReadTimeout)
@@ -45,26 +45,36 @@ func (c *CachedDB) DrainMirrorConflicts() []MirrorConflict {
 	conflicts := make([]MirrorConflict, 0)
 	rows, err := c.cache.db.QueryContext(ctx, `SELECT id,table_name,row_key,local_updated_at,remote_updated_at FROM mirror_conflicts ORDER BY id`)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read mirror conflicts: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var conflict MirrorConflict
-		if rows.Scan(&conflict.ID, &conflict.Table, &conflict.RowKey, &conflict.LocalUpdatedAt, &conflict.RemoteUpdatedAt) != nil {
-			return nil
+		if err := rows.Scan(&conflict.ID, &conflict.Table, &conflict.RowKey, &conflict.LocalUpdatedAt, &conflict.RemoteUpdatedAt); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("scan mirror conflict: %w", err)
 		}
 		conflicts = append(conflicts, conflict)
 	}
-	return conflicts
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("iterate mirror conflicts: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close mirror conflict rows: %w", err)
+	}
+	return conflicts, nil
 }
 
-func (c *CachedDB) AcknowledgeMirrorConflicts(ids []int64) {
+func (c *CachedDB) AcknowledgeMirrorConflicts(ids []int64) error {
 	if len(ids) == 0 {
-		return
+		return nil
 	}
 	ctx, cancel := dbCtx(dbWriteTimeout)
 	defer cancel()
-	_, _ = c.cache.db.ExecContext(ctx, `DELETE FROM mirror_conflicts WHERE id IN (`+strings.TrimRight(strings.Repeat("?,", len(ids)), ",")+")", int64Args(ids)...)
+	if _, err := c.cache.db.ExecContext(ctx, `DELETE FROM mirror_conflicts WHERE id IN (`+strings.TrimRight(strings.Repeat("?,", len(ids)), ",")+")", int64Args(ids)...); err != nil {
+		return fmt.Errorf("acknowledge mirror conflicts: %w", err)
+	}
+	return nil
 }
 
 func int64Args(values []int64) []any {

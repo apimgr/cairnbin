@@ -1583,6 +1583,9 @@ func TestHandleServiceWorker(t *testing.T) {
 				"!key.startsWith('cairnbin-cache-%2F')",
 				"const NAV_TIMEOUT_MS = 8000;",
 				"const CACHE_OPERATION_TIMEOUT_MS = 1000;",
+				"const CACHE_CLEANUP_TIMEOUT_MS = 5000;",
+				"withTimeout(caches.keys(), CACHE_CLEANUP_TIMEOUT_MS)",
+				"withTimeout(caches.delete(k), CACHE_CLEANUP_TIMEOUT_MS)",
 				"withTimeout(fetch(request), NAV_TIMEOUT_MS)",
 				"async function fetchNavigation(request)",
 				"const deadline = Date.now() + NAV_TIMEOUT_MS;",
@@ -3147,6 +3150,67 @@ func TestBuildHealthResponse(t *testing.T) {
 			t.Fatal("remote database must report its enabled offline mirror when the probe fails")
 		}
 	})
+}
+
+func TestBuildHealthResponseModeOmitsDebugSuffix(t *testing.T) {
+	previousMode := mode.Get()
+	previousDebug := mode.IsDebug()
+	t.Cleanup(func() {
+		mode.SetDebug(previousDebug)
+		if err := mode.Set(previousMode.String()); err != nil {
+			t.Errorf("restore app mode: %v", err)
+		}
+	})
+	if err := mode.Set("development"); err != nil {
+		t.Fatal(err)
+	}
+	mode.SetDebug(true)
+
+	s := newServerWithDB(&config.Config{}, &stubDB{})
+	s.RefreshCoreHealthChecks()
+	if got := s.buildHealthResponse("en").Mode; got != "development" {
+		t.Fatalf("health mode = %q, want canonical configured mode development", got)
+	}
+}
+
+func TestPublicOverlayAddressRequiresExplicitExposure(t *testing.T) {
+	const address = "overlay-address.example"
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		running bool
+		expose  bool
+		want    string
+	}{
+		{name: "disabled", running: true, expose: true},
+		{name: "stopped", enabled: true, expose: true},
+		{name: "not exposed", enabled: true, running: true},
+		{name: "exposed", enabled: true, running: true, expose: true, want: address},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := publicOverlayAddress(address, tc.enabled, tc.running, tc.expose); got != tc.want {
+				t.Fatalf("public overlay address = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOnionLocationRequiresExposureAndRunningService(t *testing.T) {
+	s := pagesServer(t)
+	s.cfg.Server.Tor.OnionAddress = testOnion
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	s.handleHome(w, r)
+	if got := w.Header().Get("Onion-Location"); got != "" {
+		t.Fatalf("Onion-Location = %q, want empty when tor.expose is false", got)
+	}
+
+	s.cfg.Server.Tor.Expose = true
+	w = httptest.NewRecorder()
+	s.handleHome(w, r)
+	if got := w.Header().Get("Onion-Location"); got != "" {
+		t.Fatalf("Onion-Location = %q, want empty when Tor is not running", got)
+	}
 }
 
 func TestBuildHealthResponseIncludesCredentialDegradedReasons(t *testing.T) {

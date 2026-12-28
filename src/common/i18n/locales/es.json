@@ -1755,6 +1755,7 @@
     "title_optional": "Título (opcional)",
     "views": "vistas",
     "visibility_label": "Visibilidad",
+    "options_title": "Opciones del paste",
     "visibility_public": "Público (listado)",
     "visibility_unlisted": "No listado (solo enlace)",
     "owner_token_label": "Token de propietario",

@@ -178,6 +178,11 @@ func PrepareSystemServiceAccount(username string) error {
 	if paths.PIDFilesSupported() {
 		directories = append(directories, filepath.Dir(paths.GetPIDFile(appName)))
 	}
+	dataDir := filepath.Clean(paths.GetDataDir(appName))
+	return prepareSystemServiceDirectories(directories, dataDir, uid, gid, os.Chown)
+}
+
+func prepareSystemServiceDirectories(directories []string, dataDir string, uid, gid int, chown func(string, int, int) error) error {
 	for _, directory := range directories {
 		_, statErr := os.Stat(directory)
 		if statErr != nil && !os.IsNotExist(statErr) {
@@ -186,8 +191,8 @@ func PrepareSystemServiceAccount(username string) error {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			return fmt.Errorf("create service directory %s: %w", directory, err)
 		}
-		if os.IsNotExist(statErr) {
-			if err := os.Chown(directory, uid, gid); err != nil {
+		if os.IsNotExist(statErr) || filepath.Clean(directory) == dataDir {
+			if err := chown(directory, uid, gid); err != nil {
 				return fmt.Errorf("set service directory ownership %s: %w", directory, err)
 			}
 		}

@@ -189,6 +189,7 @@
     "syntax_label": "Sintassi",
     "expires_label": "Scade",
     "visibility_label": "Visibilità",
+    "options_title": "Opzioni del paste",
     "burn_after_label": "masterizza dopo le visualizzazioni (0 = disattivato)",
     "burn_after_none": "Nessun limite",
     "burn_after_first": "Dopo la prima lettura",

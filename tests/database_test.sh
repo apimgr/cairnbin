@@ -13,6 +13,7 @@ DATABASE_TEST_DRIVER="${CAIRNBIN_TEST_DB_DRIVER:-}"
 DATABASE_TEST_URL="${CAIRNBIN_TEST_DB_URL:-}"
 DATABASE_TEST_TOKEN="${CAIRNBIN_TEST_DB_TOKEN:-}"
 DATABASE_TEST_NETWORK="${CAIRNBIN_TEST_DB_NETWORK:-}"
+DATABASE_TEST_TIMEOUT="${DATABASE_TEST_TIMEOUT:-${DOCKER_TIMEOUT:-3600}}"
 DATABASE_TEST_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
 DATABASE_TEST_PROJECT_TMP_DIR="${DATABASE_TEST_TMP_ROOT}/${DATABASE_TEST_PROJECT_ORG}/${DATABASE_TEST_INTERNAL_NAME}"
 DATABASE_TEST_RUN_DIR=""
@@ -20,7 +21,8 @@ DATABASE_TEST_CONTAINER_NAME=""
 
 __cleanup() {
   if [[ -n "${DATABASE_TEST_CONTAINER_NAME}" ]]; then
-    docker stop --time 10 "${DATABASE_TEST_CONTAINER_NAME}" >/dev/null 2>&1 || true
+    timeout -k 30 60 docker stop --time 10 "${DATABASE_TEST_CONTAINER_NAME}" >/dev/null 2>&1 || true
+    timeout -k 30 60 docker rm -v -- "${DATABASE_TEST_CONTAINER_NAME}" >/dev/null 2>&1 || true
   fi
   if [[ -n "${DATABASE_TEST_RUN_DIR}" && -d "${DATABASE_TEST_RUN_DIR}" ]]; then
     rm -r -- "${DATABASE_TEST_RUN_DIR}"
@@ -63,7 +65,9 @@ if [[ -n "${DATABASE_TEST_NETWORK}" ]]; then
   DATABASE_TEST_NETWORK_ARGS=(--network "${DATABASE_TEST_NETWORK}")
 fi
 
-docker run --rm --name "${DATABASE_TEST_CONTAINER_NAME}" "${DATABASE_TEST_NETWORK_ARGS[@]}" \
+timeout -k 30 "${DATABASE_TEST_TIMEOUT}" docker run --rm --no-healthcheck \
+  --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
+  --name "${DATABASE_TEST_CONTAINER_NAME}" "${DATABASE_TEST_NETWORK_ARGS[@]}" \
   -v "${DATABASE_TEST_PROJECT_DIR}:/app:ro" \
   -v "${DATABASE_TEST_RUN_DIR}:/out" \
   -v "${DATABASE_TEST_PROJECT_TMP_DIR}/go/mod:/usr/local/share/go/pkg/mod" \

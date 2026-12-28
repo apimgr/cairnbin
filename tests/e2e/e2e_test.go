@@ -2566,9 +2566,9 @@ func TestTier3ServiceWorkerRecoversFromStaleState(t *testing.T) {
 	currentCache := "cairnbin-cache-root-" + firstBuild
 	if err := chromedp.Run(ctx,
 		chromedp.Reload(),
-		chromedp.Poll(fmt.Sprintf(`(async () => document.querySelector('[data-banner-update]') !== null || (await caches.keys()).includes('%s'))()`, currentCache), nil),
+		chromedp.Poll(`(async () => { const registration = await navigator.serviceWorker.getRegistration(); return document.querySelector('[data-banner-update]') !== null || !!registration?.waiting; })()`, nil),
 	); err != nil {
-		t.Fatalf("current worker did not offer or complete recovery from the previous build: %v", err)
+		t.Fatalf("current worker did not finish installing for recovery from the previous build: %v", err)
 	}
 	var updatePromptVisible bool
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-banner-update]') !== null`, &updatePromptVisible)); err != nil {
@@ -2851,6 +2851,7 @@ func TestTier3HealthRefreshControlRespectsReducedMotion(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Click(".auto-refresh button", chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('.auto-refresh button')?.getAttribute('aria-pressed') === 'false'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.AttributeValue(".auto-refresh button", "aria-pressed", &pressed, nil, chromedp.ByQuery),
 		chromedp.Text(".auto-refresh button", &label, chromedp.ByQuery),
 	); err != nil {
@@ -2879,6 +2880,7 @@ func TestTier3HealthRefreshControlCanPause(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Click(".auto-refresh button", chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('.auto-refresh button')?.getAttribute('aria-pressed') === 'true'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.AttributeValue(".auto-refresh button", "aria-pressed", &pressed, nil, chromedp.ByQuery),
 		chromedp.Text(".auto-refresh button", &label, chromedp.ByQuery),
 	); err != nil {
@@ -2991,6 +2993,9 @@ func TestTier3RegisteredPageRoutes(t *testing.T) {
 		t.Fatalf("parse base URL: %v", err)
 	}
 	visited := make(map[string]bool)
+	if err := chromedp.Run(ctx, emulation.SetDeviceMetricsOverride(320, 812, 1, true)); err != nil {
+		t.Fatalf("set mobile viewport for registered page conformance: %v", err)
+	}
 	for _, route := range inventory.Data.Routes {
 		if route.Method != http.MethodGet || strings.Contains(route.Route, "*") {
 			continue
@@ -3037,16 +3042,139 @@ func TestTier3RegisteredPageRoutes(t *testing.T) {
 			continue
 		}
 		var title string
+		var overflowsViewport bool
 		if err := chromedp.Run(ctx,
 			chromedp.Navigate(pageURL.String()),
 			chromedp.WaitReady("body", chromedp.ByQuery),
 			chromedp.Evaluate(`document.title`, &title),
+			chromedp.Evaluate(`document.documentElement.scrollWidth > window.innerWidth`, &overflowsViewport),
 		); err != nil {
 			t.Errorf("open registered browser page %s: %v", path, err)
 			continue
 		}
 		if strings.TrimSpace(title) == "" {
 			t.Errorf("registered browser page %s has no document title", path)
+		}
+		if overflowsViewport {
+			t.Errorf("registered browser page %s overflows at a 320px viewport", path)
+		}
+	}
+	var clipboardScript page.ScriptIdentifier
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		var err error
+		clipboardScript, err = page.AddScriptToEvaluateOnNewDocument(`Object.defineProperty(navigator, 'clipboard', {value: {writeText: async () => {}}, configurable: true});`).Do(ctx)
+		return err
+	})); err != nil {
+		t.Fatalf("emulate clipboard support for the command layout check: %v", err)
+	}
+	defer func() {
+		_ = chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+			return page.RemoveScriptToEvaluateOnNewDocument(clipboardScript).Do(ctx)
+		}))
+	}()
+	for _, width := range []int{1024, 1200, 1440} {
+		var layoutJSON string
+		if err := chromedp.Run(ctx,
+			emulation.SetDeviceMetricsOverride(int64(width), 900, 1, false),
+			chromedp.Navigate(base+"/create"),
+			chromedp.WaitVisible(".page-grid--aside", chromedp.ByQuery),
+			chromedp.Evaluate(`(() => { const grid = document.querySelector('.page-grid--aside'); const main = grid?.querySelector('.page-grid-main'); const aside = grid?.querySelector('.page-grid-aside'); const mainRect = main?.getBoundingClientRect(); const asideRect = aside?.getBoundingClientRect(); const gridStyle = grid && getComputedStyle(grid); const labelErrors = Array.from(document.querySelectorAll('.form-group-label, th, dt')).filter(label => { const style = getComputedStyle(label); const rect = label.getBoundingClientRect(); const parent = label.parentElement.getBoundingClientRect(); return style.overflowWrap !== 'normal' || style.wordBreak !== 'normal' || rect.width + 1 < Math.min(128, parent.width) || rect.right > parent.right + 1; }).length; return JSON.stringify({grid: !!grid, main: !!main, aside: !!aside, columns: gridStyle?.gridTemplateColumns || '', mainRight: mainRect?.right || 0, asideLeft: asideRect?.left || 0, asideWidth: asideRect?.width || 0, asideRight: asideRect?.right || 0, gridRight: grid?.getBoundingClientRect().right || 0, labelErrors}); })()`, &layoutJSON),
+		); err != nil {
+			t.Errorf("measure create editor layout at %dpx: %v", width, err)
+			continue
+		}
+		var layout struct {
+			Grid        bool    `json:"grid"`
+			Main        bool    `json:"main"`
+			Aside       bool    `json:"aside"`
+			Columns     string  `json:"columns"`
+			MainRight   float64 `json:"mainRight"`
+			AsideLeft   float64 `json:"asideLeft"`
+			AsideWidth  float64 `json:"asideWidth"`
+			AsideRight  float64 `json:"asideRight"`
+			GridRight   float64 `json:"gridRight"`
+			LabelErrors int     `json:"labelErrors"`
+		}
+		if err := json.Unmarshal([]byte(layoutJSON), &layout); err != nil {
+			t.Errorf("decode create editor layout at %dpx (%s): %v", width, layoutJSON, err)
+			continue
+		}
+		wantAsideWidth := float64(320)
+		if width >= 1280 {
+			wantAsideWidth = 384
+		}
+		if !layout.Grid || !layout.Main || !layout.Aside || layout.MainRight > layout.AsideLeft+1 ||
+			math.Abs(layout.AsideWidth-wantAsideWidth) > 1 || layout.AsideRight > layout.GridRight+1 || layout.LabelErrors != 0 {
+			t.Errorf("create editor layout at %dpx = %+v, want main before a %.0fpx aside inside the grid and labels that wrap only at spaces", width, layout, wantAsideWidth)
+		}
+		var commandJSON string
+		if err := chromedp.Run(ctx,
+			chromedp.Navigate(base+"/server/help/mcp"),
+			chromedp.WaitVisible("#mcp-curl.code-content--wrap", chromedp.ByQuery),
+			chromedp.Evaluate(`(() => { const command = document.querySelector('#mcp-curl.code-content--wrap'); const pre = command?.closest('pre'); const block = command?.closest('.code-block'); const button = block?.querySelector('.copy-btn'); const commandStyle = command && getComputedStyle(command); const preRect = pre?.getBoundingClientRect(); const buttonRect = button?.getBoundingClientRect(); const blockRect = block?.getBoundingClientRect(); return JSON.stringify({present: !!command, whiteSpace: commandStyle?.whiteSpace || '', overflowWrap: commandStyle?.overflowWrap || '', overflowX: commandStyle?.overflowX || '', sameLine: !!preRect && !!buttonRect && Math.abs(preRect.top - buttonRect.top) <= 1, ordered: !!preRect && !!buttonRect && preRect.right <= buttonRect.left + 1, insideBlock: !!preRect && !!buttonRect && preRect.left >= blockRect.left && buttonRect.right <= blockRect.right, preLeft: preRect?.left, preRight: preRect?.right, preTop: preRect?.top, buttonLeft: buttonRect?.left, buttonRight: buttonRect?.right, buttonTop: buttonRect?.top, blockLeft: blockRect?.left, blockRight: blockRect?.right, direction: block && getComputedStyle(block).direction}); })()`, &commandJSON),
+		); err != nil {
+			t.Errorf("measure MCP command block at %dpx: %v", width, err)
+			continue
+		}
+		var command struct {
+			Present      bool    `json:"present"`
+			WhiteSpace   string  `json:"whiteSpace"`
+			OverflowWrap string  `json:"overflowWrap"`
+			OverflowX    string  `json:"overflowX"`
+			SameLine     bool    `json:"sameLine"`
+			Ordered      bool    `json:"ordered"`
+			InsideBlock  bool    `json:"insideBlock"`
+			PreLeft      float64 `json:"preLeft"`
+			PreRight     float64 `json:"preRight"`
+			PreTop       float64 `json:"preTop"`
+			ButtonLeft   float64 `json:"buttonLeft"`
+			ButtonRight  float64 `json:"buttonRight"`
+			ButtonTop    float64 `json:"buttonTop"`
+			BlockLeft    float64 `json:"blockLeft"`
+			BlockRight   float64 `json:"blockRight"`
+			Direction    string  `json:"direction"`
+		}
+		if err := json.Unmarshal([]byte(commandJSON), &command); err != nil {
+			t.Errorf("decode MCP command block at %dpx (%s): %v", width, commandJSON, err)
+		} else if !command.Present || command.WhiteSpace != "pre-wrap" || command.OverflowWrap != "anywhere" ||
+			command.OverflowX != "visible" || !command.SameLine || !command.Ordered || !command.InsideBlock {
+			t.Errorf("MCP command block at %dpx = %+v, want wrapped command with copy button aligned to its first line", width, command)
+		}
+	}
+	for _, width := range []int{320, 768, 1280} {
+		var footerJSON string
+		if err := chromedp.Run(ctx,
+			emulation.SetDeviceMetricsOverride(int64(width), 812, 1, true),
+			chromedp.Navigate(base+"/"),
+			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.Evaluate(`(() => { let row = document.querySelector('.site-footer .footer-onion[data-e2e-fixture]'); if (!row) { const footer = document.querySelector('.site-footer'); row = document.createElement('p'); row.className = 'footer-onion'; row.dataset.e2eFixture = 'true'; const link = document.createElement('a'); link.href = '/server/help#tor-access'; link.textContent = '🧅'; link.setAttribute('aria-label', 'Tor support'); const address = document.createElement('code'); address.className = 'onion-address'; address.textContent = 'abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwxyz234567.onion'; const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-icon copy-btn'; button.textContent = 'Copy'; row.append(link, address, button); footer.prepend(row); } const link = row.querySelector('a').getBoundingClientRect(); const address = row.querySelector('code').getBoundingClientRect(); const button = row.querySelector('button').getBoundingClientRect(); const footer = document.querySelector('.site-footer').getBoundingClientRect(); return JSON.stringify({linkCenter: link.top + link.height / 2, linkLeft: link.left, linkRight: link.right, addressCenter: address.top + address.height / 2, addressLeft: address.left, addressRight: address.right, buttonCenter: button.top + button.height / 2, buttonLeft: button.left, buttonRight: button.right, footerLeft: footer.left, footerRight: footer.right, viewportWidth: window.innerWidth, pageWidth: document.documentElement.scrollWidth}); })()`, &footerJSON),
+		); err != nil {
+			t.Errorf("measure footer address alignment at %dpx: %v", width, err)
+			continue
+		}
+		var row struct {
+			LinkCenter    float64 `json:"linkCenter"`
+			LinkLeft      float64 `json:"linkLeft"`
+			LinkRight     float64 `json:"linkRight"`
+			AddressCenter float64 `json:"addressCenter"`
+			AddressLeft   float64 `json:"addressLeft"`
+			AddressRight  float64 `json:"addressRight"`
+			ButtonCenter  float64 `json:"buttonCenter"`
+			ButtonLeft    float64 `json:"buttonLeft"`
+			ButtonRight   float64 `json:"buttonRight"`
+			FooterLeft    float64 `json:"footerLeft"`
+			FooterRight   float64 `json:"footerRight"`
+			ViewportWidth float64 `json:"viewportWidth"`
+			PageWidth     float64 `json:"pageWidth"`
+		}
+		if err := json.Unmarshal([]byte(footerJSON), &row); err != nil {
+			t.Errorf("decode footer address alignment at %dpx (%s): %v", width, footerJSON, err)
+			continue
+		}
+		if math.Abs(row.LinkCenter-row.AddressCenter) > 1 || math.Abs(row.ButtonCenter-row.AddressCenter) > 1 || row.LinkRight > row.AddressLeft+1 ||
+			row.AddressRight > row.ButtonLeft+1 || row.LinkLeft < row.FooterLeft-1 || row.ButtonRight > row.FooterRight+1 ||
+			row.PageWidth > row.ViewportWidth+1 {
+			t.Errorf("footer address alignment at %dpx = %+v, want icon/address/copy in order on one row", width, row)
 		}
 	}
 	failuresMu.Lock()
