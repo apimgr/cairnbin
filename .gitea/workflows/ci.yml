@@ -28,7 +28,7 @@ jobs:
     if: gitea.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       CGO_ENABLED: "0"
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -54,7 +54,7 @@ jobs:
     if: gitea.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       CGO_ENABLED: "0"
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -133,7 +133,7 @@ jobs:
     if: gitea.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       CGO_ENABLED: "0"
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -157,7 +157,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       GOFLAGS: -buildvcs=false
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -182,7 +182,7 @@ jobs:
     if: gitea.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       GOFLAGS: -buildvcs=false
       GOMODCACHE: /usr/local/share/go/pkg/mod

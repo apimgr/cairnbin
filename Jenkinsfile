@@ -93,11 +93,18 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
-                    docker run --rm \
+                    timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v "$WORKSPACE:/app" \
                         -v "$PROJECT_TMP_DIR:$PROJECT_TMP_DIR" \
+                        -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+                        -v "$GO_BUILD:/usr/local/share/go/cache" \
                         -w /app \
                         -e PROJECT_TMP_DIR="$PROJECT_TMP_DIR" \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
+                        -e CGO_ENABLED=0 \
+                        -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest bash scripts/check-api-snapshots.sh
                 '''
             }
@@ -110,7 +117,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -134,7 +141,7 @@ pipeline {
                     agent { label 'arm64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -159,7 +166,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -183,7 +190,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -208,7 +215,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -232,7 +239,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -257,7 +264,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -281,7 +288,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -314,7 +321,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -338,7 +345,7 @@ pipeline {
                     agent { label 'arm64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -362,7 +369,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -386,7 +393,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -410,7 +417,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -434,7 +441,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -458,7 +465,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -482,7 +489,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                                 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -509,7 +516,7 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
-                    docker run --rm \
+                    timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -535,7 +542,7 @@ pipeline {
                             def scanArgs = timerBuild
                                 ? 'git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail'
                                 : 'git file://. --since-commit HEAD~1 --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail'
-                            sh "docker run --rm -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452 ${scanArgs}"
+                            sh "timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 --name ${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452 ${scanArgs}"
                         }
                     }
                 }
@@ -555,7 +562,8 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm \\
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \\
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                                 -v ${WORKSPACE}:/app \\
                                 -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \\
                                 -v ${GO_BUILD}:/usr/local/share/go/cache \\
@@ -571,8 +579,8 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker build -t local/scan-target:ci -f docker/Dockerfile .
-                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
+                            timeout -k 30 3600 docker build -t local/scan-target:ci -f docker/Dockerfile .
+                            timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
                         '''
                     }
                     post {
@@ -608,7 +616,7 @@ pipeline {
                 '''
                 // SBOM tooling lives in the build image - never install it on the agent
                 sh '''
-                    docker run --rm \
+                    timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -656,7 +664,7 @@ pipeline {
                 '''
                 // SBOM tooling lives in the build image - never install it on the agent
                 sh '''
-                    docker run --rm \
+                    timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -704,7 +712,7 @@ pipeline {
                 '''
                 // SBOM tooling lives in the build image - never install it on the agent
                 sh '''
-                    docker run --rm \
+                    timeout -k 30 3600 docker run --rm --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \
                         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
                         -v ${WORKSPACE}:/app \
                                 -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
@@ -757,8 +765,8 @@ pipeline {
 
                     // Build multi-arch with OCI labels and manifest annotations
                     sh """
-                        docker buildx create --name ${PROJECT_NAME}-builder --use 2>/dev/null || docker buildx use ${PROJECT_NAME}-builder
-                        docker buildx build \
+                        timeout -k 5 60 docker buildx create --name multiarch-builder --use 2>/dev/null || timeout -k 5 60 docker buildx use multiarch-builder
+                        timeout -k 30 3600 docker buildx build \
                             -f docker/Dockerfile \
                             --platform linux/amd64,linux/arm64 \
                             --build-arg VERSION="${VERSION}" \
@@ -793,6 +801,8 @@ pipeline {
                             --push \
                             .
                     """
+                    sh "timeout -k 5 300 docker pull ${REGISTRY}:${COMMIT_ID}"
+                    sh "timeout -k 5 300 sh tests/image_check.sh ${REGISTRY}:${COMMIT_ID}"
                 }
             }
         }
@@ -814,8 +824,8 @@ pipeline {
                     """
 
                     sh """
-                        docker buildx create --name ${PROJECT_NAME}-devel-builder --use 2>/dev/null || docker buildx use ${PROJECT_NAME}-devel-builder
-                        docker buildx build \
+                        timeout -k 5 60 docker buildx create --name multiarch-builder --use 2>/dev/null || timeout -k 5 60 docker buildx use multiarch-builder
+                        timeout -k 30 3600 docker buildx build \
                             -f docker/Dockerfile.dev \
                             --platform linux/amd64,linux/arm64 \
                             --build-arg COMMIT_ID="${COMMIT_ID}" \
@@ -847,6 +857,8 @@ pipeline {
                             --push \
                             .
                     """
+                    sh "timeout -k 5 300 docker pull ${REGISTRY}:devel"
+                    sh "timeout -k 5 300 sh tests/image_check.sh ${REGISTRY}:devel"
                 }
             }
         }

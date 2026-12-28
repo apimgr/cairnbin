@@ -3248,6 +3248,27 @@ func TestBuildHealthResponseIncludesCredentialDegradedReasons(t *testing.T) {
 	}
 }
 
+func TestHealthTextIncludesOptionalStatusFieldsInCanonicalOrder(t *testing.T) {
+	response := HealthResponse{
+		Status:          "degraded",
+		PendingRestart:  true,
+		RestartReason:   []string{"server.port", "server.address"},
+		DegradedReasons: []string{"secrets_unreadable"},
+	}
+	output := httptest.NewRecorder()
+	writeHealthText(output, response)
+
+	body := output.Body.String()
+	statusAt := strings.Index(body, "status: degraded\n")
+	restartAt := strings.Index(body, "pending_restart: true\n")
+	reasonsAt := strings.Index(body, "restart_reason: server.port, server.address\n")
+	degradedAt := strings.Index(body, "degraded_reasons: secrets_unreadable\n")
+	versionAt := strings.Index(body, "version: ")
+	if statusAt < 0 || restartAt <= statusAt || reasonsAt <= restartAt || degradedAt <= reasonsAt || versionAt <= degradedAt {
+		t.Fatalf("plain health output has wrong optional-field order:\n%s", body)
+	}
+}
+
 func TestHealthTextUsesSingleOverlayLine(t *testing.T) {
 	hr := HealthResponse{Features: FeaturesInfo{
 		Tor: TorInfo{Enabled: true, State: "error", Status: "unavailable"},
@@ -3488,6 +3509,47 @@ func TestHandleHealthzJSON(t *testing.T) {
 	}
 	if hr.Timestamp.Nanosecond() != 0 || hr.Timestamp.Location() != time.UTC {
 		t.Fatalf("health timestamp = %s, want whole-second UTC RFC3339 time", hr.Timestamp)
+	}
+}
+
+func TestHealthResponseJSONUsesCanonicalFieldOrder(t *testing.T) {
+	response := HealthResponse{
+		Project:         ProjectInfo{Name: "Cairnbin"},
+		Status:          "maintenance",
+		PendingRestart:  true,
+		RestartReason:   []string{"server.port"},
+		DegradedReasons: []string{"secrets_unreadable"},
+		Maintenance:     &MaintenanceInfo{Reason: "database_connection"},
+		Version:         "devel",
+		GoVersion:       "go-test",
+		Build:           BuildInfo{Commit: "abc1234"},
+		Uptime:          "45s",
+		Mode:            "production",
+		DBType:          "sqlite",
+		DBLocality:      "local",
+		Timestamp:       time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC),
+		Features:        FeaturesInfo{},
+		Checks:          ChecksInfo{Database: "error", Cache: "ok", Disk: "ok", Scheduler: "ok"},
+		Stats:           StatsInfo{},
+	}
+
+	body, err := json.Marshal(response)
+	if err != nil {
+		t.Fatalf("marshal health response: %v", err)
+	}
+	keys := []string{
+		`"project":`, `"status":`, `"pending_restart":`, `"restart_reason":`,
+		`"degraded_reasons":`, `"maintenance":`, `"version":`, `"go_version":`,
+		`"build":`, `"uptime":`, `"mode":`, `"db_type":`, `"db_locality":`,
+		`"timestamp":`, `"features":`, `"checks":`, `"stats":`,
+	}
+	previous := -1
+	for _, key := range keys {
+		position := bytes.Index(body, []byte(key))
+		if position <= previous {
+			t.Fatalf("health JSON key %s at %d after %d; body: %s", key, position, previous, body)
+		}
+		previous = position
 	}
 }
 

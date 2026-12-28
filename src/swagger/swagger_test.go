@@ -461,7 +461,7 @@ func TestServeSpec_BrowserReportContract(t *testing.T) {
 	}
 }
 
-// TestServeSpec_CacheControlHeader confirms Cache-Control: no-cache is set.
+// TestServeSpec_CacheControlHeader confirms API specs are never stored.
 func TestServeSpec_CacheControlHeader(t *testing.T) {
 	h := swagger.New("API", "1.0.0", "https://example.com", "")
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil)
@@ -469,8 +469,8 @@ func TestServeSpec_CacheControlHeader(t *testing.T) {
 	h.ServeSpec(rec, req)
 
 	cc := rec.Header().Get("Cache-Control")
-	if cc != "no-cache" {
-		t.Errorf("Cache-Control: got %q, want %q", cc, "no-cache")
+	if cc != "private, no-store" {
+		t.Errorf("Cache-Control: got %q, want %q", cc, "private, no-store")
 	}
 }
 

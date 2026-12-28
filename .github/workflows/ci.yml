@@ -29,7 +29,7 @@ jobs:
     if: github.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       CGO_ENABLED: "0"
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -37,8 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
+        env:
+          PROJECT_ORG: ${{ github.repository_owner }}
         run: |
-          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
           mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
@@ -58,7 +60,7 @@ jobs:
     if: github.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       CGO_ENABLED: "0"
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -66,8 +68,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
+        env:
+          PROJECT_ORG: ${{ github.repository_owner }}
         run: |
-          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
           mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
@@ -136,7 +140,7 @@ jobs:
     if: github.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       CGO_ENABLED: "0"
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -144,8 +148,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
+        env:
+          PROJECT_ORG: ${{ github.repository_owner }}
         run: |
-          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
           mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
@@ -163,7 +169,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       GOFLAGS: -buildvcs=false
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -171,8 +177,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Set project temp paths
+        env:
+          PROJECT_ORG: ${{ github.repository_owner }}
         run: |
-          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${INTERNAL_NAME}"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
           mkdir -p "$PROJECT_TMP_DIR/runs"
           echo "PROJECT_TMP_DIR=$PROJECT_TMP_DIR" >> "$GITHUB_ENV"
       - name: Cache Go modules and build data
@@ -191,7 +199,7 @@ jobs:
     if: github.event_name != 'schedule'
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       GOFLAGS: -buildvcs=false
       GOMODCACHE: /usr/local/share/go/pkg/mod
@@ -210,12 +218,18 @@ jobs:
       # Empty base/head = full-history scan (schedule runs and new-branch pushes)
       - name: Determine scan range
         id: range
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           BASE=""; HEAD=""
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ github.event.before }}"; HEAD="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"; HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "$EVENT_NAME" = "push" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            BASE="$EVENT_BEFORE"; HEAD="$EVENT_SHA"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE_SHA"; HEAD="$PR_HEAD_SHA"
           fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "head=$HEAD" >> "$GITHUB_OUTPUT"

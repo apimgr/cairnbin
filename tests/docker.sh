@@ -14,11 +14,8 @@ DOCKER_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${
 DOCKER_RANDOM_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_CONTAINER_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
 DOCKER_NETWORK_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_RANDOM_SUFFIX}"
-DOCKER_HTTP_CLIENT_NAME="${DOCKER_PROJECT_NAME}-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
 DOCKER_BUILD_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
-DOCKER_PORT="$((62000 + RANDOM % 3000))"
-DOCKER_BRIDGE_IP="172.17.0.1"
-DOCKER_BASE_URL="http://${DOCKER_BRIDGE_IP}:${DOCKER_PORT}"
+DOCKER_BASE_URL="http://127.0.0.1:80"
 DOCKER_RUN_DIR=""
 DOCKER_ERRORS=0
 DOCKER_TOR_WAIT="${TOR_WAIT:-300}"
@@ -62,12 +59,27 @@ __fail() {
 }
 __info() { printf "[INFO] %s\n" "$*"; }
 
-curl() {
-  if [[ -n "${DOCKER_HTTP_CLIENT_NAME:-}" ]]; then
-    docker exec -i "${DOCKER_HTTP_CLIENT_NAME}" curl "$@"
-  else
-    command curl "$@"
+__docker_exec() {
+  timeout -k 5 "${DOCKER_EXEC_TIMEOUT:-60}" docker exec "$@"
+}
+
+__remove_test_container() {
+  local name="$1" log_file
+  if ! timeout -k 2 5 docker inspect "${name}" >/dev/null 2>&1; then
+    return 0
   fi
+  if [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]]; then
+    log_file="${DOCKER_RUN_DIR}/${name}.log"
+    timeout -k 5 20 docker logs "${name}" >"${log_file}" 2>&1 || true
+  fi
+  if timeout -k 5 120 docker rm -f -v "${name}" >/dev/null 2>&1; then
+    return 0
+  fi
+  ! timeout -k 2 5 docker inspect "${name}" >/dev/null 2>&1
+}
+
+curl() {
+  __docker_exec -i "${DOCKER_CONTAINER_NAME}" curl "$@"
 }
 
 __check_status() {
@@ -102,7 +114,9 @@ __skip_overlay_if_network_missing() {
   else
     url="https://www.torproject.org/"
   fi
-  if docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+  # The script passed to the container must expand $1 inside the container.
+  # shellcheck disable=SC2016
+  if __docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
     'code=$(curl -q -LSs -o /dev/null -w "%{http_code}" --connect-timeout 3 --max-time 8 "$1" 2>/dev/null || true); [ -n "$code" ] && [ "$code" != 000 ]' \
     sh "${url}" 2>/dev/null; then
     return 1
@@ -112,13 +126,9 @@ __skip_overlay_if_network_missing() {
 }
 
 __cleanup() {
-  docker stop "${DOCKER_HTTP_CLIENT_NAME}" >/dev/null 2>&1 || true
-  docker rm -v "${DOCKER_HTTP_CLIENT_NAME}" >/dev/null 2>&1 || true
-  docker stop "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
-  docker rm -v "${DOCKER_CONTAINER_NAME}" >/dev/null 2>&1 || true
-  docker stop "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
-  docker rm -v "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
-  docker network rm "${DOCKER_NETWORK_NAME}" >/dev/null 2>&1 || true
+  __remove_test_container "${DOCKER_CONTAINER_NAME}" || true
+  __remove_test_container "${DOCKER_TORMIG_NAME}" || true
+  timeout -k 5 60 docker network rm "${DOCKER_NETWORK_NAME}" >/dev/null 2>&1 || true
   [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]] && rm -rf "${DOCKER_RUN_DIR}"
 }
 trap __cleanup EXIT
@@ -135,7 +145,7 @@ for arg in "$@"; do
   esac
 done
 
-if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+if ! command -v docker >/dev/null 2>&1 || ! timeout -k 5 60 docker info >/dev/null 2>&1; then
   printf 'ERROR: Docker is required and its daemon must be available\n' >&2
   exit 69
 fi
@@ -182,36 +192,34 @@ limit:
 EOF
 chmod 600 "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml"
 
-# ── Start a disposable Alpine container and install test tools ────────────────
-__info "Starting compiled binary in Alpine on port ${DOCKER_PORT}"
-docker network create "${DOCKER_NETWORK_NAME}" >/dev/null
+# ── Start the compiled server as the Alpine container's main process ──────────
+__info "Starting compiled binary in Alpine"
+timeout -k 5 60 docker network create "${DOCKER_NETWORK_NAME}" >/dev/null
 # Give the service account private config and data files after the image drops privileges.
-timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detach --name "${DOCKER_CONTAINER_NAME}" \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --no-healthcheck --detach --name "${DOCKER_CONTAINER_NAME}" \
   --network "${DOCKER_NETWORK_NAME}" \
   --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
-  --publish "${DOCKER_BRIDGE_IP}:${DOCKER_PORT}:80" \
   --env DATABASE_DIR=/data/db/sqlite \
   --volume "${DOCKER_BIN_DIR}:/build:ro" \
   --volume "${DOCKER_FIXTURE_DIR}:/test-fixtures:ro" \
   --volume "${DOCKER_RUN_DIR}/volumes/config:/config" \
   --volume "${DOCKER_RUN_DIR}/volumes/data:/data" \
-  --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
-docker run --rm --no-healthcheck --detach --name "${DOCKER_HTTP_CLIENT_NAME}" \
-  --network host --memory=256m --cpus=1 --cpu-shares=64 \
-  alpine:latest sleep infinity >/dev/null
-docker exec "${DOCKER_HTTP_CLIENT_NAME}" apk add --no-cache curl >/dev/null
-docker exec "${DOCKER_CONTAINER_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-docker exec "${DOCKER_CONTAINER_NAME}" chown -R 899:899 /config /data
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
-  'mkdir -p /data/cairnbin/security/geoip &&
-   cp /test-fixtures/*.mmdb /data/cairnbin/security/geoip/ &&
-   chown -R 899:899 /data/cairnbin/security/geoip &&
-   chmod 600 /data/cairnbin/security/geoip/*.mmdb'
-docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
-docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
-docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
-docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --help >/dev/null
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c '
+  --entrypoint sh alpine:latest -c "
+  set -e
+  apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+  chown -R 899:899 /config /data
+  mkdir -p /data/cairnbin/security/geoip
+  cp /test-fixtures/*.mmdb /data/cairnbin/security/geoip/
+  chown -R 899:899 /data/cairnbin/security/geoip
+  chmod 600 /data/cairnbin/security/geoip/*.mmdb
+  exec /build/${DOCKER_PROJECT_NAME} --debug --address 0.0.0.0 --port 80 \\
+    --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME}
+  " >/dev/null
+__docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --version
+__docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin --help >/dev/null
+__docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --version
+__docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli --help >/dev/null
+__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c '
   cp /build/cairnbin /tmp/renamed-server &&
   chmod 700 /tmp/renamed-server &&
   /tmp/renamed-server --help
@@ -221,7 +229,7 @@ if grep -F -- 'renamed-server' "${DOCKER_RUN_DIR}/renamed-server-help.txt" >/dev
 else
   __fail "Server --help did not show the renamed executable"
 fi
-docker exec "${DOCKER_CONTAINER_NAME}" sh -c '
+__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c '
   cp /build/cairnbin-cli /tmp/renamed-cli &&
   chmod 700 /tmp/renamed-cli &&
   /tmp/renamed-cli --help
@@ -231,11 +239,6 @@ if grep -F -- 'renamed-cli' "${DOCKER_RUN_DIR}/renamed-cli-help.txt" >/dev/null;
 else
   __fail "CLI --help did not show the renamed executable"
 fi
-docker exec --detach "${DOCKER_CONTAINER_NAME}" sh -c \
-  "/build/${DOCKER_PROJECT_NAME} --debug --address 0.0.0.0 --port 80 \
-   --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME} \
-   >/tmp/${DOCKER_PROJECT_NAME}-test.log 2>&1"
-
 # Wait for server to become ready (up to 30 s)
 __info "Waiting for server to start..."
 for ((i = 1; i <= 30; i++)); do
@@ -244,7 +247,7 @@ for ((i = 1; i <= 30; i++)); do
   fi
   sleep 1
   if [[ "${i}" -eq 30 ]]; then
-    docker exec "${DOCKER_CONTAINER_NAME}" cat "/tmp/${DOCKER_PROJECT_NAME}-test.log" >&2 || true
+    timeout -k 5 20 docker logs "${DOCKER_CONTAINER_NAME}" >&2 || true
     curl -q -LSs -i "${DOCKER_BASE_URL}/server/healthz" >&2 || true
     __fail "Server did not start within 30 seconds"
     exit 1
@@ -254,7 +257,7 @@ __pass "Server is up"
 __pass "Compiled server binary is running in Alpine"
 
 # The scheduler is controlled through the server binary maintenance CLI.
-docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
+__docker_exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}" \
   --maintenance scheduler list >"${DOCKER_RUN_DIR}/scheduler-list.txt"
 if grep -F -- 'backup_daily' "${DOCKER_RUN_DIR}/scheduler-list.txt" >/dev/null; then
@@ -262,7 +265,7 @@ if grep -F -- 'backup_daily' "${DOCKER_RUN_DIR}/scheduler-list.txt" >/dev/null; 
 else
   __fail "Scheduler maintenance CLI omitted backup_daily"
 fi
-docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
+__docker_exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}" \
   --maintenance scheduler run database_check >"${DOCKER_RUN_DIR}/scheduler-run.txt"
 if grep -F -- 'Task database_check completed.' "${DOCKER_RUN_DIR}/scheduler-run.txt" >/dev/null; then
@@ -270,7 +273,7 @@ if grep -F -- 'Task database_check completed.' "${DOCKER_RUN_DIR}/scheduler-run.
 else
   __fail "Scheduler maintenance CLI did not complete database_check"
 fi
-docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
+__docker_exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}" \
   --maintenance scheduler history database_check >"${DOCKER_RUN_DIR}/scheduler-history.txt"
 if grep -F -- 'success' "${DOCKER_RUN_DIR}/scheduler-history.txt" >/dev/null; then
@@ -280,24 +283,24 @@ else
 fi
 
 # Exercise CLI reads and writes against the running server.
-docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
+__docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
   --server http://127.0.0.1 list --limit 10 >"${DOCKER_RUN_DIR}/cli-list.txt"
 __pass "CLI list command"
-DOCKER_CLI_CREATE=$(printf 'cairnbin cli integration test\n' | docker exec -i "${DOCKER_CONTAINER_NAME}" \
+DOCKER_CLI_CREATE=$(printf 'cairnbin cli integration test\n' | __docker_exec -i "${DOCKER_CONTAINER_NAME}" \
   /build/cairnbin-cli --server http://127.0.0.1 --format json create)
 DOCKER_CLI_ID=$(printf '%s' "${DOCKER_CLI_CREATE}" | grep -o -- '"id": *"[^"]*"' | awk 'NR == 1 { print }' | cut -d'"' -f4)
 DOCKER_CLI_TOKEN=$(printf '%s' "${DOCKER_CLI_CREATE}" | grep -o -- '"owner_token": *"[^"]*"' | awk 'NR == 1 { print }' | cut -d'"' -f4)
 if [[ -z "${DOCKER_CLI_ID}" || -z "${DOCKER_CLI_TOKEN}" ]]; then
   __fail "CLI create did not return a paste ID and owner token"
 else
-  DOCKER_CLI_GET=$(docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
+  DOCKER_CLI_GET=$(__docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
     --server http://127.0.0.1 get "${DOCKER_CLI_ID}")
   if printf '%s' "${DOCKER_CLI_GET}" | grep -F -- 'cairnbin cli integration test' >/dev/null; then
     __pass "CLI get command"
   else
     __fail "CLI get did not return the created paste"
   fi
-  DOCKER_OPERATOR_TOKEN=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+  DOCKER_OPERATOR_TOKEN=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
     "awk -F': ' '\$1 == \"  token\" { print \$2; exit }' /config/${DOCKER_INTERNAL_NAME}/secrets.yml")
   if [[ -z "${DOCKER_OPERATOR_TOKEN}" ]]; then
     __fail "Could not read server.token for protected debug-route checks"
@@ -312,13 +315,13 @@ else
     __check_status "Debug error route rejects query token" GET \
       "${DOCKER_BASE_URL}/debug/error500?token=${DOCKER_OPERATOR_TOKEN}" 401
   fi
-  if docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
+  if __docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
     --server http://127.0.0.1 delete "${DOCKER_CLI_ID}" own_invalid_token >/dev/null 2>&1; then
     __fail "CLI delete accepted an invalid owner token"
   else
     __pass "CLI delete rejects an invalid owner token"
   fi
-  docker exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
+  __docker_exec "${DOCKER_CONTAINER_NAME}" /build/cairnbin-cli \
     --server http://127.0.0.1 delete "${DOCKER_CLI_ID}" "${DOCKER_CLI_TOKEN}" >/dev/null
   __pass "CLI delete command with owner token"
 fi
@@ -337,11 +340,11 @@ __check_body "healthz selects i2pd provider in application container" \
 
 __wait_overlay_health() {
   local overlay="$1" timeout="$2" waited=0 status provider
-  status=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+  status=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
     "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}\" { split(\$2, fields, \" \"); print fields[1] }'" 2>/dev/null || true)
   provider=""
   if [[ "${overlay}" == "i2p" ]]; then
-    provider=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+    provider=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
       "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F'provider=' '\$2 != \"\" { split(\$2, fields, \" \"); print fields[1]; exit }'" 2>/dev/null || true)
   fi
   if [[ "${status}" == "healthy" ]]; then
@@ -356,11 +359,11 @@ __wait_overlay_health() {
     return 0
   fi
   while [[ "${waited}" -lt "${timeout}" ]]; do
-    status=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+    status=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
       "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F': ' '\$1 == \"features.${overlay}\" { split(\$2, fields, \" \"); print fields[1] }'" 2>/dev/null || true)
     provider=""
     if [[ "${overlay}" == "i2p" ]]; then
-      provider=$(docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+      provider=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
         "curl -q -LSsf http://127.0.0.1/api/v1/server/healthz.txt | awk -F'provider=' '\$2 != \"\" { split(\$2, fields, \" \"); print fields[1]; exit }'" 2>/dev/null || true)
     fi
     if [[ "${status}" == "healthy" ]]; then
@@ -376,9 +379,11 @@ __wait_overlay_health() {
         return 0
       fi
       __fail "${overlay^^} became ${status} before reaching healthy status"
-      docker logs "${DOCKER_CONTAINER_NAME}" >&2 || true
+      timeout -k 5 20 docker logs "${DOCKER_CONTAINER_NAME}" >&2 || true
       if [[ "${overlay}" == "i2p" ]]; then
-        docker exec "${DOCKER_CONTAINER_NAME}" sh -c \
+        # The path argument is expanded by the shell inside the container.
+        # shellcheck disable=SC2016
+        __docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
           'tail -n 40 "$1"' sh "/data/log/${DOCKER_INTERNAL_NAME}/i2pd.log" >&2 || true
       fi
       return 1
@@ -681,7 +686,7 @@ printf '%s' "${DOCKER_HEADERS}" | grep -- "x-frame-options\|content-security-pol
 __pass "Framing protection header present"
 
 # ── --status flag ─────────────────────────────────────────────────────────────
-DOCKER_STATUS_OUTPUT="$(docker exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
+DOCKER_STATUS_OUTPUT="$(__docker_exec "${DOCKER_CONTAINER_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
   --config "/config/${DOCKER_INTERNAL_NAME}" --status 2>&1)" && DOCKER_STATUS_EXIT=0 || DOCKER_STATUS_EXIT=$?
 if [[ "${DOCKER_STATUS_EXIT}" -eq 0 && "${DOCKER_STATUS_OUTPUT}" == *healthy* ]]; then
   __pass "--status reports healthy with exit 0"
@@ -689,6 +694,15 @@ elif [[ "${DOCKER_STATUS_EXIT}" -eq 1 && "${DOCKER_STATUS_OUTPUT}" == *degraded*
   __pass "--status reports degraded with exit 1"
 else
   __fail "--status returned exit ${DOCKER_STATUS_EXIT} with an unexpected status"
+fi
+
+# The Tor migration phase uses the same network and its own server container.
+# Stop the primary server first so this script never runs two test containers.
+__info "Stopping the primary test server before the Tor migration phase"
+if ! __remove_test_container "${DOCKER_CONTAINER_NAME}"; then
+  DOCKER_MAIN_STATE="$(timeout -k 2 5 docker inspect --format '{{.State.Status}}' "${DOCKER_CONTAINER_NAME}" 2>/dev/null || printf 'unavailable')"
+  __fail "Primary test container was not removed after stopping (state=${DOCKER_MAIN_STATE})"
+  exit 1
 fi
 
 # ── Tor key-format migration (NO REGRESSIONS) ─────────────────────────────────
@@ -711,7 +725,7 @@ chmod 600 "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}/serve
 
 __tormig_wait_hostname() {
   local timeout="$1" waited=0
-  while ! docker exec "${DOCKER_TORMIG_NAME}" test -s \
+  while ! __docker_exec "${DOCKER_TORMIG_NAME}" test -s \
     "/data/${DOCKER_INTERNAL_NAME}/tor/site/hostname" 2>/dev/null; do
     sleep 2
     waited=$((waited + 2))
@@ -720,22 +734,24 @@ __tormig_wait_hostname() {
   return 0
 }
 
-timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
   --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
   --network "${DOCKER_NETWORK_NAME}" \
   --volume "${DOCKER_BIN_DIR}:/build:ro" \
   --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
   --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
-  --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
-docker exec "${DOCKER_TORMIG_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-docker exec "${DOCKER_TORMIG_NAME}" chown -R 899:899 /config /data
-docker exec --detach "${DOCKER_TORMIG_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
-  --address 0.0.0.0 --port 80 --config "/config/${DOCKER_INTERNAL_NAME}" --data "/data/${DOCKER_INTERNAL_NAME}"
+  --entrypoint sh alpine:latest -c "
+  set -e
+  apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+  chown -R 899:899 /config /data
+  exec /build/${DOCKER_PROJECT_NAME} --address 0.0.0.0 --port 80 \\
+    --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME}
+  " >/dev/null
 
 if __tormig_wait_hostname 200; then
-  DOCKER_TORMIG_ONION_1=$(docker exec "${DOCKER_TORMIG_NAME}" cat "/data/${DOCKER_INTERNAL_NAME}/tor/site/hostname")
-  DOCKER_TORMIG_KEY_HASH_1=$(docker exec "${DOCKER_TORMIG_NAME}" sha256sum "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key" | cut -d' ' -f1)
-  DOCKER_TORMIG_KEYSIZE_1=$(docker exec "${DOCKER_TORMIG_NAME}" \
+  DOCKER_TORMIG_ONION_1=$(__docker_exec "${DOCKER_TORMIG_NAME}" cat "/data/${DOCKER_INTERNAL_NAME}/tor/site/hostname")
+  DOCKER_TORMIG_KEY_HASH_1=$(__docker_exec "${DOCKER_TORMIG_NAME}" sha256sum "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key" | cut -d' ' -f1)
+  DOCKER_TORMIG_KEYSIZE_1=$(__docker_exec "${DOCKER_TORMIG_NAME}" \
     stat -c%s "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key")
   if [[ "${DOCKER_TORMIG_KEYSIZE_1}" -eq 96 ]]; then
     __pass "Fresh install: native 96-byte key, .onion=${DOCKER_TORMIG_ONION_1}"
@@ -743,16 +759,10 @@ if __tormig_wait_hostname 200; then
     __fail "Fresh key file is ${DOCKER_TORMIG_KEYSIZE_1} bytes, expected 96 (native format)"
   fi
 
-  docker stop --time 30 "${DOCKER_TORMIG_NAME}" >/dev/null
-  DOCKER_TORMIG_WAITED=0
-  while docker inspect "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1; do
-    sleep 1
-    DOCKER_TORMIG_WAITED=$((DOCKER_TORMIG_WAITED + 1))
-    [[ "${DOCKER_TORMIG_WAITED}" -lt 30 ]] || {
-      __fail "Tor test container was not removed after stopping"
-      break
-    }
-  done
+  if ! __remove_test_container "${DOCKER_TORMIG_NAME}"; then
+    DOCKER_TORMIG_STATE="$(timeout -k 2 5 docker inspect --format '{{.State.Status}}' "${DOCKER_TORMIG_NAME}" 2>/dev/null || printf 'unavailable')"
+    __fail "Tor test container was not removed after stopping (state=${DOCKER_TORMIG_STATE})"
+  fi
 
   # Synthesize a pre-migration legacy key after Tor has stopped so it cannot
   # rewrite the fixture while the test converts it.
@@ -762,22 +772,25 @@ if __tormig_wait_hostname 200; then
   chmod 600 "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key"
   rm -- "${DOCKER_TORMIG_SITE_DIR}/hostname" "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_public_key"
 
-  timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
+  timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
     --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
     --network "${DOCKER_NETWORK_NAME}" \
     --volume "${DOCKER_BIN_DIR}:/build:ro" \
     --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
     --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
-    --entrypoint sh alpine:latest -c 'sleep infinity' >/dev/null
-  docker exec "${DOCKER_TORMIG_NAME}" apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-  docker exec --detach "${DOCKER_TORMIG_NAME}" "/build/${DOCKER_PROJECT_NAME}" \
-    --address 0.0.0.0 --port 80 --config /config/cairnbin --data /data/cairnbin
+    --entrypoint sh alpine:latest -c "
+    set -e
+    apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+    chown -R 899:899 /config /data
+    exec /build/${DOCKER_PROJECT_NAME} --address 0.0.0.0 --port 80 \\
+      --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME}
+    " >/dev/null
 
   if __tormig_wait_hostname 200; then
-    DOCKER_TORMIG_ONION_2=$(docker exec "${DOCKER_TORMIG_NAME}" cat /data/cairnbin/tor/site/hostname)
-    DOCKER_TORMIG_KEYSIZE_2=$(docker exec "${DOCKER_TORMIG_NAME}" \
+    DOCKER_TORMIG_ONION_2=$(__docker_exec "${DOCKER_TORMIG_NAME}" cat /data/cairnbin/tor/site/hostname)
+    DOCKER_TORMIG_KEYSIZE_2=$(__docker_exec "${DOCKER_TORMIG_NAME}" \
       stat -c%s /data/cairnbin/tor/site/hs_ed25519_secret_key)
-    DOCKER_TORMIG_KEY_HASH_2=$(docker exec "${DOCKER_TORMIG_NAME}" sha256sum \
+    DOCKER_TORMIG_KEY_HASH_2=$(__docker_exec "${DOCKER_TORMIG_NAME}" sha256sum \
       /data/cairnbin/tor/site/hs_ed25519_secret_key | cut -d' ' -f1)
     [[ "${DOCKER_TORMIG_KEYSIZE_2}" -eq 96 ]] ||
       __fail "Legacy key was not migrated to native 96-byte format (size=${DOCKER_TORMIG_KEYSIZE_2})"
@@ -790,15 +803,14 @@ if __tormig_wait_hostname 200; then
     fi
   else
     __fail "Tor did not publish hostname after key migration within timeout"
-    docker logs "${DOCKER_TORMIG_NAME}" >&2
+    timeout -k 5 20 docker logs "${DOCKER_TORMIG_NAME}" >&2 || true
   fi
 else
   __fail "Tor did not publish hostname on fresh install within timeout"
-  docker logs "${DOCKER_TORMIG_NAME}" >&2
+  timeout -k 5 20 docker logs "${DOCKER_TORMIG_NAME}" >&2 || true
 fi
 
-docker stop "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
-docker rm -v "${DOCKER_TORMIG_NAME}" >/dev/null 2>&1 || true
+__remove_test_container "${DOCKER_TORMIG_NAME}" || true
 
 # ── Final result ─────────────────────────────────────────────────────────────
 if [[ "${DOCKER_ERRORS}" -gt 0 ]]; then

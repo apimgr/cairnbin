@@ -23,6 +23,13 @@ const (
 	apiBase     = "https://api.github.com/repos/" + orgName + "/" + projectName + "/releases"
 )
 
+// ReplaceBinary atomically installs a verified binary staged in the same
+// directory as the current executable, using the platform-specific replacement
+// behavior shared by the server and companion client.
+func ReplaceBinary(currentPath, newBinaryPath string) error {
+	return replaceBinary(currentPath, newBinaryPath)
+}
+
 // Release represents a single GitHub release.
 type Release struct {
 	TagName     string    `json:"tag_name"`

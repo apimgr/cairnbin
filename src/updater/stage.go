@@ -22,11 +22,15 @@ func StageUpdate(ctx context.Context, release *Release, dataDir string, sharedCl
 	return StageUpdateForBranch(ctx, release, "stable", dataDir, sharedClient)
 }
 
-// StageUpdateForBranch stores the channel with the staged version so elevated
-// startup can independently confirm that release remains eligible.
+// StageUpdateForBranch stages the release selected for a channel. The selector
+// stores only the release version; elevated startup uses the active configured
+// channel when it independently confirms that release remains eligible.
 func StageUpdateForBranch(ctx context.Context, release *Release, branch, dataDir string, sharedClient *http.Client) error {
 	if release == nil || strings.TrimSpace(release.TagName) == "" {
 		return fmt.Errorf("update release is unavailable")
+	}
+	if _, ok := NormalizeBranch(branch); !ok {
+		return fmt.Errorf("update channel is invalid")
 	}
 	var binaryURL string
 	for _, asset := range release.Assets {
@@ -118,12 +122,7 @@ func StageUpdateForBranch(ctx context.Context, release *Release, branch, dataDir
 	if err := writeAtomicFile(filepath.Join(stageDir, stagedUpdateName+".sha256"), []byte(expected+"\n"), 0o600); err != nil {
 		return err
 	}
-	if canonical, ok := NormalizeBranch(branch); ok {
-		branch = canonical
-	} else {
-		branch = "stable"
-	}
-	return writeAtomicFile(filepath.Join(stageDir, stagedUpdateName+".version"), []byte(release.TagName+"\n"+branch+"\n"), 0o600)
+	return writeAtomicFile(filepath.Join(stageDir, stagedUpdateName+".version"), []byte(release.TagName+"\n"), 0o600)
 }
 
 func fetchReleaseList(ctx context.Context, client *http.Client) ([]Release, error) {
@@ -166,7 +165,7 @@ func validateOfficialDownloadURL(raw string) error {
 // ApplyStagedUpdate verifies the untrusted staged candidate against fresh
 // release metadata and installs it transactionally. Call only during the
 // elevated startup phase, before privilege drop.
-func ApplyStagedUpdate(ctx context.Context, binary, dataDir, currentVersion string, buildEpoch int64, client *http.Client) (applied bool, returnErr error) {
+func ApplyStagedUpdate(ctx context.Context, binary, dataDir, currentVersion, branch string, buildEpoch int64, client *http.Client) (applied bool, returnErr error) {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	} else {
@@ -216,15 +215,16 @@ func ApplyStagedUpdate(ctx context.Context, binary, dataDir, currentVersion stri
 	if err != nil || closeErr != nil || len(versionBytes) > 256 {
 		return true, fmt.Errorf("staged update metadata is invalid")
 	}
-	versionParts := strings.Split(strings.TrimSpace(string(versionBytes)), "\n")
-	tag := strings.TrimSpace(versionParts[0])
-	branch := "stable"
-	if len(versionParts) > 1 {
-		branch = strings.TrimSpace(versionParts[1])
+	versionText := strings.TrimSuffix(string(versionBytes), "\n")
+	if strings.ContainsAny(versionText, "\r\n") || !validUpdateVersion(versionText) {
+		return true, fmt.Errorf("staged update version is invalid")
 	}
-	if _, ok := NormalizeBranch(branch); !ok {
-		return true, fmt.Errorf("staged update channel is invalid")
+	tag := versionText
+	canonicalBranch, ok := NormalizeBranch(branch)
+	if !ok {
+		return true, fmt.Errorf("active update channel is invalid")
 	}
+	branch = canonicalBranch
 	staged, err := openStagedCandidate(candidate)
 	if err != nil {
 		_ = removeStaged(candidate)

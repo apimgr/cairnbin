@@ -310,12 +310,12 @@ func TestStageUpdateVerifiesAndKeepsCandidateSeparate(t *testing.T) {
 		t.Fatalf("staged content = %q, err=%v", staged, err)
 	}
 	version, err := os.ReadFile(filepath.Join(dataDir, "update", stagedUpdateName+".version"))
-	if err != nil || strings.TrimSpace(string(version)) != "v1.2.3\nstable" {
+	if err != nil || strings.TrimSpace(string(version)) != "v1.2.3" {
 		t.Fatalf("staged version = %q, err=%v", version, err)
 	}
 }
 
-func TestStageUpdateRecordsConfiguredChannel(t *testing.T) {
+func TestStageUpdateRecordsOnlyVersion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("staging runs as the Unix service account")
 	}
@@ -340,7 +340,7 @@ func TestStageUpdateRecordsConfiguredChannel(t *testing.T) {
 		t.Fatalf("StageUpdateForBranch: %v", err)
 	}
 	metadata, err := os.ReadFile(filepath.Join(dataDir, "update", stagedUpdateName+".version"))
-	if err != nil || strings.TrimSpace(string(metadata)) != release.TagName+"\nbeta" {
+	if err != nil || strings.TrimSpace(string(metadata)) != release.TagName {
 		t.Fatalf("staged metadata = %q, err=%v", metadata, err)
 	}
 }

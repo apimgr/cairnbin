@@ -2,10 +2,17 @@ package i18n
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -446,6 +453,122 @@ func flattenKeys(m map[string]interface{}, prefix string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func TestTranslationReferencesExistInEnglish(t *testing.T) {
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate i18n test source")
+	}
+	projectRoot := filepath.Clean(filepath.Join(filepath.Dir(testFile), "..", "..", ".."))
+	sourceRoot := filepath.Join(projectRoot, "src")
+	templateKey := regexp.MustCompile(`\{\{\s*-?\s*(?:t|tf|th|tfh)\s+\S+\s+["']([a-z][a-z0-9_.]*)["']`)
+	javascriptKey := regexp.MustCompile(`\b(?:t|tf|translate|translateFormat)\s*\(\s*["']([a-z][a-z0-9_.]*)["']\s*(?:,|\))`)
+	englishData, err := LocaleFS().ReadFile("locales/en.json")
+	if err != nil {
+		t.Fatalf("read English locale: %v", err)
+	}
+	var englishLocale map[string]interface{}
+	if err := json.Unmarshal(englishData, &englishLocale); err != nil {
+		t.Fatalf("decode English locale: %v", err)
+	}
+	englishKeys := flattenKeys(englishLocale, "")
+	var missing []string
+	check := func(path string, line int, key string) {
+		index := sort.SearchStrings(englishKeys, key)
+		if index == len(englishKeys) || englishKeys[index] != key {
+			missing = append(missing, filepath.ToSlash(path)+":"+strconv.Itoa(line)+": "+key)
+		}
+	}
+
+	err = filepath.WalkDir(sourceRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		ext := filepath.Ext(path)
+		if ext != ".go" && ext != ".tmpl" && ext != ".js" {
+			return nil
+		}
+		if ext == ".go" && strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(projectRoot, path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(filepath.ToSlash(rel), "/vendor/") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		switch ext {
+		case ".go":
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, path, data, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			ast.Inspect(file, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				name := ""
+				switch fn := call.Fun.(type) {
+				case *ast.Ident:
+					name = fn.Name
+				case *ast.SelectorExpr:
+					name = fn.Sel.Name
+				}
+				keyIndex := 0
+				switch name {
+				case "Translate", "TranslateFormat", "TranslatePlural":
+					keyIndex = 1
+				case "t", "tf", "th", "translate", "translateFormat":
+				default:
+					return true
+				}
+				if keyIndex >= len(call.Args) {
+					return true
+				}
+				literal, ok := call.Args[keyIndex].(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					return true
+				}
+				key, err := strconv.Unquote(literal.Value)
+				if err == nil && strings.Contains(key, ".") {
+					check(rel, fset.Position(literal.Pos()).Line, key)
+				}
+				return true
+			})
+		case ".tmpl":
+			for _, match := range templateKey.FindAllSubmatchIndex(data, -1) {
+				key := string(data[match[2]:match[3]])
+				line := 1 + strings.Count(string(data[:match[0]]), "\n")
+				check(rel, line, key)
+			}
+		case ".js":
+			for _, match := range javascriptKey.FindAllSubmatchIndex(data, -1) {
+				key := string(data[match[2]:match[3]])
+				line := 1 + strings.Count(string(data[:match[0]]), "\n")
+				check(rel, line, key)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("scan translation references: %v", err)
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Fatalf("translation references missing from en.json:\n%s", strings.Join(missing, "\n"))
+	}
 }
 
 // TestKeyParity asserts that every locale file has exactly the same set of keys as en.json.

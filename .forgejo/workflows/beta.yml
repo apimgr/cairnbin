@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     env:
       GOMODCACHE: /usr/local/share/go/pkg/mod
       GOCACHE: /usr/local/share/go/cache
@@ -126,7 +126,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --memory=8g --cpus=2 --cpu-shares=256"
     permissions:
       contents: write
 

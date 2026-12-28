@@ -9,7 +9,7 @@
 #   mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
 #   cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
 #   cd "$TEMP_DIR" && docker compose up --abort-on-container-exit
-#   rm -rf "$TEMP_DIR"
+#   rm -r -- "$TEMP_DIR"
 
 name: ${TEST_RUN_NAME:?set by the test script}
 

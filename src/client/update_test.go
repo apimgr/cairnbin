@@ -42,17 +42,20 @@ func TestUpdateTempDirUsesCanonicalProjectRunRoot(t *testing.T) {
 func TestDownloadAndApplyUpdateVerifiesReplacesAndReexecutes(t *testing.T) {
 	newBinary := []byte("updated cairnbin cli")
 	sum := sha256.Sum256(newBinary)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer owner-token" {
+			t.Errorf("Authorization = %q, want bearer token", got)
+		}
 		_, _ = w.Write(newBinary)
 	}))
 	defer server.Close()
 
 	executable := filepath.Join(t.TempDir(), "cairnbin-cli")
-	if err := os.WriteFile(executable, []byte("old binary"), 0o755); err != nil {
+	if err := os.WriteFile(executable, []byte("old binary"), 0o751); err != nil {
 		t.Fatal(err)
 	}
 	reexecuted := false
-	c := &client{}
+	c := &client{token: "owner-token"}
 	err := c.downloadAndApplyUpdateAt(server.URL, fmt.Sprintf("%x", sum), executable, func(path string) error {
 		reexecuted = true
 		if path != executable {
@@ -72,6 +75,37 @@ func TestDownloadAndApplyUpdateVerifiesReplacesAndReexecutes(t *testing.T) {
 	}
 	if string(got) != string(newBinary) {
 		t.Fatalf("installed binary = %q, want %q", got, newBinary)
+	}
+	info, err := os.Stat(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o751 {
+		t.Fatalf("installed binary mode = %04o, want 0751", info.Mode().Perm())
+	}
+}
+
+func TestDownloadAndApplyUpdateRejectsNonSuccessStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	executable := filepath.Join(t.TempDir(), "cairnbin-cli")
+	if err := os.WriteFile(executable, []byte("old binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&client{}).downloadAndApplyUpdateAt(server.URL, "", executable, func(string) error {
+		return nil
+	}); err == nil {
+		t.Fatal("downloadAndApplyUpdateAt succeeded for a non-success status")
+	}
+	got, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "old binary" {
+		t.Fatalf("binary changed after HTTP error: %q", got)
 	}
 }
 

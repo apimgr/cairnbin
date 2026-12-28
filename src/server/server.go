@@ -163,25 +163,29 @@ func (rs *requestStats) restore(state persistedRequestStats, now time.Time) {
 
 // HealthResponse is the canonical /server/healthz response structure (PART 13).
 type HealthResponse struct {
-	Project         ProjectInfo  `json:"project"`
-	Status          string       `json:"status"`
-	DegradedReasons []string     `json:"degraded_reasons,omitempty"`
-	PendingRestart  bool         `json:"pending_restart,omitempty"`
-	RestartReason   []string     `json:"restart_reason,omitempty"`
-	Version         string       `json:"version"`
-	GoVersion       string       `json:"go_version"`
-	Build           BuildInfo    `json:"build"`
-	Uptime          string       `json:"uptime"`
-	Mode            string       `json:"mode"`
-	DBType          string       `json:"db_type"`
-	DBLocality      string       `json:"db_locality"`
-	Timestamp       time.Time    `json:"timestamp"`
-	Features        FeaturesInfo `json:"features"`
-	Checks          ChecksInfo   `json:"checks"`
-	Stats           StatsInfo    `json:"stats"`
-	// Maintenance is an APP-SPECIFIC field (AI.md:17142 "Add custom fields
-	// here"), populated only while the server is in maintenance mode (PART 20).
-	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
+	Project         ProjectInfo      `json:"project"`
+	Status          string           `json:"status"`
+	PendingRestart  bool             `json:"pending_restart,omitempty"`
+	RestartReason   []string         `json:"restart_reason,omitempty"`
+	DegradedReasons []string         `json:"degraded_reasons,omitempty"`
+	Maintenance     *MaintenanceInfo `json:"maintenance,omitempty"`
+	Version         string           `json:"version"`
+	GoVersion       string           `json:"go_version"`
+	Build           BuildInfo        `json:"build"`
+	Uptime          string           `json:"uptime"`
+	Mode            string           `json:"mode"`
+	DBType          string           `json:"db_type"`
+	DBLocality      string           `json:"db_locality"`
+	Timestamp       time.Time        `json:"timestamp"`
+	Features        FeaturesInfo     `json:"features"`
+	Checks          ChecksInfo       `json:"checks"`
+	Stats           StatsInfo        `json:"stats"`
+}
+
+// MarshalJSON preserves the canonical health field order from AI.md PART 13.
+func (hr HealthResponse) MarshalJSON() ([]byte, error) {
+	type healthResponseAlias HealthResponse
+	return json.Marshal(healthResponseAlias(hr))
 }
 
 // MaintenanceInfo reports maintenance-mode state in the healthz response (PART 20).
@@ -2114,6 +2118,7 @@ func (s *Server) rateLimitMiddleware(rl *rateLimiter, class string) func(http.Ha
 func (s *Server) setupRoutes() {
 	r := s.router
 	r.Use(buildStampMiddleware)
+	r.Use(apiCacheControlMiddleware)
 	r.Use(s.maxActiveRequestsMiddleware)
 	r.Use(headRequestMiddleware)
 
@@ -4746,6 +4751,12 @@ func writeHealthText(w http.ResponseWriter, hr HealthResponse) {
 	_, _ = fmt.Fprintf(w, "project.tagline: %s\n", hr.Project.Tagline)
 	_, _ = fmt.Fprintf(w, "project.description: %s\n", hr.Project.Description)
 	_, _ = fmt.Fprintf(w, "status: %s\n", hr.Status)
+	if hr.PendingRestart {
+		_, _ = fmt.Fprintln(w, "pending_restart: true")
+	}
+	if len(hr.RestartReason) > 0 {
+		_, _ = fmt.Fprintf(w, "restart_reason: %s\n", strings.Join(hr.RestartReason, ", "))
+	}
 	if len(hr.DegradedReasons) > 0 {
 		_, _ = fmt.Fprintf(w, "degraded_reasons: %s\n", strings.Join(hr.DegradedReasons, ", "))
 	}

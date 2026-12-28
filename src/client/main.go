@@ -31,7 +31,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -43,6 +42,7 @@ import (
 	"github.com/apimgr/cairnbin/src/config"
 	serverpaths "github.com/apimgr/cairnbin/src/paths"
 	"github.com/apimgr/cairnbin/src/shell"
+	"github.com/apimgr/cairnbin/src/updater"
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 )
@@ -659,7 +659,7 @@ func normalizeExpiry(value string) (string, error) {
 // It logs a notice when a newer version is available but does not auto-update
 // (cli.yml update.auto defaults to false for the CLI per PART 32).
 // Returns an error only when Version < cli_min_version (must refuse further requests).
-func checkCLIUpdate(serverURL, lang string) error {
+func checkCLIUpdate(serverURL, lang string, tokens ...string) error {
 	if serverURL == "" || Version == "devel" {
 		return nil
 	}
@@ -702,7 +702,11 @@ func checkCLIUpdate(serverURL, lang string) error {
 				fmt.Fprintf(os.Stderr, "%s? [y/N]: ", tf("update_available", "current", Version, "latest", info.Version))
 				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 				if isAffirmativeUpdateAnswer(answer) {
-					(&client{server: strings.TrimRight(serverURL, "/"), lang: lang}).cmdUpdate("yes")
+					c := &client{server: strings.TrimRight(serverURL, "/"), lang: lang}
+					if len(tokens) > 0 {
+						c.token = tokens[0]
+					}
+					c.cmdUpdate("yes")
 				}
 			} else {
 				fmt.Fprintln(os.Stderr, tf("update_notice",
@@ -1045,10 +1049,10 @@ func main() {
 	isUpdateCommand := *doUpdate != "" || (len(args) > 0 && args[0] == "update")
 	if !isUpdateCommand {
 		if shouldAutoUpdateCLI(fileCfg, term.IsTerminal(int(os.Stdin.Fd()))) && *server != "" {
-			c := &client{server: strings.TrimRight(*server, "/"), lang: locale, quiet: true}
+			c := &client{server: strings.TrimRight(*server, "/"), lang: locale, token: token, quiet: true}
 			c.cmdUpdate("yes")
 		}
-		if err := checkCLIUpdate(*server, locale); err != nil {
+		if err := checkCLIUpdate(*server, locale, token); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_update_check", "error", err))
 			os.Exit(exitConnection)
 		}
@@ -2079,8 +2083,12 @@ func (c *client) cmdUpdate(action string) {
 		return
 	}
 
+	filename := fmt.Sprintf("%s-cli-%s-%s", projectName, runtime.GOOS, runtime.GOARCH)
+	if runtime.GOOS == "windows" {
+		filename += ".exe"
+	}
 	if err := c.downloadAndApplyUpdate(
-		fmt.Sprintf("%s/api/%s/cli/binaries/%s-cli-%s-%s", c.server, c.apiVer(), projectName, runtime.GOOS, runtime.GOARCH),
+		fmt.Sprintf("%s/api/%s/cli/binaries/%s", c.server, c.apiVer(), filename),
 		info.SHA256,
 	); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", binName(), tf("op_update_failed", "error", err))
@@ -2117,12 +2125,28 @@ func (c *client) downloadAndApplyUpdateAt(downloadURL, expectedSHA, exe string, 
 	}
 
 	httpClient := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := httpClient.Get(downloadURL)
+	req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("%s: %w", t("err_download"), err)
+	}
+	req.Header.Set("User-Agent", fmt.Sprintf("%s-cli/%s", projectName, Version))
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.lang != "" {
+		req.Header.Set("Accept-Language", c.lang)
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		_ = f.Close()
 		return fmt.Errorf("%s: %w", t("err_download"), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_ = f.Close()
+		return fmt.Errorf("%s: %s", t("err_download"), resp.Status)
+	}
 
 	// Write and hash simultaneously so we only stream the body once.
 	h := sha256.New()
@@ -2140,16 +2164,10 @@ func (c *client) downloadAndApplyUpdateAt(downloadURL, expectedSHA, exe string, 
 		return errors.New(tf("err_checksum_mismatch", "got", got, "want", expectedSHA))
 	}
 
-	// Atomically replace the current binary. os.Rename is atomic only within a
-	// filesystem; the temp dir is usually a separate tmpfs, so on a cross-device
-	// error stage the verified binary beside the target and rename from there.
-	if err := os.Rename(tmpFile, exe); err != nil {
-		if !errors.Is(err, syscall.EXDEV) {
-			return fmt.Errorf("%s: %w", t("err_replace_binary"), err)
-		}
-		if err := replaceCrossDevice(tmpFile, exe); err != nil {
-			return err
-		}
+	// Stage the verified binary beside the installed executable so the final
+	// rename is on the target filesystem and preserves its installed mode.
+	if err := stageAndReplaceBinary(tmpFile, exe); err != nil {
+		return err
 	}
 
 	// Re-exec or inform the user on Windows.
@@ -2177,19 +2195,27 @@ func updateTempDir() (dir, file string, err error) {
 	return dir, filepath.Join(dir, "cli.update.tmp"), nil
 }
 
-// replaceCrossDevice copies src to a staging file beside dst (same filesystem)
-// and atomically renames it over dst. Used when src and dst live on different
-// filesystems and a direct rename returns EXDEV.
-func replaceCrossDevice(src, dst string) error {
-	staging := dst + ".new"
+// stageAndReplaceBinary copies src beside dst (same filesystem), flushes the
+// copy, and atomically renames it over dst while preserving the installed mode.
+func stageAndReplaceBinary(src, dst string) error {
+	staging := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".new")
+	destinationInfo, err := os.Stat(dst)
+	if err != nil {
+		return fmt.Errorf("%s: %w", t("err_replace_binary"), err)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("%s: %w", t("err_open_staged_binary"), err)
 	}
 	defer func() { _ = in.Close() }()
 
-	out, err := os.OpenFile(staging, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	out, err := os.OpenFile(staging, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, destinationInfo.Mode().Perm())
 	if err != nil {
+		return fmt.Errorf("%s: %w", t("err_create_staging_file"), err)
+	}
+	if err := out.Chmod(destinationInfo.Mode().Perm()); err != nil {
+		_ = out.Close()
+		_ = os.Remove(staging)
 		return fmt.Errorf("%s: %w", t("err_create_staging_file"), err)
 	}
 	if _, err := io.Copy(out, in); err != nil {
@@ -2197,11 +2223,16 @@ func replaceCrossDevice(src, dst string) error {
 		_ = os.Remove(staging)
 		return fmt.Errorf("%s: %w", t("err_copy_staged_binary"), err)
 	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(staging)
+		return fmt.Errorf("%s: %w", t("err_close_staging_file"), err)
+	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(staging)
 		return fmt.Errorf("%s: %w", t("err_close_staging_file"), err)
 	}
-	if err := os.Rename(staging, dst); err != nil {
+	if err := updater.ReplaceBinary(dst, staging); err != nil {
 		_ = os.Remove(staging)
 		return fmt.Errorf("%s: %w", t("err_replace_binary"), err)
 	}

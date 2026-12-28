@@ -9,7 +9,7 @@ if ! command -v incus &>/dev/null; then
   echo "ERROR: incus not found. Install incus or use tests/docker.sh" >&2
   exit 69
 fi
-if ! command -v docker &>/dev/null || ! docker info >/dev/null 2>&1; then
+if ! command -v docker &>/dev/null || ! timeout -k 5 60 docker info >/dev/null 2>&1; then
   echo "ERROR: Docker and its daemon are required to build the test binaries" >&2
   exit 69
 fi
@@ -78,7 +78,7 @@ if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; fi
 if [ -z "${VERSION}" ]; then VERSION="${COMMIT_ID}"; fi
 BUILD_LDFLAGS="-X main.Version=${VERSION} -X main.CommitID=${COMMIT_ID} -X main.BuildEpoch=${BUILD_EPOCH} -X main.OfficialSite=${OFFICIAL_SITE}"
 mkdir -p "$BIN_DIR"
-timeout "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
   -v "${PROJECT_DIR}:/app:ro" -v "${GO_CACHE}:/go/mod" \

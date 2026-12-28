@@ -14,6 +14,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/metric"
 )
 
@@ -41,7 +42,7 @@ func TestExecuteAppliesTaskTimeout(t *testing.T) {
 		t.Fatalf("SetTimeout: %v", err)
 	}
 	started := time.Now()
-	if err := s.execute(s.tasks["deadline"]); !errors.Is(err, context.DeadlineExceeded) {
+	if err := s.execute(s.tasks["deadline"]); !errors.Is(err, context.DeadlineExceeded) || err.Error() != "task exceeded its 20ms deadline: context deadline exceeded" {
 		t.Fatalf("execute error = %v, want deadline exceeded", err)
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
@@ -72,6 +73,45 @@ func TestRegisterUsesScheduleBoundedDefaultTimeout(t *testing.T) {
 		if entry.timeout != test.want {
 			t.Errorf("timeout for %q = %s, want %s", test.expression, entry.timeout, test.want)
 		}
+	}
+}
+
+func TestTickRecordsEveryOverlappingOccurrenceAsSkipped(t *testing.T) {
+	db, err := database.NewDatabase("sqlite", t.TempDir()+"/scheduler-overlap.db")
+	if err != nil {
+		t.Fatalf("NewDatabase: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	s := New(db)
+	if err := s.Register("overlap", "Overlap", "@every 1s", true, func(context.Context) error {
+		return nil
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	entry := s.tasks["overlap"]
+	entry.running = true
+	entry.nextRun = time.Now().Add(-3 * time.Second)
+	s.mu.Lock()
+	s.running = true
+	s.mu.Unlock()
+
+	s.tick()
+
+	history, err := db.ListTaskHistory("overlap", 10)
+	if err != nil {
+		t.Fatalf("ListTaskHistory: %v", err)
+	}
+	if len(history) < 3 {
+		t.Fatalf("skipped history entries = %d, want at least 3", len(history))
+	}
+	for _, run := range history {
+		if run.Status != "skipped" {
+			t.Errorf("history status = %q, want skipped", run.Status)
+		}
+	}
+	if !entry.nextRun.After(time.Now()) {
+		t.Fatalf("nextRun = %s, want a future scheduled occurrence", entry.nextRun)
 	}
 }
 

@@ -51,7 +51,7 @@ if ! command -v docker >/dev/null 2>&1; then
   printf 'docker is required for the image check\n' >&2
   exit 69
 fi
-if ! docker info >/dev/null 2>&1; then
+if ! timeout -k 5 60 docker info >/dev/null 2>&1; then
   printf 'Docker daemon is unavailable for the image check\n' >&2
   exit 69
 fi
@@ -77,12 +77,12 @@ IMAGE_CHECK_DEADLINE=$((IMAGE_CHECK_STARTED + IMAGE_CHECK_TIMEOUT))
 IMAGE_CHECK_TOR_STATUS="starting"
 
 while [ "$(date +%s)" -lt "${IMAGE_CHECK_DEADLINE}" ]; do
-  if ! docker inspect -f '{{.State.Running}}' "${IMAGE_CHECK_CONTAINER}" 2>/dev/null | grep -qx true; then
-    docker logs "${IMAGE_CHECK_CONTAINER}" >&2 || true
+  if ! timeout -k 5 10 docker inspect -f '{{.State.Running}}' "${IMAGE_CHECK_CONTAINER}" 2>/dev/null | grep -x true >/dev/null; then
+    timeout -k 5 30 docker logs "${IMAGE_CHECK_CONTAINER}" >&2 || true
     printf 'image container exited before health became available\n' >&2
     exit 1
   fi
-  IMAGE_CHECK_HEALTH="$(docker exec "${IMAGE_CHECK_CONTAINER}" curl -q -LSsf --connect-timeout 2 --max-time 4 -H 'Accept: application/json' http://127.0.0.1/api/v1/server/healthz 2>/dev/null || true)"
+  IMAGE_CHECK_HEALTH="$(timeout -k 5 10 docker exec "${IMAGE_CHECK_CONTAINER}" curl -q -LSsf --connect-timeout 2 --max-time 4 -H 'Accept: application/json' http://127.0.0.1/api/v1/server/healthz 2>/dev/null || true)"
   if [ -n "${IMAGE_CHECK_HEALTH}" ]; then
     IMAGE_CHECK_TOR_STATUS="$(printf '%s\n' "${IMAGE_CHECK_HEALTH}" | tr '\n' ' ' | sed -n 's/.*"tor"[[:space:]]*:[[:space:]]*{[^}]*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
     [ -n "${IMAGE_CHECK_TOR_STATUS}" ] || IMAGE_CHECK_TOR_STATUS="error"

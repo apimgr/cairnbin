@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -441,42 +442,51 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 					writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test", errors.New("expected at most one backup filename"))
 					return 2
 				}
-				archivePath := ""
+				archiveName := ""
 				if len(maintenancePGP) == 1 {
-					archivePath = maintenancePGP[0]
-					if !filepath.IsAbs(archivePath) {
-						if _, err := os.Stat(archivePath); os.IsNotExist(err) {
-							archivePath = filepath.Join(mcBackupDir, archivePath)
-						}
-					}
-				} else {
-					archivePath = maintenance.NewestFullBackup(mcBackupDir, appName)
+					archiveName = maintenancePGP[0]
 				}
-				if archivePath == "" {
-					writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test", errors.New("no dated full backup found in the backup directory"))
+				archivePaths, archiveErr := backupTestArchivePaths(mcBackupDir, appName, archiveName)
+				if archiveErr != nil {
+					writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test", archiveErr)
 					return 1
 				}
 				var testPass string
-				if strings.HasSuffix(archivePath, ".enc") {
-					if !term.IsTerminal(int(os.Stdin.Fd())) {
-						writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test", errors.New("encrypted backup password requires an interactive terminal"))
-						return 1
+				encrypted := false
+				for _, archivePath := range archivePaths {
+					encrypted = encrypted || strings.HasSuffix(archivePath, ".enc")
+				}
+				if encrypted {
+					if envPassword, ok := os.LookupEnv("CAIRNBIN_BACKUP_PASSWORD"); ok {
+						testPass = envPassword
+					} else {
+						if !term.IsTerminal(int(os.Stdin.Fd())) {
+							writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test", errors.New("encrypted backup password requires CAIRNBIN_BACKUP_PASSWORD or an interactive terminal"))
+							return 1
+						}
+						_, _ = fmt.Fprint(stderr, cliMessage(earlyLang, "backup_password"))
+						pw, pwErr := term.ReadPassword(int(os.Stdin.Fd()))
+						_, _ = fmt.Fprintln(stderr)
+						if pwErr != nil {
+							writeMaintenanceFailure(stderr, earlyLang, binaryName, "reading password", pwErr)
+							return 1
+						}
+						testPass = string(pw)
 					}
-					_, _ = fmt.Fprint(stderr, cliMessage(earlyLang, "backup_password"))
-					pw, pwErr := term.ReadPassword(int(os.Stdin.Fd()))
-					_, _ = fmt.Fprintln(stderr)
-					if pwErr != nil {
-						writeMaintenanceFailure(stderr, earlyLang, binaryName, "reading password", pwErr)
-						return 1
-					}
-					testPass = string(pw)
 				}
 				testLimits := maintenance.DefaultRestoreLimits()
 				if testCfg, testCfgErr := config.LoadFile(filepath.Join(mcConfigDir, "server.yml")); testCfgErr == nil {
 					testLimits = maintenance.RestoreLimitsFromConfig(testCfg.Server.Restore)
 				}
-				if err := maintenance.TestBackupArchive(archivePath, testPass, Version, testLimits); err != nil {
-					writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test", err)
+				failed := false
+				for _, archivePath := range archivePaths {
+					if err := maintenance.TestBackupArchive(archivePath, testPass, Version, testLimits); err != nil {
+						failed = true
+						writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test "+filepath.Base(archivePath), err)
+					_, _ = fmt.Fprintf(stderr, "%s: %v\n", filepath.Base(archivePath), err)
+					}
+				}
+				if failed {
 					return 1
 				}
 				return 0
@@ -1151,16 +1161,25 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if port == "" {
 			port = "80"
 		}
-		port, _ = config.SplitPorts(port)
-		address := config.PeekServerAddress(cfgPath)
-		if listen := strings.TrimSpace(os.Getenv("LISTEN")); listen != "" {
-			address = listen
+		address := addressFlag
+		if address == "" {
+			address = strings.TrimSpace(os.Getenv("LISTEN"))
 		}
-		if address == "" || address == "0.0.0.0" || address == "[::]" || address == "::" {
-			address = "localhost"
+		if address == "" {
+			address = config.PeekServerAddress(cfgPath)
 		}
-		probeURL := "http://" + address + ":" + port + "/api/healthz"
-		client := &http.Client{Timeout: 5 * time.Second}
+		probeURL, port, targetErr := statusProbeTarget(port, address, config.PeekServerSSLEnabled(cfgPath))
+		if targetErr != nil {
+			_, _ = fmt.Fprintf(stdout, "%s: status unavailable\n", binaryName)
+			_, _ = fmt.Fprintln(stderr, cliMessage(earlyLang, "status_unhealthy", "project_name", binaryName, "error", targetErr.Error()))
+			return 1
+		}
+		transport := &http.Transport{Proxy: nil}
+		if strings.HasPrefix(probeURL, "https://") {
+			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		}
+		client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
+		defer client.CloseIdleConnections()
 		request, err := http.NewRequest(http.MethodGet, probeURL, nil)
 		if err != nil {
 			_, _ = fmt.Fprintf(stdout, "%s: status unavailable\n", binaryName)
@@ -1277,7 +1296,11 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		pendingFinalized = recovery.Finalized
 	}
 	if startedElevated && pendingAttempt == nil {
-		applied, applyErr := updater.ApplyStagedUpdate(parent, executable, dataDir, Version, buildEpoch(), nil)
+		updateBranch := "stable"
+		if updateCfg, cfgErr := config.LoadFile(filepath.Join(configDir, "server.yml")); cfgErr == nil && updateCfg.Server.Update.Branch != "" {
+			updateBranch = updateCfg.Server.Update.Branch
+		}
+		applied, applyErr := updater.ApplyStagedUpdate(parent, executable, dataDir, Version, updateBranch, buildEpoch(), nil)
 		if applyErr != nil {
 			startupUpdateFailure = applyErr
 			log.Printf("update: staged update was rejected; previous binary remains active: %v", applyErr)
@@ -2106,9 +2129,12 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}))
 	logSchedErr(sched.SetTimeout("geoip_update", 90*time.Minute))
 
-	// Tor health check — registered after srv so it can query srv.TorRunning().
-	logSchedErr(sched.Register("tor_health", "Tor Health", "@every 10m", srv.TorEnabled(),
-		task.TorHealth(srv.TorRunning, srv.TorRestart)))
+	// A disabled overlay has no scheduled task; registration is conditional on
+	// the provider being active, matching PART 18 mode-bound task behavior.
+	if srv.TorEnabled() {
+		logSchedErr(sched.Register("tor_health", "Tor Health", "@every 10m", true,
+			task.TorHealth(srv.TorRunning, srv.TorRestart)))
+	}
 
 	// I2P health check (PART 18): only registered when the eepsite is opt-in
 	// enabled — there is no I2P provider to watch otherwise.
@@ -3660,6 +3686,32 @@ func writeCommandFailure(stderr io.Writer, lang, binaryName string, err error) {
 	_, _ = fmt.Fprintln(stderr, cliMessage(lang, "command_failed", "binary", binaryName))
 }
 
+func backupTestArchivePaths(backupDir, projectName, named string) ([]string, error) {
+	if named != "" {
+		if !filepath.IsAbs(named) {
+			if _, err := os.Stat(named); errors.Is(err, os.ErrNotExist) {
+				named = filepath.Join(backupDir, named)
+			}
+		}
+		return []string{named}, nil
+	}
+	archives := make([]string, 0, 3)
+	if full := maintenance.NewestFullBackup(backupDir, projectName); full != "" {
+		archives = append(archives, full)
+	}
+	for _, stem := range []string{projectName + "-daily.tar.gz", projectName + "-hourly.tar.gz"} {
+		for _, path := range []string{filepath.Join(backupDir, stem), filepath.Join(backupDir, stem+".enc")} {
+			if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+				archives = append(archives, path)
+			}
+		}
+	}
+	if len(archives) == 0 {
+		return nil, errors.New("no backup archives found in the backup directory")
+	}
+	return archives, nil
+}
+
 // logFileOpts maps a config log-file block onto logging.FileOptions. The
 // Enabled flag defaults true — log files are always-on unless the type has an
 // explicit toggle (auth, debug, audit), which is handled at the call site.
@@ -3687,9 +3739,47 @@ func schedulerTaskScheduleOverridable(id string) bool {
 	return id != "public_ip_refresh" && id != "health_probe"
 }
 
+type schedulerFailureEmailGate struct {
+	mu       sync.Mutex
+	lastSent map[string]time.Time
+}
+
+func (g *schedulerFailureEmailGate) begin(taskName string, willRetry bool, now time.Time) bool {
+	if willRetry {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.lastSent == nil {
+		g.lastSent = make(map[string]time.Time)
+	}
+	if lastSent := g.lastSent[taskName]; !lastSent.IsZero() && now.Sub(lastSent) < 24*time.Hour {
+		return false
+	}
+	g.lastSent[taskName] = now
+	return true
+}
+
+func (g *schedulerFailureEmailGate) reset(taskName string) {
+	g.mu.Lock()
+	delete(g.lastSent, taskName)
+	g.mu.Unlock()
+}
+
+func (g *schedulerFailureEmailGate) release(taskName string, reservedAt time.Time) {
+	g.mu.Lock()
+	if g.lastSent[taskName] == reservedAt {
+		delete(g.lastSent, taskName)
+	}
+	g.mu.Unlock()
+}
+
 // schedulerNotifier returns a scheduler notifier that audits every task run and
-// emails the operator a scheduler_error notification on failure (PART 18).
+// emails the operator a scheduler_error notification on final failure only,
+// with one email per task name every 24 hours (PART 17).
 func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.NotifyFunc {
+	var failureEmails schedulerFailureEmailGate
+
 	return func(o scheduler.Outcome) {
 		if auditW != nil {
 			event := "scheduler.task_completed"
@@ -3716,6 +3806,7 @@ func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.Notif
 		}
 
 		if o.Status == "success" {
+			failureEmails.reset(o.TaskName)
 			return
 		}
 
@@ -3739,11 +3830,16 @@ func schedulerNotifier(cfg *config.Config, auditW *audit.Writer) scheduler.Notif
 		if !m.Enabled() {
 			return
 		}
+		now := time.Now()
+		if !failureEmails.begin(o.TaskName, o.WillRetry, now) {
+			return
+		}
 		if err := m.Send(to, "scheduler_error", map[string]string{
 			"task_name": o.TaskName,
 			"error":     o.Err,
 			"next_run":  i18n.FormatTimeInZone(o.NextRun, cfg.Server.Lang, cliTimezone()),
 		}); err != nil {
+			failureEmails.release(o.TaskName, now)
 			log.Printf("scheduler: failed to send scheduler_error email: %v", err)
 		}
 	}

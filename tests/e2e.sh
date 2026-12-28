@@ -17,10 +17,8 @@
 #
 # Tiers 2/3 connect to the headless-shell service in the test compose stack.
 #
-# Usage: bash tests/e2e.sh [--keep]
+# Usage: bash tests/e2e.sh
 # Set E2E_TEST_REGEX to run a selected Go test instead of the full suite.
-# Options:
-#   --keep   Do not tear down the stack / temp dir after the test run
 
 set -euo pipefail
 
@@ -33,6 +31,10 @@ E2E_PROJECT_NAME="$(awk -F': *' '$1 == "project_name" { print $2; exit }' "${E2E
 E2E_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
 E2E_PROJECT_TMP_DIR="${E2E_TMP_ROOT}/${E2E_PROJECT_ORG}/${E2E_INTERNAL_NAME}"
 E2E_IMAGE_NAME="${E2E_PROJECT_NAME}:e2e-$$"
+E2E_DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
+E2E_DOCKER_MEM="${DOCKER_MEM:-8g}"
+E2E_DOCKER_CPUS="${DOCKER_CPUS:-2}"
+E2E_DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
 E2E_RUN_SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 E2E_COMPOSE_PROJECT="${E2E_PROJECT_NAME}-${E2E_RUN_SUFFIX}"
 TEST_RUN_NAME="${E2E_COMPOSE_PROJECT}"
@@ -49,7 +51,6 @@ E2E_BROWSER_URL=""
 E2E_SERVER_IP=""
 E2E_TEMP_DIR=""
 E2E_ARTIFACT_DIR=""
-E2E_KEEP=false
 E2E_ERRORS=0
 E2E_TEST_PID=""
 E2E_TEST_REGEX="${E2E_TEST_REGEX:-}"
@@ -73,17 +74,9 @@ __cleanup() {
     kill "${E2E_TEST_PID}" 2>/dev/null || true
     wait "${E2E_TEST_PID}" 2>/dev/null || true
   fi
-  local runner_container
-  runner_container="$(docker ps -q --filter "label=cairnbin.e2e.run=${TEST_RUN_NAME}" 2>/dev/null || true)"
-  if [[ -n "${runner_container}" ]]; then
-    docker stop --time 10 "${runner_container}" >/dev/null 2>&1 || true
-  fi
-  if [[ "${E2E_KEEP}" == true ]]; then
-    __info "Keeping stack and temp dir at ${E2E_TEMP_DIR} (--keep)"
-    return 0
-  fi
+  timeout -k 5 20 docker stop --time 10 "${E2E_RUNNER_CONTAINER_NAME}" >/dev/null 2>&1 || true
   if [[ -n "${E2E_TEMP_DIR}" && -d "${E2E_TEMP_DIR}" ]]; then
-    (cd -- "${E2E_TEMP_DIR}" && docker compose -p "${E2E_COMPOSE_PROJECT}" down -v --remove-orphans >/dev/null 2>&1 || true)
+    (cd -- "${E2E_TEMP_DIR}" && timeout -k 5 120 docker compose -p "${E2E_COMPOSE_PROJECT}" down -v --remove-orphans >/dev/null 2>&1 || true)
     if [[ "${E2E_ERRORS}" -gt 0 && -n "${E2E_ARTIFACT_DIR}" && -d "${E2E_ARTIFACT_DIR}" ]]; then
       if [[ -f "${E2E_TEMP_DIR}/e2e.log" ]]; then
         cp -- "${E2E_TEMP_DIR}/e2e.log" "${E2E_ARTIFACT_DIR}/e2e.log"
@@ -96,19 +89,14 @@ __cleanup() {
     fi
     \rm -rf -- "${E2E_TEMP_DIR}"
   fi
-  docker rmi -f "${E2E_IMAGE_NAME}" >/dev/null 2>&1 || true
+  timeout -k 5 60 docker rmi -f "${E2E_IMAGE_NAME}" >/dev/null 2>&1 || true
 }
 trap "__cleanup" EXIT INT TERM
 
-for arg in "$@"; do
-  case "${arg}" in
-    --keep) E2E_KEEP=true ;;
-    *)
-      __fail "unknown option: ${arg}"
-      exit 2
-      ;;
-  esac
-done
+if [[ "$#" -gt 0 ]]; then
+  printf 'Usage: bash tests/e2e.sh\n' >&2
+  exit 2
+fi
 
 command -v docker >/dev/null 2>&1 || {
   __fail "docker not found — required for ${E2E_SCRIPT_NAME}"
@@ -193,7 +181,8 @@ chmod 600 "${E2E_TEMP_DIR}/volumes/config/cairnbin/server.yml"
 __info "Temp dir: ${E2E_TEMP_DIR}"
 
 __info "Preparing the shared project Go caches..."
-timeout 300s docker run --rm --no-healthcheck \
+timeout -k 30 "${E2E_DOCKER_TIMEOUT}" docker run --rm --no-healthcheck \
+  --memory="${E2E_DOCKER_MEM}" --cpus="${E2E_DOCKER_CPUS}" --cpu-shares="${E2E_DOCKER_CPU_SHARES}" \
   --name "${E2E_PROJECT_NAME}-e2e-deps-${E2E_RUN_SUFFIX}" \
   -v "${E2E_PROJECT_DIR}:/app" \
   -v "${E2E_PROJECT_TMP_DIR}/go/mod:/go/pkg/mod" \
@@ -204,7 +193,7 @@ timeout 300s docker run --rm --no-healthcheck \
 
 # ── Build local image ───────────────────────────────────────────────────────
 __info "Building local image ${E2E_IMAGE_NAME}..."
-docker build --build-arg BUILD_TAGS=e2e -f "${E2E_PROJECT_DIR}/docker/Dockerfile" -t "${E2E_IMAGE_NAME}" "${E2E_PROJECT_DIR}"
+timeout -k 30 "${E2E_DOCKER_TIMEOUT}" docker build --build-arg BUILD_TAGS=e2e -f "${E2E_PROJECT_DIR}/docker/Dockerfile" -t "${E2E_IMAGE_NAME}" "${E2E_PROJECT_DIR}"
 
 # ── Bring up the stack from the mandated test compose file ────────────────
 cp -- "${E2E_PROJECT_DIR}/docker/docker-compose.test.yml" "${E2E_TEMP_DIR}/docker-compose.yml"
@@ -219,7 +208,7 @@ sed -i.bak \
 
 (
   cd -- "${E2E_TEMP_DIR}"
-  docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-cache
+  timeout -k 5 180 docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-cache
 )
 
 # Start the Go integration runner first so its local HTTP and SMTP doubles are
@@ -232,7 +221,8 @@ E2E_BROWSER_URL="http://cairnbin:9222"
   if [[ -n "${E2E_TEST_REGEX}" ]]; then
     E2E_GO_TEST_ARGS=(-run "${E2E_TEST_REGEX}")
   fi
-  bash "${HOME}/.codex/hooks/test-lint-run.sh" test -- docker run --rm --no-healthcheck \
+  timeout -k 30 "${E2E_DOCKER_TIMEOUT}" bash "${HOME}/.codex/hooks/test-lint-run.sh" test -- docker run --rm --no-healthcheck \
+    --memory="${E2E_DOCKER_MEM}" --cpus="${E2E_DOCKER_CPUS}" --cpu-shares="${E2E_DOCKER_CPU_SHARES}" \
     --name "${E2E_RUNNER_CONTAINER_NAME}" --network "${TEST_RUN_NAME}" \
     --label=cairnbin.e2e.runner=true --label="cairnbin.e2e.run=${TEST_RUN_NAME}" \
     --network-alias=cairnbin-e2e-runner \
@@ -268,13 +258,13 @@ fi
 
 (
   cd -- "${E2E_TEMP_DIR}"
-  docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin
+  timeout -k 5 180 docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin
 )
 (
   cd -- "${E2E_TEMP_DIR}"
-  docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-e2e-browser
+  timeout -k 5 180 docker compose -p "${E2E_COMPOSE_PROJECT}" up -d cairnbin-e2e-browser
 )
-E2E_SERVER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${E2E_CONTAINER_NAME}")"
+E2E_SERVER_IP="$(timeout -k 5 20 docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${E2E_CONTAINER_NAME}")"
 if [[ -z "${E2E_SERVER_IP}" ]]; then
   __fail "could not resolve the server address"
   exit 1
@@ -285,7 +275,7 @@ printf '%s\n' "${E2E_SERVER_IP}" >"${E2E_TEMP_DIR}/ready/server-ip"
 __info "Waiting for ${E2E_BASE_URL}/server/healthz..."
 E2E_READY=false
 for _ in $(seq 1 30); do
-  if timeout 4s docker exec "${E2E_CONTAINER_NAME}" curl -q -LSs --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${E2E_PORT}/server/healthz" 2>/dev/null | grep -q '^200$'; then
+  if timeout -k 2 4 docker exec "${E2E_CONTAINER_NAME}" curl -q -LSs --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${E2E_PORT}/server/healthz" 2>/dev/null | grep '^200$' >/dev/null; then
     E2E_READY=true
     break
   fi
@@ -293,14 +283,14 @@ for _ in $(seq 1 30); do
 done
 if [[ "${E2E_READY}" != true ]]; then
   __fail "server did not become healthy"
-  docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
-  docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
+  timeout -k 5 20 docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
+  timeout -k 5 20 docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
   exit 1
 fi
 
 E2E_BROWSER_READY=false
 for _ in $(seq 1 30); do
-  if timeout 4s docker exec "${E2E_CONTAINER_NAME}" curl -q -LSs --max-time 2 -o /dev/null "http://127.0.0.1:9222/json/version" 2>/dev/null; then
+  if timeout -k 2 4 docker exec "${E2E_CONTAINER_NAME}" curl -q -LSs --max-time 2 -o /dev/null "http://127.0.0.1:9222/json/version" 2>/dev/null; then
     E2E_BROWSER_READY=true
     break
   fi
@@ -308,7 +298,7 @@ for _ in $(seq 1 30); do
 done
 if [[ "${E2E_BROWSER_READY}" != true ]]; then
   __fail "headless browser did not become ready"
-  docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
+  timeout -k 5 20 docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
   exit 1
 fi
 
@@ -318,8 +308,8 @@ if wait "${E2E_TEST_PID}"; then
   __pass "E2E tiers 1–3"
 else
   __fail "E2E tiers 1–3"
-  docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
-  docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
+  timeout -k 5 20 docker logs "${E2E_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/server.log" 2>&1 || true
+  timeout -k 5 20 docker logs "${E2E_BROWSER_CONTAINER_NAME}" >"${E2E_ARTIFACT_DIR}/browser.log" 2>&1 || true
 fi
 E2E_TEST_PID=""
 cat "${E2E_TEMP_DIR}/e2e.log"

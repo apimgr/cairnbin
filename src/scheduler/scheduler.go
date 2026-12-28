@@ -569,14 +569,47 @@ func (s *Scheduler) tick() {
 		return
 	}
 	var due []*taskEntry
+	var skipped []struct {
+		entry       *taskEntry
+		scheduledAt time.Time
+	}
 	for _, e := range s.tasks {
-		if e.enabled && !e.running && !e.nextRun.IsZero() && now.After(e.nextRun) {
+		if !e.enabled || e.nextRun.IsZero() || !now.After(e.nextRun) {
+			continue
+		}
+		if e.running {
+			for !e.nextRun.IsZero() && now.After(e.nextRun) {
+				scheduledAt := e.nextRun
+				skipped = append(skipped, struct {
+					entry       *taskEntry
+					scheduledAt time.Time
+				}{entry: e, scheduledAt: scheduledAt})
+				e.nextRun = s.nextRun(e.schedule, scheduledAt, e.location)
+			}
+			continue
+		}
+		if e.enabled {
 			due = append(due, e)
 			e.running = true
 			s.wg.Add(1)
 		}
 	}
 	s.mu.Unlock()
+
+	for _, occurrence := range skipped {
+		scheduledAt := occurrence.scheduledAt
+		s.writeLog("debug", "scheduler task occurrence skipped because prior run is still active", "task_id", occurrence.entry.id, "scheduled_at", scheduledAt.Format(time.RFC3339))
+		if s.db != nil {
+			if err := s.db.RecordTaskHistory(&database.TaskHistory{
+				TaskID:     occurrence.entry.id,
+				StartedAt:  scheduledAt,
+				FinishedAt: scheduledAt,
+				Status:     "skipped",
+			}); err != nil {
+				log.Printf("scheduler: persist skipped occurrence for %s: %v", occurrence.entry.id, err)
+			}
+		}
+	}
 
 	for _, e := range due {
 		go func(entry *taskEntry) {
@@ -641,6 +674,9 @@ func (s *Scheduler) execute(e *taskEntry) error {
 
 	metric.SchedulerTasksRunning.WithLabelValues(e.id).Inc()
 	taskErr := runIsolated(taskCtx, e.id, e.fn)
+	if errors.Is(taskCtx.Err(), context.DeadlineExceeded) {
+		taskErr = fmt.Errorf("task exceeded its %s deadline: %w", timeout, context.DeadlineExceeded)
+	}
 	cancel()
 	metric.SchedulerTasksRunning.WithLabelValues(e.id).Dec()
 

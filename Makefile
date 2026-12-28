@@ -74,9 +74,9 @@ docker:
 	@mkdir -p $(GO_CACHE) $(GO_BUILD)
 	@$(GO_DOCKER) bash scripts/check-api-snapshots.sh
 	@echo "Building Docker image $(VERSION)..."
-	@docker buildx version >/dev/null 2>&1 || (echo "docker buildx required" && exit 1)
-	@docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
-	@docker buildx build -f docker/Dockerfile --load --annotation "org.opencontainers.image.licenses=GPL-3.0-or-later" --build-arg VERSION="$(VERSION)" --build-arg BUILD_DATE="$(BUILD_DATE)" --build-arg BUILD_EPOCH="$(BUILD_EPOCH)" --build-arg COMMIT_ID="$(COMMIT_ID)" --build-arg OFFICIAL_SITE="$(OFFICIAL_SITE)" -t $(REGISTRY):$(VERSION) -t $(REGISTRY):latest .
+	@timeout -k 5 30 docker buildx version >/dev/null 2>&1 || (echo "docker buildx required" && exit 1)
+	@timeout -k 5 60 docker buildx create --name multiarch-builder --use 2>/dev/null || timeout -k 5 60 docker buildx use multiarch-builder
+	@timeout -k 30 $(DOCKER_TIMEOUT) docker buildx build -f docker/Dockerfile --load --annotation "org.opencontainers.image.licenses=GPL-3.0-or-later" --build-arg VERSION="$(VERSION)" --build-arg BUILD_DATE="$(BUILD_DATE)" --build-arg BUILD_EPOCH="$(BUILD_EPOCH)" --build-arg COMMIT_ID="$(COMMIT_ID)" --build-arg OFFICIAL_SITE="$(OFFICIAL_SITE)" -t $(REGISTRY):$(VERSION) -t $(REGISTRY):latest .
 	@bash tests/image_check.sh $(REGISTRY):$(VERSION)
 	@echo "Docker build complete: $(REGISTRY):$(VERSION)"
 

@@ -6521,6 +6521,11 @@ func PeekServerAddress(path string) string {
 	return peekServerScalar(path, "address")
 }
 
+// PeekServerSSLEnabled reads only server.ssl.enabled for read-only status probes.
+func PeekServerSSLEnabled(path string) bool {
+	return ParseBoolOrDefault("server.ssl.enabled", peekServerNestedScalar(path, "ssl", "enabled"), false)
+}
+
 // PeekServerDaemonize reads only the manual-start daemonize setting. It is an
 // early startup exception needed to preserve daemon re-exec before privilege
 // drop; AI.md's early-peek list currently names only port and address.

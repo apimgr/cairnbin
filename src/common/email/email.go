@@ -828,7 +828,12 @@ func (m *Mailer) sendSMTP(from, to string, msg []byte) error {
 			return fmt.Errorf("smtp auth: %w", err)
 		}
 	}
-	return sendViaClient(client, from, to, msg)
+	if err := sendViaClient(client, from, to, msg); err != nil {
+		log.Printf("email: delivery failed")
+		return err
+	}
+	log.Printf("email: delivery succeeded")
+	return nil
 }
 
 // sendViaClient sends through an already-connected smtp.Client.
