@@ -76,6 +76,9 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 		t.Fatalf("homepage status = %d, want %d", w.Code, http.StatusOK)
 	}
 	body := w.Body.String()
+	if got := strings.Count(body, `<meta name="description"`); got != 1 {
+		t.Errorf("homepage has %d meta description tags, want exactly one", got)
+	}
 	mainStart := strings.Index(body, `<main id="main-content" class="site-main page-home">`)
 	if mainStart < 0 {
 		t.Fatal("homepage main element is missing the page-home hook")
@@ -122,6 +125,11 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 	if !strings.Contains(string(common), `.text-center { text-align: center; --cluster-justify: center; }`) ||
 		!strings.Contains(string(css), `justify-content: var(--cluster-justify, flex-start);`) {
 		t.Fatal("homepage actions are not centered through shared .text-center and .cluster rules")
+	}
+	if !strings.Contains(string(css), `justify-items: center;`) ||
+		!strings.Contains(string(css), `align-items: center;`) ||
+		!strings.Contains(string(css), `.page-header--hero .page-lead { margin-inline: auto; text-align: center; }`) {
+		t.Fatal("homepage hero title, lead block, and actions must stay centered at every viewport width")
 	}
 	if strings.Contains(string(css), ":where(.page-header.text-center) > .cluster") {
 		t.Fatal("homepage action centering must not use a page-specific selector")

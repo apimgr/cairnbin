@@ -2,6 +2,7 @@ package paths
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -19,4 +20,19 @@ func TestToleratePrivateMode(t *testing.T) {
 			t.Fatalf("accessible mode error = %v, want path and mode", err)
 		}
 	})
+}
+
+func TestPrivatePathWalkErrorIgnoresDisappearedEntry(t *testing.T) {
+	path := "/data/cairnbin/tor/unverified-microdesc-consensus"
+	if err := privatePathWalkError(path, &os.PathError{Op: "lstat", Path: path, Err: os.ErrNotExist}); err != nil {
+		t.Fatalf("disappeared private-path entry returned an error: %v", err)
+	}
+}
+
+func TestPrivatePathWalkErrorReportsOtherFailures(t *testing.T) {
+	path := "/data/cairnbin/tor/secret"
+	err := privatePathWalkError(path, &os.PathError{Op: "lstat", Path: path, Err: os.ErrPermission})
+	if err == nil {
+		t.Fatal("permission failure was ignored")
+	}
 }

@@ -51,11 +51,11 @@ func EnforcePrivatePath(path string, createDirectory bool) error {
 	}
 	return filepath.WalkDir(target, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return privatePathError(current, 0, walkErr)
+			return privatePathWalkError(current, walkErr)
 		}
 		item, err := os.Lstat(current)
 		if err != nil {
-			return privatePathError(current, 0, err)
+			return privatePathWalkError(current, err)
 		}
 		if item.Mode()&os.ModeSymlink != 0 {
 			return nil
@@ -74,6 +74,13 @@ func EnforcePrivatePath(path string, createDirectory bool) error {
 		}
 		return nil
 	})
+}
+
+func privatePathWalkError(path string, cause error) error {
+	if os.IsNotExist(cause) {
+		return nil
+	}
+	return privatePathError(path, 0, cause)
 }
 
 func toleratePrivateMode(path string, mode os.FileMode, cause error) error {

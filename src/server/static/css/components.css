@@ -1493,7 +1493,13 @@ textarea:user-invalid {
   margin-block: var(--space-6) var(--space-4);
 }
 
-.page-header--hero { padding-block: var(--space-12) var(--space-8); }
+.page-header--hero {
+  padding-block: var(--space-12) var(--space-8);
+  justify-items: center;
+  align-items: center;
+  text-align: center;
+}
+.page-header--hero .page-lead { margin-inline: auto; text-align: center; }
 .page-header--hero .page-title { font-size: clamp(var(--font-size-2xl), 6vw, var(--font-size-4xl)); }
 
 .page-title { font-size: var(--font-size-3xl); }
