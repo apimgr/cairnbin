@@ -8821,27 +8821,14 @@ func (s *Server) registerSecurityDataHealthChecks(cfg *config.Config) {
 			return "error", time.Time{}
 		}
 		info, err := os.Stat(path)
-		if err != nil || info.IsDir() || info.Size() == 0 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return "error", time.Time{}
 		}
-		content, err := os.ReadFile(path)
-		if err != nil {
+		loadedAt, validMarker := readDatasetMarker(markerPath, time.Time{})
+		if !validMarker {
 			return "error", time.Time{}
 		}
-		var records []json.RawMessage
-		if json.Unmarshal(content, &records) != nil || len(records) == 0 {
-			return "error", time.Time{}
-		}
-		for _, record := range records {
-			var cve struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(record, &cve) != nil || strings.TrimSpace(cve.ID) == "" {
-				return "error", time.Time{}
-			}
-		}
-		loadedAt, validMarker := readDatasetMarker(markerPath, info.ModTime())
-		if !validMarker || sourcehealth.UpdateFailed("nvd") {
+		if info.ModTime().After(loadedAt.Add(time.Second)) || sourcehealth.UpdateFailed("nvd") {
 			return "degraded", loadedAt
 		}
 		return "ok", loadedAt

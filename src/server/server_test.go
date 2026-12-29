@@ -3521,16 +3521,17 @@ func TestHealthDatasetChecksAreCachedOrderedAndAffectStatus(t *testing.T) {
 	}
 }
 
-func TestNVDHealthCheckValidatesStoredCVEArray(t *testing.T) {
+func TestNVDHealthCheckUsesValidatedMarkerWithoutReadingStoredCVEArray(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		content string
-		want    string
+		name       string
+		content    string
+		marker     bool
+		largeFile  bool
+		wantStatus string
 	}{
-		{name: "valid cve array", content: `[{"id":"CVE-2026-1234"}]`, want: "ok"},
-		{name: "empty array", content: `[]`, want: "error"},
-		{name: "api response envelope is not the stored format", content: `{"vulnerabilities":[{"cve":{"id":"CVE-2026-1234"}}]}`, want: "error"},
-		{name: "missing id", content: `[{"description":"no id"}]`, want: "error"},
+		{name: "validated copy", content: `[{"id":"CVE-2026-1234"}]`, marker: true, wantStatus: "ok"},
+		{name: "missing validation marker", content: `[{"id":"CVE-2026-1234"}]`, wantStatus: "error"},
+		{name: "large validated copy is checked without reading it", marker: true, largeFile: true, wantStatus: "ok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -3540,15 +3541,33 @@ func TestNVDHealthCheckValidatesStoredCVEArray(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+			if tc.largeFile {
+				file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := file.Truncate(64 << 20); err != nil {
+					_ = file.Close()
+					t.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			if tc.marker {
+				marker := filepath.Join(filepath.Dir(path), ".last_updated")
+				if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			s := newMinimalServer(cfg)
 			s.dataDir = dataDir
 			s.registerSecurityDataHealthChecks(cfg)
 			checks := s.datasetChecks.Refresh(time.Now().UTC())
-			if len(checks) != 1 || checks[0].Key != "cve_nvd" || checks[0].Status != tc.want {
-				t.Fatalf("NVD health checks = %+v, want cve_nvd %q", checks, tc.want)
+			if len(checks) != 1 || checks[0].Key != "cve_nvd" || checks[0].Status != tc.wantStatus {
+				t.Fatalf("NVD health checks = %+v, want cve_nvd %q", checks, tc.wantStatus)
 			}
 		})
 	}
