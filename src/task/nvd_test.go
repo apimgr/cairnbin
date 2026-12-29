@@ -117,7 +117,7 @@ func TestNVDFailedBootstrapResumesFromVerifiedFeeds(t *testing.T) {
 	}
 }
 
-func TestNVDNeedsBootstrapDetectsMissingOrInvalidData(t *testing.T) {
+func TestNVDNeedsBootstrapUsesValidatedMarkerWithoutScanningIndex(t *testing.T) {
 	dir := t.TempDir()
 	if !task.NVDNeedsBootstrap(dir) {
 		t.Fatal("missing CVE data did not request bootstrap")
@@ -136,8 +136,21 @@ func TestNVDNeedsBootstrapDetectsMissingOrInvalidData(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`[{"id":"CVE-2026-1"}]`), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	marker := filepath.Join(cveDir, ".last_updated")
+	if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
 	if task.NVDNeedsBootstrap(dir) {
 		t.Fatal("usable CVE data requested bootstrap")
+	}
+	if err := os.Truncate(path, 64<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if task.NVDNeedsBootstrap(dir) {
+		t.Fatal("large validated CVE data requested bootstrap")
 	}
 }
 

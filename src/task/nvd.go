@@ -61,7 +61,13 @@ func NVDUpdate(dataDir string, cfg NVDConfig, client *http.Client) func(context.
 
 // NVDNeedsBootstrap reports whether the local CVE database has no usable copy.
 func NVDNeedsBootstrap(dataDir string) bool {
-	return validateNVDArrayFile(filepath.Join(dataDir, "security", "cve", "nvd.json")) != nil
+	dir := filepath.Join(dataDir, "security", "cve")
+	info, err := os.Stat(filepath.Join(dir, "nvd.json"))
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return true
+	}
+	updatedAt, err := readNVDUpdateTime(filepath.Join(dir, ".last_updated"))
+	return err != nil || updatedAt.IsZero() || info.ModTime().After(updatedAt.Add(time.Second))
 }
 
 func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.Client) error {
