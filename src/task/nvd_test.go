@@ -27,7 +27,7 @@ func TestNVDLoadsAndCachesOfficialFeeds(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests[r.URL.Path]++
 		if strings.HasSuffix(r.URL.Path, ".meta") {
-			_, _ = fmt.Fprintf(w, "lastModifiedDate: 2026-12-29T00:00:00Z\nsha256: %s\n", expectedHash)
+			_, _ = fmt.Fprintf(w, "lastModifiedDate:2026-12-29T00:00:00Z\nsha256:%s\n", expectedHash)
 			return
 		}
 		_, _ = w.Write(compressed)
@@ -89,7 +89,7 @@ func TestNVDNeedsBootstrapDetectsMissingOrInvalidData(t *testing.T) {
 func TestNVDGoneSourcePreservesDataAndMarker(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".meta") {
-			_, _ = w.Write([]byte("sha256: " + strings.Repeat("0", 64) + "\n"))
+			_, _ = w.Write([]byte("sha256:" + strings.Repeat("0", 64) + "\n"))
 			return
 		}
 		http.NotFound(w, r)

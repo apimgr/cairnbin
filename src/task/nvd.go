@@ -223,9 +223,9 @@ func fetchNVDMeta(ctx context.Context, client *http.Client, source, name string)
 	err := retryNVDRequest(ctx, client, metaURL, func(body []byte) error {
 		meta.SHA256 = ""
 		for _, line := range strings.Split(string(body), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 2 && strings.EqualFold(strings.TrimSuffix(fields[0], ":"), "sha256") {
-				meta.SHA256 = strings.ToLower(fields[1])
+			key, value, found := strings.Cut(strings.TrimSpace(line), ":")
+			if found && strings.EqualFold(strings.TrimSpace(key), "sha256") {
+				meta.SHA256 = strings.ToLower(strings.TrimSpace(value))
 			}
 		}
 		if len(meta.SHA256) != sha256.Size*2 {
