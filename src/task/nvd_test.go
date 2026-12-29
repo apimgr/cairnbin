@@ -19,22 +19,29 @@ import (
 )
 
 func TestNVDLoadsAndCachesOfficialFeeds(t *testing.T) {
-	plain := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-1","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T04:00:00.000Z"}}]}`)
+	plain := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-1","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T04:00:00.000Z","descriptions":[{"lang":"en","value":"year record"}]}}]}`)
+	modified := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-1","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-02T04:00:00.000Z","descriptions":[{"lang":"en","value":"modified record"}]}}]}`)
 	compressed := gzipNVD(plain)
+	modifiedCompressed := gzipNVD(modified)
 	hash := sha256.Sum256(plain)
-	expectedHash := hex.EncodeToString(hash[:])
+	modifiedHash := sha256.Sum256(modified)
 	requests := make(map[string]int)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests[r.URL.Path]++
+		isModified := strings.Contains(r.URL.Path, "-modified.")
+		body, digest := compressed, hash
+		if isModified {
+			body, digest = modifiedCompressed, modifiedHash
+		}
 		if strings.HasSuffix(r.URL.Path, ".meta") {
-			_, _ = fmt.Fprintf(w, "lastModifiedDate:2026-12-29T00:00:00Z\nsha256:%s\n", expectedHash)
+			_, _ = fmt.Fprintf(w, "lastModifiedDate:2026-12-29T00:00:00Z\nsha256:%s\n", hex.EncodeToString(digest[:]))
 			return
 		}
 		if !strings.Contains(r.Header.Get("Accept"), "application/x-gzip") {
 			http.Error(w, "unsupported media type", http.StatusNotAcceptable)
 			return
 		}
-		_, _ = w.Write(compressed)
+		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 
@@ -47,7 +54,7 @@ func TestNVDLoadsAndCachesOfficialFeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "CVE-2026-1") {
+	if strings.Count(string(data), "CVE-2026-1") != 1 || !strings.Contains(string(data), "modified record") || strings.Contains(string(data), "year record") {
 		t.Fatalf("merged database missing CVE: %s", data)
 	}
 	for year := 2002; year <= time.Now().UTC().Year(); year++ {
@@ -63,6 +70,50 @@ func TestNVDLoadsAndCachesOfficialFeeds(t *testing.T) {
 		if strings.HasSuffix(name, ".json.gz") && count != 1 {
 			t.Errorf("feed %s requests = %d, want one download", name, count)
 		}
+	}
+}
+
+func TestNVDFailedBootstrapResumesFromVerifiedFeeds(t *testing.T) {
+	plain := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-2","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T04:00:00.000Z"}}]}`)
+	compressed := gzipNVD(plain)
+	hash := sha256.Sum256(plain)
+	fail2003 := true
+	requests := make(map[string]int)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests[r.URL.Path]++
+		if strings.HasSuffix(r.URL.Path, ".meta") {
+			_, _ = fmt.Fprintf(w, "sha256:%s\n", hex.EncodeToString(hash[:]))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "nvdcve-2.0-2003.json.gz") && fail2003 {
+			http.NotFound(w, r)
+			return
+		}
+		if !strings.Contains(r.Header.Get("Accept"), "application/x-gzip") {
+			http.Error(w, "unsupported media type", http.StatusNotAcceptable)
+			return
+		}
+		_, _ = w.Write(compressed)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	update := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, srv.Client())
+	if err := update(context.Background()); err == nil {
+		t.Fatal("initial bootstrap unexpectedly succeeded with a missing year feed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "security", "cve", "feeds", "nvdcve-2.0-2002.json.gz")); err != nil {
+		t.Fatalf("verified 2002 feed was not kept after failure: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "security", "cve", "nvd.json")); !os.IsNotExist(err) {
+		t.Fatalf("incomplete bootstrap created nvd.json: err=%v", err)
+	}
+	fail2003 = false
+	if err := update(context.Background()); err != nil {
+		t.Fatalf("resumed bootstrap: %v", err)
+	}
+	if got := requests["/nvdcve-2.0-2002.json.gz"]; got != 1 {
+		t.Fatalf("verified 2002 feed downloads = %d, want 1 across both runs", got)
 	}
 }
 
