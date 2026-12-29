@@ -923,6 +923,38 @@ func TestScheduler_LoadStateRecoversInterruptedTask(t *testing.T) {
 	}
 }
 
+func TestScheduler_LoadStateRecoversRunningTaskOwnedByThisNode(t *testing.T) {
+	db := newMockDB()
+	const owner = "node:cairnbin:7"
+	if err := db.UpsertSchedulerTask(&database.TaskState{
+		TaskID: "same-node", TaskName: "Same node", Schedule: "@every 1h",
+		LastStatus: "running", LastError: "previous error", RunCount: 2,
+		FailCount: 1, Enabled: true, LockedBy: owner, LockedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := scheduler.New(db)
+	s.SetLockOwner(owner)
+	if err := s.Register("same-node", "Same node", "@every 1h", true, nopTask()); err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
+	defer s.Stop()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		state, ok := s.GetTask("same-node")
+		if ok && state.LastStatus == "success" {
+			if state.RunCount != 3 || state.FailCount != 1 {
+				t.Fatalf("recovered task counts = %d runs, %d failures; want 3 runs, 1 failure", state.RunCount, state.FailCount)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	state, _ := s.GetTask("same-node")
+	t.Fatalf("same-node task state = %+v, want successful recovery", state)
+}
+
 // ── Scheduler — multiple executions increment counters ────────────────────────
 
 func TestScheduler_RunCount_Accumulates(t *testing.T) {

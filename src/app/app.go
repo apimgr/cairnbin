@@ -2346,7 +2346,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 		if task.NVDNeedsBootstrap(dataDir) {
 			go func() {
-				if err := sched.RunNow("cve_update"); err != nil {
+				if err := sched.RunNow("cve_update"); err != nil && !errors.Is(err, scheduler.ErrTaskAlreadyRunning) {
 					log.Printf("cve_update: startup bootstrap failed: %v", err)
 				}
 			}()

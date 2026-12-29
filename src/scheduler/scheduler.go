@@ -820,7 +820,9 @@ func (s *Scheduler) loadState() {
 			e.lastError = st.LastError
 			e.runCount = st.RunCount
 			e.failCount = st.FailCount
-			liveLease = st.LastStatus == "running" && st.LockedBy != "" && !st.LockedAt.IsZero() && now.Sub(st.LockedAt) < schedulerTaskLockLease(e.timeout)
+			// A restart can reuse the node hostname and PID, so recover its own lock immediately.
+			sameNodeOwner := st.LockedBy != "" && st.LockedBy == s.lockOwner
+			liveLease = st.LastStatus == "running" && st.LockedBy != "" && !st.LockedAt.IsZero() && now.Sub(st.LockedAt) < schedulerTaskLockLease(e.timeout) && !sameNodeOwner
 			interrupted = st.LastStatus == "running" && !liveLease
 			staleOwner = st.LockedBy
 			if interrupted {
