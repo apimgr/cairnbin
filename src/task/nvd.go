@@ -327,7 +327,7 @@ func requestNVDOnce(ctx context.Context, client *http.Client, target string) ([]
 		cancel()
 		return nil, 0, 0, err
 	}
-	req.Header.Set("Accept", "application/json, application/gzip, text/plain")
+	req.Header.Set("Accept", "application/json, application/gzip, application/x-gzip, text/plain")
 	copyClient := *client
 	copyClient.Timeout = 0
 	var response *http.Response

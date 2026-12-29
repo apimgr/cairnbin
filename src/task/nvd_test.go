@@ -30,6 +30,10 @@ func TestNVDLoadsAndCachesOfficialFeeds(t *testing.T) {
 			_, _ = fmt.Fprintf(w, "lastModifiedDate:2026-12-29T00:00:00Z\nsha256:%s\n", expectedHash)
 			return
 		}
+		if !strings.Contains(r.Header.Get("Accept"), "application/x-gzip") {
+			http.Error(w, "unsupported media type", http.StatusNotAcceptable)
+			return
+		}
 		_, _ = w.Write(compressed)
 	}))
 	defer srv.Close()
