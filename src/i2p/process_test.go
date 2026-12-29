@@ -107,7 +107,7 @@ func serveFakeSAM(conn net.Conn) {
 			raw := make([]byte, 663)
 			raw[386] = 4
 			priv := i2pBase64.EncodeToString(raw)
-			_, _ = fmt.Fprintf(conn, "DEST REPLY RESULT=OK PUB=fake PRIV=%s\n", priv)
+			_, _ = fmt.Fprintf(conn, "DEST REPLY PUB=fake PRIV=%s\n", priv)
 		case strings.HasPrefix(line, "SESSION CREATE "):
 			_, _ = conn.Write([]byte("SESSION STATUS RESULT=OK\n"))
 		case strings.HasPrefix(line, "STREAM FORWARD "):

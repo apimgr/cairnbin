@@ -1,7 +1,11 @@
 package task
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,38 +24,33 @@ import (
 )
 
 const (
-	defaultNVDSource = "https://services.nvd.nist.gov/rest/json/cves/2.0"
-	nvdPageSize      = 2000
-	nvdWindowLimit   = 120 * 24 * time.Hour
-	nvdResponseLimit = 256 << 20
+	defaultNVDSource = "https://nvd.nist.gov/feeds/json/cve/2.0"
+	nvdResponseLimit = 1 << 30
 	nvdPageTimeout   = 5 * time.Minute
 )
 
-var errNVDSourceGone = errors.New("NVD source is permanently unavailable")
+var errNVDSourceGone = errors.New("NVD feed source is permanently unavailable")
 
-// NVDConfig describes the NVD source and API key used by the cve_update task.
-type NVDConfig struct {
-	Source string
-	APIKey string
+// NVDConfig describes the NVD JSON 2.0 feed root.
+type NVDConfig struct{ Source string }
+
+type nvdMeta struct {
+	SHA256 string `json:"sha256"`
 }
 
-type nvdPage struct {
-	TotalResults    int `json:"totalResults"`
-	ResultsPerPage  int `json:"resultsPerPage"`
-	StartIndex      int `json:"startIndex"`
+type nvdFeed struct {
 	Vulnerabilities []struct {
 		CVE json.RawMessage `json:"cve"`
 	} `json:"vulnerabilities"`
 }
 
-type nvdStoredCVE struct {
-	ID string `json:"id"`
+type nvdCVE struct {
+	ID           string `json:"id"`
+	Published    string `json:"published"`
+	LastModified string `json:"lastModified"`
 }
 
-// NVDUpdate downloads the NVD API's paged CVE feed and atomically stores its
-// CVE objects as a JSON array. Later runs request changes since .last_updated
-// and replace records by CVE id while preserving the previous good copy on any
-// failed page, validation error, or write failure.
+// NVDUpdate refreshes NVD's official JSON 2.0 data feeds.
 func NVDUpdate(dataDir string, cfg NVDConfig, client *http.Client) func(context.Context) error {
 	return func(ctx context.Context) error {
 		err := updateNVD(ctx, dataDir, cfg, client)
@@ -63,198 +63,380 @@ func NVDUpdate(dataDir string, cfg NVDConfig, client *http.Client) func(context.
 	}
 }
 
+// NVDNeedsBootstrap reports whether the local CVE database has no usable copy.
+func NVDNeedsBootstrap(dataDir string) bool {
+	records, err := readNVDRecords(filepath.Join(dataDir, "security", "cve", "nvd.json"))
+	return err != nil || len(records) == 0
+}
+
 func updateNVD(ctx context.Context, dataDir string, cfg NVDConfig, client *http.Client) error {
 	dir := filepath.Join(dataDir, "security", "cve")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("cve_update: create NVD directory: %w", err)
+	feedsDir := filepath.Join(dir, "feeds")
+	if err := os.MkdirAll(feedsDir, 0o700); err != nil {
+		return fmt.Errorf("cve_update: create NVD feed directory: %w", err)
 	}
-	if err := cleanupOwnedStaging(dir, ".cairnbin-nvd-", ".nvd-update-"); err != nil {
-		return fmt.Errorf("cve_update: cleanup staging files: %w", err)
-	}
-	source := strings.TrimSpace(cfg.Source)
+	source := strings.TrimRight(strings.TrimSpace(cfg.Source), "/")
 	if source == "" {
 		source = defaultNVDSource
 	}
-	parsed, err := url.Parse(source)
-	if err != nil || !validNVDSource(parsed) {
-		return fmt.Errorf("cve_update: invalid NVD API source")
-	}
-	if sourcehealth.Gone("nvd") {
-		return nil
+	root, err := url.Parse(source)
+	if err != nil || !validNVDSource(root) {
+		return fmt.Errorf("cve_update: invalid NVD feed source")
 	}
 	if client == nil {
 		client = &http.Client{}
 	}
-	path := filepath.Join(dir, "nvd.json")
-	lastUpdatedPath := filepath.Join(dir, ".last_updated")
-	lastUpdated, _ := readNVDUpdateTime(lastUpdatedPath)
-	records, recordsErr := readNVDRecords(path)
-	if recordsErr != nil {
-		lastUpdated = time.Time{}
+	finalPath := filepath.Join(dir, "nvd.json")
+	stampPath := filepath.Join(dir, ".last_updated")
+	lastUpdated, _ := readNVDUpdateTime(stampPath)
+	records, readErr := readNVDRecords(finalPath)
+	firstLoad := readErr != nil || len(records) == 0
+	if firstLoad {
 		records = make(map[string]json.RawMessage)
 	}
-	fullUpdate := lastUpdated.IsZero() || len(records) == 0
-	now := time.Now().UTC().Truncate(time.Second)
-	updated := make(map[string]json.RawMessage)
-	if fullUpdate {
-		if err := fetchNVDRange(ctx, client, source, cfg.APIKey, time.Time{}, time.Time{}, updated); err != nil {
-			if errors.Is(err, errNVDSourceGone) {
-				return nil
-			}
-			return err
-		}
-	} else if now.After(lastUpdated) {
-		for start := lastUpdated; start.Before(now); {
-			end := start.Add(nvdWindowLimit)
-			if end.After(now) {
-				end = now
-			}
-			if err := fetchNVDRange(ctx, client, source, cfg.APIKey, start, end, updated); err != nil {
-				if errors.Is(err, errNVDSourceGone) {
-					return nil
-				}
-				return err
-			}
-			start = end
+	yearRefresh := firstLoad || time.Since(lastUpdated) > 7*24*time.Hour
+	years := []string{}
+	if yearRefresh {
+		for year := 2002; year <= time.Now().UTC().Year(); year++ {
+			years = append(years, strconv.Itoa(year))
 		}
 	}
-	if fullUpdate {
-		if len(updated) == 0 {
-			return fmt.Errorf("cve_update: NVD returned no valid CVE records")
+	changed := false
+	malformed, firstMalformed := 0, ""
+	for _, name := range years {
+		meta, fetchErr := fetchNVDMeta(ctx, client, source, name)
+		if fetchErr != nil {
+			return fetchErr
 		}
-		records = updated
-	} else {
-		for id, record := range updated {
-			records[id] = record
+		cachedPath := filepath.Join(feedsDir, "nvdcve-2.0-"+name+".json.gz")
+		cachedHash, cacheErr := cachedNVDHash(cachedPath)
+		var plain []byte
+		if cacheErr != nil || !strings.EqualFold(cachedHash, meta.SHA256) {
+			plain, fetchErr = fetchNVDFeed(ctx, client, source, name, meta.SHA256, cachedPath)
+			if fetchErr != nil {
+				return fetchErr
+			}
+		} else {
+			plain, fetchErr = readCachedNVDFeed(cachedPath)
+			if fetchErr != nil {
+				return fmt.Errorf("cve_update: read cached NVD %s feed: %w", name, fetchErr)
+			}
+		}
+		feedRecords, invalid, firstID, parseErr := decodeNVDFeed(plain)
+		if parseErr != nil {
+			return fmt.Errorf("cve_update: parse NVD %s feed: %w", name, parseErr)
+		}
+		if invalid > 0 {
+			malformed += invalid
+			if firstMalformed == "" {
+				firstMalformed = firstID
+			}
+		}
+		if len(plain) > 0 && len(feedRecords) == 0 {
+			return fmt.Errorf("cve_update: non-empty NVD %s feed has no valid records", name)
+		}
+		for id, raw := range feedRecords {
+			records[id] = raw
+		}
+		changed = changed || cacheErr != nil || !strings.EqualFold(cachedHash, meta.SHA256)
+	}
+	modifiedMeta, err := fetchNVDMeta(ctx, client, source, "modified")
+	if err != nil {
+		return err
+	}
+	modifiedPath := filepath.Join(feedsDir, "nvdcve-2.0-modified.json.gz")
+	modifiedHash, _ := os.ReadFile(filepath.Join(feedsDir, ".modified_sha256"))
+	modifiedCacheHash, modifiedCacheErr := cachedNVDHash(modifiedPath)
+	shouldApplyModified := firstLoad || yearRefresh || modifiedCacheErr != nil || !strings.EqualFold(strings.TrimSpace(string(modifiedHash)), modifiedMeta.SHA256) || !strings.EqualFold(modifiedCacheHash, modifiedMeta.SHA256)
+	if shouldApplyModified {
+		var plain []byte
+		cachedHash, cacheErr := cachedNVDHash(modifiedPath)
+		if cacheErr != nil || !strings.EqualFold(cachedHash, modifiedMeta.SHA256) {
+			plain, err = fetchNVDFeed(ctx, client, source, "modified", modifiedMeta.SHA256, modifiedPath)
+		} else {
+			plain, err = readCachedNVDFeed(modifiedPath)
+		}
+		fetchErr := err
+		if fetchErr != nil {
+			return fetchErr
+		}
+		feedRecords, invalid, firstID, parseErr := decodeNVDFeed(plain)
+		if parseErr != nil {
+			return fmt.Errorf("cve_update: parse NVD modified feed: %w", parseErr)
+		}
+		if invalid > 0 {
+			malformed += invalid
+			if firstMalformed == "" {
+				firstMalformed = firstID
+			}
+		}
+		if len(plain) > 0 && len(feedRecords) == 0 {
+			return fmt.Errorf("cve_update: non-empty NVD modified feed has no valid records")
+		}
+		for id, raw := range feedRecords {
+			records[id] = raw
+		}
+		changed = true
+	}
+	if malformed > 0 {
+		log.Printf("WARN cve_update: skipped %d malformed NVD records; first CVE id %s", malformed, firstMalformed)
+	}
+	if firstLoad {
+		for year := 2002; year <= time.Now().UTC().Year(); year++ {
+			path := filepath.Join(feedsDir, "nvdcve-2.0-"+strconv.Itoa(year)+".json.gz")
+			if _, err := os.Stat(path); err != nil {
+				return fmt.Errorf("cve_update: NVD year feed %d is not cached", year)
+			}
+		}
+		if _, err := os.Stat(modifiedPath); err != nil {
+			return fmt.Errorf("cve_update: NVD modified feed is not cached")
 		}
 	}
 	if len(records) == 0 {
 		return fmt.Errorf("cve_update: no usable NVD records")
 	}
-	encoded, err := marshalNVDRecords(records)
-	if err != nil {
-		return fmt.Errorf("cve_update: encode NVD records: %w", err)
+	if changed || firstLoad {
+		encoded, err := json.MarshalIndent(sortedNVDRecords(records), "", "  ")
+		if err != nil {
+			return fmt.Errorf("cve_update: encode NVD records: %w", err)
+		}
+		if err := validateNVDArray(encoded); err != nil {
+			return fmt.Errorf("cve_update: validate merged NVD data: %w", err)
+		}
+		if err := atomicWriteNVD(finalPath, append(encoded, '\n')); err != nil {
+			return fmt.Errorf("cve_update: store NVD records: %w", err)
+		}
 	}
-	if err := atomicWriteNVD(path, encoded); err != nil {
-		return fmt.Errorf("cve_update: store NVD records: %w", err)
+	if err := atomicWriteNVD(filepath.Join(feedsDir, ".modified_sha256"), []byte(modifiedMeta.SHA256+"\n")); err != nil {
+		return fmt.Errorf("cve_update: store modified feed hash: %w", err)
 	}
-	if err := atomicWriteNVD(lastUpdatedPath, []byte(now.Format(time.RFC3339)+"\n")); err != nil {
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := atomicWriteNVD(stampPath, []byte(now.Format(time.RFC3339)+"\n")); err != nil {
 		return fmt.Errorf("cve_update: store NVD update time: %w", err)
 	}
-	log.Printf("cve_update: NVD database refreshed with %d records", len(records))
 	return nil
 }
 
-func fetchNVDRange(ctx context.Context, client *http.Client, source, apiKey string, from, to time.Time, records map[string]json.RawMessage) error {
-	totalResults := -1
-	for startIndex := 0; ; {
-		if err := ctx.Err(); err != nil {
-			return err
+func fetchNVDMeta(ctx context.Context, client *http.Client, source, name string) (nvdMeta, error) {
+	metaURL := source + "/nvdcve-2.0-" + name + ".meta"
+	var meta nvdMeta
+	err := retryNVDRequest(ctx, client, metaURL, func(body []byte) error {
+		meta.SHA256 = ""
+		for _, line := range strings.Split(string(body), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && strings.EqualFold(strings.TrimSuffix(fields[0], ":"), "sha256") {
+				meta.SHA256 = strings.ToLower(fields[1])
+			}
 		}
-		requestURL, err := url.Parse(source)
+		if len(meta.SHA256) != sha256.Size*2 {
+			return fmt.Errorf("cve_update: NVD %s metadata has no valid sha256", name)
+		}
+		if _, err := hex.DecodeString(meta.SHA256); err != nil {
+			return fmt.Errorf("cve_update: NVD %s metadata has invalid sha256", name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nvdMeta{}, err
+	}
+	return meta, nil
+}
+
+func fetchNVDFeed(ctx context.Context, client *http.Client, source, name, expected, finalPath string) ([]byte, error) {
+	feedURL := source + "/nvdcve-2.0-" + name + ".json.gz"
+	var plain []byte
+	err := retryNVDRequest(ctx, client, feedURL, func(body []byte) error {
+		reader, err := gzip.NewReader(bytes.NewReader(body))
 		if err != nil {
-			return fmt.Errorf("cve_update: parse NVD API URL: %w", err)
+			return fmt.Errorf("cve_update: decompress NVD %s feed: %w", name, err)
 		}
-		query := requestURL.Query()
-		query.Set("resultsPerPage", fmt.Sprint(nvdPageSize))
-		query.Set("startIndex", fmt.Sprint(startIndex))
-		if !from.IsZero() {
-			query.Set("lastModStartDate", nvdTime(from))
-			query.Set("lastModEndDate", nvdTime(to))
-		}
-		requestURL.RawQuery = query.Encode()
-		if err := waitNVDRateLimit(ctx, requestURL.Hostname(), apiKey); err != nil {
-			return err
-		}
-		pageCtx, cancelPage := context.WithTimeout(ctx, nvdPageTimeout)
-		req, err := http.NewRequestWithContext(pageCtx, http.MethodGet, requestURL.String(), nil)
-		if err != nil {
-			cancelPage()
-			return fmt.Errorf("cve_update: create NVD request: %w", err)
-		}
-		req.Header.Set("Accept", "application/json")
-		if strings.TrimSpace(apiKey) != "" {
-			req.Header.Set("apiKey", strings.TrimSpace(apiKey))
-		}
-		pageClient := *client
-		pageClient.Timeout = 0
-		response, err := pageClient.Do(req)
-		if err != nil {
-			cancelPage()
-			return fmt.Errorf("cve_update: request NVD page at startIndex %d: %w", startIndex, err)
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, nvdResponseLimit+1))
-		closeErr := response.Body.Close()
-		cancelPage()
+		decoded, readErr := io.ReadAll(io.LimitReader(reader, nvdResponseLimit+1))
+		closeErr := reader.Close()
 		if readErr != nil {
-			return fmt.Errorf("cve_update: read NVD response: %w", readErr)
+			return fmt.Errorf("cve_update: read NVD %s feed: %w", name, readErr)
 		}
 		if closeErr != nil {
-			return fmt.Errorf("cve_update: close NVD response: %w", closeErr)
+			return fmt.Errorf("cve_update: close NVD %s feed: %w", name, closeErr)
 		}
-		if len(body) > nvdResponseLimit {
-			return fmt.Errorf("cve_update: NVD response exceeded the size limit")
+		if len(decoded) > nvdResponseLimit {
+			return fmt.Errorf("cve_update: NVD %s feed exceeds size limit", name)
 		}
-		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
-			sourcehealth.RecordResponse("nvd", source, response.StatusCode)
-			return errNVDSourceGone
+		hash := sha256.Sum256(decoded)
+		if !strings.EqualFold(hex.EncodeToString(hash[:]), expected) {
+			return fmt.Errorf("cve_update: NVD %s feed checksum mismatch", name)
 		}
-		if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests {
-			return fmt.Errorf("cve_update: NVD returned HTTP %d; the next scheduled run will retry", response.StatusCode)
+		if err := atomicWriteNVD(finalPath, body); err != nil {
+			return fmt.Errorf("cve_update: cache NVD %s feed: %w", name, err)
 		}
-		if response.StatusCode != http.StatusOK {
-			return fmt.Errorf("cve_update: NVD returned HTTP %d", response.StatusCode)
+		plain = decoded
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return plain, nil
+}
+
+func retryNVDRequest(ctx context.Context, client *http.Client, target string, validate func([]byte) error) error {
+	if client == nil {
+		client = &http.Client{}
+	}
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		body, status, retryAfter, err := requestNVDOnce(ctx, client, target)
+		if status > 0 {
+			sourcehealth.RecordResponse("nvd", target, status)
 		}
-		sourcehealth.RecordResponse("nvd", source, response.StatusCode)
-		var page nvdPage
-		if err := json.Unmarshal(body, &page); err != nil {
-			return fmt.Errorf("cve_update: parse NVD page: %w", err)
+		if err == nil && status != http.StatusOK {
+			err = nvdStatusError(status)
 		}
-		if page.StartIndex != startIndex || page.TotalResults < 0 {
-			return fmt.Errorf("cve_update: NVD returned inconsistent pagination metadata")
+		if err == nil {
+			err = validate(body)
 		}
-		if totalResults == -1 {
-			totalResults = page.TotalResults
-		} else if totalResults != page.TotalResults {
-			return fmt.Errorf("cve_update: NVD totalResults changed during pagination")
-		}
-		for _, item := range page.Vulnerabilities {
-			var cve nvdStoredCVE
-			if len(item.CVE) == 0 || json.Unmarshal(item.CVE, &cve) != nil || strings.TrimSpace(cve.ID) == "" {
-				return fmt.Errorf("cve_update: NVD returned a malformed CVE record")
-			}
-			records[cve.ID] = append(json.RawMessage(nil), item.CVE...)
-		}
-		if startIndex+len(page.Vulnerabilities) >= totalResults {
+		if err == nil {
 			return nil
 		}
-		if len(page.Vulnerabilities) == 0 {
-			return fmt.Errorf("cve_update: NVD returned an empty page before totalResults was reached")
+		if status == http.StatusNotFound || status == http.StatusGone || status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusMethodNotAllowed {
+			return err
 		}
-		startIndex += len(page.Vulnerabilities)
+		lastErr = err
+		if attempt < 3 {
+			delay := time.Second << attempt
+			if retryAfter > delay {
+				delay = retryAfter
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
 	}
+	return fmt.Errorf("cve_update: NVD request failed after retries: %w", lastErr)
 }
 
-func waitNVDRateLimit(ctx context.Context, host, apiKey string) error {
-	if !strings.EqualFold(host, "services.nvd.nist.gov") {
-		return nil
+func requestNVDOnce(ctx context.Context, client *http.Client, target string) ([]byte, int, time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, 0, err
 	}
-	interval := 6 * time.Second
-	if strings.TrimSpace(apiKey) != "" {
-		interval = 600 * time.Millisecond
+	pageCtx, cancel := context.WithTimeout(ctx, nvdPageTimeout)
+	req, err := http.NewRequestWithContext(pageCtx, http.MethodGet, target, nil)
+	if err != nil {
+		cancel()
+		return nil, 0, 0, err
 	}
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
+	req.Header.Set("Accept", "application/json, application/gzip, text/plain")
+	copyClient := *client
+	copyClient.Timeout = 0
+	var response *http.Response
+	response, err = copyClient.Do(req)
+	if err != nil {
+		cancel()
+		return nil, 0, 0, err
 	}
+	status := response.StatusCode
+	retryAfter := parseNVDRetryAfter(response.Header.Get("Retry-After"))
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, nvdResponseLimit+1))
+	closeErr := response.Body.Close()
+	cancel()
+	if readErr != nil {
+		return nil, status, retryAfter, readErr
+	}
+	if closeErr != nil {
+		return nil, status, retryAfter, closeErr
+	}
+	if len(body) > nvdResponseLimit {
+		return nil, status, retryAfter, errors.New("NVD response exceeds size limit")
+	}
+	return body, status, retryAfter, nil
 }
 
-func nvdTime(value time.Time) string {
-	return value.UTC().Format("2006-01-02T15:04:05.000Z")
+func nvdStatusError(status int) error {
+	if status == http.StatusNotFound || status == http.StatusGone {
+		return fmt.Errorf("%w: HTTP %d", errNVDSourceGone, status)
+	}
+	return fmt.Errorf("cve_update: NVD feed returned HTTP %d", status)
+}
+
+func parseNVDRetryAfter(value string) time.Duration {
+	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds > 0 {
+		return min(time.Duration(seconds)*time.Second, 5*time.Minute)
+	}
+	if when, err := http.ParseTime(value); err == nil {
+		return min(max(time.Until(when), 0), 5*time.Minute)
+	}
+	return 0
+}
+
+func cachedNVDHash(path string) (string, error) {
+	plain, err := readCachedNVDFeed(path)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256(plain)
+	return hex.EncodeToString(hash[:]), nil
+}
+
+func readCachedNVDFeed(path string) ([]byte, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := gzip.NewReader(strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	plain, readErr := io.ReadAll(io.LimitReader(reader, nvdResponseLimit+1))
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if len(plain) > nvdResponseLimit {
+		return nil, errors.New("NVD feed exceeds size limit")
+	}
+	return plain, nil
+}
+
+func decodeNVDFeed(content []byte) (map[string]json.RawMessage, int, string, error) {
+	var feed nvdFeed
+	if err := json.Unmarshal(content, &feed); err != nil {
+		return nil, 0, "", err
+	}
+	records := make(map[string]json.RawMessage, len(feed.Vulnerabilities))
+	invalid, firstID := 0, ""
+	for _, item := range feed.Vulnerabilities {
+		var cve nvdCVE
+		if len(item.CVE) == 0 || json.Unmarshal(item.CVE, &cve) != nil || strings.TrimSpace(cve.ID) == "" || !validNVDTime(cve.Published) || !validNVDTime(cve.LastModified) {
+			invalid++
+			if firstID == "" && strings.TrimSpace(cve.ID) != "" {
+				firstID = cve.ID
+			}
+			continue
+		}
+		records[cve.ID] = append(json.RawMessage(nil), item.CVE...)
+	}
+	if invalid > 0 && firstID == "" {
+		firstID = "unknown"
+	}
+	return records, invalid, firstID, nil
+}
+
+func validNVDTime(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04:05"} {
+		if _, err := time.Parse(layout, value); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func readNVDUpdateTime(path string) (time.Time, error) {
@@ -280,26 +462,43 @@ func readNVDRecords(path string) (map[string]json.RawMessage, error) {
 	}
 	records := make(map[string]json.RawMessage, len(values))
 	for _, value := range values {
-		var cve nvdStoredCVE
+		var cve nvdCVE
 		if json.Unmarshal(value, &cve) != nil || strings.TrimSpace(cve.ID) == "" {
-			return nil, errors.New("NVD data contains a malformed CVE record")
+			return nil, errors.New("NVD data contains malformed CVE record")
 		}
 		records[cve.ID] = append(json.RawMessage(nil), value...)
 	}
 	return records, nil
 }
 
-func marshalNVDRecords(records map[string]json.RawMessage) ([]byte, error) {
+func sortedNVDRecords(records map[string]json.RawMessage) []json.RawMessage {
 	ids := make([]string, 0, len(records))
 	for id := range records {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	values := make([]json.RawMessage, 0, len(ids))
+	values := make([]json.RawMessage, 0, len(records))
 	for _, id := range ids {
 		values = append(values, records[id])
 	}
-	return json.MarshalIndent(values, "", "  ")
+	return values
+}
+
+func validateNVDArray(content []byte) error {
+	var records []json.RawMessage
+	if err := json.Unmarshal(content, &records); err != nil {
+		return err
+	}
+	if len(records) == 0 {
+		return errors.New("empty CVE array")
+	}
+	for _, record := range records {
+		var cve nvdCVE
+		if err := json.Unmarshal(record, &cve); err != nil || cve.ID == "" {
+			return errors.New("invalid CVE record")
+		}
+	}
+	return nil
 }
 
 func atomicWriteNVD(path string, content []byte) error {

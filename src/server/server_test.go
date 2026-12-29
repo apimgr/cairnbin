@@ -2526,6 +2526,31 @@ func TestBlocklistMiddleware(t *testing.T) {
 		}
 	})
 
+	t.Run("disabled blocklists do not match stored entries", func(t *testing.T) {
+		dataDir := makeTempDir(t)
+		secDir := filepath.Join(dataDir, "security", "blocklists")
+		if err := os.MkdirAll(secDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(secDir, "blocked.txt"), []byte("198.51.100.99\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.DefaultConfig()
+		cfg.Server.DataDir = dataDir
+		cfg.Server.Security.Blocklists.Enabled = false
+		s := newMinimalServer(cfg)
+		h := s.blocklistMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "198.51.100.99:5000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("disabled blocklist status = %d, want 200", w.Code)
+		}
+	})
+
 	t.Run("allowlisted IP bypasses blocklist", func(t *testing.T) {
 		dataDir := makeTempDir(t)
 		secDir := filepath.Join(dataDir, "security", "blocklists")
@@ -2555,6 +2580,47 @@ func TestBlocklistMiddleware(t *testing.T) {
 			t.Errorf("allowlisted+blocked IP should pass through, got %d", w.Code)
 		}
 	})
+}
+
+func TestBlocklistsNeedBootstrapUsesUsableConfiguredSources(t *testing.T) {
+	dataDir := makeTempDir(t)
+	cfg := config.DefaultConfig()
+	cfg.Server.DataDir = dataDir
+	s := &Server{cfg: cfg, dataDir: dataDir}
+	s.ReloadBlocklists()
+	if !s.BlocklistsNeedBootstrap() {
+		t.Fatal("missing built-in source did not request startup bootstrap")
+	}
+
+	blocklistDir := filepath.Join(dataDir, "security", "blocklists")
+	if err := os.MkdirAll(blocklistDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocklistDir, "firehol_level1.txt"), []byte("8.8.8.8\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocklistDir, "firehol_level1.last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	s.ReloadBlocklists()
+	if s.BlocklistsNeedBootstrap() {
+		t.Fatal("usable built-in source incorrectly requested startup bootstrap")
+	}
+
+	cfg.Server.Security.Blocklists.Enabled = false
+	if s.BlocklistsNeedBootstrap() {
+		t.Fatal("disabled blocklists requested startup bootstrap")
+	}
+}
+
+func TestDisabledBlocklistsOmitHealthChecks(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Security.Blocklists.Enabled = false
+	s := &Server{cfg: cfg}
+	s.registerBlocklistHealthChecks(cfg)
+	if checks := s.datasetChecks.Snapshot(); len(checks) != 0 {
+		t.Fatalf("disabled blocklists registered health checks: %+v", checks)
+	}
 }
 
 // ─── Server.OnConfigChange ────────────────────────────────────────────────────

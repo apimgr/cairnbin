@@ -338,7 +338,7 @@ func fakeSAMServer(t *testing.T, conn net.Conn) {
 		case strings.HasPrefix(line, "HELLO VERSION MIN=3.1 MAX=3.3"):
 			_, _ = conn.Write([]byte("HELLO REPLY RESULT=OK VERSION=3.3\n"))
 		case strings.HasPrefix(line, "DEST GENERATE SIGNATURE_TYPE=7"):
-			_, _ = fmt.Fprintf(conn, "DEST REPLY RESULT=OK PUB=fake PRIV=%s\n", fakeI2PPriv())
+			_, _ = fmt.Fprintf(conn, "DEST REPLY PUB=fake PRIV=%s\n", fakeI2PPriv())
 		case strings.HasPrefix(line, "SESSION CREATE STYLE=STREAM"):
 			_, _ = conn.Write([]byte("SESSION STATUS RESULT=OK\n"))
 		case strings.HasPrefix(line, "STREAM FORWARD "):

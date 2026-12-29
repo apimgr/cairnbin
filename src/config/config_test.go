@@ -58,6 +58,12 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Server.I2P.SAMAddress != "" {
 		t.Errorf("I2P SAM address default: got %q, want empty (external SAM must be explicit opt-in)", cfg.Server.I2P.SAMAddress)
 	}
+	if !cfg.Server.Security.Blocklists.Enabled || !cfg.Server.Security.Blocklists.AutomaticUpdatesEnabled() {
+		t.Errorf("blocklist defaults = %+v, want enabled with automatic updates", cfg.Server.Security.Blocklists)
+	}
+	if cfg.Data.CVE.Source != "https://nvd.nist.gov/feeds/json/cve/2.0" {
+		t.Errorf("NVD feed source = %q", cfg.Data.CVE.Source)
+	}
 	a := cfg.Server.Logging.Audit
 	if !a.Enabled {
 		t.Error("Logging.Audit.Enabled: got false, want true")

@@ -67,12 +67,12 @@ type BackupConfig struct {
 	// Password is the AES-256-GCM encryption password; empty = no encryption.
 	Password string
 	// ConnectionTLSFiles are referenced cache TLS files inside config_dir/ssl.
-	ConnectionTLSFiles   []string
-	ExternalTLSCert      string
-	ExternalTLSKey       string
-	DatabaseDriver       string
-	DatabasePath         string
-	Database             database.DB
+	ConnectionTLSFiles []string
+	ExternalTLSCert    string
+	ExternalTLSKey     string
+	DatabaseDriver     string
+	DatabasePath       string
+	Database           database.DB
 	// Compliance mirrors server.compliance.enabled (AI.md 28945-28989): when
 	// true and Password is empty, scheduled backups are skipped (not run
 	// unencrypted) and an audit warning is logged.
@@ -287,14 +287,13 @@ func BlocklistUpdateWithClient(dataDir string, client *http.Client, sources ...S
 	return securityFetchTask("blocklist_update", filepath.Join(dataDir, "security", "blocklists"), sources, client)
 }
 
-// CVEUpdate is a compatibility wrapper for the NVD API updater. New server
-// code should call NVDUpdate directly to pass the data.cve API key.
+// CVEUpdate is a compatibility wrapper for the NVD JSON 2.0 feed updater.
 func CVEUpdate(dataDir string, sources ...Source) func(ctx context.Context) error {
 	return CVEUpdateWithClient(dataDir, nil, sources...)
 }
 
 // CVEUpdateWithClient accepts the historical one-source signature and routes
-// requests through the shared app-owned client.
+// feed requests through the shared app-owned client.
 func CVEUpdateWithClient(dataDir string, client *http.Client, sources ...Source) func(ctx context.Context) error {
 	if len(sources) == 0 || strings.TrimSpace(sources[0].URL) == "" {
 		return func(ctx context.Context) error {
@@ -592,8 +591,8 @@ func createDailyIncremental(cfg BackupConfig, snapshotAt time.Time, extension st
 		ConnectionTLSFiles: cfg.ConnectionTLSFiles,
 		ExternalTLSCert:    cfg.ExternalTLSCert, ExternalTLSKey: cfg.ExternalTLSKey,
 		DatabaseDriver: cfg.DatabaseDriver, DatabasePath: cfg.DatabasePath,
-		Database: cfg.Database,
-		BaseBackup:           baseName, BaseManifest: baseManifest, BaseSHA256: baseSHA,
+		Database:   cfg.Database,
+		BaseBackup: baseName, BaseManifest: baseManifest, BaseSHA256: baseSHA,
 		SnapshotAt: snapshotAt, ComplianceEnabled: cfg.Compliance, Audit: cfg.Audit,
 	}); err != nil {
 		backupSendFailed(cfg, dailyName, err.Error())
@@ -691,11 +690,11 @@ func BackupDaily(cfg BackupConfig) func(ctx context.Context) error {
 			ExternalTLSCert:    cfg.ExternalTLSCert,
 			ExternalTLSKey:     cfg.ExternalTLSKey,
 			DatabaseDriver:     cfg.DatabaseDriver, DatabasePath: cfg.DatabasePath,
-			Database: cfg.Database,
-			Filename:             fullName,
-			SnapshotAt:           snapshotAt,
-			ComplianceEnabled:    cfg.Compliance,
-			Audit:                cfg.Audit,
+			Database:          cfg.Database,
+			Filename:          fullName,
+			SnapshotAt:        snapshotAt,
+			ComplianceEnabled: cfg.Compliance,
+			Audit:             cfg.Audit,
 		}); err != nil {
 			_ = os.Remove(fullPath)
 			backupSendFailed(cfg, fullName, err.Error())
@@ -808,14 +807,14 @@ func BackupHourly(cfg BackupConfig) func(ctx context.Context) error {
 			ExternalTLSCert:    cfg.ExternalTLSCert,
 			ExternalTLSKey:     cfg.ExternalTLSKey,
 			DatabaseDriver:     cfg.DatabaseDriver, DatabasePath: cfg.DatabasePath,
-			Database: cfg.Database,
-			Filename:             tmpName,
-			BaseBackup:           baseName,
-			BaseManifest:         baseManifest,
-			BaseSHA256:           baseSHA,
-			SnapshotAt:           snapshotAt,
-			ComplianceEnabled:    cfg.Compliance,
-			Audit:                cfg.Audit,
+			Database:          cfg.Database,
+			Filename:          tmpName,
+			BaseBackup:        baseName,
+			BaseManifest:      baseManifest,
+			BaseSHA256:        baseSHA,
+			SnapshotAt:        snapshotAt,
+			ComplianceEnabled: cfg.Compliance,
+			Audit:             cfg.Audit,
 		}); err != nil {
 			_ = os.Remove(tmpPath)
 			backupSendFailed(cfg, hourlyName, err.Error())

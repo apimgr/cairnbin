@@ -1675,20 +1675,20 @@ func (s BlocklistSource) IsEnabled() bool { return s.Enabled == nil || *s.Enable
 // firehol_level1 source is managed by the application and is not configurable.
 type BlocklistsConfig struct {
 	Enabled      bool              `yaml:"enabled"`
+	AutoUpdate   *bool             `yaml:"auto_update"`
 	ExtraSources []BlocklistSource `yaml:"extra_sources"`
+}
+
+// AutomaticUpdatesEnabled reports whether scheduled refreshes are enabled.
+// An omitted setting defaults to true; an explicit false disables refreshes.
+func (c BlocklistsConfig) AutomaticUpdatesEnabled() bool {
+	return c.AutoUpdate == nil || *c.AutoUpdate
 }
 
 // CVEConfig holds the configurable CVE database download settings.
 type CVEConfig struct {
-	// Source is the download URL for the CVE feed.
+	// Source is the root URL for NVD JSON 2.0 data feeds.
 	Source string `yaml:"source"`
-	// FilterByCPE restricts the feed to CVEs matching CPE strings derived from
-	// the project's dependency manifest. NVD's CPE dictionary does not map
-	// cleanly onto Go module paths and no derivation is defined, so guessing
-	// wrong would silently skip a real CVE. Defaults to false (full feed).
-	FilterByCPE bool `yaml:"filter_by_cpe"`
-	// APIKey is the optional NVD API key and is stored in secrets.yml.
-	APIKey string `yaml:"api_key"`
 }
 
 // SecurityDataConfig contains external security dataset sources from data.*.
@@ -2145,7 +2145,7 @@ type CSPConfig struct {
 func DefaultConfig() *Config {
 	return &Config{
 		Data: SecurityDataConfig{
-			CVE:   CVEConfig{Source: "https://services.nvd.nist.gov/rest/json/cves/2.0"},
+			CVE:   CVEConfig{Source: "https://nvd.nist.gov/feeds/json/cve/2.0"},
 			Trivy: TrivyConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"},
 		},
 		Server: ServerConfig{
@@ -2164,6 +2164,7 @@ func DefaultConfig() *Config {
 				EncryptionKeyVersion: "v1",
 				Blocklists: BlocklistsConfig{
 					Enabled:      true,
+					AutoUpdate:   boolPointer(true),
 					ExtraSources: []BlocklistSource{},
 				},
 				Reports: SecurityReportsConfig{RetentionDays: 365},
@@ -3015,6 +3016,9 @@ func ensureRandomizedTaskSchedules(configPath string, cfg *Config) error {
 		cfg.Server.Scheduler.Tasks = make(map[string]SchedulerTask)
 	}
 	for taskID, oldDefault := range legacyDefaults {
+		if taskID == "blocklist_update" && !cfg.Server.Security.Blocklists.AutomaticUpdatesEnabled() {
+			continue
+		}
 		task := cfg.Server.Scheduler.Tasks[taskID]
 		if task.Schedule != "" && task.Schedule != oldDefault {
 			continue
@@ -5414,9 +5418,6 @@ func persistGeneratedSecrets(configPath string, cfg *Config) error {
 	if urlHasCredential(cfg.Server.Cache.URL) {
 		values["cache.url"] = cfg.Server.Cache.URL
 	}
-	if cfg.Data.CVE.APIKey != "" {
-		values["data.cve.api_key"] = cfg.Data.CVE.APIKey
-	}
 	if cfg.Server.Database.Token != "" {
 		source := cfg.SourceFile("db.token")
 		if source == "" || source == "generated" {
@@ -5720,7 +5721,6 @@ func configSecretPaths() [][]string {
 		{"db", "password"},
 		{"page", "contact", "captcha_secret_key"},
 		{"ssl", "letsencrypt", "dns_credentials"},
-		{"data", "cve", "api_key"},
 		{"backup", "encryption", "password"},
 		{"metrics", "prometheus", "token"},
 		{"metrics", "grafana", "token"},

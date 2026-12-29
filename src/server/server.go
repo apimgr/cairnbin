@@ -8563,6 +8563,32 @@ func (s *Server) ReloadBlocklists() {
 	s.reloadBlocklistsWithConfig(s.liveCfg())
 }
 
+// BlocklistsNeedBootstrap reports whether an enabled source lacks a usable
+// in-memory copy and therefore needs its one-time startup download.
+func (s *Server) BlocklistsNeedBootstrap() bool {
+	cfg := s.liveCfg()
+	if !cfg.Server.Security.Blocklists.Enabled {
+		return false
+	}
+	ids := []string{"firehol_level1"}
+	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
+		if source.ValidID() && source.IsEnabled() && (source.Type == "ip" || source.Type == "domain") {
+			ids = append(ids, source.ID)
+		}
+	}
+	s.blocklistCacheMu.RLock()
+	defer s.blocklistCacheMu.RUnlock()
+	if s.blocklistCache == nil {
+		return true
+	}
+	for _, id := range ids {
+		if !s.blocklistCache.sources[id].loaded {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) reloadBlocklistsWithConfig(cfg *config.Config) {
 	dir := s.blocklistDir(cfg)
 	loaded := s.buildBlocklists(dir)
@@ -8582,13 +8608,19 @@ func (s *Server) refreshMetadataCache() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	blocklists, err := s.blocklistSummary()
-	if err != nil {
-		log.Printf("cache: refresh security:blocklist metadata: %v", err)
-	} else if data, marshalErr := json.Marshal(blocklists); marshalErr != nil {
-		log.Printf("cache: encode security:blocklist metadata: %v", marshalErr)
-	} else if setErr := s.cacheStore.Set(ctx, "security:blocklist", string(data), time.Hour); setErr != nil {
-		log.Printf("cache: write security:blocklist metadata: %v", setErr)
+	if !s.liveCfg().Server.Security.Blocklists.Enabled {
+		if err := s.cacheStore.Delete(ctx, "security:blocklist"); err != nil {
+			log.Printf("cache: delete disabled security:blocklist metadata: %v", err)
+		}
+	} else {
+		blocklists, err := s.blocklistSummary()
+		if err != nil {
+			log.Printf("cache: refresh security:blocklist metadata: %v", err)
+		} else if data, marshalErr := json.Marshal(blocklists); marshalErr != nil {
+			log.Printf("cache: encode security:blocklist metadata: %v", marshalErr)
+		} else if setErr := s.cacheStore.Set(ctx, "security:blocklist", string(data), time.Hour); setErr != nil {
+			log.Printf("cache: write security:blocklist metadata: %v", setErr)
+		}
 	}
 
 	databases := make([]geoip.DatabaseInfo, 0)
@@ -8607,6 +8639,9 @@ func (s *Server) refreshMetadataCache() {
 
 func (s *Server) blocklistSummary() (map[string]any, error) {
 	cfg := s.liveCfg()
+	if !cfg.Server.Security.Blocklists.Enabled {
+		return map[string]any{"sources": []map[string]any{}, "total_rules": 0}, nil
+	}
 	dir := s.blocklistDir(cfg)
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
@@ -8614,7 +8649,7 @@ func (s *Server) blocklistSummary() (map[string]any, error) {
 	}
 	sources := make([]map[string]any, 0)
 	totalRules := 0
-	sourceTypes := make(map[string]string, len(cfg.Server.Security.Blocklists.ExtraSources))
+	sourceTypes := map[string]string{"firehol_level1": "ip"}
 	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
 		if source.ValidID() && source.IsEnabled() && (source.Type == "ip" || source.Type == "domain") {
 			sourceTypes[source.ID] = source.Type
@@ -8624,12 +8659,15 @@ func (s *Server) blocklistSummary() (map[string]any, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
 			continue
 		}
+		sourceID := strings.TrimSuffix(entry.Name(), ".txt")
+		if _, enabled := sourceTypes[sourceID]; !enabled {
+			continue
+		}
 		path := filepath.Join(dir, entry.Name())
 		contents, readErr := os.ReadFile(path)
 		if readErr != nil {
 			return nil, readErr
 		}
-		sourceID := strings.TrimSuffix(entry.Name(), ".txt")
 		ruleCount := countBlocklistRules(string(contents), sourceTypes[sourceID])
 		updatedAt := time.Time{}
 		stamp := strings.TrimSuffix(entry.Name(), ".txt") + ".last_updated"
@@ -8722,12 +8760,13 @@ func blocklistDirectoryFingerprint(dir string) string {
 }
 
 func (s *Server) registerBlocklistHealthChecks(cfg *config.Config) {
+	if !cfg.Server.Security.Blocklists.Enabled {
+		return
+	}
 	ids := []string{"firehol_level1"}
-	if cfg.Server.Security.Blocklists.Enabled {
-		for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
-			if source.ValidID() && source.IsEnabled() && (source.Type == "ip" || source.Type == "domain") {
-				ids = append(ids, source.ID)
-			}
+	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
+		if source.ValidID() && source.IsEnabled() && (source.Type == "ip" || source.Type == "domain") {
+			ids = append(ids, source.ID)
 		}
 	}
 	for _, id := range ids {
@@ -8778,7 +8817,7 @@ func (s *Server) registerSecurityDataHealthChecks(cfg *config.Config) {
 	path := filepath.Join(dataDir, "security", "cve", "nvd.json")
 	markerPath := filepath.Join(dataDir, "security", "cve", ".last_updated")
 	_ = s.datasetChecks.RegisterStatus("cve_nvd", false, 72*time.Hour, func() (string, time.Time) {
-		if sourcehealth.Gone("nvd") {
+		if sourcehealth.Gone("nvd") || sourcehealth.ConfigurationFailed("nvd") {
 			return "error", time.Time{}
 		}
 		info, err := os.Stat(path)
@@ -8871,6 +8910,9 @@ func (s *Server) setTLSHealth(healthy bool) {
 // trusts before publishing the set used by request middleware.
 func (s *Server) buildBlocklists(dir string) *blocklistStore {
 	cfg := s.liveCfg()
+	if !cfg.Server.Security.Blocklists.Enabled {
+		return &blocklistStore{ips: make(map[string]struct{}), sources: make(map[string]blocklistSourceHealth)}
+	}
 	trusted := append([]string(nil), cfg.Server.TrustedProxies.Additional...)
 	if listenIP := net.ParseIP(strings.TrimSpace(cfg.Server.Address)); listenIP != nil {
 		if ip4 := listenIP.To4(); ip4 != nil && !ip4.Equal(net.IPv4zero) {

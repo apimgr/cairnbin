@@ -1,8 +1,12 @@
 package task_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,89 +18,81 @@ import (
 	"github.com/apimgr/cairnbin/src/task"
 )
 
-func TestNVDIncrementalUpdateReplacesRecordsAndPreservesOnFailure(t *testing.T) {
-	var allowFailure bool
-	var sawIncrementalRequest bool
+func TestNVDLoadsAndCachesOfficialFeeds(t *testing.T) {
+	plain := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-1","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T04:00:00.000Z"}}]}`)
+	compressed := gzipNVD(plain)
+	hash := sha256.Sum256(plain)
+	expectedHash := hex.EncodeToString(hash[:])
+	requests := make(map[string]int)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("apiKey") != "test-secret" {
-			t.Errorf("apiKey header = %q", r.Header.Get("apiKey"))
-		}
-		if r.URL.Query().Get("lastModStartDate") == "" || r.URL.Query().Get("lastModEndDate") == "" {
-			t.Errorf("expected incremental date range: %s", r.URL.RawQuery)
-		}
-		sawIncrementalRequest = true
-		if allowFailure {
-			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		requests[r.URL.Path]++
+		if strings.HasSuffix(r.URL.Path, ".meta") {
+			_, _ = fmt.Fprintf(w, "lastModifiedDate: 2026-12-29T00:00:00Z\nsha256: %s\n", expectedHash)
 			return
 		}
-		_, _ = w.Write([]byte(`{"totalResults":1,"resultsPerPage":2000,"startIndex":0,"vulnerabilities":[{"cve":{"id":"CVE-2026-1","updated":"new"}}]}`))
+		_, _ = w.Write(compressed)
 	}))
 	defer srv.Close()
 
 	dir := t.TempDir()
-	cvePath := filepath.Join(dir, "security", "cve", "nvd.json")
-	if err := os.MkdirAll(filepath.Dir(cvePath), 0o700); err != nil {
-		t.Fatal(err)
+	if err := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, srv.Client())(context.Background()); err != nil {
+		t.Fatalf("initial feed update: %v", err)
 	}
-	if err := os.WriteFile(cvePath, []byte(`[{"id":"CVE-2026-1","updated":"old"},{"id":"CVE-2026-2"}]`), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	stamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) + "\n"
-	if err := os.WriteFile(filepath.Join(filepath.Dir(cvePath), ".last_updated"), []byte(stamp), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	cfg := task.NVDConfig{Source: srv.URL, APIKey: "test-secret"}
-	if err := task.NVDUpdate(dir, cfg, srv.Client())(context.Background()); err != nil {
-		t.Fatalf("incremental update: %v", err)
-	}
-	if !sawIncrementalRequest {
-		t.Fatal("no incremental request made")
-	}
-	content, err := os.ReadFile(cvePath)
+	cveDir := filepath.Join(dir, "security", "cve")
+	data, err := os.ReadFile(filepath.Join(cveDir, "nvd.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []map[string]any
-	if err := json.Unmarshal(content, &got); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(string(data), "CVE-2026-1") {
+		t.Fatalf("merged database missing CVE: %s", data)
 	}
-	if len(got) != 2 || got[0]["updated"] != "new" || got[1]["id"] != "CVE-2026-2" {
-		t.Fatalf("incremental merge = %s", content)
+	for year := 2002; year <= time.Now().UTC().Year(); year++ {
+		cached := filepath.Join(cveDir, "feeds", fmt.Sprintf("nvdcve-2.0-%d.json.gz", year))
+		if _, err := os.Stat(cached); err != nil {
+			t.Errorf("year feed %d was not cached: %v", year, err)
+		}
 	}
-
-	goodCopy := append([]byte(nil), content...)
-	stampPath := filepath.Join(filepath.Dir(cvePath), ".last_updated")
-	oldSuccessfulStamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) + "\n"
-	if err := os.WriteFile(stampPath, []byte(oldSuccessfulStamp), 0o640); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(cveDir, "feeds", "nvdcve-2.0-modified.json.gz")); err != nil {
+		t.Errorf("modified feed was not cached: %v", err)
 	}
-	allowFailure = true
-	if err := task.NVDUpdate(dir, cfg, srv.Client())(context.Background()); err == nil || !strings.Contains(err.Error(), "next scheduled run") {
-		t.Fatalf("429 error = %v, want retry-next-run error", err)
-	}
-	content, _ = os.ReadFile(cvePath)
-	if string(content) != string(goodCopy) {
-		t.Fatalf("rate limit changed last good data: %s", content)
-	}
-	stampAfter, _ := os.ReadFile(stampPath)
-	if string(stampAfter) != oldSuccessfulStamp {
-		t.Fatalf("rate limit changed successful-update timestamp: %s", stampAfter)
+	for name, count := range requests {
+		if strings.HasSuffix(name, ".json.gz") && count != 1 {
+			t.Errorf("feed %s requests = %d, want one download", name, count)
+		}
 	}
 }
 
-func TestNVDIncrementalDateRangeIsSplitAt120Days(t *testing.T) {
-	var starts, ends []time.Time
+func TestNVDNeedsBootstrapDetectsMissingOrInvalidData(t *testing.T) {
+	dir := t.TempDir()
+	if !task.NVDNeedsBootstrap(dir) {
+		t.Fatal("missing CVE data did not request bootstrap")
+	}
+	cveDir := filepath.Join(dir, "security", "cve")
+	if err := os.MkdirAll(cveDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cveDir, "nvd.json")
+	if err := os.WriteFile(path, []byte(`{"vulnerabilities":[]}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if !task.NVDNeedsBootstrap(dir) {
+		t.Fatal("invalid CVE response envelope did not request bootstrap")
+	}
+	if err := os.WriteFile(path, []byte(`[{"id":"CVE-2026-1"}]`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if task.NVDNeedsBootstrap(dir) {
+		t.Fatal("usable CVE data requested bootstrap")
+	}
+}
+
+func TestNVDGoneSourcePreservesDataAndMarker(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parse := func(key string) time.Time {
-			value, err := time.Parse("2006-01-02T15:04:05.000Z", r.URL.Query().Get(key))
-			if err != nil {
-				t.Errorf("parse %s: %v", key, err)
-			}
-			return value
+		if strings.HasSuffix(r.URL.Path, ".meta") {
+			_, _ = w.Write([]byte("sha256: " + strings.Repeat("0", 64) + "\n"))
+			return
 		}
-		starts = append(starts, parse("lastModStartDate"))
-		ends = append(ends, parse("lastModEndDate"))
-		_, _ = w.Write([]byte(`{"totalResults":0,"resultsPerPage":2000,"startIndex":0,"vulnerabilities":[]}`))
+		http.NotFound(w, r)
 	}))
 	defer srv.Close()
 
@@ -105,89 +101,67 @@ func TestNVDIncrementalDateRangeIsSplitAt120Days(t *testing.T) {
 	if err := os.MkdirAll(cveDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cveDir, "nvd.json"), []byte(`[{"id":"CVE-2026-1"}]`), 0o640); err != nil {
+	oldRecords := []byte(`[{"id":"CVE-2026-1","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T04:00:00.000"}]`)
+	stamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) + "\n"
+	if err := os.WriteFile(filepath.Join(cveDir, "nvd.json"), oldRecords, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	from := time.Now().UTC().Add(-241 * 24 * time.Hour).Truncate(time.Second)
-	if err := os.WriteFile(filepath.Join(cveDir, ".last_updated"), []byte(from.Format(time.RFC3339)+"\n"), 0o640); err != nil {
+	stampPath := filepath.Join(cveDir, ".last_updated")
+	if err := os.WriteFile(stampPath, []byte(stamp), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	cfg := task.NVDConfig{Source: srv.URL}
-	if err := task.NVDUpdate(dir, cfg, srv.Client())(context.Background()); err != nil {
-		t.Fatalf("incremental update: %v", err)
+	err := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, srv.Client())(context.Background())
+	if err == nil {
+		t.Fatal("NVD update succeeded after a gone feed response")
 	}
-	if len(starts) != 3 || len(ends) != 3 {
-		t.Fatalf("requests = %d, want 3 windows", len(starts))
+	gotRecords, err := os.ReadFile(filepath.Join(cveDir, "nvd.json"))
+	if err != nil || !bytes.Equal(gotRecords, oldRecords) {
+		t.Fatalf("gone source changed last good data: %s, err=%v", gotRecords, err)
 	}
-	for i := range starts {
-		if ends[i].Sub(starts[i]) > 120*24*time.Hour {
-			t.Errorf("window %d exceeds 120 days: %s to %s", i, starts[i], ends[i])
-		}
-		if i > 0 && !starts[i].Equal(ends[i-1]) {
-			t.Errorf("window %d starts at %s, previous ended at %s", i, starts[i], ends[i-1])
-		}
+	gotStamp, err := os.ReadFile(stampPath)
+	if err != nil || string(gotStamp) != stamp {
+		t.Fatalf("gone source changed successful marker: %q, err=%v", gotStamp, err)
 	}
 }
 
-func TestNVDPageTimeoutIncludesResponseBodyAndIgnoresClientTimeout(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		time.Sleep(100 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"totalResults":1,"resultsPerPage":2000,"startIndex":0,"vulnerabilities":[{"cve":{"id":"CVE-2026-1"}}]}`))
-	}))
-	defer srv.Close()
-
-	dir := t.TempDir()
-	client := srv.Client()
-	client.Timeout = 10 * time.Millisecond
-	if err := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, client)(context.Background()); err != nil {
-		t.Fatalf("NVD update with a slow response body: %v", err)
-	}
-}
-
-func TestNVDPageBodyReadUsesSchedulerTaskDeadline(t *testing.T) {
+func TestNVDTaskDeadlinePreservesDataAndMarker(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-
 	dir := t.TempDir()
 	cveDir := filepath.Join(dir, "security", "cve")
 	if err := os.MkdirAll(cveDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	oldRecords := []byte(`[{"id":"CVE-2026-1","description":"last good"}]`)
+	oldRecords := []byte(`[{"id":"CVE-2026-1","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T04:00:00.000"}]`)
+	stamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) + "\n"
 	if err := os.WriteFile(filepath.Join(cveDir, "nvd.json"), oldRecords, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	oldStamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) + "\n"
 	stampPath := filepath.Join(cveDir, ".last_updated")
-	if err := os.WriteFile(stampPath, []byte(oldStamp), 0o640); err != nil {
+	if err := os.WriteFile(stampPath, []byte(stamp), 0o640); err != nil {
 		t.Fatal(err)
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	err := task.NVDUpdate(dir, task.NVDConfig{Source: srv.URL}, srv.Client())(ctx)
 	if err == nil {
-		t.Fatal("NVD update succeeded after the scheduler task deadline")
+		t.Fatal("NVD update succeeded after the scheduler deadline")
 	}
-	gotRecords, err := os.ReadFile(filepath.Join(cveDir, "nvd.json"))
-	if err != nil {
-		t.Fatal(err)
+	gotRecords, _ := os.ReadFile(filepath.Join(cveDir, "nvd.json"))
+	gotStamp, _ := os.ReadFile(stampPath)
+	if !bytes.Equal(gotRecords, oldRecords) || string(gotStamp) != stamp {
+		t.Fatal("task deadline changed last good data or its marker")
 	}
-	if string(gotRecords) != string(oldRecords) {
-		t.Fatalf("task timeout changed last good data: %s", gotRecords)
-	}
-	gotStamp, err := os.ReadFile(stampPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(gotStamp) != oldStamp {
-		t.Fatalf("task timeout changed successful-update timestamp: %s", gotStamp)
-	}
+}
+
+func gzipNVD(content []byte) []byte {
+	var output bytes.Buffer
+	writer := gzip.NewWriter(&output)
+	_, _ = writer.Write(content)
+	_ = writer.Close()
+	return output.Bytes()
 }

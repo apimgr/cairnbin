@@ -13,5 +13,5 @@ func validNVDSource(parsed *url.URL) bool {
 	if parsed.Scheme == "https" && parsed.Host != "" {
 		return true
 	}
-	return parsed.Scheme == "http" && parsed.Hostname() == "cairnbin-e2e-runner" && parsed.Port() == "64980" && parsed.Path == "/cve"
+	return parsed.Scheme == "http" && parsed.Hostname() == "cairnbin-e2e-runner" && parsed.Port() == "64980" && (parsed.Path == "/cve" || parsed.Path == "")
 }

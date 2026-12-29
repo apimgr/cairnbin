@@ -483,7 +483,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 					if err := maintenance.TestBackupArchive(archivePath, testPass, Version, testLimits); err != nil {
 						failed = true
 						writeMaintenanceFailure(stderr, earlyLang, binaryName, "backup test "+filepath.Base(archivePath), err)
-					_, _ = fmt.Fprintf(stderr, "%s: %v\n", filepath.Base(archivePath), err)
+						_, _ = fmt.Fprintf(stderr, "%s: %v\n", filepath.Base(archivePath), err)
 					}
 				}
 				if failed {
@@ -1830,11 +1830,16 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			SendRenewalFailed: cfg.Server.Notifications.Email.Events.SSLRenewalFailed,
 		})))
 	blocklistUpdate := task.BlocklistUpdateWithClient(dataDir, srv.OutboundHTTPClient(), blocklistSources(cfg)...)
-	logSchedErr(sched.Register("blocklist_update", "Blocklist Update", "0 4 * * *", true, func(ctx context.Context) error {
+	updateBlocklists := func(ctx context.Context) error {
 		err := blocklistUpdate(ctx)
 		srv.ReloadBlocklists()
 		return err
-	}))
+	}
+	blocklistSchedule := "0 4 * * *"
+	if !cfg.Server.Security.Blocklists.AutomaticUpdatesEnabled() {
+		blocklistSchedule = "@manual"
+	}
+	logSchedErr(sched.Register("blocklist_update", "Blocklist Update", blocklistSchedule, true, updateBlocklists))
 	logSchedErr(sched.Register("dataset_health", "Dataset Health Checks", "@every 60s", true, func(context.Context) error {
 		srv.RefreshDatasetChecks()
 		return nil
@@ -2172,6 +2177,8 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if tc.Schedule != "" {
 			if !schedulerTaskScheduleOverridable(id) {
 				log.Printf("scheduler: ignoring configured schedule for %s; the schedule is fixed", id)
+			} else if id == "blocklist_update" && !cfg.Server.Security.Blocklists.AutomaticUpdatesEnabled() {
+				log.Printf("scheduler: ignoring configured schedule for blocklist_update because security.blocklists.auto_update is false")
 			} else if err := sched.SetSchedule(id, tc.Schedule); err != nil {
 				log.Printf("scheduler: invalid configured schedule for %s: %v", id, err)
 			}
@@ -2322,6 +2329,28 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			log.Printf("backup: startup retention sweep: %v", err)
 		}
 		sched.Start()
+		if srv.BlocklistsNeedBootstrap() {
+			go func() {
+				if state, ok := sched.GetTask("blocklist_update"); ok && state.Enabled {
+					if err := sched.RunNow("blocklist_update"); err != nil && !errors.Is(err, scheduler.ErrTaskAlreadyRunning) {
+						log.Printf("blocklist: startup bootstrap failed: %v", err)
+					}
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+				defer cancel()
+				if err := updateBlocklists(ctx); err != nil {
+					log.Printf("blocklist: startup bootstrap failed: %v", err)
+				}
+			}()
+		}
+		if task.NVDNeedsBootstrap(dataDir) {
+			go func() {
+				if err := sched.RunNow("cve_update"); err != nil {
+					log.Printf("cve_update: startup bootstrap failed: %v", err)
+				}
+			}()
+		}
 		srv.RefreshCoreHealthChecks()
 	})
 
@@ -3620,7 +3649,6 @@ func configuredLogSecrets(cfg *config.Config) []string {
 		cfg.Server.Database.Path,
 		cfg.Server.Cache.URL,
 		cfg.Server.Pages.Contact.CaptchaSecretKey,
-		cfg.Data.CVE.APIKey,
 		cfg.Server.Backup.EncryptionPassword,
 		cfg.Server.Metrics.Prometheus.Token,
 		cfg.Server.Metrics.Grafana.Token,
@@ -3940,15 +3968,15 @@ func startupBaseURL(cfg *config.Config) string {
 // blocklistSources returns the immutable FireHOL source and enabled operator
 // sources for the scheduled blocklist refresh (PART 19).
 func blocklistSources(cfg *config.Config) []task.Source {
+	bl := cfg.Server.Security.Blocklists
+	if !bl.Enabled {
+		return nil
+	}
 	sources := []task.Source{{
 		Name: "firehol_level1.txt",
 		URL:  "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
 		Type: "ip",
 	}}
-	bl := cfg.Server.Security.Blocklists
-	if !bl.Enabled {
-		return sources
-	}
 	seen := map[string]struct{}{"firehol_level1": {}}
 	for _, s := range bl.ExtraSources {
 		if !s.ValidID() || s.URL == "" || !s.IsEnabled() || (s.Type != "ip" && s.Type != "domain") {
@@ -3966,5 +3994,5 @@ func blocklistSources(cfg *config.Config) []task.Source {
 // nvdTaskConfig maps the canonical data.cve configuration to the NVD updater.
 func nvdTaskConfig(cfg *config.Config) task.NVDConfig {
 	c := cfg.Data.CVE
-	return task.NVDConfig{Source: c.Source, APIKey: c.APIKey}
+	return task.NVDConfig{Source: c.Source}
 }

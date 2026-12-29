@@ -10,7 +10,7 @@ import (
 
 func TestRemoteDataSourceURLs(t *testing.T) {
 	urls := map[string]string{
-		"nvd":            defaultNVDSource,
+		"nvd":            defaultNVDSource + "/nvdcve-2.0-modified.meta",
 		"firehol_level1": "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
 	}
 	client := &http.Client{Timeout: 10 * time.Second}

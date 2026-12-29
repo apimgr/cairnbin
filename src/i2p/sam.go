@@ -166,7 +166,7 @@ func loadOrCreateDestination(conn net.Conn, reader *bufio.Reader, path string, s
 		return "", fmt.Errorf("DEST GENERATE: %w", err)
 	}
 	priv := reply.values["PRIV"]
-	if reply.topic != "DEST" || reply.action != "REPLY" || reply.values["RESULT"] != "OK" || priv == "" {
+	if reply.topic != "DEST" || reply.action != "REPLY" || priv == "" {
 		return "", fmt.Errorf("DEST GENERATE failed (result %s)", safeSAMResult(reply))
 	}
 	if _, err := destinationBytes(priv); err != nil {

@@ -29,7 +29,7 @@ func RecordResponse(id, rawURL string, status int) {
 	sources.Lock()
 	defer sources.Unlock()
 	state := sources.byID[id]
-	if status != 404 && status != 410 {
+	if status != 404 && status != 410 && status != 401 && status != 403 && status != 405 {
 		if status >= 200 && status < 300 {
 			delete(sources.byID, id)
 		}
@@ -38,6 +38,15 @@ func RecordResponse(id, rawURL string, status int) {
 	safeURL := sanitizeURL(rawURL)
 	state.status = status
 	state.url = safeURL
+	if status == 401 || status == 403 || status == 405 {
+		today := time.Now().UTC().Format("2006-01-02")
+		if state.lastWarnDay != today {
+			log.Printf("WARN: Data source %s configuration failure: HTTP %d for %s", id, status, safeURL)
+			state.lastWarnDay = today
+		}
+		sources.byID[id] = state
+		return
+	}
 	today := time.Now().UTC().Format("2006-01-02")
 	if state.lastWarnDay != today {
 		log.Printf("WARN: Data source %s is gone: HTTP %d for %s", id, status, safeURL)
@@ -80,6 +89,15 @@ func Gone(id string) bool {
 	defer sources.Unlock()
 	state, ok := sources.byID[id]
 	return ok && (state.status == 404 || state.status == 410)
+}
+
+// ConfigurationFailed reports whether a source rejected the configured
+// request with an authentication or method status.
+func ConfigurationFailed(id string) bool {
+	sources.Lock()
+	defer sources.Unlock()
+	state, ok := sources.byID[id]
+	return ok && (state.status == 401 || state.status == 403 || state.status == 405)
 }
 
 // Status returns the permanent HTTP status for a source, or zero when it is

@@ -37,22 +37,22 @@ func TestBlocklistSources_Enabled(t *testing.T) {
 func TestBlocklistSources_Disabled(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Security.Blocklists.Enabled = false
-	if got := blocklistSources(cfg); len(got) != 1 || got[0].Name != "firehol_level1.txt" {
-		t.Errorf("expected only immutable built-in source when extra lists are disabled, got %+v", got)
+	if got := blocklistSources(cfg); len(got) != 0 {
+		t.Errorf("disabled blocklists must not produce sources, got %+v", got)
 	}
 }
 
 func boolPointer(value bool) *bool { return &value }
 
-// TestNVDTaskConfigMapsCanonicalDataSettings verifies data.cve values reach
-// the scheduled updater, including its secret API key.
+// TestNVDTaskConfigMapsCanonicalDataSettings verifies the feed root reaches
+// the scheduled updater.
 func TestNVDTaskConfigMapsCanonicalDataSettings(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Data.CVE = config.CVEConfig{
-		Source: "https://example.test/cve", APIKey: "test-key",
+		Source: "https://example.test/cve",
 	}
 	got := nvdTaskConfig(cfg)
-	if got.Source != "https://example.test/cve" || got.APIKey != "test-key" {
+	if got.Source != "https://example.test/cve" {
 		t.Fatalf("got %+v", got)
 	}
 }

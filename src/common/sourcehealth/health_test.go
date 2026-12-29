@@ -53,6 +53,36 @@ func TestUpdateFailurePersistsUntilFullUpdateSucceeds(t *testing.T) {
 	}
 }
 
+func TestConfigurationFailureTracksAuthenticationAndMethodStatuses(t *testing.T) {
+	sources.Lock()
+	sources.byID = make(map[string]sourceState)
+	sources.updateFails = make(map[string]bool)
+	sources.Unlock()
+	t.Cleanup(func() {
+		sources.Lock()
+		sources.byID = make(map[string]sourceState)
+		sources.updateFails = make(map[string]bool)
+		sources.Unlock()
+	})
+	for _, status := range []int{401, 403, 405} {
+		RecordResponse("nvd", "https://example.test/feed", status)
+		if !ConfigurationFailed("nvd") {
+			t.Fatalf("HTTP %d was not recorded as a configuration failure", status)
+		}
+		if Gone("nvd") {
+			t.Fatalf("HTTP %d was incorrectly classified as a gone source", status)
+		}
+	}
+	RecordResponse("nvd", "https://example.test/feed", 503)
+	if !ConfigurationFailed("nvd") {
+		t.Fatal("transient failure cleared configuration failure state")
+	}
+	RecordResponse("nvd", "https://example.test/feed", 200)
+	if ConfigurationFailed("nvd") {
+		t.Fatal("successful response did not clear configuration failure state")
+	}
+}
+
 func TestSanitizeURLRemovesCredentials(t *testing.T) {
 	rawURL := (&url.URL{
 		Scheme: "https",

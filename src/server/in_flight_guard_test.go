@@ -86,9 +86,14 @@ func TestInFlightGuardSeparatesRequestKeysAndExpiresCompletedKeys(t *testing.T) 
 	if got := calls.Load(); got != int64(len(requests)) {
 		t.Fatalf("duplicate during retention called handler %d times, want %d", got, len(requests))
 	}
-	time.Sleep(30 * time.Millisecond)
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, inFlightRequest("/server/action", "choice=confirm", "192.0.2.1:1234"))
+	deadline := time.Now().Add(time.Second)
+	for calls.Load() == int64(len(requests)) && time.Now().Before(deadline) {
+		response = httptest.NewRecorder()
+		handler.ServeHTTP(response, inFlightRequest("/server/action", "choice=confirm", "192.0.2.1:1234"))
+		if calls.Load() == int64(len(requests)) {
+			time.Sleep(time.Millisecond)
+		}
+	}
 	if got := calls.Load(); got != int64(len(requests)+1) {
 		t.Fatalf("handler calls after key expiry = %d, want %d", got, len(requests)+1)
 	}

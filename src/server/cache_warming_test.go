@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,13 @@ func TestRefreshMetadataCacheWritesSummariesOnly(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	s := &Server{cfg: config.DefaultConfig(), dataDir: dir, cacheStore: store}
+	cfg := config.DefaultConfig()
+	cfg.Server.Security.Blocklists.ExtraSources = []config.BlocklistSource{{
+		ID:   "sample",
+		Type: "ip",
+		URL:  "https://lists.example/sample.txt",
+	}}
+	s := &Server{cfg: cfg, dataDir: dir, cacheStore: store}
 	s.refreshMetadataCache()
 
 	ctx := context.Background()
@@ -57,5 +64,26 @@ func TestRefreshMetadataCacheWritesSummariesOnly(t *testing.T) {
 	}
 	if databases, ok := geoInfo["databases"].([]any); !ok || len(databases) != 0 {
 		t.Fatalf("GeoIP metadata = %#v, want an empty database list when unloaded", geoInfo)
+	}
+}
+
+func TestRefreshMetadataCacheDeletesDisabledBlocklistSummary(t *testing.T) {
+	store, err := cache.New(cache.Config{Type: "memory", Prefix: "test:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	ctx := context.Background()
+	if err := store.Set(ctx, "security:blocklist", `{"sources":[{"id":"old"}]}`, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Server.Security.Blocklists.Enabled = false
+	s := &Server{cfg: cfg, cacheStore: store}
+	s.refreshMetadataCache()
+
+	if _, err := store.Get(ctx, "security:blocklist"); !errors.Is(err, cache.ErrCacheMiss) {
+		t.Fatalf("disabled blocklist summary lookup error = %v, want cache miss", err)
 	}
 }

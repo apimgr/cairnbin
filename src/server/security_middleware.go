@@ -387,7 +387,11 @@ func (s *Server) blocklistMiddleware(next http.Handler) http.Handler {
 		}
 
 		cfg := s.liveCfg()
-		dir := filepath.Join(cfg.Server.DataDir, "security", "blocklists")
+		if !cfg.Server.Security.Blocklists.Enabled {
+			next.ServeHTTP(w, r)
+			return
+		}
+		dir := s.blocklistDir(cfg)
 		bs := s.loadBlocklists(dir)
 
 		host, _, err := net.SplitHostPort(r.RemoteAddr)

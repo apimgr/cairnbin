@@ -306,6 +306,25 @@ func TestLoadPersistsRandomizedThirdPartyTaskSchedulesAndKeepsOverrides(t *testi
 	}
 }
 
+func TestLoadExplicitlyDisablesBlocklistAutoUpdate(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server.yml")
+	data := "security:\n  blocklists:\n    auto_update: false\nscheduler:\n  blocklist_update:\n    schedule: \"0 4 * * *\"\n"
+	if err := os.WriteFile(root, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Security.Blocklists.AutomaticUpdatesEnabled() {
+		t.Fatal("explicit auto_update: false was ignored")
+	}
+	if got := cfg.Server.Scheduler.Tasks["blocklist_update"].Schedule; got != "0 4 * * *" {
+		t.Fatalf("manual-only blocklist schedule changed to %q", got)
+	}
+}
+
 func TestSEOFeedDefaultsAndValidation(t *testing.T) {
 	cfg := DefaultConfig()
 	if cfg.Server.SEO.Feed.MaxItems != 50 {

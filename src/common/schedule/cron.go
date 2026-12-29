@@ -29,6 +29,7 @@ type Schedule interface {
 //	"@every Xm"       – every X minutes
 //	"@every Xh"       – every X hours
 //	"@every Xd"       – every X days
+//	"@manual"         – never runs automatically; may be triggered manually
 //	"m h d M w"       – 5-field cron (minute hour day month weekday)
 func ParseSchedule(expr string) (Schedule, error) {
 	expr = strings.TrimSpace(expr)
@@ -37,6 +38,8 @@ func ParseSchedule(expr string) (Schedule, error) {
 	}
 
 	switch expr {
+	case "@manual":
+		return manualSched{}, nil
 	case "@hourly":
 		return &cronExpr{raw: expr, minute: single(0), hour: star(), dom: star(), month: star(), dow: star()}, nil
 	case "@daily", "@midnight":
@@ -59,6 +62,11 @@ func ParseSchedule(expr string) (Schedule, error) {
 
 	return parseCron(expr)
 }
+
+type manualSched struct{}
+
+func (manualSched) Next(time.Time) time.Time { return time.Time{} }
+func (manualSched) String() string           { return "@manual" }
 
 // parseDuration parses duration strings like "5m", "2h", "1d".
 func parseDuration(s string) (time.Duration, error) {

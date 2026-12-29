@@ -207,8 +207,8 @@ func (m *mockDB) ListDisclosedSecurityReports() ([]*database.SecurityReport, err
 	return nil, nil
 }
 func (m *mockDB) MarkSecurityReportTokenUsed(id string, at time.Time) (bool, error) { return true, nil }
-func (m *mockDB) GetSecurityKeypair() (*database.SecurityKeypair, error)    { return nil, nil }
-func (m *mockDB) UpsertSecurityKeypair(kp *database.SecurityKeypair) error  { return nil }
+func (m *mockDB) GetSecurityKeypair() (*database.SecurityKeypair, error)            { return nil, nil }
+func (m *mockDB) UpsertSecurityKeypair(kp *database.SecurityKeypair) error          { return nil }
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -435,6 +435,20 @@ func TestScheduler_RunNow_ExecutesTask(t *testing.T) {
 
 	if atomic.LoadInt64(&count) != 1 {
 		t.Errorf("task executed %d times, expected 1", count)
+	}
+}
+
+func TestScheduler_RunNowExecutesManualOnlyTask(t *testing.T) {
+	var count int64
+	s := scheduler.New(nil)
+	if err := s.Register("manual", "Manual", "@manual", true, countTask(&count)); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := s.RunNow("manual"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	if atomic.LoadInt64(&count) != 1 {
+		t.Fatalf("manual task executed %d times, want 1", count)
 	}
 }
 

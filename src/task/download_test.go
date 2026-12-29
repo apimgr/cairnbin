@@ -2,7 +2,10 @@ package task_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -93,14 +96,19 @@ func TestBlocklistUpdateWritesIndependentSourceTimestamps(t *testing.T) {
 	}
 }
 
-// TestCVEUpdate_DownloadsSource verifies the NVD API response is stored as a
-// validated array of CVE objects rather than as the API response envelope.
+// TestCVEUpdate_DownloadsSource verifies NVD feeds are stored as a validated
+// array of CVE objects rather than as the feed response envelope.
 func TestCVEUpdate_DownloadsSource(t *testing.T) {
+	feed := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-1234","published":"2026-01-01T00:00:00.000","lastModified":"2026-01-01T00:00:00.000Z"}}]}`)
+	compressed := gzipNVD(feed)
+	hash := sha256.Sum256(feed)
+	expectedHash := hex.EncodeToString(hash[:])
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("resultsPerPage") != "2000" || r.URL.Query().Get("startIndex") != "0" {
-			t.Errorf("unexpected pagination query: %s", r.URL.RawQuery)
+		if strings.HasSuffix(r.URL.Path, ".meta") {
+			_, _ = fmt.Fprintf(w, "sha256: %s\n", expectedHash)
+			return
 		}
-		_, _ = w.Write([]byte(`{"totalResults":1,"resultsPerPage":2000,"startIndex":0,"vulnerabilities":[{"cve":{"id":"CVE-2026-1234","descriptions":[]}}]}`))
+		_, _ = w.Write(compressed)
 	}))
 	defer srv.Close()
 
