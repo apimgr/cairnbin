@@ -54,7 +54,7 @@ These settings define an explicit meaning for empty values:
 | `metrics.prometheus.token`, `metrics.grafana.token`, `metrics.loki.token.pull` | Generate and persist the service token before serving requests |
 | `contact.{role}.webhooks_{transport}_secret` | Generate a signing secret when that webhook URL is configured |
 | `backup.encryption.password` | Store scheduled backups without encryption |
-| `notify.email.smtp_password`, `cache.password`, `db.token`, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `metrics.loki.token.push`, `metrics.loki.username`, `metrics.loki.password` | Leave externally issued credentials unset until the operator configures them |
+| `notify.email.smtp_password`, `cache.password`, `db.token`, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `metrics.loki.token.push`, `metrics.loki.username`, `metrics.loki.password` | Leave externally issued credentials unset until the operator configures them |
 
 ## Where changes are saved
 
@@ -235,8 +235,7 @@ Other settings hot-reload after a configuration file change.
 | `contact.security.webhooks_generic` | `string` | &#96;""&#96; | No | Generic webhook URL for security contact messages |
 | `contact.security.webhooks_slack` | `string` | &#96;""&#96; | No | Slack webhook URL for security contact messages |
 | `contact.security.webhooks_telegram` | `string` | &#96;""&#96; | No | Telegram webhook URL for security contact messages |
-| `data.cve.api_key` | `string` | &#96;""&#96; | No | Optional NVD API key (secret) |
-| `data.cve.source` | `string` | &#96;"https://services.nvd.nist.gov/rest...&#96; | No | NVD (NIST National Vulnerability Database) |
+| `data.cve.source` | `string` | &#96;"https://nvd.nist.gov/feeds/json/cve/2.0"&#96; | No | NVD JSON 2.0 data feed root |
 | `data.dir` | `string` | &#96;{data_dir}&#96; | Yes | Data directory (`--data`, then `DATA_DIR`, then this key) |
 | `data.trivy.enabled` | `bool` | &#96;false&#96; | No | Aqua Trivy vulnerability database (optional, for container scanning) |
 | `data.trivy.source` | `string` | &#96;"ghcr.io/aquasecurity/trivy-db:2"&#96; | No | Trivy OCI source (schema version 2); extracts `trivy.db` and `metadata.json` and refreshes after `NextUpdate` |
@@ -430,7 +429,7 @@ Other settings hot-reload after a configuration file change.
 | `scheduler.blocklist_update.enabled` | `bool` | &#96;true&#96; | No | Run the blocklist update task |
 | `scheduler.blocklist_update.retry_delay` | `string` | &#96;1h&#96; | No | Wait before the retry |
 | `scheduler.blocklist_update.retry_on_fail` | `bool` | &#96;true&#96; | No | Retry the blocklist update task after a failure |
-| `scheduler.blocklist_update.schedule` | `string` | randomized minute from 03:00 through 05:59, saved at first run | No | Cron expression or `@every {duration}` |
+| `scheduler.blocklist_update.schedule` | `string` | randomized minute from 03:00 through 05:59, saved at first run; `@manual` when `security.blocklists.auto_update` is false | No | Cron expression, `@every {duration}`, or `@manual` |
 | `scheduler.catch_up_window` | `string` | &#96;1h&#96; | No | Catch-up window |
 | `scheduler.cve_update.enabled` | `bool` | &#96;true&#96; | No | Run the cve update task |
 | `scheduler.cve_update.retry_delay` | `string` | &#96;5m&#96; | No | Wait before the retry |
@@ -464,8 +463,9 @@ Other settings hot-reload after a configuration file change.
 | `security.encryption_key_version` | `string` | `1` | No | Version of the generated at-rest encryption key, stored in `secrets.yml`. |
 | `security.allowlist` | `string` | &#96;# IPv4 - cidr: 10.0.0.0/8 descripti...&#96; | No | IPs and CIDR ranges that bypass blocklists and country blocking |
 | `security.blocked_ips` | `list` | &#96;[]&#96; | No | IPs and CIDR ranges blocked at start (list) |
-| `security.blocklists.enabled` | `bool` | &#96;true&#96; | No | Master enable/disable for all blocklist enforcement |
-| `security.blocklists.extra_sources` | `list` | &#96;[]&#96; | No | Blocklist sources the operator adds (the built-in firehol_level1 is always on) |
+| `security.blocklists.enabled` | `bool` | &#96;true&#96; | No | Master enable/disable for all blocklists |
+| `security.blocklists.auto_update` | `bool` | &#96;true&#96; | No | Enable recurring daily refreshes; missing sources are still fetched once at startup |
+| `security.blocklists.extra_sources` | `list` | &#96;[]&#96; | No | Additional blocklist sources (the built-in firehol_level1 is active when enabled) |
 | `security.reports.retention_days` | `int` | &#96;365&#96; | No | Days closed security reports are kept |
 | `seo.author` | `string` | &#96;""&#96; | No | Author/organization name |
 | `seo.canonical` | `string` | &#96;""&#96; | No | Absolute https URL that replaces the request origin in canonical and og:url links |
@@ -690,7 +690,7 @@ web:
 ### Security blocklists (`security.blocklists`)
 
 `extra_sources` configures additional operator-managed lists. Each source has
-an `id`, `type` (`ip` or `domain`), an HTTPS `url` or local file, and an
+an `id`, `type` (`ip` or `domain`), an HTTPS `url`, and an
 `enabled` flag. Domain entries are normalized to lowercase ASCII IDNA names;
 `example.com` matches exactly, while `*.example.com` matches its subdomains
 only. Wildcards over public suffixes are rejected. Domain filtering checks the
@@ -703,6 +703,11 @@ Each successful source update writes its own UTC RFC 3339 freshness file as
 `{id}.last_updated` beside `{id}.txt`. Health checks use that timestamp, so one
 source's successful update never refreshes another source's health. Sources
 that fail an update keep their previous list and timestamp.
+
+`enabled: false` disables every source: no download, request match, health
+check, or cached source summary is produced. `auto_update: false` gives the
+update task an `@manual` schedule while still downloading any source without a
+usable copy once at startup; a manual scheduler run remains available.
 
 ### Tor (`tor`)
 

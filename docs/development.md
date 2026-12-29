@@ -131,13 +131,13 @@ The built-in scheduler runs the following tasks automatically:
 |------|----------|-------------|
 | `expire-pastes` | Every 10 min | Remove expired and burned pastes |
 | `ssl_renewal` | Daily 03:00 | Renew app-managed Let's Encrypt certificates when 30 days or fewer remain; warn and alert on expiring certificates |
-| `blocklist_update` | Daily 04:00 | Update IP/domain blocklists |
+| `blocklist_update` | Daily, randomized minute from 03:00 to 05:59 | Update IP/domain blocklists |
 | `security_cleanup` | Daily 03:30 | Remove expired closed security reports and retired PGP private keys |
-| `cve_update` | Daily 05:00 | Update CVE/NVD and Trivy vulnerability databases |
-| `update_check` | Daily 06:00 | Check the configured release channel; notify only unless automatic installation is enabled |
+| `cve_update` | Daily, randomized minute from 03:00 to 05:59 | Update CVE/NVD and Trivy vulnerability databases |
+| `update_check` | Daily, randomized minute from 03:00 to 05:59 | Check the configured release channel; notify only unless automatic installation is enabled |
 | `backup_daily` | Daily 02:00 | Full backup and daily incremental backup |
 | `backup_hourly` | Hourly (disabled) | Hourly incremental backup |
-| `geoip_update` | Sunday 03:00 | Update each GeoIP database independently |
+| `geoip_update` | Sunday, randomized minute from 03:00 to 05:59 | Update each GeoIP database independently |
 | `log_rotation` | Daily 00:00 | Rotate and compress logs |
 | `public_ip_refresh` | Every 12 hours | Resolve one external IPv4 and IPv6 address (also runs at startup); use a local global-unicast IPv6 interface address only when external IPv6 lookup fails |
 | `ip_block_cleanup` | Every minute | Release expired temporary IP blocks |
