@@ -3196,7 +3196,7 @@ func TestTier3ResponsiveHeaderAndPreferencesHub(t *testing.T) {
 			chromedp.Navigate(base+"/"),
 			chromedp.WaitReady("body", chromedp.ByQuery),
 			chromedp.Sleep(50*time.Millisecond),
-			chromedp.Evaluate(`(() => { const header = document.querySelector('.site-header'); const nav = document.querySelector('#navigation'); const toggle = document.querySelector('.nav-toggle'); const navDisplay = getComputedStyle(nav).display; const toggleDisplay = getComputedStyle(toggle).display; const collapsed = document.documentElement.classList.contains('nav-collapsed'); const rect = selector => { const element = document.querySelector(selector); if (!element) return null; const box = element.getBoundingClientRect(); return {left: box.left, right: box.right, center: (box.left + box.right) / 2}; }; let fits = true; if (window.innerWidth >= 768) { header.classList.add('nav-measure'); const needed = nav.offsetWidth; header.classList.remove('nav-measure'); const style = getComputedStyle(header); const gap = parseFloat(style.columnGap) || 0; const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0); const available = header.clientWidth - padding - header.querySelector('.site-brand').offsetWidth - header.querySelector('.site-header-actions').offsetWidth - gap * 2; fits = needed <= available; } return JSON.stringify({innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, nav: navDisplay, toggle: toggleDisplay, collapsed, fits, containerWidth: document.querySelector('main .container').getBoundingClientRect().width, heroTitle: rect('.page-header--hero .page-title'), heroLead: rect('.page-header--hero .page-lead'), heroAction: rect('.page-header--hero .btn-primary')}); })()`, &stateJSON),
+			chromedp.Evaluate(`(() => { const header = document.querySelector('.site-header'); const nav = document.querySelector('#navigation'); const toggle = document.querySelector('.nav-toggle'); const navDisplay = getComputedStyle(nav).display; const toggleDisplay = getComputedStyle(toggle).display; const collapsed = document.documentElement.classList.contains('nav-collapsed'); const rect = selector => { const element = document.querySelector(selector); if (!element) return null; const box = element.getBoundingClientRect(); return {left: box.left, right: box.right, center: (box.left + box.right) / 2}; }; let fits = true; if (window.innerWidth >= 768) { header.classList.add('nav-measure'); const needed = nav.offsetWidth; header.classList.remove('nav-measure'); const style = getComputedStyle(header); const gap = parseFloat(style.columnGap) || 0; const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0); const available = header.clientWidth - padding - header.querySelector('.site-brand').offsetWidth - header.querySelector('.site-header-actions').offsetWidth - gap * 2; fits = needed <= available; } return JSON.stringify({innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, nav: navDisplay, toggle: toggleDisplay, collapsed, fits, containerWidth: document.querySelector('main .container').getBoundingClientRect().width, heroTitle: rect('.page-header--hero .page-title'), heroLead: rect('.page-header--hero .page-lead'), heroAction: rect('.page-header--hero > .cluster')}); })()`, &stateJSON),
 		); err != nil {
 			t.Errorf("inspect home layout at %dpx: %v", width, err)
 			continue
@@ -3227,7 +3227,7 @@ func TestTier3ResponsiveHeaderAndPreferencesHub(t *testing.T) {
 			t.Errorf("home page overflows at %dpx: scrollWidth=%d", width, state.ScrollWidth)
 		}
 		if state.HeroTitle == nil || state.HeroLead == nil || state.HeroAction == nil {
-			t.Errorf("home hero at %dpx is missing its title, lead, or primary action: %+v", width, state)
+			t.Errorf("home hero at %dpx is missing its title, lead, or action group: %+v", width, state)
 		} else if titleLead := math.Abs(state.HeroTitle.Center - state.HeroLead.Center); titleLead > 1 || math.Abs(state.HeroTitle.Center-state.HeroAction.Center) > 1 {
 			t.Errorf("home hero centers at %dpx differ by more than 1px: title=%.2f lead=%.2f action=%.2f", width, state.HeroTitle.Center, state.HeroLead.Center, state.HeroAction.Center)
 		}
@@ -3242,12 +3242,9 @@ func TestTier3ResponsiveHeaderAndPreferencesHub(t *testing.T) {
 		} else if state.Nav != "none" || state.Toggle == "none" || !state.Collapsed {
 			t.Errorf("%dpx navigation = nav:%q toggle:%q collapsed:%t, want hamburger for overflowing links", width, state.Nav, state.Toggle, state.Collapsed)
 		}
-		minimumContainerWidth := float64(width) * 0.75
-		if minimumContainerWidth > 1400 {
-			minimumContainerWidth = 1400
-		}
-		if width >= 1024 && state.ContainerWidth < minimumContainerWidth {
-			t.Errorf("%dpx main container width %.0f looks like a narrow/mobile layout", width, state.ContainerWidth)
+		wantContainerWidth := math.Min(float64(width), 87.5*16)
+		if math.Abs(state.ContainerWidth-wantContainerWidth) > 1 {
+			t.Errorf("%dpx homepage container width %.0f, want %.0f for the 87.5rem container", width, state.ContainerWidth, wantContainerWidth)
 		}
 
 		var prefsStateJSON string

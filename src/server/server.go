@@ -3652,9 +3652,8 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 					Target:   &audit.Target{Type: "endpoint", ID: r.URL.Path},
 					Reason:   reason,
 				})
-				// API and non-interactive clients get the canonical CSRF_FAILED envelope
-				// (AI.md PART 14 error table); browsers get the themed error page
-				// (PART 16 error-page rules). Both share csrfFailureResponse.
+				// Frontend clients get the negotiated CSRF_FAILED response format.
+				// API and compatibility routes are outside this middleware's scope.
 				s.csrfFailureResponse(w, r, reason, hasCookie)
 				return
 			}
@@ -3698,16 +3697,23 @@ func csrfHTMLNavigation(r *http.Request) bool {
 }
 
 // isWebSocketUpgrade reports whether the request is a WebSocket upgrade handshake.
-// csrfFailureResponse writes the CSRF rejection response with content
-// negotiation (PART 14 + PART 16): API and non-interactive clients get the
-// canonical CSRF_FAILED JSON envelope; browser clients get the themed error
-// page. Never a bare unstyled body.
+// csrfFailureResponse writes the CSRF rejection in the negotiated frontend
+// format: themed HTML, a canonical JSON envelope, or a plain-text message.
 func (s *Server) csrfFailureResponse(w http.ResponseWriter, r *http.Request, reason string, hasCookie bool) {
-	if detectClientType(r) != "html" {
+	lang := i18n.LangFromRequest(r)
+	message := i18n.Translate(lang, "errors.csrf_failed")
+	clientType := detectClientType(r)
+	if clientType == "text" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(message + "\n"))
+		return
+	}
+	if clientType != "html" {
 		body := map[string]interface{}{
 			"ok":      false,
 			"error":   "CSRF_FAILED",
-			"message": i18n.Translate(i18n.LangFromRequest(r), "errors.forbidden"),
+			"message": message,
 		}
 		// Tier 3 diagnostics (PART 11): which check tripped is only revealed in
 		// debug mode; production responses never carry the _debug field.
@@ -3722,7 +3728,7 @@ func (s *Server) csrfFailureResponse(w http.ResponseWriter, r *http.Request, rea
 		writeJSON(w, http.StatusForbidden, body)
 		return
 	}
-	s.renderErrorPage(w, r, http.StatusForbidden, i18n.Translate(i18n.LangFromRequest(r), "errors.token_invalid"))
+	s.renderErrorPage(w, r, http.StatusForbidden, message)
 }
 
 func isWebSocketUpgrade(r *http.Request) bool {

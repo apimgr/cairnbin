@@ -91,6 +91,9 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 		t.Fatal("homepage main element is not closed")
 	}
 	main := body[mainStart : mainStart+mainEnd]
+	if got := strings.Count(main, `<div class="container stack">`); got != 1 {
+		t.Errorf("homepage has %d containers matching the exact homepage markup, want 1", got)
+	}
 	homepage, err := s.resolveHomepage(r)
 	if err != nil {
 		t.Fatalf("resolve homepage: %v", err)
@@ -111,8 +114,8 @@ func TestHomepageUsesMainPageHook(t *testing.T) {
 	if strings.Count(main, `<header class="page-header page-header--hero text-center stack">`) != 1 || strings.Count(main, `<h1 class="page-title">`) != 1 {
 		t.Fatal("homepage must render one centered hero page header with one page-title heading")
 	}
-	if !strings.Contains(main, `<div class="cluster stack">`) {
-		t.Fatal("homepage actions must use the shared centered vertical cluster")
+	if !strings.Contains(main, `<div class="cluster">`) {
+		t.Fatal("homepage actions must use the shared centered cluster")
 	}
 	css, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {

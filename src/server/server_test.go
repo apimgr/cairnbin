@@ -457,12 +457,9 @@ func TestCSRFMiddlewareMultipartToken(t *testing.T) {
 	})
 }
 
-// TestCSRFFailureBrowserGetsHTML verifies that a CSRF rejection renders the
-// themed HTML error page for browser clients while API clients keep the
-// canonical CSRF_FAILED JSON envelope (AI.md PART 14 error table + PART 16
-// error-page rules). Regression: the failure path wrote JSON unconditionally,
-// so browsers rendered raw JSON.
-func TestCSRFFailureBrowserGetsHTML(t *testing.T) {
+// TestCSRFFailureUsesNegotiatedResponse verifies themed HTML, canonical JSON,
+// and plain text for CSRF failures as required by AI.md PART 16.
+func TestCSRFFailureUsesNegotiatedResponse(t *testing.T) {
 	s := newCSRFServer()
 	// Parse the real embedded error page tree so the browser branch renders
 	// the production template rather than a synthetic stand-in.
@@ -480,11 +477,14 @@ func TestCSRFFailureBrowserGetsHTML(t *testing.T) {
 		accept     string
 		ua         string
 		wantHTML   bool
+		wantText   bool
 		wantSubstr string
+		wantMessage string
 	}{
-		{name: "browser gets themed HTML", accept: "text/html,application/xhtml+xml", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", wantHTML: true, wantSubstr: "Invalid token"},
-		{name: "curl gets JSON envelope", accept: "*/*", ua: "curl/8.0", wantHTML: false, wantSubstr: "CSRF_FAILED"},
-		{name: "API client gets JSON envelope", accept: "application/json", ua: "cairnbin-cli/1.0", wantHTML: false, wantSubstr: "CSRF_FAILED"},
+		{name: "browser gets themed HTML", accept: "text/html,application/xhtml+xml", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", wantHTML: true, wantSubstr: "CSRF token validation failed"},
+		{name: "HTTP tool gets plain-text message", accept: "*/*", ua: "curl/8.0", wantHTML: false, wantText: true, wantSubstr: "CSRF token validation failed"},
+		{name: "API client gets JSON envelope", accept: "application/json", ua: "cairnbin-cli/1.0", wantHTML: false, wantSubstr: "CSRF_FAILED", wantMessage: "CSRF token validation failed"},
+		{name: "plain-text client gets message line", accept: "text/plain", ua: "curl/8.0", wantHTML: false, wantText: true, wantSubstr: "CSRF token validation failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -508,12 +508,25 @@ func TestCSRFFailureBrowserGetsHTML(t *testing.T) {
 				if strings.Contains(body, "CSRF_FAILED") {
 					t.Errorf("browser body must not contain raw error code; got %.200q", body)
 				}
+			} else if tc.wantText {
+				if gotCT != "text/plain; charset=utf-8" {
+					t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", gotCT)
+				}
+				if body != tc.wantSubstr+"\n" {
+					t.Errorf("plain-text body = %q, want %q", body, tc.wantSubstr+"\n")
+				}
 			} else {
 				if !strings.Contains(gotCT, "application/json") {
 					t.Errorf("Content-Type = %q, want application/json", gotCT)
 				}
 				if !strings.Contains(body, tc.wantSubstr) {
 					t.Errorf("body missing %q; got %.200q", tc.wantSubstr, body)
+				}
+				var payload map[string]interface{}
+				if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+					t.Errorf("decode CSRF error body: %v", err)
+				} else if payload["message"] != tc.wantMessage {
+					t.Errorf("message = %v, want %q", payload["message"], tc.wantMessage)
 				}
 			}
 		})

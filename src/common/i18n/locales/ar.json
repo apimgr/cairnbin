@@ -957,6 +957,7 @@
     "unauthorized": "مطلوب المصادقة",
     "token_expired": "انتهت صلاحية الرمز",
     "token_invalid": "رمز غير صالح",
+    "csrf_failed": "فشل التحقق من رمز CSRF",
     "2fa_required": "مطلوب التحقق بخطوتين",
     "2fa_invalid": "رمز التحقق بخطوتين غير صالح",
     "forbidden": "تم رفض الإذن",

@@ -795,6 +795,7 @@
     "unauthorized": "需要身份验证",
     "token_expired": "令牌已过期",
     "token_invalid": "无效令牌",
+    "csrf_failed": "CSRF 令牌验证失败",
     "2fa_required": "需要两步验证",
     "2fa_invalid": "无效的 2FA 代码",
     "forbidden": "权限被拒绝",

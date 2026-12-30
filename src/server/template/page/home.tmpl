@@ -8,7 +8,7 @@
           <h1 class="page-title">{{.Homepage.Title}}</h1>
           <p class="page-lead">{{.Homepage.Description}}</p>
           {{if .Homepage.Actions}}
-          <div class="cluster stack">
+          <div class="cluster">
             {{range .Homepage.Actions}}
             <a class="btn {{if .Primary}}btn-primary{{else}}btn-secondary{{end}} btn-lg" href="{{.URL}}">{{.Label}}</a>
             {{end}}

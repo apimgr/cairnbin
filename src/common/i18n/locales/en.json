@@ -957,6 +957,7 @@
     "unauthorized": "Authentication required",
     "token_expired": "Token has expired",
     "token_invalid": "Invalid token",
+    "csrf_failed": "CSRF token validation failed",
     "2fa_required": "Two-factor authentication required",
     "2fa_invalid": "Invalid 2FA code",
     "forbidden": "Permission denied",

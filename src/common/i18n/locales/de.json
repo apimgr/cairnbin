@@ -795,6 +795,7 @@
     "unauthorized": "Authentifizierung erforderlich",
     "token_expired": "Token ist abgelaufen",
     "token_invalid": "Ungültiger Token",
+    "csrf_failed": "Die CSRF-Token-Validierung ist fehlgeschlagen",
     "2fa_required": "Zwei-Faktor-Authentifizierung erforderlich",
     "2fa_invalid": "Ungültiger 2FA-Code",
     "forbidden": "Berechtigung verweigert",

@@ -26,15 +26,19 @@
   </div>
   {{$c := consentInfo .Lang}}
   {{if and $c.ShowPreferences (ne .CurrentPath (path "/server/preferences"))}}
-  <dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-title">
-    <h2 id="cookie-preferences-title">{{$c.PreferencesText}}</h2>
+  <dialog id="cookie-preferences-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="cookie-preferences-title">
+    <div class="modal-header">
+      <h2 id="cookie-preferences-title">{{$c.PreferencesText}}</h2>
+    </div>
     <form method="post" action="{{ path "/server/consent" }}">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <input type="hidden" name="choice" value="save">
-      <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$c.Descriptions.Essential}}</span></label>
-      {{if $c.PreferencesOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>{{end}}
-      {{if and $c.AnalyticsOffered .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>{{end}}
-      <div class="form-actions">
+      <div class="modal-body">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="choice" value="save">
+        <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{$c.Descriptions.Essential}}</span></label>
+        {{if $c.PreferencesOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on"{{if .ConsentPreferences}} checked{{end}}><span class="check-label">{{$c.Descriptions.Preferences}}</span></label>{{end}}
+        {{if and $c.AnalyticsOffered .ConsentAnalyticsConfigured}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on"{{if .ConsentAnalytics}} checked{{end}}><span class="check-label">{{$c.Descriptions.Analytics}}</span></label>{{end}}
+      </div>
+      <div class="modal-actions">
         <button type="submit" formmethod="dialog" class="btn btn-secondary">{{t .Lang "common.cancel"}}</button>
         <button type="submit" class="btn btn-primary">{{t .Lang "common.save"}}</button>
       </div>

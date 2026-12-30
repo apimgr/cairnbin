@@ -483,6 +483,21 @@ body:has(.nav-checkbox:checked) {
   background: var(--color-overlay);
 }
 
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-block-end: var(--space-4);
+}
+
+.modal-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .onion-address,
 .i2p-address {
   display: inline-block;

@@ -795,6 +795,7 @@
     "unauthorized": "認証が必要です",
     "token_expired": "トークンの有効期限が切れました",
     "token_invalid": "無効なトークン",
+    "csrf_failed": "CSRF トークンの検証に失敗しました",
     "2fa_required": "2要素認証が必要です",
     "2fa_invalid": "無効な2FAコード",
     "forbidden": "権限が拒否されました",

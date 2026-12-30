@@ -795,6 +795,7 @@
     "unauthorized": "Authentification requise",
     "token_expired": "Le jeton a expiré",
     "token_invalid": "Jeton invalide",
+    "csrf_failed": "La validation du jeton CSRF a échoué",
     "2fa_required": "Authentification à deux facteurs requise",
     "2fa_invalid": "Code 2FA invalide",
     "forbidden": "Permission refusée",

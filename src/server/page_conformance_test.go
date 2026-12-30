@@ -714,6 +714,20 @@ func assertBodyConformance(t *testing.T, name string, root *html.Node) {
 	if !confirmDialogFound {
 		t.Errorf("%s body omits the confirmation dialog", name)
 	}
+	for _, dialog := range nodesByTag(bodies[0], "dialog") {
+		if attr(dialog, "role") != "dialog" || attr(dialog, "aria-modal") != "true" || attr(dialog, "aria-labelledby") == "" {
+			t.Errorf("%s dialog %q must expose modal semantics and a labelled title", name, attr(dialog, "id"))
+		}
+		for _, requiredClass := range []string{"modal-header", "modal-body", "modal-actions"} {
+			found := false
+			for _, element := range nodesByTag(dialog, "div") {
+				found = found || hasClass(element, requiredClass)
+			}
+			if !found {
+				t.Errorf("%s dialog %q omits .%s", name, attr(dialog, "id"), requiredClass)
+			}
+		}
+	}
 	if index < len(children) && children[index].Data == "noscript" {
 		index++
 	}
