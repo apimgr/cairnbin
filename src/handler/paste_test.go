@@ -24,6 +24,7 @@ import (
 	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/apimgr/cairnbin/src/handler"
+	"github.com/apimgr/cairnbin/src/model"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -501,6 +502,28 @@ func TestGetRawPaste(t *testing.T) {
 	body := rr.Body.String()
 	if body != "raw hello" {
 		t.Errorf("body: got %q, want %q", body, "raw hello")
+	}
+}
+
+func TestRawPasteExtensionUsesOnlySupportedMatchingTitleSuffix(t *testing.T) {
+	tests := []struct {
+		name  string
+		paste *model.Paste
+		want  string
+	}{
+		{name: "matching image suffix", paste: &model.Paste{Title: "photo.PNG", ContentType: "image/png"}, want: ".png"},
+		{name: "matching source suffix", paste: &model.Paste{Title: "main.go", Content: "package main"}, want: ".go"},
+		{name: "mismatched suffix", paste: &model.Paste{Title: "photo.png", ContentType: "image/jpeg"}},
+		{name: "unsupported suffix", paste: &model.Paste{Title: "document.pdf", ContentType: "application/pdf"}},
+		{name: "title without suffix", paste: &model.Paste{Title: "plain note", Content: "hello"}},
+		{name: "nil paste", paste: nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := handler.RawPasteExtension(test.paste); got != test.want {
+				t.Errorf("RawPasteExtension() = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

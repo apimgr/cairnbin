@@ -821,6 +821,33 @@ func splitRawPasteID(value string) (string, string) {
 	}
 }
 
+// RawPasteExtension returns a recognized title suffix only when it matches the
+// paste's stored media type. Unsupported or mismatched suffixes stay out of URLs.
+func RawPasteExtension(paste *model.Paste) string {
+	if paste == nil {
+		return ""
+	}
+	extension := strings.ToLower(filepath.Ext(paste.Title))
+	_, extension = splitRawPasteID("paste" + extension)
+	if extension == "" {
+		return ""
+	}
+
+	detected := paste.ContentType
+	if detected == "" {
+		body := []byte(paste.Content)
+		detected = http.DetectContentType(body[:min512(len(body))])
+	}
+	baseType, _, err := mime.ParseMediaType(detected)
+	if err != nil {
+		return ""
+	}
+	if _, matches := rawPasteExtensionType(paste, extension, baseType); !matches {
+		return ""
+	}
+	return extension
+}
+
 func rawPasteExtensionType(paste *model.Paste, extension, detectedType string) (string, bool) {
 	switch extension {
 	case "":

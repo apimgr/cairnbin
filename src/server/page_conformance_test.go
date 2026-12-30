@@ -279,7 +279,7 @@ func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
 
 	paste := &model.Paste{
 		ID:        "line-number-test",
-		Title:     "Line number test",
+		Title:     "Line number test.yaml",
 		Language:  "yaml",
 		Content:   "server:\nprimary: http://localhost",
 		CreatedAt: time.Now().UTC(),
@@ -294,7 +294,8 @@ func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
 	data["IsMarkdown"], data["IsActiveContent"], data["IsBinary"] = false, false, false
 
 	request := httptest.NewRequest(http.MethodGet, "http://example.test/line-number-test", nil)
-	data["RawURL"] = s.BuildURL(request, "/raw/"+paste.ID)
+	data["RawPath"] = "/raw/" + paste.ID + handler.RawPasteExtension(paste)
+	data["RawURL"] = s.BuildURL(request, data["RawPath"].(string))
 	page, err := s.renderTemplateToString(request, "paste.html", data)
 	if err != nil {
 		t.Fatalf("render paste page: %v", err)
@@ -331,8 +332,11 @@ func TestPastePageRendersChromaLineTableWithoutNestedPre(t *testing.T) {
 		}
 	}
 	findCopyButton(doc)
-	if copyButton == nil || !hasHTMLAttribute(copyButton, "data-copy", "http://example.test/raw/line-number-test") {
+	if copyButton == nil || !hasHTMLAttribute(copyButton, "data-copy", "http://example.test/raw/line-number-test.yaml") {
 		t.Fatal("paste copy button does not contain the full raw URL")
+	}
+	if !strings.Contains(page, `href="/raw/line-number-test.yaml"`) {
+		t.Fatal("raw action does not link to the extension-aware raw URL")
 	}
 	if hasHTMLAttribute(copyButton, "data-copy-target", "paste-code") {
 		t.Fatal("paste copy button still targets paste content")

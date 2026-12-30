@@ -5467,6 +5467,7 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 
 	cc := classifyPasteContent(paste)
 	embedHTML, embedMarkdown := buildEmbedSnippets(s.baseURL(r), id, paste.Title, cc.IsImage)
+	rawPath := "/raw/" + id + handler.RawPasteExtension(paste)
 	content := handler.HighlightedContent(paste, true)
 	var markdownContent template.HTML
 	if cc.IsMarkdown {
@@ -5493,7 +5494,8 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		"FileContentType": cc.FileContentType,
 		"EmbedHTML":       embedHTML,
 		"EmbedMarkdown":   embedMarkdown,
-		"RawURL":          s.BuildURL(r, "/raw/"+id),
+		"RawPath":         rawPath,
+		"RawURL":          s.BuildURL(r, rawPath),
 	}
 	s.consumeTokenView(w, r, pageData)
 	s.renderTemplate(w, r, "paste.html", pageData)

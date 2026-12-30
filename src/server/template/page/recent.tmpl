@@ -12,7 +12,7 @@
 
       <p><a class="btn btn-secondary" href="{{if .OwnedOnly}}{{path "/pastes"}}{{else}}{{path "/pastes"}}?scope=owned{{end}}">{{if .OwnedOnly}}{{t .Lang "recent.title"}}{{else}}{{t .Lang "nav.manage_my_paste"}}{{end}}</a></p>
 
-      <form method="get" action="{{ path .CurrentPath }}" class="search-form" role="search">
+      <form id="recent-filters" method="get" action="{{ path .CurrentPath }}" class="search-form" role="search">
         {{if .OwnedOnly}}<input type="hidden" name="scope" value="owned">{{end}}
         <div class="search-form-row">
           <label class="visually-hidden" for="recent-search">{{t .Lang "recent.search_label"}}</label>
@@ -36,10 +36,16 @@
             </div>
             <a class="btn btn-ghost" href="{{ path .CurrentPath }}{{if .OwnedOnly}}?scope=owned{{end}}">{{t .Lang "recent.clear_filters"}}</a>
           </div>
+        </details>
+      </form>
+
+      <div class="cluster">
+        <p class="text-muted" role="status">{{tf .Lang "a11y.search_results" "count" (formatCount .Lang .Total)}}</p>
+        <div class="panel-actions">
           <div class="cluster">
             <div class="filter-bar-field">
               <label class="form-group-label" for="recent-sort">{{t .Lang "recent.sort_label"}}</label>
-              <select id="recent-sort" name="sort" class="input">
+              <select id="recent-sort" name="sort" class="input" form="recent-filters">
                 <option value="date" {{if eq .Sort "date"}}selected{{end}}>{{t .Lang "recent.sort_date"}}</option>
                 <option value="name" {{if eq .Sort "name"}}selected{{end}}>{{t .Lang "recent.sort_name"}}</option>
                 <option value="views" {{if eq .Sort "views"}}selected{{end}}>{{t .Lang "recent.sort_views"}}</option>
@@ -47,14 +53,14 @@
             </div>
             <div class="filter-bar-field">
               <label class="form-group-label" for="recent-order">{{t .Lang "recent.order_label"}}</label>
-              <select id="recent-order" name="order" class="input">
+              <select id="recent-order" name="order" class="input" form="recent-filters">
                 <option value="desc" {{if eq .Order "desc"}}selected{{end}}>{{t .Lang "recent.order_desc"}}</option>
                 <option value="asc" {{if eq .Order "asc"}}selected{{end}}>{{t .Lang "recent.order_asc"}}</option>
               </select>
             </div>
             <div class="filter-bar-field">
               <label class="form-group-label" for="recent-limit">{{t .Lang "recent.limit_label"}}</label>
-              <select id="recent-limit" name="limit" class="input">
+              <select id="recent-limit" name="limit" class="input" form="recent-filters">
                 <option value="20" {{if eq .Limit 20}}selected{{end}}>20</option>
                 <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
                 <option value="100" {{if eq .Limit 100}}selected{{end}}>100</option>
@@ -62,10 +68,8 @@
               </select>
             </div>
           </div>
-        </details>
-      </form>
-
-      <p class="text-muted" role="status">{{tf .Lang "a11y.search_results" "count" (formatCount .Lang .Total)}}</p>
+        </div>
+      </div>
 
       {{if or .Search .Type}}
       <ul class="tag-list">

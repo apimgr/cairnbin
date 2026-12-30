@@ -14,7 +14,7 @@
               <span class="text-muted">{{t .Lang "paste.created"}} <time datetime="{{fmtISOTime .Paste.CreatedAt}}">{{fmtTime .Paste.CreatedAt .Lang .TimeZone}}</time></span>
             </div>
             <div class="cluster">
-              <a href="{{ path (printf "/raw/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.raw"}}</a>
+              <a href="{{ path .RawPath }}" class="btn btn-secondary">{{t .Lang "paste.raw"}}</a>
               <a href="{{ path (printf "/dl/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "common.download"}}</a>
               <a href="{{ path (printf "/emb/%s" .ID) }}" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">{{t .Lang "paste.embed"}}</a>
               <a href="{{ path (printf "/qr/%s" .ID) }}" class="btn btn-secondary">{{t .Lang "paste.qr"}}</a>
