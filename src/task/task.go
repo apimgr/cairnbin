@@ -560,9 +560,6 @@ func createDailyIncremental(cfg BackupConfig, snapshotAt time.Time, extension st
 				log.Printf("backup_daily: backup password changed; skipping daily incremental based on %s", baseName)
 				return false, nil
 			}
-		} else if strings.HasPrefix(err.Error(), "invalid or truncated BKUP1 header") {
-			// Legacy encrypted backups have no public key id; successful manifest
-			// decryption below is the compatibility check.
 		} else {
 			log.Printf("backup_daily: corrupt base header in %s; skipping daily incremental: %v", baseName, err)
 			return false, nil

@@ -59,6 +59,26 @@ func TestMemoryRateLimitCounters(t *testing.T) {
 	}
 }
 
+func TestCacheClearRemovesValuesAndRateLimits(t *testing.T) {
+	store := newMemory(t)
+	ctx := context.Background()
+	if err := store.Set(ctx, "value", "cached", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, _, err := store.CheckRateLimit(ctx, "request", time.Unix(1_800_000_000, 0), 1, time.Minute); err != nil || !allowed {
+		t.Fatalf("initial rate limit check allowed=%t err=%v", allowed, err)
+	}
+	if err := store.Clear(ctx); err != nil {
+		t.Fatalf("clear cache: %v", err)
+	}
+	if _, err := store.Get(ctx, "value"); !errors.Is(err, cache.ErrCacheMiss) {
+		t.Fatalf("cache value survived clear: %v", err)
+	}
+	if allowed, _, err := store.CheckRateLimit(ctx, "request", time.Unix(1_800_000_000, 0), 1, time.Minute); err != nil || !allowed {
+		t.Fatalf("rate limit state survived clear: allowed=%t err=%v", allowed, err)
+	}
+}
+
 func TestMemoryRateLimitCountersUseBoundedLRU(t *testing.T) {
 	c := newMemory(t)
 	ctx := context.Background()

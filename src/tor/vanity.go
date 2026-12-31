@@ -37,7 +37,8 @@ const (
 	// vanitySampleSize is how many attempts a worker makes between flushes of
 	// its local counter into the shared atomic total, keeping the progress
 	// figure approximate but nearly free.
-	vanitySampleSize = 256
+	vanitySampleSize     = 256
+	expandedSecretKeyLen = 64
 	// vanityStateIdle means no search is running and no candidate is waiting.
 	vanityStateIdle = "idle"
 	// vanityStateRunning means a search is currently running.
@@ -103,7 +104,7 @@ func expandedSecretKey(seed []byte) []byte {
 	h[0] &= 248
 	h[31] &= 127
 	h[31] |= 64
-	out := make([]byte, legacyKeyBlobLen)
+	out := make([]byte, expandedSecretKeyLen)
 	copy(out, h[:])
 	return out
 }
@@ -425,20 +426,15 @@ func ResolveVanityCandidate(dataDir, arg string) (string, error) {
 	}
 }
 
-// normalizeSecretKeyBlob accepts either Tor's native 96-byte secret-key file
-// or a bare 64-byte expanded key and returns the native form.
+// normalizeSecretKeyBlob accepts Tor's native 96-byte secret-key file.
 func normalizeSecretKeyBlob(data []byte) ([]byte, error) {
-	switch len(data) {
-	case nativeKeyFileLen:
-		if !strings.HasPrefix(string(data), string(nativeKeyHeader)) {
-			return nil, fmt.Errorf("secret key file has an unrecognized header")
-		}
-		return data, nil
-	case legacyKeyBlobLen:
-		return append(append([]byte{}, nativeKeyHeader...), data...), nil
-	default:
-		return nil, fmt.Errorf("expected a %d-byte native or %d-byte legacy ed25519 secret key, got %d bytes", nativeKeyFileLen, legacyKeyBlobLen, len(data))
+	if len(data) != nativeKeyFileLen {
+		return nil, fmt.Errorf("expected a %d-byte native ed25519 secret key, got %d bytes", nativeKeyFileLen, len(data))
 	}
+	if !strings.HasPrefix(string(data), string(nativeKeyHeader)) {
+		return nil, fmt.Errorf("secret key file has an unrecognized header")
+	}
+	return data, nil
 }
 
 // VanityApply swaps a stored candidate into the live hidden-service site

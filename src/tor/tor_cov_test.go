@@ -370,41 +370,6 @@ func TestManager_Monitor_ExitsOnCancel(t *testing.T) {
 	}
 }
 
-// ─── migrateLegacyKey additional branches ─────────────────────────────────────
-
-// TestMigrateLegacyKey_NativeSizeWrongHeader verifies a 96-byte file that does
-// not carry the correct native header is left untouched and an error is
-// returned rather than the file being reinterpreted or overwritten.
-func TestMigrateLegacyKey_NativeSizeWrongHeader(t *testing.T) {
-	siteDir := t.TempDir()
-	keyPath := filepath.Join(siteDir, "hs_ed25519_secret_key")
-
-	bogus := make([]byte, nativeKeyFileLen)
-	for i := range bogus {
-		bogus[i] = 0xAA
-	}
-	if err := os.WriteFile(keyPath, bogus, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := migrateLegacyKey(siteDir); err == nil {
-		t.Error("expected error for a native-length file with an incorrect header")
-	}
-
-	got, err := os.ReadFile(keyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(bogus) {
-		t.Error("migrateLegacyKey must not modify a file it cannot recognize")
-	}
-}
-
-// ─── RegenerateAddress / ApplyKeys without a real Tor process ─────────────────
-
-// TestRegenerateAddress_NoKeyFileToRemove verifies RegenerateAddress succeeds
-// (no error) when no hidden-service identity exists yet, and — since no Tor
-// binary is configured — reports an empty address rather than starting Tor.
 func TestRegenerateAddress_NoKeyFileToRemove(t *testing.T) {
 	tmp := t.TempDir()
 	cfg := Config{

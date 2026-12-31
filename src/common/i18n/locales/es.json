@@ -239,8 +239,7 @@
     "degraded_reasons": {
       "server_token_invalid": "El token del operador no es válido",
       "secrets_unreadable": "No se puede leer el archivo de secretos",
-      "config_conflict": "Alias de configuración en conflicto",
-      "config_migration_failed": "No se pudo migrar un valor de configuración anterior"
+      "config_conflict": "Alias de configuración en conflicto"
     }
   },
   "status_values": {
@@ -1778,6 +1777,19 @@
     "active_content_desc": "Este tipo de archivo puede ejecutar scripts en un navegador y no puede mostrarse en línea por razones de seguridad.",
     "binary_title": "Archivo binario",
     "binary_desc": "Este archivo no es un formato de texto y no puede mostrarse en el navegador.",
+    "format_archive": "Archivo comprimido",
+    "format_audio": "Audio",
+    "format_binary": "Binario",
+    "format_document": "Documento",
+    "format_file": "Archivo",
+    "format_image": "Imagen",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "Presentación",
+    "format_spreadsheet": "Hoja de cálculo",
+    "format_text": "Texto",
+    "format_video": "Video",
     "embed_title": "Insertar este paste",
     "title_placeholder": "Sin título",
     "owner_token_placeholder": "own_... (opcional: se guarda automáticamente tras el primer paste)"

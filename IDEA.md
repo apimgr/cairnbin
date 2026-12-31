@@ -20,7 +20,6 @@ binary: cairnbin
 client_binary: cairnbin-cli
 api_version: v1
 owner_token: xxxxx
-owner_token_legacy: xxxxx
 tagline: Selected route compatibility for pastebin.com, MicroBin, Lenpaste, Stikked, Hastebin, dpaste, 0x0.st, sprunge.us, ix.io, and Termbin.
 
 ## Business logic
@@ -38,7 +37,7 @@ tagline: Selected route compatibility for pastebin.com, MicroBin, Lenpaste, Stik
 **In scope:**
 - Anonymous paste creation via web form, JSON API, raw body (curl pipe), or multipart file upload
 - Correctly identify common image, text, Markdown, archive, and office document uploads, including DOC and DOCX files
-- Preview safe raster images and Markdown; display readable text and syntax-highlighted source, and provide original document and unsupported-file downloads
+- Preview safe raster images, browser-viewable PDFs, and sanitized Markdown; display readable text and syntax-highlighted source, and provide downloads for formats the browser cannot preview
 - Show users a useful detected format label (such as PNG image, Markdown, DOCX document, or PDF document) instead of misclassifying supported uploads as generic text or binary
 - Server-side syntax highlighting — rendered on the server, no client-side JS library required
 - Language auto-detection from file extension on upload; manual selection otherwise
@@ -86,7 +85,7 @@ tagline: Selected route compatibility for pastebin.com, MicroBin, Lenpaste, Stik
 ### Features
 
 - **Anonymous paste creation** — web form, JSON API, raw body (curl pipe), or multipart file upload; no account required
-- **File format handling** — identify common images, text, Markdown, archives, and office documents including DOC/DOCX; preview raster images and sanitized Markdown; keep other uploaded documents available for download with clear format labels
+- **File format handling** — identify common images, text, Markdown, archives, and office documents including DOC/DOCX; preview raster images, browser-viewable PDFs, and sanitized Markdown; provide downloads for unsupported formats with clear format labels
 - **Server-side syntax highlighting** — language auto-detected from file extension or manually selected
 - **Expiry options** — `1h`, `1d`, `1w`, `1m`, `3m`, `6m`, `1y`, `18m`, `2y`, `never` (default), or a custom duration in seconds
 - **Burn after N reads** — paste is permanently deleted once its view count reaches a user-set threshold (1–9999)
@@ -391,7 +390,6 @@ The routes below are the Cairnbin paste API and the external wire-compatible API
 | POST | `/` | None | Dispatch curl-upload compatibility requests by multipart `file`, form `sprunge`, or form `f:1`; returns a raw-content URL and the 0x0.st token header when applicable.  - |
 | TCP | `:9999` | None | Accept a raw TCP stream, store it as a paste after the client half-closes, and return the paste URL followed by a newline.  - |
 
-The legacy owner-token browser name remains usable during the configured cookie lifetime after startup so existing visitors can move to the current name without losing paste ownership.
 ### Page routes
 
 | Method | Path | Page or action | Authentication | Purpose, form fields and paired API route |

@@ -1044,6 +1044,9 @@ func TestEnsureAppSecret_DifferentKeys(t *testing.T) {
 // TestCreateAndVerifyAPIToken creates a token then verifies it succeeds.
 func TestCreateAndVerifyAPIToken(t *testing.T) {
 	db := newTestDB(t)
+	if err := db.CreatePaste(samplePaste("paste-001")); err != nil {
+		t.Fatalf("CreatePaste: %v", err)
+	}
 
 	_, hashBytes, hashHex, prefix := makeToken(t)
 	if err := db.CreateAPIToken(hashHex, prefix, "paste", "paste-001", nil); err != nil {
@@ -1058,6 +1061,9 @@ func TestCreateAndVerifyAPIToken(t *testing.T) {
 // when the resource ID does not match the stored row.
 func TestVerifyAPIToken_WrongResource(t *testing.T) {
 	db := newTestDB(t)
+	if err := db.CreatePaste(samplePaste("paste-001")); err != nil {
+		t.Fatalf("CreatePaste: %v", err)
+	}
 
 	_, hashBytes, hashHex, prefix := makeToken(t)
 	if err := db.CreateAPIToken(hashHex, prefix, "paste", "paste-001", nil); err != nil {
@@ -1530,39 +1536,5 @@ func TestCreatePasteWithPrimaryTokenSetsOwnerDefaultVisibility(t *testing.T) {
 	}
 	if got, err := ownerDB.GetOwnerDefaultVisibility(paste.OwnerID); err != nil || got != model.VisibilityUnlisted {
 		t.Fatalf("first owner's visibility = %d, %v; want unlisted", got, err)
-	}
-}
-
-func TestLegacyTokenMigrationAssignsPasteOwner(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "legacy.db")
-	db, err := database.NewDatabase("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := samplePaste("legacy-paste")
-	if err := db.CreatePaste(p); err != nil {
-		t.Fatal(err)
-	}
-	_, hash, hashHex, prefix := makeToken(t)
-	if err := db.CreateAPIToken(hashHex, prefix, "paste", p.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = database.NewDatabase("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	upgraded, err := db.GetPasteByID(p.ID)
-	if err != nil || upgraded == nil || upgraded.OwnerID == "" {
-		t.Fatalf("paste owner migration = %#v, %v", upgraded, err)
-	}
-	ownerDB := db.(database.OwnerDB)
-	credential, err := ownerDB.GetOwnerTokenByHash(hash)
-	if err != nil || credential.OwnerID != upgraded.OwnerID || credential.Kind != "primary" {
-		t.Fatalf("legacy credential migration = %#v, %v", credential, err)
 	}
 }

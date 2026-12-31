@@ -34,7 +34,7 @@ func TestMarshalCanonicalRoundTripsEveryRuntimeSection(t *testing.T) {
 	if err := yaml.Unmarshal(encoded, &root); err != nil {
 		t.Fatalf("parse canonical YAML: %v", err)
 	}
-	for _, section := range []string{"metrics", "geoip", "tor", "i2p", "log", "notify", "ssl", "db", "backup", "update", "cli", "i18n", "cache", "limit", "proxy", "url_detection", "termbin", "maintenance", "contact", "page", "privacy", "tracking", "healthz", "compression", "security", "debug", "restore", "compliance", "scheduler", "branding", "seo", "token"} {
+	for _, section := range []string{"metric", "geoip", "tor", "i2p", "logging", "notify", "ssl", "db", "backup", "update", "cli", "i18n", "cache", "limit", "proxy", "url_detection", "termbin", "maintenance", "contact", "page", "privacy", "tracking", "healthz", "compression", "security", "debug", "restore", "compliance", "scheduler", "branding", "seo", "token"} {
 		if _, ok := root[section]; !ok {
 			t.Errorf("canonical YAML omits root section %q", section)
 		}
@@ -78,76 +78,45 @@ func TestMarshalCanonicalRoundTripsEveryRuntimeSection(t *testing.T) {
 	}
 }
 
-func TestCanonicalToRuntimeMovesLegacyServerTrackingToRoot(t *testing.T) {
-	got, err := canonicalToRuntimeYAML([]byte("server:\n  tracking:\n    type: matomo\n    id: '1'\n"))
-	if err != nil {
-		t.Fatalf("canonicalToRuntimeYAML: %v", err)
-	}
-	var root map[string]any
-	if err := yaml.Unmarshal(got, &root); err != nil {
-		t.Fatalf("parse runtime YAML: %v", err)
-	}
-	server := root["server"].(map[string]any)
-	if _, ok := server["tracking"]; ok {
-		t.Fatal("legacy server.tracking was not removed")
-	}
-	tracking := root["tracking"].(map[string]any)
-	if tracking["type"] != "matomo" || tracking["id"] != "1" {
-		t.Fatalf("root tracking = %#v", tracking)
-	}
-}
-
-func TestCanonicalTrackingTakesPrecedenceOverLegacyServerTracking(t *testing.T) {
-	got, err := canonicalToRuntimeYAML([]byte("tracking:\n  type: plausible\n  id: canonical\nserver:\n  tracking:\n    type: matomo\n    id: legacy\n    url: https://analytics.example.test\n"))
-	if err != nil {
-		t.Fatalf("canonicalToRuntimeYAML: %v", err)
-	}
-	var root map[string]any
-	if err := yaml.Unmarshal(got, &root); err != nil {
-		t.Fatalf("parse runtime YAML: %v", err)
-	}
-	tracking := root["tracking"].(map[string]any)
-	if tracking["type"] != "plausible" || tracking["id"] != "canonical" || tracking["url"] != "https://analytics.example.test" {
-		t.Fatalf("merged tracking = %#v", tracking)
-	}
-}
-
-func TestMigrateLegacyServerSectionsToCanonicalRootWithCanonicalPrecedence(t *testing.T) {
-	input := []byte("server:\n  metrics:\n    include_system: false\n  database:\n    driver: sqlite\n    url: sqlite.db\n  logs:\n    level: warn\n  tor:\n    enabled: false\n  rate_limit:\n    read:\n      requests: 99\ndb:\n  driver: postgres\n  url: postgres://db/app\nmetrics:\n  include_runtime: false\nlog:\n  level: debug\nlimit:\n  read:\n    requests: 7\n")
-	var root map[string]any
-	if err := yaml.Unmarshal(migrateLegacyKeys(input), &root); err != nil {
-		t.Fatalf("parse migrated config: %v", err)
-	}
-	server, _ := root["server"].(map[string]any)
-	if _, ok := server["database"]; ok {
-		t.Fatal("legacy server.database remains nested")
-	}
-	db := root["db"].(map[string]any)
-	if db["driver"] != "postgres" || db["url"] != "postgres://db/app" {
-		t.Fatalf("canonical db values lost precedence: %#v", db)
-	}
-	metrics := root["metrics"].(map[string]any)
-	if metrics["include_system"] != false || metrics["include_runtime"] != false {
-		t.Fatalf("metrics values were not merged: %#v", metrics)
-	}
-	logConfig := root["log"].(map[string]any)
-	if logConfig["level"] != "debug" {
-		t.Fatalf("canonical log.level lost precedence: %#v", logConfig)
-	}
-	limit := root["limit"].(map[string]any)["read"].(map[string]any)
-	if limit["requests"] != 7 {
-		t.Fatalf("canonical limit value lost precedence: %#v", limit)
-	}
-	if strings.Contains(string(migrateLegacyKeys(input)), "server:\n  metrics:") {
-		t.Fatal("legacy server section was not moved to canonical root")
-	}
-}
-
 func TestCanonicalFieldNamesTranslateToRuntimeAndBack(t *testing.T) {
-	input := []byte("server:\n  port: 64123\nlog:\n  level: debug\n  custom: '%s'\n  access:\n    type: json\n    file: access.json\n  syslog:\n    tls_verify_peer: false\nnotify:\n  email:\n    smtp_host: mail.example.com\n    smtp_port: 2525\n    from_name: Cairnbin\n    events_security_alert: true\ncontact:\n  admin:\n    webhooks_telegram: https://hooks.example.com/admin\n    webhooks_telegram_secret: signing-secret\nbackup:\n  encryption:\n    password: backup-secret\nprivacy:\n  consent:\n    policy_url: /privacy-policy\n    buttons_accept: Accept cookies\n  cookies:\n    analytics_enabled: false\nweb:\n  headers:\n    clear_site_data_on_token_revocation: false\n    nel_enabled: false\n")
+	input := []byte("server:\n  port: 64123\nlogging:\n  level: debug\n  custom: '%s'\n  access_log:\n    format: json\n    file: access.json\n  syslog:\n    tls:\n      verify_peer: false\nnotify:\n  email:\n    smtp:\n      host: mail.example.com\n      port: 2525\n      user: mail-user\n      tls:\n        mode: starttls\n    from:\n      name: Cairnbin\n      address: mail@example.com\n    events:\n      security_alert: true\ncontact:\n  admin:\n    webhooks_telegram: https://hooks.example.com/admin\n    webhooks_telegram_secret: signing-secret\nbackup:\n  encryption:\n    password: backup-secret\nprivacy:\n  consent:\n    policy_url: /privacy-policy\n    buttons_accept: Accept cookies\n  cookies:\n    analytics_enabled: false\nweb:\n  headers:\n    clear_site_data_on_token_revocation: false\n    nel_enabled: false\n")
 	cfg := DefaultConfig()
 	if err := decodeConfig(input, cfg); err != nil {
 		t.Fatalf("decode canonical config: %v", err)
+	}
+	connectionCfg := DefaultConfig()
+	connections := []byte("server:\n  operator_token: adm_abcdefghijklmnopqrstuvwxyz123456\nsecurity:\n  encryption_key: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n  encryption_key_version: v1\nupdate:\n  branch: beta\ndb:\n  url: libsql://db.example.test\n  cache:\n    type: valkey\n    url: valkey://cache.example.test:6379\nssl:\n  letsencrypt:\n    dns:\n      credentials:\n        DNSUPDATE_TSIG_SECRET: test-secret\n")
+	var filteredDocument yaml.Node
+	if err := yaml.Unmarshal(connections, &filteredDocument); err != nil {
+		t.Fatalf("parse current connection keys: %v", err)
+	}
+	filterUnknownConfigKeys(filteredDocument.Content[0], "", "current-keys.yml")
+	connections, err := yaml.Marshal(&filteredDocument)
+	if err != nil {
+		t.Fatalf("marshal filtered current connection keys: %v", err)
+	}
+	if err := decodeConfig(connections, connectionCfg); err != nil {
+		t.Fatalf("decode current connection and secret keys: %v", err)
+	}
+	if connectionCfg.Server.Token != "adm_abcdefghijklmnopqrstuvwxyz123456" || connectionCfg.Server.Update.Branch != "beta" || connectionCfg.Server.Database.Path != "libsql://db.example.test" || connectionCfg.Server.Cache.URL != "valkey://cache.example.test:6379" || connectionCfg.Server.TLS.LetsEncrypt.DNSCredentials["DNSUPDATE_TSIG_SECRET"] != "test-secret" {
+		t.Fatalf("current keys did not decode: token_set=%t branch=%q db=%q cache=%q dns_count=%d", connectionCfg.Server.Token != "", connectionCfg.Server.Update.Branch, connectionCfg.Server.Database.Path, connectionCfg.Server.Cache.URL, len(connectionCfg.Server.TLS.LetsEncrypt.DNSCredentials))
+	}
+	runtimeData, err := canonicalToRuntimeYAML(connections)
+	if err != nil {
+		t.Fatalf("canonicalToRuntimeYAML: %v", err)
+	}
+	var boolWarnings []invalidBoolConfigValue
+	runtimeData = normalizeBoolDocumentWithWarnings(runtimeData, DefaultConfig(), &boolWarnings)
+	normalizedData, err := runtimeToCanonicalYAML(runtimeData)
+	if err != nil {
+		t.Fatalf("runtimeToCanonicalYAML: %v", err)
+	}
+	normalizedCfg := DefaultConfig()
+	if err := decodeConfig(normalizedData, normalizedCfg); err != nil {
+		t.Fatalf("decode normalized current connection keys: %v; YAML: %s", err, normalizedData)
+	}
+	if normalizedCfg.Server.Token != connectionCfg.Server.Token || normalizedCfg.Server.Update.Branch != connectionCfg.Server.Update.Branch || normalizedCfg.Server.Database.Path != connectionCfg.Server.Database.Path || normalizedCfg.Server.Cache.URL != connectionCfg.Server.Cache.URL || normalizedCfg.Server.TLS.LetsEncrypt.DNSCredentials["DNSUPDATE_TSIG_SECRET"] != "test-secret" {
+		t.Fatalf("normalized current keys did not decode: token_set=%t branch=%q db=%q cache=%q dns_count=%d; YAML: %s", normalizedCfg.Server.Token != "", normalizedCfg.Server.Update.Branch, normalizedCfg.Server.Database.Path, normalizedCfg.Server.Cache.URL, len(normalizedCfg.Server.TLS.LetsEncrypt.DNSCredentials), normalizedData)
 	}
 	if cfg.Server.Logging.Access.Format != "json" || cfg.Server.Logging.Access.Filename != "access.json" || cfg.Server.Logging.Defaults.Custom != "%s" || cfg.Server.Logging.Syslog.TLS.VerifyPeer == nil || *cfg.Server.Logging.Syslog.TLS.VerifyPeer {
 		t.Fatalf("canonical log keys did not reach runtime fields: %+v", cfg.Server.Logging)
@@ -155,7 +124,7 @@ func TestCanonicalFieldNamesTranslateToRuntimeAndBack(t *testing.T) {
 	if cfg.Server.Notifications.Email.SMTP.Host != "mail.example.com" || cfg.Server.Notifications.Email.SMTP.Port != 2525 || cfg.Server.Notifications.Email.From.Name != "Cairnbin" || !cfg.Server.Notifications.Email.Events.SecurityAlert {
 		t.Fatalf("canonical notification keys did not reach runtime fields: %+v", cfg.Server.Notifications.Email)
 	}
-	cfg.fieldSources = map[string]string{"notify.email.smtp_host": "dropin.yml"}
+	cfg.fieldSources = map[string]string{"notify.email.smtp.host": "dropin.yml"}
 	if cfg.SourceFile("server.notifications.email.smtp.host") != "dropin.yml" {
 		t.Fatalf("runtime source lookup did not resolve canonical key: %q", cfg.SourceFile("server.notifications.email.smtp.host"))
 	}
@@ -177,16 +146,19 @@ func TestCanonicalFieldNamesTranslateToRuntimeAndBack(t *testing.T) {
 	if err := yaml.Unmarshal(encoded, &root); err != nil {
 		t.Fatalf("parse canonical output: %v", err)
 	}
-	if strings.Contains(string(encoded), "smtp:\n") || strings.Contains(string(encoded), "filename:") || strings.Contains(string(encoded), "format:") || strings.Contains(string(encoded), "runtime-only.log") || strings.Contains(string(encoded), "token_length") || strings.Contains(string(encoded), "llms:\n    enabled") {
+	if strings.Contains(string(encoded), "smtp_host:") || strings.Contains(string(encoded), "filename:") || strings.Contains(string(encoded), "runtime-only.log") || strings.Contains(string(encoded), "token_length") || strings.Contains(string(encoded), "llms:\n    enabled") {
 		t.Fatalf("runtime-only field names leaked into canonical output:\n%s", encoded)
 	}
-	logConfig := root["log"].(map[string]any)
-	access := logConfig["access"].(map[string]any)
-	if access["type"] != "json" || access["file"] != "access.json" {
-		t.Fatalf("canonical log output lost values: %#v", access)
+	logConfig := root["logging"].(map[string]any)
+	access := logConfig["access_log"].(map[string]any)
+	if access["format"] != "json" || access["file"] != "access.json" {
+		t.Fatalf("canonical logging output lost values: %#v", access)
 	}
 	notify := root["notify"].(map[string]any)["email"].(map[string]any)
-	if notify["smtp_host"] != "mail.example.com" || notify["smtp_port"] != 2525 || notify["from_name"] != "Cairnbin" || notify["events_security_alert"] != true {
+	smtp := notify["smtp"].(map[string]any)
+	from := notify["from"].(map[string]any)
+	events := notify["events"].(map[string]any)
+	if smtp["host"] != "mail.example.com" || smtp["port"] != 2525 || smtp["user"] != "mail-user" || from["name"] != "Cairnbin" || from["address"] != "mail@example.com" || events["security_alert"] != true {
 		t.Fatalf("canonical notification output lost values: %#v", notify)
 	}
 	contact := root["contact"].(map[string]any)["admin"].(map[string]any)
@@ -203,33 +175,9 @@ func TestCanonicalFieldNamesTranslateToRuntimeAndBack(t *testing.T) {
 	}
 }
 
-func TestLegacyFieldNamesMigrateInPlaceToCanonicalNames(t *testing.T) {
-	input := []byte("server:\n  logs:\n    access:\n      format: json\n      filename: access.json\n  notifications:\n    email:\n      smtp:\n        host: mail.example.com\n      events:\n        security_alert: true\n  contact:\n    admin:\n      webhooks:\n        telegram: https://hooks.example.com/admin\n")
-	migrated := migrateLegacyKeys(input)
-	var root map[string]any
-	if err := yaml.Unmarshal(migrated, &root); err != nil {
-		t.Fatalf("parse migrated config: %v", err)
-	}
-	logConfig := root["log"].(map[string]any)["access"].(map[string]any)
-	if logConfig["type"] != "json" || logConfig["file"] != "access.json" {
-		t.Fatalf("legacy log keys did not migrate: %#v", logConfig)
-	}
-	notify := root["notify"].(map[string]any)["email"].(map[string]any)
-	if notify["smtp_host"] != "mail.example.com" || notify["events_security_alert"] != true {
-		t.Fatalf("legacy notification keys did not migrate: %#v", notify)
-	}
-	admin := root["contact"].(map[string]any)["admin"].(map[string]any)
-	if admin["webhooks_telegram"] != "https://hooks.example.com/admin" {
-		t.Fatalf("legacy webhook key did not migrate: %#v", admin)
-	}
-	if !strings.Contains(string(migrated), "smtp_host: mail.example.com") || strings.Contains(string(migrated), "smtp:\n") {
-		t.Fatalf("legacy SMTP fields did not migrate to canonical key names:\n%s", migrated)
-	}
-}
-
 func TestUnknownSpecKeysAreFilteredBeforeDecode(t *testing.T) {
 	var document yaml.Node
-	input := []byte("web:\n  llms:\n    enabled: false\n    include_endpoints: false\nnotify:\n  email:\n    enabled: true\n    smtp_host: mail.example.com\ncontact:\n  admin:\n    webhooks_example: https://hooks.example.com/admin\n")
+	input := []byte("web:\n  llms:\n    enabled: false\n    include_endpoints: false\nnotify:\n  email:\n    enabled: true\n    smtp:\n      host: mail.example.com\ncontact:\n  admin:\n    webhooks_example: https://hooks.example.com/admin\n")
 	if err := yaml.Unmarshal(input, &document); err != nil {
 		t.Fatalf("parse test YAML: %v", err)
 	}
@@ -242,7 +190,7 @@ func TestUnknownSpecKeysAreFilteredBeforeDecode(t *testing.T) {
 	if strings.Contains(filtered, "enabled: false") || strings.Contains(filtered, "enabled: true") {
 		t.Fatalf("unknown keys were retained:\n%s", filtered)
 	}
-	if !strings.Contains(filtered, "include_endpoints: false") || !strings.Contains(filtered, "smtp_host: mail.example.com") || !strings.Contains(filtered, "webhooks_example:") {
+	if !strings.Contains(filtered, "include_endpoints: false") || !strings.Contains(filtered, "host: mail.example.com") || !strings.Contains(filtered, "webhooks_example:") {
 		t.Fatalf("canonical keys were lost while filtering:\n%s", filtered)
 	}
 }

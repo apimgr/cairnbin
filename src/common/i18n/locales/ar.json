@@ -248,6 +248,19 @@
     "active_content_desc": "يمكن لهذا النوع من الملفات تنفيذ النصوص البرمجية في المتصفح ولا يمكن عرضه مضمناً لأسباب أمنية.",
     "binary_title": "ملف ثنائي",
     "binary_desc": "هذا الملف ليس بتنسيق نصي ولا يمكن عرضه في المتصفح.",
+    "format_archive": "أرشيف",
+    "format_audio": "صوت",
+    "format_binary": "ثنائي",
+    "format_document": "مستند",
+    "format_file": "ملف",
+    "format_image": "صورة",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "عرض تقديمي",
+    "format_spreadsheet": "جدول بيانات",
+    "format_text": "نص",
+    "format_video": "فيديو",
     "embed_title": "تضمين هذا اللصق",
     "title_placeholder": "بدون عنوان",
     "owner_token_placeholder": "own_... (اختياري — يُحفظ تلقائيًا بعد أول لصق)"
@@ -401,8 +414,7 @@
     "degraded_reasons": {
       "server_token_invalid": "رمز المشغّل غير صالح",
       "secrets_unreadable": "تعذرت قراءة ملف الأسرار",
-      "config_conflict": "تعارض في أسماء إعدادات قديمة",
-      "config_migration_failed": "تعذرت ترحلة قيمة إعداد قديمة"
+      "config_conflict": "تعارض في أسماء إعدادات قديمة"
     }
   },
   "status_values": {

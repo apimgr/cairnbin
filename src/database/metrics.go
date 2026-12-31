@@ -28,7 +28,7 @@ type instrumentedSQLDB struct {
 
 func schemaWrite(ctx context.Context, db *sql.DB, driver string, fn func(*instrumentedSQLTx) error) error {
 	handle := &instrumentedSQLDB{DB: db, driver: driver}
-	return handle.WriteWithTimeout(ctx, dbMigrationTimeout, fn)
+	return handle.WriteWithTimeout(ctx, dbSchemaTimeout, fn)
 }
 
 func schemaExec(ctx context.Context, db *sql.DB, driver, statement string, args ...any) error {
@@ -41,10 +41,10 @@ func schemaExec(ctx context.Context, db *sql.DB, driver, statement string, args 
 
 var databaseObjectNames = map[string]struct{}{
 	"api_tokens": {}, "app_secrets": {}, "audit_log": {}, "backups": {}, "ip_blocks": {}, "owners": {}, "pastes": {}, "rate_limits": {},
-	"scheduler_history": {}, "scheduler_tasks": {}, "security_keypair": {}, "security_pgp_key_metadata": {}, "security_reports": {}, "server_state": {},
+	"scheduler_history": {}, "scheduler_tasks": {}, "security_pgp_key_metadata": {}, "security_reports": {}, "server_state": {},
 	"security_thanks": {}, "token_view_nonces": {},
 	"idx_api_tokens_active": {}, "idx_api_tokens_hash": {}, "idx_api_tokens_owner": {}, "idx_api_tokens_owner_name": {},
-	"idx_api_tokens_owner_primary": {}, "idx_api_tokens_primary": {}, "idx_api_tokens_prefix": {}, "idx_api_tokens_public_id": {}, "idx_api_tokens_resource": {},
+	"idx_api_tokens_primary": {}, "idx_api_tokens_prefix": {}, "idx_api_tokens_public_id": {}, "idx_api_tokens_resource": {},
 	"idx_audit_actor_ip": {}, "idx_audit_category": {}, "idx_audit_target": {}, "idx_audit_timestamp": {}, "idx_backups_created": {},
 	"idx_pastes_burn_after": {}, "idx_pastes_created_at": {}, "idx_pastes_expires_at": {}, "idx_pastes_visibility": {},
 	"idx_rate_limits_window": {}, "idx_sched_history_started": {}, "idx_sched_history_task": {}, "idx_secreports_created": {},

@@ -248,6 +248,19 @@
     "active_content_desc": "This file type can execute scripts in a browser and cannot be rendered inline for security reasons.",
     "binary_title": "Binary File",
     "binary_desc": "This file is not a text format and cannot be displayed in the browser.",
+    "format_archive": "Archive",
+    "format_audio": "Audio",
+    "format_binary": "Binary",
+    "format_document": "Document",
+    "format_file": "File",
+    "format_image": "Image",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "Presentation",
+    "format_spreadsheet": "Spreadsheet",
+    "format_text": "Text",
+    "format_video": "Video",
     "embed_title": "Embed this paste",
     "title_placeholder": "Untitled",
     "owner_token_placeholder": "own_... (optional — saved automatically after first paste)"
@@ -401,8 +414,7 @@
     "degraded_reasons": {
       "server_token_invalid": "Operator token is invalid",
       "secrets_unreadable": "Secrets file could not be read",
-      "config_conflict": "Conflicting configuration aliases",
-      "config_migration_failed": "Legacy configuration value could not be migrated"
+      "config_conflict": "Conflicting configuration aliases"
     }
   },
   "status_values": {

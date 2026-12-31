@@ -36,7 +36,7 @@ src/
   app/              — application startup and lifecycle
   client/           — CLI, TUI, GUI, and client setup
   common/           — shared i18n, HTTP, URL, theme, terminal, and display code
-  config/           — configuration parsing, defaults, and migration
+  config/           — configuration parsing and defaults
   database/         — SQLite and remote SQL storage (libSQL, PostgreSQL, MySQL/MariaDB, MSSQL)
   data/             — embedded reference data
   handler/          — reusable HTTP handlers
@@ -106,10 +106,10 @@ Go build and test commands run inside the project Docker toolchain image;
 use the Makefile targets instead of running `go` directly on the local machine.
 The live database test also runs in that toolchain image. It requires an
 already-running disposable database reachable from Docker, and exercises the
-legacy schema upgrade, integrity/schema probe, paste CRUD, and a second startup.
+current schema initialization, integrity/schema probe, paste CRUD, and a second startup.
 Run it separately for `libsql`, `postgres`, `mysql`, and `mssql`; set
 `CAIRNBIN_TEST_DB_TOKEN` for an authenticated libSQL server. Never point this
-test at production data because it creates and migrates database tables.
+test at production data because it creates database tables.
 
 ## OpenAPI and GraphQL snapshots
 

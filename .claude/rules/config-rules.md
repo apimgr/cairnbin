@@ -14,7 +14,8 @@
 - ALWAYS use exact documented server.* configuration keys and environment variable names.
 - Use `app_name` from IDEA.md as the display-name default for `branding.title`; `project_name` is the fallback only when `app_name` is absent.
 - Database drivers are SQLite, libSQL/Turso, PostgreSQL, MySQL/MariaDB, and MSSQL. Connection values from `DATABASE_URL` or `DB_*` seed files only on first run; credentials are kept in `secrets.yml`, and database TLS files resolve under `config_dir/ssl/`.
-- Metrics auth uses `metrics.allow_unauthenticated` and service tokens at `metrics.prometheus.token`, `metrics.grafana.token`, and `metrics.loki.token`; legacy `metrics.auth.*` keys migrate without overriding canonical values.
+- Metrics auth uses `metrics.allow_unauthenticated` and service tokens at `metrics.prometheus.token`, `metrics.grafana.token`, and `metrics.loki.token`.
+- Configuration and database schemas have no migration path. `SPEC.md` enables the destructive reset at cutoff `202612311651`: stale application cache keys and tables are cleared, then owned config/data/database/cache/log/backup contents are removed; remote non-Cairnbin tables, DB connection settings, config SSL/Tor/I2P, data Tor/I2P, and audit logs are kept. External configured directories stay untouched. Operators must configure again; no backup remains to restore.
 - Keep canonical `server.yml`, `server.d/` drop-ins, and `secrets.yml` permissions at the PART 5 values; secrets remain encrypted at rest and unavailable through APIs.
 - Filesystem directory flags preserve absolute paths and use `SafeDirPath`; URL prefixes and resource names use their separate validation contracts.
 - Validate every user-derived filesystem path remains within its permitted base, then check the resolved path's type before use; do not assume an in-bounds path is the right file type.

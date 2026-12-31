@@ -69,17 +69,3 @@ func TestKeyserverStatePersistsRetriesAndResetsOnFingerprintChange(t *testing.T)
 		t.Fatalf("fingerprint change retained stale retries: %#v", reset)
 	}
 }
-
-func TestLoadKeyserverStateMigratesPublishedArray(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keyservers.state")
-	if err := os.WriteFile(path, []byte(`[{"url":"keys.example","published_at":"2026-01-01T00:00:00Z"}]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state, err := LoadKeyserverState(path, "ABC")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Fingerprint != "ABC" || len(state.Keyservers) != 1 || state.Keyservers[0].Status != "published" {
-		t.Fatalf("legacy state = %#v", state)
-	}
-}

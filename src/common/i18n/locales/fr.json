@@ -239,8 +239,7 @@
     "degraded_reasons": {
       "server_token_invalid": "Le jeton opérateur est invalide",
       "secrets_unreadable": "Le fichier de secrets est illisible",
-      "config_conflict": "Alias de configuration en conflit",
-      "config_migration_failed": "Une ancienne valeur de configuration n’a pas pu être migrée"
+      "config_conflict": "Alias de configuration en conflit"
     }
   },
   "status_values": {
@@ -1778,6 +1777,19 @@
     "active_content_desc": "Ce type de fichier peut exécuter des scripts dans un navigateur et ne peut pas être affiché en ligne pour des raisons de sécurité.",
     "binary_title": "Fichier binaire",
     "binary_desc": "Ce fichier n'est pas un format texte et ne peut pas être affiché dans le navigateur.",
+    "format_archive": "Archive",
+    "format_audio": "Audio",
+    "format_binary": "Binaire",
+    "format_document": "Document",
+    "format_file": "Fichier",
+    "format_image": "Image",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "Présentation",
+    "format_spreadsheet": "Feuille de calcul",
+    "format_text": "Texte",
+    "format_video": "Vidéo",
     "embed_title": "Intégrer ce paste",
     "title_placeholder": "Sans titre",
     "owner_token_placeholder": "own_... (facultatif — enregistré automatiquement après le premier paste)"

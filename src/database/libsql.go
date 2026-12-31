@@ -93,6 +93,10 @@ func openLibSQL(urlValue, token string) (*sql.DB, error) {
 // schema and every query in this package are portable SQLite dialect, so the
 // same SQLiteDB wrapper serves both drivers.
 func newLibSQLDB(url, token string, pool PoolConfig) (*SQLiteDB, error) {
+	return newLibSQLDBAndResetCache(url, token, pool, nil)
+}
+
+func newLibSQLDBAndResetCache(url, token string, pool PoolConfig, clearCache func(context.Context) error) (*SQLiteDB, error) {
 	if err := validateLibSQL(url); err != nil {
 		return nil, err
 	}
@@ -121,7 +125,7 @@ func newLibSQLDB(url, token string, pool PoolConfig) (*SQLiteDB, error) {
 	if err != nil {
 		return store, fmt.Errorf("database connection check: %w", err)
 	}
-	if err := ensureSchemaDriver(db, "libsql"); err != nil {
+	if err := ensureSchemaDriverAndResetCache(db, "libsql", clearCache); err != nil {
 		store.setSchemaError(err)
 		return store, err
 	}

@@ -410,18 +410,15 @@ type Server struct {
 	// silently drops all lines.
 	logManager *logging.Manager
 	// maintenance is the runtime self-healing maintenance-mode monitor (PART 20).
-	maintenance            *health.Monitor
-	maintenanceStateMu     sync.Mutex
-	restartMaintenance     *persistedMaintenanceState
-	startTime              time.Time
-	coreHealthMu           sync.RWMutex
-	coreHealthChecks       ChecksInfo
-	coreHealthSnapshot     coreHealthSnapshot
-	ownerCookieLegacyUntil time.Time
-	ownerCookieStateMu     sync.Mutex
-	ownerCookieStateLoaded bool
-	stats                  requestStats
-	activeRequests         atomic.Int64
+	maintenance        *health.Monitor
+	maintenanceStateMu sync.Mutex
+	restartMaintenance *persistedMaintenanceState
+	startTime          time.Time
+	coreHealthMu       sync.RWMutex
+	coreHealthChecks   ChecksInfo
+	coreHealthSnapshot coreHealthSnapshot
+	stats              requestStats
+	activeRequests     atomic.Int64
 	// schedHealthFn is an optional callback that reports whether the scheduler
 	// is running — set by main after constructing the server.
 	schedHealthFn func() bool
@@ -1004,10 +1001,6 @@ func New(db database.DB, cfg *config.Config, cfgMgr *config.ConfigManager, versi
 		startTime:             time.Now(),
 	}
 	s.restoreRequestStats()
-	if err := s.loadOwnerCookieMigrationState(); err != nil {
-		log.Printf("server: owner cookie migration state unavailable: %v", err)
-	}
-
 	// Publish the build identity used by every asset URL, cache header, and the
 	// version-change purge cookie (AI.md PART 9, "Asset Version-Busting").
 	buildinfo.Set(version, commitID)
@@ -4423,9 +4416,6 @@ func (s *Server) buildHealthResponse(lang string) HealthResponse {
 		checks.Scheduler = "error"
 	}
 	checks.Datasets = s.datasetChecks.Snapshot()
-	if s.liveCfg().ConfigDegraded {
-		checks.Config = "degraded"
-	}
 	cfg := s.liveCfg()
 	if s.cacheDegraded {
 		checks.Cache = "error"
@@ -5450,7 +5440,7 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 	switch detectClientType(r) {
 	case "text":
 		// Binary pastes (base64-stored) should be fetched via the native raw route.
-		if paste.ContentType != "" && !strings.HasPrefix(paste.ContentType, "text/") {
+		if paste.ContentType != "" && !model.IsTextualContentType(paste.ContentType) {
 			http.Redirect(w, r, "/pastes/"+id+"/raw", http.StatusFound)
 			return
 		}
@@ -5484,7 +5474,9 @@ func (s *Server) renderPasteView(w http.ResponseWriter, r *http.Request, forceVi
 		"MarkdownContent": markdownContent,
 		"IsImage":         cc.IsImage,
 		"IsMarkdown":      cc.IsMarkdown,
+		"IsPDF":           cc.IsPDF,
 		"ContentLabel":    cc.ContentLabel,
+		"ContentLabelKey": cc.ContentLabelKey,
 		"ImageDataURI":    cc.ImageDataURI,
 		"IsAudio":         cc.IsAudio,
 		"IsVideo":         cc.IsVideo,
@@ -5526,6 +5518,7 @@ func buildEmbedSnippets(base, id, title string, isImage bool) (embedHTML, embedM
 // pasteContentClass categorises stored paste content for template rendering.
 type pasteContentClass struct {
 	IsImage         bool
+	IsPDF           bool
 	IsMarkdown      bool
 	IsAudio         bool
 	IsVideo         bool
@@ -5533,6 +5526,7 @@ type pasteContentClass struct {
 	IsBinary        bool
 	FileContentType string
 	ContentLabel    string
+	ContentLabelKey string
 	ImageDataURI    template.URL
 	MediaDataURI    template.URL
 }
@@ -5566,11 +5560,12 @@ func classifyPasteContent(paste *model.Paste) pasteContentClass {
 	isAudio := strings.HasPrefix(fileCT, "audio/")
 	isVideo := strings.HasPrefix(fileCT, "video/")
 
-	// All other non-text binary content (executables, archives, PDFs, etc.).
-	isBinary := fileCT != "" && !isImage && !isAudio && !isVideo && !isActiveContent &&
-		!strings.HasPrefix(fileCT, "text/")
+	// PDF is browser-viewable; other non-text content needs a download.
+	isPDF := fileCT == "application/pdf"
+	isBinary := fileCT != "" && !isImage && !isPDF && !isAudio && !isVideo && !isActiveContent &&
+		!model.IsTextualContentType(fileCT)
 
-	// Binary content is stored base64-encoded; legacy pastes may hold raw bytes,
+	// Binary content is stored base64-encoded; stored raw bytes are encoded here,
 	// so re-encode anything that does not decode to keep the data URI valid.
 	binaryB64 := func(content string) string {
 		if _, err := base64.StdEncoding.DecodeString(content); err != nil {
@@ -5589,40 +5584,84 @@ func classifyPasteContent(paste *model.Paste) pasteContentClass {
 	if isAudio || isVideo {
 		mediaDataURI = template.URL("data:" + fileCT + ";base64," + binaryB64(paste.Content))
 	}
+	contentLabel, contentLabelKey := pasteContentLabel(paste, fileCT)
 
 	return pasteContentClass{
 		IsImage:         isImage,
+		IsPDF:           isPDF,
 		IsMarkdown:      fileCT == "text/markdown" || strings.EqualFold(paste.Language, "markdown") || strings.EqualFold(filepath.Ext(paste.Title), ".md") || strings.EqualFold(filepath.Ext(paste.Title), ".markdown"),
 		IsAudio:         isAudio,
 		IsVideo:         isVideo,
 		IsActiveContent: isActiveContent,
 		IsBinary:        isBinary,
 		FileContentType: fileCT,
-		ContentLabel:    pasteContentLabel(paste, fileCT),
+		ContentLabel:    contentLabel,
+		ContentLabelKey: contentLabelKey,
 		ImageDataURI:    imageDataURI,
 		MediaDataURI:    mediaDataURI,
 	}
 }
 
-func pasteContentLabel(paste *model.Paste, contentType string) string {
+func pasteContentLabel(paste *model.Paste, contentType string) (string, string) {
 	ext := strings.ToLower(filepath.Ext(paste.Title))
-	labels := map[string]string{
-		".avif": "AVIF image", ".bmp": "BMP image", ".gif": "GIF image", ".jpeg": "JPEG image", ".jpg": "JPEG image", ".png": "PNG image", ".webp": "WebP image",
-		".md": "Markdown", ".markdown": "Markdown", ".txt": "Text",
-		".doc": "Word document", ".docx": "Word document (DOCX)", ".odt": "OpenDocument text",
-		".pdf": "PDF document", ".rtf": "Rich text document", ".xls": "Excel spreadsheet", ".xlsx": "Excel spreadsheet (XLSX)", ".ods": "OpenDocument spreadsheet",
-		".ppt": "PowerPoint presentation", ".pptx": "PowerPoint presentation (PPTX)", ".odp": "OpenDocument presentation",
+	imageFormats := map[string]string{
+		".avif": "AVIF", ".bmp": "BMP", ".gif": "GIF", ".jpeg": "JPEG", ".jpg": "JPEG", ".png": "PNG", ".webp": "WebP", ".ico": "ICO",
 	}
-	if label := labels[ext]; label != "" {
-		return label
+	if label := imageFormats[ext]; label != "" {
+		return label, "paste.format_image"
 	}
-	if contentType != "" {
-		return contentType
+	switch ext {
+	case ".json":
+		return "", "paste.format_json"
+	case ".md", ".markdown":
+		return "", "paste.format_markdown"
+	case ".txt":
+		return "", "paste.format_text"
+	case ".pdf":
+		return "", "paste.format_pdf"
+	case ".doc", ".docx", ".odt", ".rtf":
+		return strings.ToUpper(strings.TrimPrefix(ext, ".")), "paste.format_document"
+	case ".xls", ".xlsx", ".ods":
+		return strings.ToUpper(strings.TrimPrefix(ext, ".")), "paste.format_spreadsheet"
+	case ".ppt", ".pptx", ".odp":
+		return strings.ToUpper(strings.TrimPrefix(ext, ".")), "paste.format_presentation"
 	}
-	if paste.Language != "" {
-		return paste.Language
+
+	switch {
+	case contentType == "application/json" || strings.HasSuffix(contentType, "+json"):
+		return "", "paste.format_json"
+	case contentType == "application/pdf":
+		return "", "paste.format_pdf"
+	case contentType == "application/octet-stream":
+		return "", "paste.format_binary"
+	case contentType == "application/zip" || contentType == "application/gzip" ||
+		contentType == "application/x-gzip" || contentType == "application/x-tar" ||
+		contentType == "application/x-7z-compressed" || contentType == "application/vnd.rar":
+		return "", "paste.format_archive"
+	case strings.HasPrefix(contentType, "image/"):
+		return strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(contentType, "image/"), "+xml")), "paste.format_image"
+	case strings.HasPrefix(contentType, "audio/"):
+		return "", "paste.format_audio"
+	case strings.HasPrefix(contentType, "video/"):
+		return "", "paste.format_video"
+	case strings.HasPrefix(contentType, "text/"):
+		return "", "paste.format_text"
+	case contentType == "application/msword" || strings.Contains(contentType, "wordprocessingml") ||
+		strings.Contains(contentType, "opendocument.text") || contentType == "application/rtf":
+		return "", "paste.format_document"
+	case contentType == "application/vnd.ms-excel" || strings.Contains(contentType, "spreadsheet") ||
+		strings.Contains(contentType, "opendocument.spreadsheet"):
+		return "", "paste.format_spreadsheet"
+	case contentType == "application/vnd.ms-powerpoint" || strings.Contains(contentType, "presentation") ||
+		strings.Contains(contentType, "opendocument.presentation"):
+		return "", "paste.format_presentation"
+	case contentType != "":
+		return contentType, ""
+	case paste.Language != "":
+		return paste.Language, ""
+	default:
+		return "", "paste.format_text"
 	}
-	return "Text"
 }
 
 // isEmbedPath reports whether the request path is the embeddable paste view.
@@ -5650,6 +5689,7 @@ func (s *Server) handleEmbed(w http.ResponseWriter, r *http.Request) {
 		"ImageDataURI":    cc.ImageDataURI,
 		"IsAudio":         cc.IsAudio,
 		"IsVideo":         cc.IsVideo,
+		"IsPDF":           cc.IsPDF,
 		"MediaDataURI":    cc.MediaDataURI,
 		"IsActiveContent": cc.IsActiveContent,
 		"IsBinary":        cc.IsBinary,

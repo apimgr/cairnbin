@@ -61,7 +61,6 @@ func TestHealthLabelsExistInEveryLocale(t *testing.T) {
 		"health.degraded_reasons.server_token_invalid",
 		"health.degraded_reasons.secrets_unreadable",
 		"health.degraded_reasons.config_conflict",
-		"health.degraded_reasons.config_migration_failed",
 		"health.auto_refresh_prefix",
 		"health.auto_refresh_suffix",
 		"health.pause_refresh",
@@ -76,12 +75,6 @@ func TestHealthLabelsExistInEveryLocale(t *testing.T) {
 		if got := healthCheckLabel(lang, "blocklist_ads"); strings.Contains(got, "{") || got == i18n.Translate(lang, "health.check.unknown") {
 			t.Errorf("locale %s has incomplete dynamic check label: %q", lang, got)
 		}
-	}
-}
-
-func TestHealthDegradedReasonUsesCurrentLocaleKeys(t *testing.T) {
-	if got := healthDegradedReasonLabel("en", "config_migration_failed"); got != "Legacy configuration value could not be migrated" {
-		t.Fatalf("migration degraded reason = %q", got)
 	}
 }
 

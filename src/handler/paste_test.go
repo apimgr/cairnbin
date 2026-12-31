@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -118,6 +119,57 @@ func TestCreatePaste_JSON(t *testing.T) {
 	id, ok := data["id"].(string)
 	if !ok || id == "" {
 		t.Error("id missing or empty in response data")
+	}
+}
+
+func TestCreatePasteJSONFileRemainsReadableText(t *testing.T) {
+	h, db := newTestHandler(t)
+	const content = `{"format":"json","ready":true}`
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	file, err := writer.CreateFormFile("files", "settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/pastes", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("Accept", "application/json")
+	response := httptest.NewRecorder()
+	h.CreatePaste(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("JSON upload status = %d: %s", response.Code, response.Body.String())
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode upload response: %v", err)
+	}
+	id := envelope["data"].(map[string]any)["id"].(string)
+	paste, err := db.GetPasteByID(id)
+	if err != nil || paste == nil {
+		t.Fatalf("stored JSON paste = %#v, %v", paste, err)
+	}
+	if paste.Content != content {
+		t.Errorf("stored JSON content = %q, want %q", paste.Content, content)
+	}
+	if paste.ContentType != "application/json" {
+		t.Errorf("stored JSON content type = %q", paste.ContentType)
+	}
+
+	rawRequest := httptest.NewRequest(http.MethodGet, "/raw/"+id+".json", nil)
+	rawRequest = withID(rawRequest, id+".json")
+	rawResponse := httptest.NewRecorder()
+	h.GetRawPaste(rawResponse, rawRequest)
+	if rawResponse.Code != http.StatusOK || rawResponse.Body.String() != content {
+		t.Errorf("raw JSON response status=%d body=%q", rawResponse.Code, rawResponse.Body.String())
+	}
+	if got := rawResponse.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Errorf("raw JSON content type = %q", got)
 	}
 }
 
@@ -514,7 +566,7 @@ func TestRawPasteExtensionUsesOnlySupportedMatchingTitleSuffix(t *testing.T) {
 		{name: "matching image suffix", paste: &model.Paste{Title: "photo.PNG", ContentType: "image/png"}, want: ".png"},
 		{name: "matching source suffix", paste: &model.Paste{Title: "main.go", Content: "package main"}, want: ".go"},
 		{name: "mismatched suffix", paste: &model.Paste{Title: "photo.png", ContentType: "image/jpeg"}},
-		{name: "unsupported suffix", paste: &model.Paste{Title: "document.pdf", ContentType: "application/pdf"}},
+		{name: "matching PDF suffix", paste: &model.Paste{Title: "document.pdf", ContentType: "application/pdf"}, want: ".pdf"},
 		{name: "title without suffix", paste: &model.Paste{Title: "plain note", Content: "hello"}},
 		{name: "nil paste", paste: nil},
 	}
@@ -545,11 +597,11 @@ func TestGetRawPasteActiveContentIsAttachmentWithPlainText(t *testing.T) {
 			h, _ := newTestHandler(t)
 
 			content := "<html><script>alert(1)</script></html>"
-			if !strings.HasPrefix(tc.contentType, "text/") {
-				content = "PGh0bWw+PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0PjwvaHRtbD4="
+			body, err := json.Marshal(map[string]string{"content": content, "content_type": tc.contentType})
+			if err != nil {
+				t.Fatal(err)
 			}
-			body := `{"content":"` + content + `","content_type":"` + tc.contentType + `"}`
-			m := createViaAPI(t, h, body)
+			m := createViaAPI(t, h, string(body))
 			data, ok := m["data"].(map[string]interface{})
 			if !ok {
 				t.Fatalf("data field missing: %v", m)
@@ -601,15 +653,19 @@ func TestGetRawPasteTypedExtensions(t *testing.T) {
 				content = "# heading"
 			}
 			if test.name == "json" {
-				content = "eyJvayI6dHJ1ZX0="
+				content = `{"ok":true}`
 			}
 			if test.extension == ".svg" {
-				content = "PHN2Zy8+"
+				content = "<svg/>"
 			}
 			if test.contentType == "image/png" || test.contentType == "image/jpeg" || test.contentType == "application/octet-stream" {
 				content = "AQIDBA=="
 			}
-			created := createViaAPI(t, h, `{"content":"`+content+`","content_type":"`+test.contentType+`"}`)
+			requestBody, err := json.Marshal(map[string]string{"content": content, "content_type": test.contentType})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := createViaAPI(t, h, string(requestBody))
 			id := created["data"].(map[string]interface{})["id"].(string)
 			request := httptest.NewRequest(http.MethodGet, "/raw/"+id+test.extension, nil)
 			request = withID(request, id+test.extension)

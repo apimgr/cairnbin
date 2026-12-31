@@ -23,7 +23,6 @@ import (
 	"github.com/apimgr/cairnbin/src/common/httputil"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/common/secretbox"
-	"github.com/apimgr/cairnbin/src/config"
 	"github.com/apimgr/cairnbin/src/database"
 	"github.com/go-chi/chi/v5"
 )
@@ -560,12 +559,7 @@ func (s *Server) handleOwnerTokenRevoke(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.setOwnerTokenFlash(w, r, "owner_token_revoked")
-	for _, name := range []string{ownerCookieName, browsercookie.LegacyOwnerTokenName} {
-		if name == "" {
-			continue
-		}
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
-	}
+	http.SetCookie(w, &http.Cookie{Name: ownerCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	s.clearTokenViewCookie(w, r)
 	redirectSeeOther(w, s.tokenPagePath(r))
 }
@@ -597,7 +591,6 @@ func (s *Server) setOwnerCookie(w http.ResponseWriter, r *http.Request, token st
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: ownerCookieName, Value: token, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
-	http.SetCookie(w, &http.Cookie{Name: browsercookie.LegacyOwnerTokenName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (s *Server) ownerCookieSecure(r *http.Request) bool {
@@ -605,84 +598,11 @@ func (s *Server) ownerCookieSecure(r *http.Request) bool {
 }
 
 func (s *Server) ownerTokenCookies(r *http.Request) []*http.Cookie {
-	cookies := browsercookie.OwnerTokenCookies(r)
-	if s.ownerCookieMigrationActive() {
-		return cookies
-	}
-	currentOnly := cookies[:0]
-	for _, cookie := range cookies {
-		if cookie.Name != browsercookie.LegacyOwnerTokenName {
-			currentOnly = append(currentOnly, cookie)
-		}
-	}
-	return currentOnly
-}
-
-func (s *Server) ownerCookieMigrationActive() bool {
-	s.ownerCookieStateMu.Lock()
-	if !s.ownerCookieStateLoaded {
-		_ = s.loadOwnerCookieMigrationStateLocked()
-	}
-	s.ownerCookieStateMu.Unlock()
-	return !s.ownerCookieLegacyUntil.IsZero() && time.Now().Before(s.ownerCookieLegacyUntil)
-}
-
-func (s *Server) loadOwnerCookieMigrationState() error {
-	s.ownerCookieStateMu.Lock()
-	defer s.ownerCookieStateMu.Unlock()
-	return s.loadOwnerCookieMigrationStateLocked()
-}
-
-func (s *Server) loadOwnerCookieMigrationStateLocked() error {
-	if browsercookie.LegacyOwnerTokenName == "" {
-		s.ownerCookieStateLoaded = true
+	cookie, err := r.Cookie(ownerCookieName)
+	if err != nil || cookie.Value == "" {
 		return nil
 	}
-	stateDB, ok := s.db.(database.ServerStateDB)
-	if !ok {
-		return fmt.Errorf("persistent server state is unavailable")
-	}
-	const key = "owner_cookie_legacy_window"
-	value, found, err := stateDB.GetServerState(key)
-	if err != nil {
-		return err
-	}
-	if !found {
-		started := time.Now().UTC()
-		window, _ := json.Marshal(map[string]string{"started_at": started.Format(time.RFC3339), "expires_at": started.Add(ownerCookieDuration(s.liveCfg())).Format(time.RFC3339)})
-		if err := stateDB.PutServerStateIfAbsent(key, string(window)); err != nil {
-			return err
-		}
-		value, found, err = stateDB.GetServerState(key)
-		if err != nil {
-			return err
-		}
-	}
-	if !found {
-		return fmt.Errorf("persistent migration deadline was not created")
-	}
-	var window struct {
-		StartedAt time.Time `json:"started_at"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if err := json.Unmarshal([]byte(value), &window); err != nil {
-		return fmt.Errorf("decode migration deadline: %w", err)
-	}
-	if window.StartedAt.IsZero() || window.ExpiresAt.IsZero() || !window.ExpiresAt.After(window.StartedAt) {
-		return fmt.Errorf("invalid persistent migration deadline")
-	}
-	s.ownerCookieLegacyUntil = window.ExpiresAt.UTC()
-	s.ownerCookieStateLoaded = true
-	return nil
-}
-
-func ownerCookieDuration(cfg *config.Config) time.Duration {
-	if cfg != nil && cfg.Server.Tokens.CookieMaxAge != "" {
-		if duration, err := parseOwnerCookieAge(cfg.Server.Tokens.CookieMaxAge); err == nil && duration > 0 {
-			return duration
-		}
-	}
-	return 365 * 24 * time.Hour
+	return []*http.Cookie{cookie}
 }
 
 func parseOwnerCookieAge(value string) (time.Duration, error) {
@@ -769,12 +689,7 @@ func (s *Server) handleOwnerTokenRestore(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleOwnerTokenForget(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Clear-Site-Data", `"storage"`)
-	for _, name := range []string{ownerCookieName, browsercookie.LegacyOwnerTokenName} {
-		if name == "" {
-			continue
-		}
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
-	}
+	http.SetCookie(w, &http.Cookie{Name: ownerCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
 	s.clearTokenViewCookie(w, r)
 	redirectSeeOther(w, s.tokenPagePath(r))
 }
@@ -1219,24 +1134,6 @@ func (s *Server) ownerCookieMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !httputil.IsHeadRequest(r) && !strings.HasPrefix(r.URL.Path, "/api/") {
 			cookies := s.ownerTokenCookies(r)
-			if !s.ownerCookieMigrationActive() {
-				if legacy, err := r.Cookie(browsercookie.LegacyOwnerTokenName); err == nil && legacy.Value != "" {
-					http.SetCookie(w, &http.Cookie{Name: browsercookie.LegacyOwnerTokenName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.ownerCookieSecure(r), SameSite: http.SameSiteStrictMode})
-					filtered := r.Clone(r.Context())
-					var retained []string
-					for _, cookie := range r.Cookies() {
-						if cookie.Name != browsercookie.LegacyOwnerTokenName {
-							retained = append(retained, cookie.Name+"="+cookie.Value)
-						}
-					}
-					if len(retained) == 0 {
-						filtered.Header.Del("Cookie")
-					} else {
-						filtered.Header.Set("Cookie", strings.Join(retained, "; "))
-					}
-					r = filtered
-				}
-			}
 			if len(cookies) > 0 {
 				valid := false
 				if db, ok := s.ownerDB(); ok {

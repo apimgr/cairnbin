@@ -971,7 +971,7 @@ func TestRunStatusWithConfig(t *testing.T) {
 	}
 }
 
-func TestRunStatusDoesNotMigrateConfig(t *testing.T) {
+func TestRunStatusDoesNotModifyConfig(t *testing.T) {
 	tmp := appTestTempDir(t)
 	configPath := filepath.Join(tmp, "server.yml")
 	contents := []byte("server:\n  port: '64001'\n  branding:\n    site_title: legacy title\n")

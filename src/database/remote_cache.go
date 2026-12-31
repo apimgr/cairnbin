@@ -59,17 +59,29 @@ func NewDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConf
 
 // NewDatabaseWithCacheAndTLS opens the configured database and local cache using database TLS files.
 func NewDatabaseWithCacheAndTLS(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig, tlsFiles RemoteTLSFiles) (DB, error) {
-	db, err := newDatabaseWithCache(dbType, path, token, pool, cacheConfig, tlsFiles)
-	if db == nil && err != nil {
-		db = newUnavailableDB(err, func() (DB, error) {
+	return NewDatabaseWithCacheAndTLSAndReset(dbType, path, token, pool, cacheConfig, tlsFiles, nil)
+}
+
+func NewDatabaseWithCacheAndTLSAndReset(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig, tlsFiles RemoteTLSFiles, clearCache func(context.Context) error) (DB, error) {
+	openDatabase := func() (DB, error) {
+		if clearCache == nil {
 			return newDatabaseWithCache(dbType, path, token, pool, cacheConfig, tlsFiles)
-		})
+		}
+		return newDatabaseWithCacheAndReset(dbType, path, token, pool, cacheConfig, tlsFiles, clearCache)
+	}
+	db, err := openDatabase()
+	if db == nil && err != nil {
+		db = newUnavailableDB(err, openDatabase)
 	}
 	return db, err
 }
 
 func newDatabaseWithCache(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig, tlsFiles RemoteTLSFiles) (DB, error) {
-	primary, err := newDatabaseWithToken(dbType, path, token, pool, tlsFiles)
+	return newDatabaseWithCacheAndReset(dbType, path, token, pool, cacheConfig, tlsFiles, nil)
+}
+
+func newDatabaseWithCacheAndReset(dbType, path, token string, pool PoolConfig, cacheConfig LocalCacheConfig, tlsFiles RemoteTLSFiles, clearCache func(context.Context) error) (DB, error) {
+	primary, err := newDatabaseWithTokenAndResetCache(dbType, path, token, pool, tlsFiles, clearCache)
 	var startupErr error
 	if err != nil {
 		if !isRemoteDatabaseType(dbType) {
@@ -993,6 +1005,15 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 				return false, fmt.Errorf("check remote owner state: %w", err)
 			}
 			if nonSystemOwners == 0 {
+				continue
+			}
+		}
+		if strings.TrimPrefix(table, "srv_") == "server_state" && count == 1 {
+			var otherState int64
+			if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifierForDriver(table, primary.driver)+` WHERE key <> 'template_version'`).Scan(&otherState); err != nil {
+				return false, fmt.Errorf("check remote server state: %w", err)
+			}
+			if otherState == 0 {
 				continue
 			}
 		}

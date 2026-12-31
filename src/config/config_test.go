@@ -115,7 +115,7 @@ func TestInitOnlyEnvironmentSeedsOnlyFirstRun(t *testing.T) {
 
 func TestInitOnlyEnvironmentCannotOverrideExistingConfiguration(t *testing.T) {
 	path := tempConfigPath(t)
-	if err := os.WriteFile(path, []byte("server:\n  branding:\n    title: Saved title\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("branding:\n  title: Saved title\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("APPLICATION_NAME", "Ignored title")
@@ -131,12 +131,12 @@ func TestInitOnlyEnvironmentCannotOverrideExistingConfiguration(t *testing.T) {
 func TestLoadFileDegradesForMalformedOperatorTokenWithoutDisclosure(t *testing.T) {
 	path := tempConfigPath(t)
 	secret := "adm_bad-token-that-must-not-appear"
-	if err := os.WriteFile(path, []byte("server:\n  token: "+secret+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("server:\n  operator_token: "+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
 	if err != nil {
-		t.Fatalf("LoadFile() error = %v; malformed server.token must not stop startup", err)
+		t.Fatalf("LoadFile() error = %v; malformed server.operator_token must not stop startup", err)
 	}
 	if !cfg.ServerTokenInvalid {
 		t.Fatal("malformed operator token state was not retained for health reporting")
@@ -163,7 +163,7 @@ func TestLoadFileMarksUnreadableSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	if err := os.WriteFile(secretsPath, []byte("server:\n  token: [broken\n"), 0o600); err != nil {
+	if err := os.WriteFile(secretsPath, []byte("server:\n  operator_token: [broken\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
@@ -186,68 +186,18 @@ func TestLoadFileMarksUnreadableSecrets(t *testing.T) {
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if string(stored) != "server:\n  token: [broken\n" {
+	if string(stored) != "server:\n  operator_token: [broken\n" {
 		t.Fatalf("unparseable secrets file was rewritten: %q", stored)
-	}
-}
-
-func TestLegacyScheduleMigratesToCanonicalTask(t *testing.T) {
-	path := tempConfigPath(t)
-	contents := "server:\n  schedule:\n    security_cleanup: '@every 10m'\n    custom_task: '@every 20m'\n    public_ip_refresh: '@every 15m'\n    expire-pastes: '@every 1m'\n    dataset_health: '@every 5m'\n    backup_daily: not-a-schedule\n  scheduler:\n    tasks:\n      security_cleanup:\n        enabled: true\n        retry_delay: 5m\n        timeout: 2m\n        max_retries: 8\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile: %v", err)
-	}
-	task, ok := cfg.Server.Scheduler.Tasks["security_cleanup"]
-	if !ok || task.Schedule != "@every 10m" || task.RetryDelay != "5m" || task.Timeout != "2m" || task.Enabled == nil || !*task.Enabled {
-		t.Fatalf("migrated scheduler task = %+v, present %v", task, ok)
-	}
-	backup, err := os.ReadFile(path + ".bak")
-	if err != nil {
-		t.Fatalf("read migration backup: %v", err)
-	}
-	if !strings.Contains(string(backup), "schedule:") || !strings.Contains(string(backup), "@every 10m") {
-		t.Fatal("migration backup does not preserve the legacy schedule")
-	}
-	if !strings.Contains(string(backup), "custom_task") || !strings.Contains(string(backup), "not-a-schedule") {
-		t.Fatal("migration backup does not preserve unknown and malformed schedule values")
-	}
-	for _, id := range []string{"public_ip_refresh", "expire-pastes", "dataset_health"} {
-		if _, exists := cfg.Server.Scheduler.Tasks[id]; exists {
-			t.Fatalf("non-canonical legacy scheduler ID %q was activated", id)
-		}
-		if !strings.Contains(string(backup), id) {
-			t.Fatalf("migration backup does not preserve non-canonical scheduler ID %q", id)
-		}
-	}
-	if !strings.Contains(string(backup), "max_retries: 8") {
-		t.Fatal("migration backup does not preserve unsupported task keys")
-	}
-	migrated, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read migrated server.yml: %v", err)
-	}
-	if !strings.Contains(string(migrated), "tasks:") || !strings.Contains(string(migrated), "schedule: '@every 10m'") || strings.Contains(string(migrated), "server:\n    schedule:") {
-		t.Fatalf("legacy scheduler values were not renamed in place: %s", migrated)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "server.d")); !os.IsNotExist(err) {
-		t.Fatalf("legacy key migration created server.d: %v", err)
-	}
-	if _, ok := cfg.Server.Scheduler.Tasks["custom_task"]; ok {
-		t.Fatal("unknown legacy scheduler task was activated")
 	}
 }
 
 func TestBackupEncryptionPasswordLoadsFromSecrets(t *testing.T) {
 	path := tempConfigPath(t)
-	if err := os.WriteFile(path, []byte("server:\n  backup:\n    encryption:\n      enabled: true\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("backup:\n  encryption:\n    enabled: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	if err := os.WriteFile(secretsPath, []byte("server:\n  backup:\n    encryption_password: backup-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(secretsPath, []byte("backup:\n  encryption:\n    password: backup-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
@@ -330,63 +280,6 @@ func TestEnsureMetricsTokensPersistsGeneratedSecrets(t *testing.T) {
 	}
 }
 
-func TestLegacyMetricsKeysMigrateToCanonicalConfigAndSecrets(t *testing.T) {
-	path := tempConfigPath(t)
-	contents := "server:\n  metrics:\n    auth:\n      allow_unauthenticated: true\n      tokens:\n        prometheus: legacy-prometheus\n        grafana: legacy-grafana\n        loki: legacy-loki-pull\n    prometheus:\n      token: canonical-prometheus\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	legacySecrets := "server:\n  metrics:\n    auth:\n      tokens:\n        grafana: secret-grafana\n        loki: secret-loki-pull\n"
-	if err := os.WriteFile(secretsPath, []byte(legacySecrets), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile: %v", err)
-	}
-	if !cfg.Server.Metrics.AllowUnauthenticated {
-		t.Fatal("legacy allow_unauthenticated setting was not migrated")
-	}
-	if got := cfg.Server.Metrics.Prometheus.Token; got != "canonical-prometheus" {
-		t.Errorf("prometheus token = %q, want canonical server value", got)
-	}
-	if got := cfg.Server.Metrics.Grafana.Token; got != "secret-grafana" {
-		t.Errorf("grafana token = %q, want migrated secrets value", got)
-	}
-	if got := cfg.Server.Metrics.Loki.Token.Pull; got != "secret-loki-pull" {
-		t.Errorf("Loki pull token = %q, want migrated secrets value", got)
-	}
-
-	serverConfig, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(serverConfig), "auth:") || strings.Contains(string(serverConfig), "canonical-prometheus") {
-		t.Fatalf("legacy auth block or secret token remains in server.yml: %s", serverConfig)
-	}
-	secrets, err := os.ReadFile(secretsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, token := range []string{"canonical-prometheus", "secret-grafana", "secret-loki-pull"} {
-		if !strings.Contains(string(secrets), token) {
-			t.Errorf("canonical secrets.yml is missing %q", token)
-		}
-	}
-	if strings.Contains(string(secrets), "auth:") {
-		t.Fatalf("legacy or superseded token remains in secrets.yml: %s", secrets)
-	}
-	backup, err := os.ReadFile(secretsPath + ".bak")
-	if err != nil {
-		t.Fatalf("read legacy secrets backup: %v", err)
-	}
-	if string(backup) != legacySecrets {
-		t.Fatalf("legacy secrets backup = %q, want original bytes", backup)
-	}
-}
-
 func TestWebUIToastConfigDefaultsAndValidation(t *testing.T) {
 	cfg := config.DefaultConfig()
 	if got := cfg.Server.Notifications.WebUI; got.Position != "top-right" || got.Duration != 3 || got.WarningDuration != 5 {
@@ -430,7 +323,7 @@ func TestRemoteLoggingDefaultsAndValidation(t *testing.T) {
 func TestRemoteLokiCredentialsMoveToSecretsFile(t *testing.T) {
 	path := tempConfigPath(t)
 	secret := "loki-bearer-secret-value"
-	contents := "server:\n  metrics:\n    loki:\n      token:\n        push: " + secret + "\n"
+	contents := "metric:\n  loki:\n    push_token: " + secret + "\n"
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -666,12 +559,17 @@ func TestLoadFirstRunMarksGeneratedOperatorToken(t *testing.T) {
 	if first.Server.Token == "" || !first.ServerTokenGenerated {
 		t.Fatal("first startup did not record the newly generated operator token")
 	}
+	firstSaved, _ := os.ReadFile(path)
 	second, err := config.LoadFile(path)
 	if err != nil {
 		t.Fatalf("second load: %v", err)
 	}
 	if second.Server.Token != first.Server.Token || second.ServerTokenGenerated {
-		t.Fatal("operator token changed across restart")
+		saved, _ := os.ReadFile(path)
+		secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+		secrets, _ := os.ReadFile(secretsPath)
+		redactedSecrets := strings.ReplaceAll(string(secrets), first.Server.Token, "xxxxx")
+		t.Fatalf("operator token changed across restart: first_set=%t second_set=%t generated=%t first_server_yml=%s server_yml=%s secrets_yml=%s", first.Server.Token != "", second.Server.Token != "", second.ServerTokenGenerated, firstSaved, saved, redactedSecrets)
 	}
 }
 
@@ -769,7 +667,7 @@ func TestLoadExpandsEnvironmentReferencesAfterMerging(t *testing.T) {
 	path := tempConfigPath(t)
 	t.Setenv("CAIRNBIN_CONFIG_TITLE", "Expanded title")
 	t.Setenv("CAIRNBIN_CONFIG_EMPTY", "")
-	content := "server:\n  branding:\n    title: ${CAIRNBIN_CONFIG_TITLE}\n    tagline: ${CAIRNBIN_CONFIG_MISSING:-fallback tagline}\n    description: ${CAIRNBIN_CONFIG_EMPTY:-empty fallback}\n"
+	content := "branding:\n  title: ${CAIRNBIN_CONFIG_TITLE}\n  tagline: ${CAIRNBIN_CONFIG_MISSING:-fallback tagline}\n  description: ${CAIRNBIN_CONFIG_EMPTY:-empty fallback}\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -791,7 +689,7 @@ func TestLoadExpandsEnvironmentReferencesAfterMerging(t *testing.T) {
 func TestLoadEncryptsDNSCredentialsAtRest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
 	plain := "DO_AUTH_TOKEN: top-secret-token"
-	contents := "server:\n  ssl:\n    letsencrypt:\n      dns_credentials:\n        " + plain + "\n"
+	contents := "ssl:\n  letsencrypt:\n    dns:\n      credentials:\n        " + plain + "\n"
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -801,7 +699,8 @@ func TestLoadEncryptsDNSCredentialsAtRest(t *testing.T) {
 	}
 	got, err := cfg.DecryptDNSCredentials()
 	if err != nil || got["DO_AUTH_TOKEN"] != "top-secret-token" {
-		t.Fatalf("DecryptDNSCredentials() = (%v, %v)", got, err)
+		stored, _ := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
+		t.Fatalf("DecryptDNSCredentials() = (%v, %v); configured=%d secret_has_credentials=%t", got, err, len(cfg.Server.TLS.LetsEncrypt.DNSCredentials), strings.Contains(string(stored), "credentials:"))
 	}
 	stored, err := os.ReadFile(filepath.Join(filepath.Dir(path), "secrets.yml"))
 	if err != nil {
@@ -820,18 +719,19 @@ func TestLoadEncryptsDNSCredentialsFromDropInDespiteOtherTypeError(t *testing.T)
 		t.Fatal(err)
 	}
 	key := strings.Repeat("a", 64)
-	root := "server:\n  security:\n    encryption_key: " + key + "\n  token: adm_" + strings.Repeat("x", 32) + "\n  port: [bad-type]\n"
+	root := "security:\n  encryption_key: " + key + "\nserver:\n  operator_token: adm_" + strings.Repeat("x", 32) + "\n  port: [bad-type]\n"
 	if err := os.WriteFile(configPath, []byte(root), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dropInPath := filepath.Join(dropInDir, "dns.yml")
-	if err := os.WriteFile(dropInPath, []byte("server:\n  ssl:\n    letsencrypt:\n      dns_credentials:\n        DO_AUTH_TOKEN: drop-in-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(dropInPath, []byte("ssl:\n  letsencrypt:\n    dns:\n      credentials:\n        DO_AUTH_TOKEN: drop-in-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := config.LoadFile(configPath)
 	creds, err := cfg.DecryptDNSCredentials()
 	if err != nil || creds["DO_AUTH_TOKEN"] != "drop-in-secret" {
-		t.Fatalf("DecryptDNSCredentials() = (%v, %v)", creds, err)
+		stored, _ := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+		t.Fatalf("DecryptDNSCredentials() = (%v, %v); configured=%d secret_has_credentials=%t", creds, err, len(cfg.Server.TLS.LetsEncrypt.DNSCredentials), strings.Contains(string(stored), "credentials:"))
 	}
 	stored, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
 	if err != nil {
@@ -844,194 +744,11 @@ func TestLoadEncryptsDNSCredentialsFromDropInDespiteOtherTypeError(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(left), "dns_credentials") {
-		t.Fatal("drop-in still contains migrated DNS credentials")
+	if strings.Contains(string(left), "dns:\n      credentials:") {
+		t.Fatal("drop-in still contains DNS credentials after they were moved")
 	}
 }
 
-func TestLoadMigratesLegacyTLSConfigKey(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.yml")
-	if err := os.WriteFile(path, []byte("server:\n  tls:\n    enabled: true\n    min_version: TLS1.3\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile(): %v", err)
-	}
-	if !cfg.Server.TLS.Enabled || cfg.Server.TLS.MinVersion != "TLS1.3" {
-		t.Fatalf("legacy TLS values were lost: %+v", cfg.Server.TLS)
-	}
-	stored, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(stored), "tls:") || !strings.Contains(string(stored), "ssl:") {
-		t.Fatal("legacy TLS config key was not migrated to ssl")
-	}
-}
-
-func TestLoadMigratesLegacyTLSDropInWithFieldPrecedence(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "server.yml")
-	dropInDir := filepath.Join(dir, "server.d")
-	if err := os.Mkdir(dropInDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	root := "server:\n  security:\n    encryption_key: " + strings.Repeat("b", 64) + "\n  ssl:\n    enabled: false\n"
-	if err := os.WriteFile(path, []byte(root), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dropInPath := filepath.Join(dropInDir, "legacy.yml")
-	legacy := "server:\n  tls:\n    enabled: true\n    letsencrypt:\n      dns_credentials:\n        DO_AUTH_TOKEN: legacy-secret\n"
-	if err := os.WriteFile(dropInPath, []byte(legacy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile(): %v", err)
-	}
-	if !cfg.Server.TLS.Enabled {
-		t.Fatal("later legacy drop-in did not override base SSL setting")
-	}
-	stored, err := os.ReadFile(dropInPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(stored), "legacy-secret") || !strings.Contains(string(stored), "ssl:") {
-		t.Fatal("legacy drop-in TLS settings were not migrated in place")
-	}
-	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(secrets), "legacy-secret") || !strings.Contains(string(secrets), "enc:v1:") {
-		t.Fatal("legacy DNS credential was not moved into encrypted secrets.yml")
-	}
-}
-
-func TestLoadMigratesEncryptedLegacyDNSCredentials(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "server.yml")
-	key := strings.Repeat("a", 64)
-	cryptoConfig := config.DefaultConfig()
-	cryptoConfig.Server.Security.EncryptionKey = key
-	encrypted, err := cryptoConfig.EncryptDNSCredentials(map[string]string{"DO_AUTH_TOKEN": "legacy-secret"})
-	if err != nil {
-		t.Fatalf("encrypt legacy fixture: %v", err)
-	}
-	legacy := "enc:v1:" + encrypted
-	contents := "server:\n  token: adm_" + strings.Repeat("b", 32) + "\n  security:\n    encryption_key: " + key + "\n  ssl:\n    dns01:\n      provider: digitalocean\n      credentials_encrypted: " + legacy + "\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile: %v", err)
-	}
-	credentials, err := cfg.DecryptDNSCredentials()
-	if err != nil || credentials["DO_AUTH_TOKEN"] != "legacy-secret" {
-		t.Fatalf("migrated DNS credentials = (%v, %v)", credentials, err)
-	}
-	if cfg.Server.TLS.LetsEncrypt.DNSProvider != "digitalocean" || cfg.ConfigDegraded {
-		t.Fatalf("provider/degraded state = %q/%t", cfg.Server.TLS.LetsEncrypt.DNSProvider, cfg.ConfigDegraded)
-	}
-	stored, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(stored), "credentials_encrypted") || strings.Contains(string(stored), legacy) {
-		t.Fatal("legacy encrypted credential key remained in server.yml")
-	}
-	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(secrets), "legacy-secret") || !strings.Contains(string(secrets), "enc:v1:") {
-		t.Fatal("canonical DNS credentials are not encrypted in secrets.yml")
-	}
-	backup, err := os.ReadFile(path + ".bak")
-	if err != nil {
-		t.Fatalf("read server backup: %v", err)
-	}
-	if !strings.Contains(string(backup), "credentials_encrypted") || !strings.Contains(string(backup), legacy) {
-		t.Fatal("server.yml.bak does not preserve the encrypted legacy value")
-	}
-}
-
-func TestLoadPreservesInvalidEncryptedLegacyDNSAndDegradesConfig(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "server.yml")
-	key := strings.Repeat("c", 64)
-	legacy := "enc:v1:not-valid-base64"
-	contents := "server:\n  token: adm_" + strings.Repeat("d", 32) + "\n  security:\n    encryption_key: " + key + "\n  ssl:\n    letsencrypt:\n      dns_provider: digitalocean\n      credentials_encrypted: " + legacy + "\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile should continue with degraded config: %v", err)
-	}
-	if !cfg.ConfigDegraded {
-		t.Fatal("invalid legacy DNS value did not degrade configuration health")
-	}
-	stored, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(stored), legacy) || !strings.Contains(string(stored), "credentials_encrypted") {
-		t.Fatal("invalid legacy DNS value was not preserved in its source")
-	}
-	backup, err := os.ReadFile(path + ".bak")
-	if err != nil {
-		t.Fatalf("read server backup: %v", err)
-	}
-	if !strings.Contains(string(backup), legacy) {
-		t.Fatal("server.yml.bak does not preserve the invalid legacy value")
-	}
-	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(secrets), "not-valid-base64") || strings.Contains(string(secrets), "credentials_encrypted") {
-		t.Fatal("invalid legacy DNS value was written to secrets.yml")
-	}
-}
-
-func TestLoadPreservesLegacyDNSWithUnknownProvider(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "server.yml")
-	key := strings.Repeat("e", 64)
-	cryptoConfig := config.DefaultConfig()
-	cryptoConfig.Server.Security.EncryptionKey = key
-	encrypted, err := cryptoConfig.EncryptDNSCredentials(map[string]string{"DO_AUTH_TOKEN": "legacy-secret"})
-	if err != nil {
-		t.Fatalf("encrypt legacy fixture: %v", err)
-	}
-	legacy := "enc:v1:" + encrypted
-	contents := "server:\n  token: adm_" + strings.Repeat("f", 32) + "\n  security:\n    encryption_key: " + key + "\n  ssl:\n    letsencrypt:\n      dns_provider: unknown-provider\n      credentials_encrypted: " + legacy + "\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("LoadFile should continue with degraded config: %v", err)
-	}
-	if !cfg.ConfigDegraded {
-		t.Fatal("unknown legacy DNS provider did not degrade configuration health")
-	}
-	for _, source := range []string{path, path + ".bak"} {
-		data, readErr := os.ReadFile(source)
-		if readErr != nil {
-			t.Fatalf("read preserved source %s: %v", source, readErr)
-		}
-		if !strings.Contains(string(data), legacy) || !strings.Contains(string(data), "credentials_encrypted") {
-			t.Fatalf("legacy DNS value was not preserved in %s", source)
-		}
-	}
-}
-
-// TestResolvePort_ContainerExplicitPort confirms that an explicit port (from a
-// --port flag or PORT env) wins over the container default of 80.
 func TestResolvePort_ContainerExplicitPort(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Server.Port = "9090"
@@ -1700,70 +1417,6 @@ func TestEncryptionKey(t *testing.T) {
 	})
 }
 
-// TestDNSCredentials_EncryptDecrypt_RoundTrip covers PART 15's DNS-01
-// provider credential storage — encrypted at rest via EncryptDNSCredentials,
-// decrypted via DecryptDNSCredentials — including the warn-and-default
-// "unset returns empty map, not error" startup-validation path.
-func TestDNSCredentials_EncryptDecrypt_RoundTrip(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Server.Security.EncryptionKey = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
-
-	t.Run("round_trip", func(t *testing.T) {
-		creds := map[string]string{"auth_token": "secret-value", "region": "us-east-1"}
-		encrypted, err := cfg.EncryptDNSCredentials(creds)
-		if err != nil {
-			t.Fatalf("EncryptDNSCredentials: unexpected error: %v", err)
-		}
-		if encrypted == "" {
-			t.Fatal("EncryptDNSCredentials returned empty string")
-		}
-		if strings.Contains(encrypted, "secret-value") {
-			t.Error("EncryptDNSCredentials leaked plaintext credential in encoded output")
-		}
-
-		cfg.Server.TLS.DNSCredentialsEncrypted = encrypted
-		got, err := cfg.DecryptDNSCredentials()
-		if err != nil {
-			t.Fatalf("DecryptDNSCredentials: unexpected error: %v", err)
-		}
-		if got["auth_token"] != "secret-value" || got["region"] != "us-east-1" {
-			t.Errorf("DecryptDNSCredentials round trip = %v; want original creds", got)
-		}
-	})
-
-	t.Run("unset_returns_empty_map_not_error", func(t *testing.T) {
-		// Startup validation (server.go) checks DNSProvider != "" before
-		// calling this — an unconfigured DNSCredentialsEncrypted must never
-		// be treated as a fatal error (warn-and-default pattern).
-		cfg.Server.TLS.DNSCredentialsEncrypted = ""
-		got, err := cfg.DecryptDNSCredentials()
-		if err != nil {
-			t.Fatalf("DecryptDNSCredentials (unset): unexpected error: %v", err)
-		}
-		if got == nil {
-			t.Error("DecryptDNSCredentials (unset) returned nil map; want empty non-nil map")
-		}
-		if len(got) != 0 {
-			t.Errorf("DecryptDNSCredentials (unset) = %v; want empty map", got)
-		}
-	})
-
-	t.Run("corrupt_ciphertext_returns_error", func(t *testing.T) {
-		cfg.Server.TLS.DNSCredentialsEncrypted = "not-valid-base64!!!"
-		if _, err := cfg.DecryptDNSCredentials(); err == nil {
-			t.Error("expected error for corrupt DNSCredentialsEncrypted")
-		}
-	})
-
-	t.Run("missing_encryption_key_returns_error", func(t *testing.T) {
-		badCfg := config.DefaultConfig()
-		badCfg.Server.Security.EncryptionKey = ""
-		if _, err := badCfg.EncryptDNSCredentials(map[string]string{"a": "b"}); err == nil {
-			t.Error("expected error when EncryptionKey is unset")
-		}
-	})
-}
-
 // ─── Load edge cases ──────────────────────────────────────────────────────────
 
 // TestLoad_InvalidYAML verifies that a file with invalid YAML does not panic
@@ -2025,7 +1678,8 @@ func TestDatabaseEnvironmentSeedsOnlyFirstRunAndStoresCredentialURLAsSecret(t *t
 		t.Fatalf("second Load: %v", err)
 	}
 	if loaded.Server.Database.Path != cfg.Server.Database.Path || loaded.Server.Cache.URL != "valkey://cache.example.com:6379" {
-		t.Fatalf("saved connection settings were overridden: database=%q cache=%q", loaded.Server.Database.Path, loaded.Server.Cache.URL)
+		saved, _ := os.ReadFile(path)
+		t.Fatalf("saved connection settings were overridden: database=%q cache=%q; saved file: %s", loaded.Server.Database.Path, loaded.Server.Cache.URL, saved)
 	}
 }
 
@@ -2280,9 +1934,9 @@ func TestCacheUnixHostSeedsSeparateSettingsAndSecret(t *testing.T) {
 	}
 }
 
-func TestLoadMigratesLibSQLURLTokenIntoSecrets(t *testing.T) {
+func TestLoadMovesLibSQLURLTokenIntoSecrets(t *testing.T) {
 	path := tempConfigPath(t)
-	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: libsql\n    url: libsql://db.example.com?auth_token=legacy-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("db:\n  driver: libsql\n  url: libsql://db.example.com?auth_token=legacy-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
@@ -2305,9 +1959,9 @@ func TestLoadMigratesLibSQLURLTokenIntoSecrets(t *testing.T) {
 	}
 }
 
-func TestLoadMigratesLibSQLTokenAliasIntoSecrets(t *testing.T) {
+func TestLoadMovesLibSQLTokenAliasIntoSecrets(t *testing.T) {
 	path := tempConfigPath(t)
-	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: libsql\n    url: libsql://db.example.com?token=legacy-token\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("db:\n  driver: libsql\n  url: libsql://db.example.com?token=legacy-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
@@ -2336,11 +1990,11 @@ func TestLoadKeepsExistingLibSQLTokenAndDropsURLCopy(t *testing.T) {
 	oldLogOutput := log.Writer()
 	log.SetOutput(&logOutput)
 	t.Cleanup(func() { log.SetOutput(oldLogOutput) })
-	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: libsql\n    url: libsql://db.example.com?jwt=url-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("db:\n  driver: libsql\n  url: libsql://db.example.com?jwt=url-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	if err := os.WriteFile(secretsPath, []byte("server:\n  database:\n    token: existing-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(secretsPath, []byte("db:\n  token: existing-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
@@ -2495,7 +2149,7 @@ func TestLoad_UnknownKeyStillGeneratesSecrets(t *testing.T) {
 		t.Error("encryption key not generated for config with invalid entry")
 	}
 	if cfg.Server.Token == "" {
-		t.Error("server.token not generated for config with invalid entry")
+		t.Error("server.operator_token not generated for config with invalid entry")
 	}
 	got, _ := os.ReadFile(path)
 	if string(got) != in {
@@ -2585,41 +2239,6 @@ func TestLoadTracksExplicitDebugValue(t *testing.T) {
 	}
 }
 
-// TestLoad_LegacyTopLevelRateLimitMigrates verifies an older server.yml that
-// kept rate_limit at the top level still loads: the block is read from its
-// AI.md location (server.rate_limit) and the file loads without errors.
-func TestLoad_LegacyTopLevelRateLimitMigrates(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.yml")
-	in := "rate_limit:\n  enabled: false\n  read:\n    requests: 7\n    window: 30\n"
-	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Server.RateLimit.Read.Requests != 7 || cfg.Server.RateLimit.Read.Window != 30 {
-		t.Errorf("legacy read limit not applied: %+v", cfg.Server.RateLimit.Read)
-	}
-}
-
-// TestLoad_ServerRateLimitWinsOverLegacy verifies the new location is never
-// overwritten by a stale top-level block.
-func TestLoad_ServerRateLimitWinsOverLegacy(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.yml")
-	in := "rate_limit:\n  read:\n    requests: 1\n    window: 60\nserver:\n  rate_limit:\n    read:\n      requests: 99\n      window: 60\n"
-	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.LoadFile(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got := cfg.Server.RateLimit.Read.Requests; got != 99 {
-		t.Errorf("read requests = %d, want 99 from server.rate_limit", got)
-	}
-}
-
 // TestValidate_CompressionDefaults verifies invalid compression settings fall
 // back to the defaults instead of failing.
 func TestValidate_CompressionDefaults(t *testing.T) {
@@ -2694,31 +2313,31 @@ func TestLoadFileReadOnlyDoesNotCreateMissingConfig(t *testing.T) {
 	}
 }
 
-func TestLoadFileReadOnlyRejectsInsecureSecretsWithoutMigratingDropIns(t *testing.T) {
+func TestLoadFileReadOnlyRejectsInsecureSecretsWithoutChangingDropIns(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "server.yml")
 	if err := os.WriteFile(configPath, []byte("server:\n  port: '8080'\n"), 0o600); err != nil {
 		t.Fatalf("write server.yml: %v", err)
 	}
-	legacyDir := filepath.Join(dir, "yaml.d")
-	if err := os.Mkdir(legacyDir, 0o700); err != nil {
+	ignoredDir := filepath.Join(dir, "yaml.d")
+	if err := os.Mkdir(ignoredDir, 0o700); err != nil {
 		t.Fatalf("create yaml.d: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "override.yml"), []byte("server:\n  mode: development\n"), 0o600); err != nil {
-		t.Fatalf("write legacy drop-in: %v", err)
+	if err := os.WriteFile(filepath.Join(ignoredDir, "override.yml"), []byte("server:\n  mode: development\n"), 0o600); err != nil {
+		t.Fatalf("write ignored drop-in: %v", err)
 	}
 	secretsPath := filepath.Join(dir, "secrets.yml")
-	if err := os.WriteFile(secretsPath, []byte("server:\n  token: invalid-fixture\n"), 0o644); err != nil {
+	if err := os.WriteFile(secretsPath, []byte("server:\n  operator_token: invalid-fixture\n"), 0o644); err != nil {
 		t.Fatalf("write secrets.yml: %v", err)
 	}
 	if _, err := config.LoadFileReadOnly(configPath); err == nil || !strings.Contains(err.Error(), "secrets.yml") {
 		t.Fatalf("LoadFileReadOnly error = %v, want an insecure secrets.yml rejection", err)
 	}
-	if _, err := os.Stat(legacyDir); err != nil {
-		t.Fatalf("read-only load removed legacy drop-in directory: %v", err)
+	if _, err := os.Stat(ignoredDir); err != nil {
+		t.Fatalf("read-only load changed the unknown drop-in directory: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
-		t.Fatalf("read-only load migrated legacy drop-ins: stat error = %v", err)
+		t.Fatalf("read-only load changed drop-ins: stat error = %v", err)
 	}
 	info, err := os.Stat(secretsPath)
 	if err != nil {

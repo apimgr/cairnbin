@@ -335,7 +335,7 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 		if len(source.data) == 0 {
 			continue
 		}
-		data := migrateLegacyKeys(source.data)
+		data := source.data
 		var doc yaml.Node
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			if source.path == filepath.Join(filepath.Dir(configPath), "secrets.yml") {
@@ -399,13 +399,19 @@ func decodeConfigFilesWithLayers(configPath string, cfg *Config, layers *configL
 				log.Printf("[config] warning: ignored invalid configuration file %s: %v", source.path, err)
 				continue
 			}
-			logConfigTypeWarnings(source.path, data, typeErr)
+			errorData, transformErr := canonicalToRuntimeYAML(normalized)
+			if transformErr == nil {
+				errorData = normalizeBoolDocument(errorData, probe)
+			} else {
+				errorData = normalized
+			}
+			logConfigTypeWarnings(source.path, errorData, typeErr)
 			for _, problem := range typeErr.Errors {
-				_, key := configErrorLocation(data, problem)
+				_, key := configErrorLocation(errorData, problem)
 				if key == "configuration" {
 					continue
 				}
-				deleteYAMLPath(doc.Content[0], strings.Split(key, "."))
+				deleteYAMLPath(doc.Content[0], strings.Split(canonicalAliasKey(canonicalConfigKey(key)), "."))
 			}
 		}
 
@@ -614,10 +620,10 @@ func logConfigTypeWarnings(source string, data []byte, typeErr *yaml.TypeError) 
 	for _, problem := range typeErr.Errors {
 		line, key := configErrorLocation(data, problem)
 		if strings.Contains(problem, "not found in type") {
-			log.Printf("[config] warning: ignored unknown key in %s:%d (%s)", source, line, key)
+			log.Printf("[config] warning: ignored unknown key in %s:%d (%s): %s", source, line, key, problem)
 			continue
 		}
-		log.Printf("[config] warning: invalid value in %s:%d (%s); falling through to the next layer", source, line, key)
+		log.Printf("[config] warning: invalid value in %s:%d (%s): %s; falling through to the next layer", source, line, key, problem)
 	}
 }
 
@@ -736,39 +742,7 @@ func readYAMLDropIns(configPath string, readOnly ...bool) ([]yamlConfigSource, e
 }
 
 func resolveDropInDir(configPath string, readOnly ...bool) (string, error) {
-	readonly := len(readOnly) > 0 && readOnly[0]
-	configDir := filepath.Dir(configPath)
-	current := filepath.Join(configDir, "server.d")
-	legacy := filepath.Join(configDir, "yaml.d")
-	_, currentErr := os.Lstat(current)
-	_, legacyErr := os.Lstat(legacy)
-	if currentErr == nil {
-		if legacyErr == nil {
-			warnConfigOnce("legacy-ignored:"+configDir, fmt.Sprintf("[config] warning: ignoring legacy drop-in directory %s because %s exists", legacy, current))
-		}
-		return current, nil
-	}
-	if !os.IsNotExist(currentErr) {
-		return "", currentErr
-	}
-	if legacyErr != nil {
-		if os.IsNotExist(legacyErr) {
-			return current, nil
-		}
-		return "", legacyErr
-	}
-	if readonly {
-		warnConfigOnce("legacy-readonly:"+configDir, fmt.Sprintf("[config] warning: reading legacy drop-in directory %s as server.d without renaming it", legacy))
-		return legacy, nil
-	}
-	if err := os.Rename(legacy, current); err == nil {
-		if err := os.Chmod(current, 0o700); err != nil {
-			warnConfigOnce("legacy-mode:"+configDir, fmt.Sprintf("[config] warning: could not secure migrated drop-in directory %s: %v", current, err))
-		}
-		return current, nil
-	}
-	warnConfigOnce("legacy-readonly:"+configDir, fmt.Sprintf("[config] warning: could not rename legacy drop-in directory %s; reading it as server.d", legacy))
-	return legacy, nil
+	return filepath.Join(filepath.Dir(configPath), "server.d"), nil
 }
 
 func ignoredConfigName(name string) bool {

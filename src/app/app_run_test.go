@@ -43,6 +43,27 @@ func TestStartupCreatesServiceAccountBeforeDirectories(t *testing.T) {
 	}
 }
 
+func TestStartupResetsConfigurationOnlyAfterDatabaseReset(t *testing.T) {
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate startup test source")
+	}
+	source, err := os.ReadFile(filepath.Join(filepath.Dir(testFile), "app.go"))
+	if err != nil {
+		t.Fatalf("read startup implementation: %v", err)
+	}
+	text := string(source)
+	readMarker := strings.Index(text, "database.ReadSQLiteTemplateVersion(databasePath)")
+	databaseOpen := strings.Index(text, "database.NewDatabaseWithCacheAndTLSAndReset(")
+	configReset := strings.Index(text, "config.ResetManagedApplication(configDir, resetVersion, resetDirectories)")
+	if readMarker < 0 || databaseOpen <= readMarker || configReset <= databaseOpen {
+		t.Fatal("configuration reset must follow the completed database reset")
+	}
+	if strings.Contains(text[readMarker:databaseOpen], "config.ResetManagedConfig(") || strings.Contains(text[readMarker:databaseOpen], "config.ResetOutdatedManagedConfig(") {
+		t.Fatal("configuration reset must not run before the database reset succeeds")
+	}
+}
+
 func TestPrivatePathsAreEnforcedBeforeReadingConfig(t *testing.T) {
 	_, testFile, _, ok := runtime.Caller(0)
 	if !ok {

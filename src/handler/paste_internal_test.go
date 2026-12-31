@@ -24,10 +24,13 @@ func TestDetectUploadContentTypeUsesKnownFileExtensions(t *testing.T) {
 		data                 []byte
 	}{
 		{"docx archive", "report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", []byte("PK\x03\x04office document")},
-		{"image extension fallback", "photo.png", "image/png", []byte("image bytes")},
+		{"png signature", "photo.png", "image/png", []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")},
 		{"markdown remains text", "notes.md", "text/markdown; charset=utf-8", []byte("# Heading\n")},
-		{"json keeps its media type", "data.json", "application/json; charset=utf-8", []byte(`{"ok":true}`)},
+		{"json keeps its media type", "data.json", "application/json", []byte(`{"ok":true}`)},
 		{"unknown archive", "backup.zip", "application/zip", []byte("PK\x03\x04archive")},
+		{"gzip signature", "backup.gz", "application/gzip", []byte("\x1f\x8b\x08\x00compressed data")},
+		{"executable signature", "program.exe", "application/vnd.microsoft.portable-executable", []byte("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00\xb8\x00\x00\x00\x00\x00\x00\x00")},
+		{"unknown bytes remain binary", "mystery.bin", "application/octet-stream", []byte("\x00\xff\x10\x80\x01\x02")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

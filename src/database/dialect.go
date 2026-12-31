@@ -106,7 +106,6 @@ func bindParameters(query, driver string) string {
 var sqliteAutoID = regexp.MustCompile(`(?i)INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT`)
 var createTable = regexp.MustCompile(`(?is)^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z0-9_]+)\s*(\(.*\))\s*$`)
 var createIndex = regexp.MustCompile(`(?is)^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z0-9_]+)\s+ON\s+([a-zA-Z0-9_]+)(.*)$`)
-var addColumn = regexp.MustCompile(`(?is)^\s*ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+COLUMN\s+([a-zA-Z0-9_]+)\s+(.+)$`)
 var insertIgnore = regexp.MustCompile(`(?is)^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+([a-zA-Z0-9_]+)\s*\((.*?)\)\s*VALUES\s*\((.*)\)\s*$`)
 var insertUpsert = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+([a-zA-Z0-9_]+)\s*\((.*?)\)\s*VALUES\s*\((.*?)\)\s*ON\s+CONFLICT\s*\((.*?)\)\s*DO\s+UPDATE\s+SET\s*(.+)$`)
 var insertDoNothing = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+([a-zA-Z0-9_]+)\s*\((.*?)\)\s*VALUES\s*\((.*?)\)\s*ON\s+CONFLICT\s*\((.*?)\)\s*DO\s+NOTHING\s*$`)
@@ -120,24 +119,6 @@ var mssqlCompositeTextColumn = regexp.MustCompile(`(?i)\b(name|resource_type|res
 var mssqlLimitOffset = regexp.MustCompile(`(?is)\s+LIMIT\s+(\?)\s+OFFSET\s+(\?)\s*$`)
 var mssqlLimitOnly = regexp.MustCompile(`(?is)\s+LIMIT\s+(\?|[0-9]+)\s*$`)
 var mssqlRowIDBatchDelete = regexp.MustCompile(`(?is)^\s*DELETE\s+FROM\s+([a-zA-Z0-9_]+)\s+WHERE\s+rowid\s+IN\s*\(\s*SELECT\s+rowid\s+FROM\s+([a-zA-Z0-9_]+)\s+WHERE\s+(.*?)\s+LIMIT\s+([0-9]+)\s*\)\s*;?\s*$`)
-
-func adaptColumnAddition(statement, driver string) string {
-	driver = normalizeDriver(driver)
-	match := addColumn.FindStringSubmatch(statement)
-	if match == nil {
-		return adaptSQLDialect(statement, driver)
-	}
-	table, column, definition := match[1], match[2], adaptSQLDialect(match[3], driver)
-	switch driver {
-	case "pgx":
-		return fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", table, column, definition)
-	case "sqlserver":
-		table = databaseObjectName(table, driver)
-		return fmt.Sprintf("IF COL_LENGTH(N'dbo.%s', N'%s') IS NULL ALTER TABLE dbo.%s ADD %s %s", table, column, table, column, definition)
-	default:
-		return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition)
-	}
-}
 
 func adaptSchemaStatement(statement, driver string) string {
 	driver = normalizeDriver(driver)

@@ -9,7 +9,7 @@
           <header class="page-header">
             <h1 class="page-title">{{.Paste.Title}}</h1>
             <div class="cluster">
-              <span class="badge badge-neutral">{{.ContentLabel}}</span>
+              <span class="badge badge-neutral">{{if .ContentLabel}}{{.ContentLabel}}{{if .ContentLabelKey}} {{t .Lang .ContentLabelKey}}{{end}}{{else}}{{t .Lang .ContentLabelKey}}{{end}}</span>
               <span class="text-muted">{{formatCount .Lang .Paste.Views}} {{t .Lang "paste.views"}}</span>
               <span class="text-muted">{{t .Lang "paste.created"}} <time datetime="{{fmtISOTime .Paste.CreatedAt}}">{{fmtTime .Paste.CreatedAt .Lang .TimeZone}}</time></span>
             </div>
@@ -56,6 +56,10 @@
               <source src="{{.MediaDataURI}}" type="{{.FileContentType}}">
               {{t .Lang "paste.video_unsupported"}}
             </video>
+            {{else if .IsPDF}}
+            <iframe class="illustration" src="{{ path .RawPath }}" title="{{.Paste.Title}}" loading="lazy">
+              <a href="{{ path (printf "/dl/%s" .ID) }}">{{t .Lang "common.download"}}</a>
+            </iframe>
             {{else if .IsMarkdown}}
             <div id="paste-code">{{.MarkdownContent}}</div>
             {{else if .IsActiveContent}}
@@ -65,6 +69,7 @@
                 <p><code class="long-string">{{.FileContentType}}</code></p>
                 <a href="{{ path (printf "/dl/%s" .ID) }}" class="btn btn-primary mt-2">{{t .Lang "common.download"}}</a>
               </div>
+              <div class="code-block" id="paste-code">{{.Content}}</div>
             {{else if .IsBinary}}
               <div class="alert alert-info" role="alert">
                 <p><strong>{{t .Lang "paste.binary_title"}}</strong></p>

@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -11,7 +10,7 @@ import (
 func TestLoadMergesYAMLDropInsInFilenameOrder(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(root, []byte("server:\n  address: 127.0.0.1\n  seo:\n    sitemap:\n      max_urls: 100\n"), 0o600); err != nil {
+	if err := os.WriteFile(root, []byte("server:\n  address: 127.0.0.1\nseo:\n  sitemap:\n    max_urls: 100\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dropDir := filepath.Join(dir, "server.d")
@@ -19,7 +18,7 @@ func TestLoadMergesYAMLDropInsInFilenameOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, data := range map[string]string{
-		"10.yml":     "server:\n  address: 0.0.0.0\n  seo:\n    sitemap:\n      max_urls: 200\n",
+		"10.yml":     "server:\n  address: 0.0.0.0\nseo:\n  sitemap:\n    max_urls: 200\n",
 		"20.yaml":    "server:\n  address: 127.0.0.2\n",
 		"hidden.yml": "server:\n  address: should-not-load\n",
 	} {
@@ -226,7 +225,7 @@ func TestReloadRejectsInsecureConfigFilesWithoutRepairingThem(t *testing.T) {
 			name: "secrets",
 			file: "secrets.yml",
 			write: func(path string) error {
-				return os.WriteFile(path, []byte("server:\n  token: invalid\n"), 0o644)
+				return os.WriteFile(path, []byte("server:\n  operator_token: invalid\n"), 0o644)
 			},
 		},
 		{
@@ -260,7 +259,7 @@ func TestReloadRejectsInsecureConfigFilesWithoutRepairingThem(t *testing.T) {
 	}
 }
 
-func TestLoadPersistsRandomizedThirdPartyTaskSchedulesAndKeepsOverrides(t *testing.T) {
+func TestLoadPreservesConfiguredTaskSchedules(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
 	data := "scheduler:\n  geoip_update:\n    schedule: \"0 3 * * 0\"\n  blocklist_update:\n    schedule: \"0 4 * * *\"\n  cve_update:\n    schedule: \"0 5 * * *\"\n  update_check:\n    schedule: \"0 6 * * *\"\n  log_rotation:\n    schedule: \"7 1 * * *\"\n"
@@ -271,35 +270,27 @@ func TestLoadPersistsRandomizedThirdPartyTaskSchedulesAndKeepsOverrides(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	for taskID, weekday := range map[string]string{
-		"geoip_update":     "0",
-		"blocklist_update": "*",
-		"cve_update":       "*",
-		"update_check":     "*",
+	for taskID, schedule := range map[string]string{
+		"geoip_update":     "0 3 * * 0",
+		"blocklist_update": "0 4 * * *",
+		"cve_update":       "0 5 * * *",
+		"update_check":     "0 6 * * *",
+		"log_rotation":     "7 1 * * *",
 	} {
-		parts := strings.Fields(cfg.Server.Scheduler.Tasks[taskID].Schedule)
-		if len(parts) != 5 || parts[2] != "*" || parts[3] != "*" || parts[4] != weekday {
-			t.Errorf("%s schedule = %q, want a randomized 03:00–05:59 schedule with weekday %s", taskID, cfg.Server.Scheduler.Tasks[taskID].Schedule, weekday)
-			continue
+		if got := cfg.Server.Scheduler.Tasks[taskID].Schedule; got != schedule {
+			t.Errorf("%s schedule = %q, want configured value %q", taskID, got, schedule)
 		}
-		minute, minErr := strconv.Atoi(parts[0])
-		hour, hourErr := strconv.Atoi(parts[1])
-		if minErr != nil || hourErr != nil || minute < 0 || minute > 59 || hour < 3 || hour > 5 {
-			t.Errorf("%s schedule = %q, outside randomized window", taskID, cfg.Server.Scheduler.Tasks[taskID].Schedule)
-		}
-	}
-	if got := cfg.Server.Scheduler.Tasks["log_rotation"].Schedule; got != "7 1 * * *" {
-		t.Errorf("operator schedule changed to %q", got)
-	}
-	firstSchedules := make(map[string]string, 4)
-	for _, taskID := range []string{"geoip_update", "blocklist_update", "cve_update", "update_check"} {
-		firstSchedules[taskID] = cfg.Server.Scheduler.Tasks[taskID].Schedule
 	}
 	second, err := LoadFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for taskID, schedule := range firstSchedules {
+	for taskID, schedule := range map[string]string{
+		"geoip_update":     "0 3 * * 0",
+		"blocklist_update": "0 4 * * *",
+		"cve_update":       "0 5 * * *",
+		"update_check":     "0 6 * * *",
+	} {
 		if got := second.Server.Scheduler.Tasks[taskID].Schedule; got != schedule {
 			t.Errorf("%s schedule changed across reload: got %q, want persisted %q", taskID, got, schedule)
 		}
@@ -376,54 +367,25 @@ func TestSettingsRemainInTheirOriginalConfigurationFiles(t *testing.T) {
 	}
 }
 
-func TestLegacyYAMLDropInDirectoryRenamesToServerD(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "server.yml")
-	legacyDir := filepath.Join(dir, "yaml.d")
-	if err := os.WriteFile(root, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(legacyDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	legacyFile := filepath.Join(legacyDir, "custom.yml")
-	if err := os.WriteFile(legacyFile, []byte("server:\n  address: 127.0.0.7\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadFile(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Server.Address != "127.0.0.7" {
-		t.Fatalf("address = %q", cfg.Server.Address)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "server.d", "custom.yml")); err != nil {
-		t.Fatalf("legacy drop-in was not renamed: %v", err)
-	}
-	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
-		t.Fatalf("legacy directory remains after successful rename: %v", err)
-	}
-}
-
-func TestSecretMigrationMovesDropInValuesAndRemovesDuplicates(t *testing.T) {
+func TestConfiguredSecretsMoveFromDropInsAndRemoveDuplicates(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
 	dropDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(root, []byte("server:\n  token: root-token\n  cache:\n    password: root-cache\n"), 0o600); err != nil {
+	if err := os.WriteFile(root, []byte("server:\n  operator_token: root-token\ndb:\n  cache:\n    password: root-cache\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  token: saved-token\n  cache:\n    password: saved-cache\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  operator_token: saved-token\ndb:\n  cache:\n    password: saved-cache\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dropIn := filepath.Join(dropDir, "10-operator.yml")
-	if err := os.WriteFile(dropIn, []byte("server:\n  notifications:\n    email:\n      smtp:\n        password: smtp-secret\n  token: dropin-token\n"), 0o600); err != nil {
+	if err := os.WriteFile(dropIn, []byte("notify:\n  email:\n    smtp:\n      password: smtp-secret\nserver:\n  operator_token: dropin-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateRuntimeSecrets(root); err != nil {
-		t.Fatalf("migrate secrets: %v", err)
+	if err := moveConfiguredSecrets(root); err != nil {
+		t.Fatalf("move configured secrets: %v", err)
 	}
 	secretBytes, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
 	if err != nil {

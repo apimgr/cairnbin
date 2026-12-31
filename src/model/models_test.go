@@ -10,6 +10,34 @@ import (
 	"github.com/apimgr/cairnbin/src/model"
 )
 
+func TestIsTextualContentType(t *testing.T) {
+	tests := []struct {
+		contentType string
+		want        bool
+	}{
+		{"text/plain; charset=utf-8", true},
+		{"application/json", true},
+		{"application/json; charset=utf-8", true},
+		{"application/problem+json", true},
+		{"application/xml", true},
+		{"application/problem+xml", true},
+		{"application/javascript", true},
+		{"application/xhtml+xml", true},
+		{"image/svg+xml", true},
+		{"image/png", false},
+		{"application/pdf", false},
+		{"application/octet-stream", false},
+		{"not a media type", false},
+	}
+	for _, test := range tests {
+		t.Run(test.contentType, func(t *testing.T) {
+			if got := model.IsTextualContentType(test.contentType); got != test.want {
+				t.Errorf("IsTextualContentType(%q) = %t, want %t", test.contentType, got, test.want)
+			}
+		})
+	}
+}
+
 // ─── Visibility constants ─────────────────────────────────────────────────────
 
 // TestVisibilityConstants verifies the numeric values are exactly as documented

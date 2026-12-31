@@ -473,12 +473,12 @@ func TestCSRFFailureUsesNegotiatedResponse(t *testing.T) {
 	s.templates = tmplMap
 
 	for _, tc := range []struct {
-		name       string
-		accept     string
-		ua         string
-		wantHTML   bool
-		wantText   bool
-		wantSubstr string
+		name        string
+		accept      string
+		ua          string
+		wantHTML    bool
+		wantText    bool
+		wantSubstr  string
 		wantMessage string
 	}{
 		{name: "browser gets themed HTML", accept: "text/html,application/xhtml+xml", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", wantHTML: true, wantSubstr: "CSRF token validation failed"},
@@ -5344,7 +5344,7 @@ func TestNewHandlersWithTemplates(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Errorf("image paste HTML status = %d, want 200; body: %q", w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])
 		}
-		if !strings.Contains(w.Body.String(), `<span class="badge badge-neutral">PNG image</span>`) || strings.Contains(w.Body.String(), `<span class="badge badge-neutral">text</span>`) {
+		if !strings.Contains(w.Body.String(), `<span class="badge badge-neutral">PNG Image</span>`) || strings.Contains(w.Body.String(), `<span class="badge badge-neutral">text</span>`) {
 			t.Errorf("image paste metadata should show its detected image label instead of the text language label")
 		}
 	})

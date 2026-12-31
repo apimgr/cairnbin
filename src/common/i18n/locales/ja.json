@@ -239,8 +239,7 @@
     "degraded_reasons": {
       "server_token_invalid": "オペレータートークンが無効です",
       "secrets_unreadable": "シークレットファイルを読み込めません",
-      "config_conflict": "設定エイリアスが競合しています",
-      "config_migration_failed": "旧設定値を移行できませんでした"
+      "config_conflict": "設定エイリアスが競合しています"
     }
   },
   "status_values": {
@@ -1769,6 +1768,19 @@
     "active_content_desc": "このファイルタイプはブラウザでスクリプトを実行できるため、セキュリティ上の理由からインライン表示できません。",
     "binary_title": "バイナリファイル",
     "binary_desc": "このファイルはテキスト形式ではないため、ブラウザに表示できません。",
+    "format_archive": "アーカイブ",
+    "format_audio": "音声",
+    "format_binary": "バイナリ",
+    "format_document": "ドキュメント",
+    "format_file": "ファイル",
+    "format_image": "画像",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "プレゼンテーション",
+    "format_spreadsheet": "表計算シート",
+    "format_text": "テキスト",
+    "format_video": "動画",
     "embed_title": "このペーストを埋め込む",
     "title_placeholder": "無題",
     "owner_token_placeholder": "own_...（任意 — 最初のペースト後に自動保存されます）"

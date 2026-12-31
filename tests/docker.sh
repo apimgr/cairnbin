@@ -35,8 +35,6 @@ fi
 if [[ -z "${DOCKER_VERSION}" ]]; then
   DOCKER_VERSION="${DOCKER_COMMIT_ID}"
 fi
-DOCKER_TORMIG_SUFFIX="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-8)"
-DOCKER_TORMIG_NAME="${DOCKER_PROJECT_NAME}-${DOCKER_TORMIG_SUFFIX}"
 
 for wait_value in "${DOCKER_TOR_WAIT}" "${DOCKER_I2P_WAIT}"; do
   case "${wait_value}" in
@@ -127,7 +125,6 @@ __skip_overlay_if_network_missing() {
 
 __cleanup() {
   __remove_test_container "${DOCKER_CONTAINER_NAME}" || true
-  __remove_test_container "${DOCKER_TORMIG_NAME}" || true
   timeout -k 5 60 docker network rm "${DOCKER_NETWORK_NAME}" >/dev/null 2>&1 || true
   [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]] && rm -rf "${DOCKER_RUN_DIR}"
 }
@@ -158,9 +155,7 @@ DOCKER_FIXTURE_DIR="${DOCKER_RUN_DIR}/fixtures/geoip"
 mkdir -p "${DOCKER_BIN_DIR}" "${DOCKER_FIXTURE_DIR}"
 mkdir -p "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}" \
   "${DOCKER_RUN_DIR}/volumes/data/${DOCKER_INTERNAL_NAME}" \
-  "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}" \
-  "${DOCKER_RUN_DIR}/volumes/tormig-data/${DOCKER_INTERNAL_NAME}"
-__info "Building server and CLI into ${DOCKER_BIN_DIR} with casjaysdev/go:latest"
+  __info "Building server and CLI into ${DOCKER_BIN_DIR} with casjaysdev/go:latest"
 # The single-quoted payload expands BUILD_GCFLAGS inside the toolchain container.
 # shellcheck disable=SC2016
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --name "${DOCKER_PROJECT_NAME}-${DOCKER_BUILD_SUFFIX}" \
@@ -183,7 +178,8 @@ i2p:
   expose: true
 notify:
   email:
-    smtp_host: localhost
+    smtp:
+      host: localhost
 limit:
   write:
     requests: 1000
@@ -301,16 +297,16 @@ else
     __fail "CLI get did not return the created paste"
   fi
   DOCKER_OPERATOR_TOKEN=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
-    "awk -F': ' '\$1 == \"  token\" { print \$2; exit }' /config/${DOCKER_INTERNAL_NAME}/secrets.yml")
+    "awk -F': ' '\$1 == \"  operator_token\" { print \$2; exit }' /config/${DOCKER_INTERNAL_NAME}/secrets.yml")
   if [[ -z "${DOCKER_OPERATOR_TOKEN}" ]]; then
-    __fail "Could not read server.token for protected debug-route checks"
+    __fail "Could not read server.operator_token for protected debug-route checks"
   else
     __check_status "Debug error route rejects missing token" GET "${DOCKER_BASE_URL}/debug/error500" 401
     __check_status "Debug error route rejects wrong token" GET "${DOCKER_BASE_URL}/debug/error500" 401 \
       --header "Authorization: Bearer invalid-token"
     __check_status "Debug error route rejects owner token" GET "${DOCKER_BASE_URL}/debug/error500" 403 \
       --header "Authorization: Bearer ${DOCKER_CLI_TOKEN}"
-    __check_status "Debug error route accepts server.token" GET "${DOCKER_BASE_URL}/debug/error500" 500 \
+    __check_status "Debug error route accepts server.operator_token" GET "${DOCKER_BASE_URL}/debug/error500" 500 \
       --header "Authorization: Bearer ${DOCKER_OPERATOR_TOKEN}"
     __check_status "Debug error route rejects query token" GET \
       "${DOCKER_BASE_URL}/debug/error500?token=${DOCKER_OPERATOR_TOKEN}" 401
@@ -695,122 +691,6 @@ elif [[ "${DOCKER_STATUS_EXIT}" -eq 1 && "${DOCKER_STATUS_OUTPUT}" == *degraded*
 else
   __fail "--status returned exit ${DOCKER_STATUS_EXIT} with an unexpected status"
 fi
-
-# The Tor migration phase uses the same network and its own server container.
-# Stop the primary server first so this script never runs two test containers.
-__info "Stopping the primary test server before the Tor migration phase"
-if ! __remove_test_container "${DOCKER_CONTAINER_NAME}"; then
-  DOCKER_MAIN_STATE="$(timeout -k 2 5 docker inspect --format '{{.State.Status}}' "${DOCKER_CONTAINER_NAME}" 2>/dev/null || printf 'unavailable')"
-  __fail "Primary test container was not removed after stopping (state=${DOCKER_MAIN_STATE})"
-  exit 1
-fi
-
-# ── Tor key-format migration (NO REGRESSIONS) ─────────────────────────────────
-# Proves the compiled binary migrates a legacy key without changing its address.
-__info "--- Tor key-format migration verification ---"
-
-cat >"${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
-server:
-  geoip:
-    enabled: false
-  i2p:
-    enabled: false
-notify:
-  email:
-    smtp_host: localhost
-    smtp_port: 25
-    smtp_tls: none
-EOF
-chmod 600 "${DOCKER_RUN_DIR}/volumes/tormig-config/${DOCKER_INTERNAL_NAME}/server.yml"
-
-__tormig_wait_hostname() {
-  local timeout="$1" waited=0
-  while ! __docker_exec "${DOCKER_TORMIG_NAME}" test -s \
-    "/data/${DOCKER_INTERNAL_NAME}/tor/site/hostname" 2>/dev/null; do
-    sleep 2
-    waited=$((waited + 2))
-    [[ "${waited}" -lt "${timeout}" ]] || return 1
-  done
-  return 0
-}
-
-timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
-  --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
-  --network "${DOCKER_NETWORK_NAME}" \
-  --volume "${DOCKER_BIN_DIR}:/build:ro" \
-  --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
-  --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
-  --entrypoint sh alpine:latest -c "
-  set -e
-  apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-  chown -R 899:899 /config /data
-  exec /build/${DOCKER_PROJECT_NAME} --address 0.0.0.0 --port 80 \\
-    --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME}
-  " >/dev/null
-
-if __tormig_wait_hostname 200; then
-  DOCKER_TORMIG_ONION_1=$(__docker_exec "${DOCKER_TORMIG_NAME}" cat "/data/${DOCKER_INTERNAL_NAME}/tor/site/hostname")
-  DOCKER_TORMIG_KEY_HASH_1=$(__docker_exec "${DOCKER_TORMIG_NAME}" sha256sum "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key" | cut -d' ' -f1)
-  DOCKER_TORMIG_KEYSIZE_1=$(__docker_exec "${DOCKER_TORMIG_NAME}" \
-    stat -c%s "/data/${DOCKER_INTERNAL_NAME}/tor/site/hs_ed25519_secret_key")
-  if [[ "${DOCKER_TORMIG_KEYSIZE_1}" -eq 96 ]]; then
-    __pass "Fresh install: native 96-byte key, .onion=${DOCKER_TORMIG_ONION_1}"
-  else
-    __fail "Fresh key file is ${DOCKER_TORMIG_KEYSIZE_1} bytes, expected 96 (native format)"
-  fi
-
-  if ! __remove_test_container "${DOCKER_TORMIG_NAME}"; then
-    DOCKER_TORMIG_STATE="$(timeout -k 2 5 docker inspect --format '{{.State.Status}}' "${DOCKER_TORMIG_NAME}" 2>/dev/null || printf 'unavailable')"
-    __fail "Tor test container was not removed after stopping (state=${DOCKER_TORMIG_STATE})"
-  fi
-
-  # Synthesize a pre-migration legacy key after Tor has stopped so it cannot
-  # rewrite the fixture while the test converts it.
-  DOCKER_TORMIG_SITE_DIR="${DOCKER_RUN_DIR}/volumes/tormig-data/${DOCKER_INTERNAL_NAME}/tor/site"
-  tail -c 64 "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key" >"${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key.legacy"
-  mv "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key.legacy" "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key"
-  chmod 600 "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_secret_key"
-  rm -- "${DOCKER_TORMIG_SITE_DIR}/hostname" "${DOCKER_TORMIG_SITE_DIR}/hs_ed25519_public_key"
-
-  timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --no-healthcheck --detach --name "${DOCKER_TORMIG_NAME}" \
-    --memory="${DOCKER_MEM:-8g}" --cpus="${DOCKER_CPUS:-2}" --cpu-shares=256 \
-    --network "${DOCKER_NETWORK_NAME}" \
-    --volume "${DOCKER_BIN_DIR}:/build:ro" \
-    --volume "${DOCKER_RUN_DIR}/volumes/tormig-config:/config" \
-    --volume "${DOCKER_RUN_DIR}/volumes/tormig-data:/data" \
-    --entrypoint sh alpine:latest -c "
-    set -e
-    apk add --no-cache shadow curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-    chown -R 899:899 /config /data
-    exec /build/${DOCKER_PROJECT_NAME} --address 0.0.0.0 --port 80 \\
-      --config /config/${DOCKER_INTERNAL_NAME} --data /data/${DOCKER_INTERNAL_NAME}
-    " >/dev/null
-
-  if __tormig_wait_hostname 200; then
-    DOCKER_TORMIG_ONION_2=$(__docker_exec "${DOCKER_TORMIG_NAME}" cat /data/cairnbin/tor/site/hostname)
-    DOCKER_TORMIG_KEYSIZE_2=$(__docker_exec "${DOCKER_TORMIG_NAME}" \
-      stat -c%s /data/cairnbin/tor/site/hs_ed25519_secret_key)
-    DOCKER_TORMIG_KEY_HASH_2=$(__docker_exec "${DOCKER_TORMIG_NAME}" sha256sum \
-      /data/cairnbin/tor/site/hs_ed25519_secret_key | cut -d' ' -f1)
-    [[ "${DOCKER_TORMIG_KEYSIZE_2}" -eq 96 ]] ||
-      __fail "Legacy key was not migrated to native 96-byte format (size=${DOCKER_TORMIG_KEYSIZE_2})"
-    [[ "${DOCKER_TORMIG_KEY_HASH_1}" == "${DOCKER_TORMIG_KEY_HASH_2}" ]] ||
-      __fail "Legacy key material changed during migration"
-    if [[ "${DOCKER_TORMIG_ONION_1}" == "${DOCKER_TORMIG_ONION_2}" ]]; then
-      __pass "Legacy-format key migrated, .onion address preserved: ${DOCKER_TORMIG_ONION_2}"
-    else
-      __fail "NO REGRESSIONS violation: .onion address changed across key migration (${DOCKER_TORMIG_ONION_1} -> ${DOCKER_TORMIG_ONION_2})"
-    fi
-  else
-    __fail "Tor did not publish hostname after key migration within timeout"
-    timeout -k 5 20 docker logs "${DOCKER_TORMIG_NAME}" >&2 || true
-  fi
-else
-  __fail "Tor did not publish hostname on fresh install within timeout"
-  timeout -k 5 20 docker logs "${DOCKER_TORMIG_NAME}" >&2 || true
-fi
-
-__remove_test_container "${DOCKER_TORMIG_NAME}" || true
 
 # ── Final result ─────────────────────────────────────────────────────────────
 if [[ "${DOCKER_ERRORS}" -gt 0 ]]; then

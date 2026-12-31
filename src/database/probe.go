@@ -64,10 +64,10 @@ func (s *SQLiteDB) CheckConnection(parent context.Context) error {
 		s.databaseAnomaly.CompareAndSwap(anomaly, nil)
 	}
 	if failure := s.schemaErr.Load(); failure != nil {
-		return fmt.Errorf("schema migration pending: %w", failure.err)
+		return fmt.Errorf("schema initialization pending: %w", failure.err)
 	}
 	if !s.schemaReady.Load() {
-		return fmt.Errorf("database schema migration is pending")
+		return fmt.Errorf("database schema initialization is pending")
 	}
 	if parent == nil {
 		parent = context.Background()
@@ -94,20 +94,20 @@ func (s *SQLiteDB) CheckConnection(parent context.Context) error {
 }
 
 var requiredSchemaColumns = map[string][]string{
-	"pastes": {"id", "owner_id", "title", "author", "author_email", "author_url", "content", "language", "content_type", "visibility", "expires_at", "burn_after", "delete_token_hash", "views", "created_at", "updated_at"},
-	"ip_blocks": {"ip", "reason", "blocked_at", "expires_at", "offense_count"},
-	"scheduler_tasks": {"id", "name", "schedule", "last_run", "last_status", "last_error", "next_run", "run_count", "fail_count", "enabled", "locked_by", "locked_at"},
-	"scheduler_history": {"id", "task_id", "started_at", "finished_at", "status", "error", "duration_ms"},
-	"app_secrets": {"key", "value", "created_at", "updated_at"},
-	"server_state": {"key", "value", "updated_at"},
-	"rate_limits": {"key", "count", "prev_count", "window_start", "updated_at"},
-	"audit_log": {"id", "timestamp", "level", "category", "action", "actor_ip", "target_type", "target_id", "details", "success"},
-	"backups": {"id", "filename", "filepath", "size_bytes", "type", "created_at", "checksum", "notes"},
-	"api_tokens": {"id", "public_id", "owner_id", "kind", "scope", "name", "token_hash", "token_prefix", "token_suffix", "token_enc", "resource_type", "resource_id", "created_at", "expires_at", "last_used_at", "revoked_at", "revoked_reason", "rotated_at"},
-	"owners": {"id", "created_at", "last_seen_at", "default_visibility"},
-	"token_view_nonces": {"nonce", "expires_at"},
-	"security_reports": {"tracking_id", "id_window", "status", "severity", "component", "encrypted_body", "contact_enc", "researcher_language", "cve_requested", "enc_method", "credit_preference", "credit_name", "token_hash", "maintainer_comment", "disclosure_days", "disclosure_date", "cve_id", "created_at", "updated_at", "disclosed_at", "closed_at", "token_last_used"},
-	"security_thanks": {"tracking_id", "credit", "handle", "visible", "severity", "disclosed_on", "component"},
+	"pastes":                    {"id", "owner_id", "title", "author", "author_email", "author_url", "content", "language", "content_type", "visibility", "expires_at", "burn_after", "delete_token_hash", "views", "created_at", "updated_at"},
+	"ip_blocks":                 {"ip", "reason", "blocked_at", "expires_at", "offense_count"},
+	"scheduler_tasks":           {"id", "name", "schedule", "last_run", "last_status", "last_error", "next_run", "run_count", "fail_count", "enabled", "locked_by", "locked_at"},
+	"scheduler_history":         {"id", "task_id", "started_at", "finished_at", "status", "error", "duration_ms"},
+	"app_secrets":               {"key", "value", "created_at", "updated_at"},
+	"server_state":              {"key", "value", "updated_at"},
+	"rate_limits":               {"key", "count", "prev_count", "window_start", "updated_at"},
+	"audit_log":                 {"id", "timestamp", "level", "category", "action", "actor_ip", "target_type", "target_id", "details", "success"},
+	"backups":                   {"id", "filename", "filepath", "size_bytes", "type", "created_at", "checksum", "notes"},
+	"api_tokens":                {"id", "public_id", "owner_id", "kind", "scope", "name", "token_hash", "token_prefix", "token_suffix", "token_enc", "resource_type", "resource_id", "created_at", "expires_at", "last_used_at", "revoked_at", "revoked_reason", "rotated_at"},
+	"owners":                    {"id", "created_at", "last_seen_at", "default_visibility"},
+	"token_view_nonces":         {"nonce", "expires_at"},
+	"security_reports":          {"tracking_id", "id_window", "status", "severity", "component", "encrypted_body", "contact_enc", "researcher_language", "cve_requested", "enc_method", "credit_preference", "credit_name", "token_hash", "maintainer_comment", "disclosure_days", "disclosure_date", "cve_id", "created_at", "updated_at", "disclosed_at", "closed_at", "token_last_used"},
+	"security_thanks":           {"tracking_id", "credit", "handle", "visible", "severity", "disclosed_on", "component"},
 	"security_pgp_key_metadata": {"id", "fingerprint", "created_at", "expires_at", "last_rotated_at", "keyservers_published", "revoked"},
 }
 

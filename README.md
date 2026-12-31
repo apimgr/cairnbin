@@ -185,6 +185,10 @@ cairnbin-cli delete abc12345 <owner-token>
 cairnbin-cli list --limit 20
 ```
 
+## Upgrade reset
+
+Cairnbin has no migrations. On startup, an install with a missing or pre-cutoff template marker is reset at cutoff `202612310712`. Cairnbin tables and application cache keys are removed; the config, data, database, cache, log, and backup directories are cleared, including backups and mirror or sync state. A remote database itself and its non-Cairnbin tables remain. The reset keeps database connection settings, `{config_dir}/ssl/`, config and data `tor/` and `i2p/` directories, and `audit.log`, its `.anchor`, and `{log_dir}/audit/`. Symlinks are removed without following them. No backup remains to restore; configure Cairnbin again after startup.
+
 ## Configuration
 
 The server reads `/etc/apimgr/cairnbin/server.yml` on Linux (created automatically on

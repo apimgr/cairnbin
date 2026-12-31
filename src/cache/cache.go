@@ -28,6 +28,8 @@ type Cache interface {
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	// Delete removes a key. No error if the key does not exist.
 	Delete(ctx context.Context, key string) error
+	// Clear removes all keys and rate-limit state owned by this cache prefix.
+	Clear(ctx context.Context) error
 	// Ping verifies the cache connection is alive.
 	Ping(ctx context.Context) error
 	CheckRateLimit(ctx context.Context, key string, now time.Time, limit int, window time.Duration) (bool, time.Duration, error)
@@ -191,6 +193,25 @@ func (c *memoryCache) Delete(_ context.Context, key string) error {
 	return nil
 }
 
+func (c *memoryCache) Clear(_ context.Context) error {
+	c.mu.Lock()
+	for key := range c.data {
+		if strings.HasPrefix(key, c.prefix) {
+			delete(c.data, key)
+		}
+	}
+	for key, element := range c.limitByKey {
+		if strings.HasPrefix(key, c.prefix) {
+			delete(c.limitByKey, key)
+			delete(c.limits, key)
+			c.limitLRU.Remove(element)
+		}
+	}
+	c.mu.Unlock()
+	metric.CacheSize.WithLabelValues("memory").Set(0)
+	return nil
+}
+
 func (c *memoryCache) Ping(_ context.Context) error { return nil }
 func (c *memoryCache) Close() error                 { return nil }
 
@@ -335,6 +356,7 @@ func newNoopCache() *noopCache { return &noopCache{} }
 func (c *noopCache) Get(_ context.Context, _ string) (string, error)           { return "", ErrCacheMiss }
 func (c *noopCache) Set(_ context.Context, _, _ string, _ time.Duration) error { return nil }
 func (c *noopCache) Delete(_ context.Context, _ string) error                  { return nil }
+func (c *noopCache) Clear(context.Context) error                               { return nil }
 func (c *noopCache) Ping(_ context.Context) error                              { return nil }
 func (c *noopCache) Close() error                                              { return nil }
 func (c *noopCache) CheckRateLimit(context.Context, string, time.Time, int, time.Duration) (bool, time.Duration, error) {
@@ -537,6 +559,32 @@ func (c *redisCache) Delete(ctx context.Context, key string) error {
 	err := c.client.Del(ctx, c.key(key)).Err()
 	if err != nil && err != redis.Nil {
 		return fmt.Errorf("cache delete %q: %w", key, err)
+	}
+	return nil
+}
+
+func (c *redisCache) Clear(ctx context.Context) error {
+	if c.prefix == "" {
+		return fmt.Errorf("cache clear requires a non-empty application key prefix")
+	}
+	iterator := c.client.Scan(ctx, 0, c.prefix+"*", 256).Iterator()
+	keys := make([]string, 0, 256)
+	for iterator.Next(ctx) {
+		keys = append(keys, iterator.Val())
+		if len(keys) == cap(keys) {
+			if err := c.client.Del(ctx, keys...).Err(); err != nil {
+				return fmt.Errorf("cache clear: %w", err)
+			}
+			keys = keys[:0]
+		}
+	}
+	if err := iterator.Err(); err != nil {
+		return fmt.Errorf("cache scan for reset: %w", err)
+	}
+	if len(keys) > 0 {
+		if err := c.client.Del(ctx, keys...).Err(); err != nil {
+			return fmt.Errorf("cache clear: %w", err)
+		}
 	}
 	return nil
 }

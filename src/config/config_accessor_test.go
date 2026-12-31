@@ -250,7 +250,8 @@ func TestSetUpdateBranch_CreatesFile(t *testing.T) {
 		t.Fatalf("Load after SetUpdateBranch: %v", err)
 	}
 	if cfg.Server.Update.Branch != "beta" {
-		t.Errorf("Update.Branch = %q, want %q", cfg.Server.Update.Branch, "beta")
+		stored, _ := os.ReadFile(path)
+		t.Errorf("Update.Branch = %q, want %q; saved file: %s", cfg.Server.Update.Branch, "beta", stored)
 	}
 }
 
@@ -273,14 +274,14 @@ func TestSetUpdateBranch_UpdatesExisting(t *testing.T) {
 
 // ─── Runtime-only onion hostname ──────────────────────────────────────────────
 
-func TestTorOnionAddressLegacyConfigKeyIsIgnored(t *testing.T) {
+func TestUnknownTorOnionAddressConfigKeyIsIgnored(t *testing.T) {
 	path := tempConfigPath(t)
-	if err := os.WriteFile(path, []byte("server:\n  tor:\n    onion_address: legacyaddress.onion\n    contact_email: tor@example.test\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("tor:\n  onion_address: legacyaddress.onion\n  contact_email: tor@example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)
 	if err != nil {
-		t.Fatalf("Load legacy onion_address: err=%v, want unknown key to be ignored", err)
+		t.Fatalf("Load unknown onion_address: err=%v, want unknown key to be ignored", err)
 	}
 	if cfg.Server.Tor.OnionAddress != "" || cfg.Server.Tor.ContactEmail != "tor@example.test" {
 		t.Errorf("legacy Tor config = %+v, want no configurable onion address and contact email preserved", cfg.Server.Tor)
@@ -289,7 +290,7 @@ func TestTorOnionAddressLegacyConfigKeyIsIgnored(t *testing.T) {
 
 func TestTorContactEmailLoadsWithoutOnionConfig(t *testing.T) {
 	path := tempConfigPath(t)
-	if err := os.WriteFile(path, []byte("server:\n  tor:\n    contact_email: tor@example.test\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("tor:\n  contact_email: tor@example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadFile(path)

@@ -32,6 +32,10 @@ var mysqlTLSConfigID atomic.Uint64
 type RemoteTLSFiles = dbconfig.RemoteTLSFiles
 
 func newRemoteSQLDB(driver, dsn string, pool PoolConfig, tlsFiles RemoteTLSFiles) (*SQLiteDB, error) {
+	return newRemoteSQLDBAndResetCache(driver, dsn, pool, tlsFiles, nil)
+}
+
+func newRemoteSQLDBAndResetCache(driver, dsn string, pool PoolConfig, tlsFiles RemoteTLSFiles, clearCache func(context.Context) error) (*SQLiteDB, error) {
 	driver = normalizeDriver(driver)
 	if driver != "pgx" && driver != "mysql" && driver != "sqlserver" {
 		return nil, fmt.Errorf("unsupported remote database driver %q", driver)
@@ -111,7 +115,7 @@ func newRemoteSQLDB(driver, dsn string, pool PoolConfig, tlsFiles RemoteTLSFiles
 		store.setSchemaError(fmt.Errorf("database connection check failed"))
 		return store, fmt.Errorf("database connection check failed")
 	}
-	if err := ensureSchemaDriver(handle, driver); err != nil {
+	if err := ensureSchemaDriverAndResetCache(handle, driver, clearCache); err != nil {
 		store.setSchemaError(err)
 		return store, err
 	}

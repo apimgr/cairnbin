@@ -203,14 +203,14 @@ func TestEncodeRawURLUserInfo(t *testing.T) {
 }
 
 func TestMySQLActivePrimaryConstraintUsesExactActivePredicate(t *testing.T) {
-	addColumn, uniqueIndex := mysqlActivePrimaryDDL("srv_api_tokens", "srv_idx_api_tokens_primary")
+	column, uniqueIndex := mysqlActivePrimaryDDL("srv_api_tokens", "srv_idx_api_tokens_primary")
 	for _, fragment := range []string{"GENERATED ALWAYS AS", "kind = 'primary'", "revoked_at IS NULL", "ELSE NULL", "STORED"} {
-		if !strings.Contains(addColumn, fragment) {
-			t.Errorf("generated column lacks %q: %s", fragment, addColumn)
+		if !strings.Contains(column, fragment) {
+			t.Errorf("generated column lacks %q: %s", fragment, column)
 		}
 	}
-	if strings.Contains(addColumn, "owner_id <> ''") {
-		t.Errorf("generated column does not match the active-primary predicate: %s", addColumn)
+	if strings.Contains(column, "owner_id <> ''") {
+		t.Errorf("generated column does not match the active-primary predicate: %s", column)
 	}
 	if uniqueIndex != "CREATE UNIQUE INDEX srv_idx_api_tokens_primary ON srv_api_tokens(api_tokens_primary_owner_id)" {
 		t.Fatalf("unique index = %q", uniqueIndex)
@@ -335,14 +335,6 @@ func TestMSSQLPGPMetadataUsesBitBoolean(t *testing.T) {
 	query := adaptSQLDialect(`SELECT 'FALSE BOOLEAN' AS value, TRUE AS enabled`, "sqlserver")
 	if !strings.Contains(query, `'FALSE BOOLEAN'`) || !strings.Contains(query, "1 AS enabled") {
 		t.Fatalf("quoted boolean text was changed: %q", query)
-	}
-}
-
-func TestPostgresLegacyPGPMetadataConvertsIntegerOrBooleanRevocation(t *testing.T) {
-	got := legacySecurityKeypairRevokedExpression("pgx")
-	want := `CASE WHEN lower(CAST(revoked AS TEXT)) IN ('1', 'true', 't') THEN TRUE ELSE FALSE END`
-	if got != want {
-		t.Fatalf("legacy PostgreSQL revocation expression = %q, want %q", got, want)
 	}
 }
 

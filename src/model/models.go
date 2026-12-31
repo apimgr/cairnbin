@@ -1,8 +1,26 @@
 package model
 
 import (
+	"mime"
+	"strings"
 	"time"
 )
+
+// IsTextualContentType reports whether a media type contains readable text data.
+func IsTextualContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	mediaType = strings.ToLower(mediaType)
+	if strings.HasPrefix(mediaType, "text/") {
+		return true
+	}
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
+		mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml") ||
+		mediaType == "application/javascript" || mediaType == "application/x-javascript" ||
+		mediaType == "application/xhtml+xml" || mediaType == "image/svg+xml"
+}
 
 // Visibility constants for Paste
 const (

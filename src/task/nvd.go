@@ -356,12 +356,16 @@ func parseNVDRetryAfter(value string) time.Duration {
 	return 0
 }
 
-func cachedNVDHash(path string) (string, error) {
+func cachedNVDHash(path string) (digest string, retErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		return "", err
@@ -418,12 +422,16 @@ func openNVDMergeDB(dir string) (*sql.DB, func(), error) {
 	return db, cleanup, nil
 }
 
-func mergeNVDFeed(path string, db *sql.DB) (int, int, string, error) {
+func mergeNVDFeed(path string, db *sql.DB) (count, invalid int, firstID string, retErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, 0, "", err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		return 0, 0, "", err
@@ -439,7 +447,7 @@ func mergeNVDFeed(path string, db *sql.DB) (int, int, string, error) {
 	return count, invalid, firstID, nil
 }
 
-func mergeNVDReader(reader io.Reader, db *sql.DB) (int, int, string, error) {
+func mergeNVDReader(reader io.Reader, db *sql.DB) (count, invalid int, firstID string, retErr error) {
 	decoder := json.NewDecoder(reader)
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('{') {
@@ -449,13 +457,20 @@ func mergeNVDReader(reader io.Reader, db *sql.DB) (int, int, string, error) {
 	if err != nil {
 		return 0, 0, "", err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			retErr = errors.Join(retErr, rollbackErr)
+		}
+	}()
 	statement, err := tx.Prepare("INSERT INTO nvd_cves (id, record) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record")
 	if err != nil {
 		return 0, 0, "", err
 	}
-	defer statement.Close()
-	count, invalid, firstID := 0, 0, ""
+	defer func() {
+		if closeErr := statement.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	vulnerabilitiesSeen := false
 	for decoder.More() {
 		keyToken, err := decoder.Token()
@@ -549,12 +564,16 @@ func readNVDUpdateTime(path string) (time.Time, error) {
 	return parsed.UTC(), nil
 }
 
-func mergeNVDArrayFile(path string, db *sql.DB) error {
+func mergeNVDArrayFile(path string, db *sql.DB) (retErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	decoder := json.NewDecoder(file)
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('[') {
@@ -564,12 +583,20 @@ func mergeNVDArrayFile(path string, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			retErr = errors.Join(retErr, rollbackErr)
+		}
+	}()
 	statement, err := tx.Prepare("INSERT INTO nvd_cves (id, record) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record")
 	if err != nil {
 		return err
 	}
-	defer statement.Close()
+	defer func() {
+		if closeErr := statement.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	count := 0
 	for decoder.More() {
 		var value json.RawMessage
@@ -601,12 +628,16 @@ func mergeNVDArrayFile(path string, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func validateNVDArrayFile(path string) error {
+func validateNVDArrayFile(path string) (retErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	decoder := json.NewDecoder(file)
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('[') {

@@ -239,8 +239,7 @@
     "degraded_reasons": {
       "server_token_invalid": "操作员令牌无效",
       "secrets_unreadable": "无法读取密钥文件",
-      "config_conflict": "配置别名冲突",
-      "config_migration_failed": "无法迁移旧配置值"
+      "config_conflict": "配置别名冲突"
     }
   },
   "status_values": {
@@ -1769,6 +1768,19 @@
     "active_content_desc": "此文件类型可在浏览器中执行脚本，出于安全原因无法内联显示。",
     "binary_title": "二进制文件",
     "binary_desc": "此文件不是文本格式，无法在浏览器中显示。",
+    "format_archive": "归档文件",
+    "format_audio": "音频",
+    "format_binary": "二进制",
+    "format_document": "文档",
+    "format_file": "文件",
+    "format_image": "图像",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "演示文稿",
+    "format_spreadsheet": "电子表格",
+    "format_text": "文本",
+    "format_video": "视频",
     "embed_title": "嵌入此贴文",
     "title_placeholder": "无标题",
     "owner_token_placeholder": "own_...（可选——首次粘贴后自动保存）"

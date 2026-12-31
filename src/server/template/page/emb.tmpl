@@ -23,6 +23,10 @@
         <source src="{{.MediaDataURI}}" type="{{.FileContentType}}">
         {{t .Lang "paste.video_unsupported"}}
       </video>
+      {{else if .IsPDF}}
+      <iframe src="{{ path (printf "/raw/%s.pdf" .ID) }}" title="{{.Paste.Title}}" loading="lazy">
+        <a href="{{ path (printf "/dl/%s" .ID) }}">{{t .Lang "common.download"}}</a>
+      </iframe>
       {{else if or .IsActiveContent .IsBinary}}
       <div class="stack">
         <p><code class="long-string">{{.FileContentType}}</code></p>

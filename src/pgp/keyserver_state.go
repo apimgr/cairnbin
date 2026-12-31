@@ -34,19 +34,7 @@ func LoadKeyserverState(path, fingerprint string) (KeyserverStateFile, error) {
 		return state, err
 	}
 	if err := json.Unmarshal(contents, &state); err != nil {
-		var legacy []struct {
-			URL         string    `json:"url"`
-			PublishedAt time.Time `json:"published_at"`
-		}
-		if legacyErr := json.Unmarshal(contents, &legacy); legacyErr != nil {
-			return KeyserverStateFile{}, err
-		}
-		state = KeyserverStateFile{Fingerprint: fingerprint}
-		for _, item := range legacy {
-			published := item.PublishedAt
-			state.Keyservers = append(state.Keyservers, KeyserverState{URL: item.URL, Status: "published", PublishedAt: &published})
-		}
-		return state, nil
+		return KeyserverStateFile{}, err
 	}
 	if state.Fingerprint != fingerprint {
 		return KeyserverStateFile{Fingerprint: fingerprint}, nil

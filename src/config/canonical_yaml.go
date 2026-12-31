@@ -11,7 +11,7 @@ import (
 
 var runtimeServerSections = map[string]string{
 	"branding": "branding", "seo": "seo", "scheduler": "scheduler", "tokens": "token",
-	"metrics": "metrics", "geoip": "geoip", "tor": "tor", "i2p": "i2p", "logs": "log",
+	"metrics": "metric", "geoip": "geoip", "tor": "tor", "i2p": "i2p", "logs": "logging",
 	"notifications": "notify", "ssl": "ssl", "database": "db", "backup": "backup",
 	"update": "update", "cli": "cli", "i18n": "i18n", "cache": "cache", "trusted_proxies": "proxy",
 	"url_detection": "url_detection", "termbin": "termbin", "maintenance": "maintenance",
@@ -37,10 +37,6 @@ func canonicalToRuntimeYAML(data []byte) ([]byte, error) {
 		return data, nil
 	}
 	server := ensureMap(root, "server")
-	if value, exists := server["tracking"]; exists {
-		root["tracking"] = mergeRuntimeValue(value, root["tracking"])
-		delete(server, "tracking")
-	}
 	for canonical, runtime := range canonicalServerSections {
 		if value, exists := root[canonical]; exists {
 			if canonical == "scheduler" {
@@ -51,6 +47,7 @@ func canonicalToRuntimeYAML(data []byte) ([]byte, error) {
 		}
 	}
 	canonicalFieldsToRuntime(root)
+	moveCanonicalCacheToRuntime(server)
 	if value, exists := root["token"]; exists {
 		server["tokens"] = mergeRuntimeValue(server["tokens"], value)
 		delete(root, "token")
@@ -62,9 +59,7 @@ func canonicalToRuntimeYAML(data []byte) ([]byte, error) {
 		}
 	}
 	if value, exists := server["pid"]; exists {
-		if _, hasLegacy := server["pidfile"]; !hasLegacy {
-			server["pidfile"] = value
-		}
+		server["pidfile"] = value
 		delete(server, "pid")
 	}
 	if web, ok := root["web"].(map[string]any); ok {
@@ -109,6 +104,7 @@ func runtimeToCanonicalYAML(data []byte) ([]byte, error) {
 			delete(server, runtime)
 		}
 	}
+	moveRuntimeCacheToCanonical(root)
 	if value, exists := server["tokens"]; exists {
 		root["token"] = mergeRuntimeValue(root["token"], value)
 		delete(server, "tokens")
@@ -232,52 +228,40 @@ type configPathAlias struct {
 }
 
 var configPathAliases = map[string][]configPathAlias{
-	"log": {
+	"server": {
+		{"operator_token", "token"},
+	},
+	"metrics": {
+		{"loki.push_token", "loki.token.push"},
+		{"loki.status_token", "loki.token.pull"},
+		{"loki.user", "loki.username"},
+	},
+	"ssl": {
+		{"letsencrypt.dns.provider", "letsencrypt.dns_provider"},
+		{"letsencrypt.dns.credentials", "letsencrypt.dns_credentials"},
+	},
+	"page": {
+		{"contact.captcha.provider", "contact.captcha"},
+		{"contact.captcha.site_key", "contact.captcha_site_key"},
+		{"contact.captcha.secret_key", "contact.captcha_secret_key"},
+	},
+	"logging": {
 		{"custom", "defaults.custom"},
 		{"rotate", "defaults.rotate"},
-		{"keep", "defaults.keep"},
-		{"access.type", "access.format"},
-		{"access.file", "access.filename"},
-		{"server.type", "server.format"},
-		{"server.file", "server.filename"},
-		{"error.type", "error.format"},
-		{"error.file", "error.filename"},
-		{"app.type", "app.format"},
-		{"app.file", "app.filename"},
-		{"auth.type", "auth.format"},
-		{"auth.file", "auth.filename"},
-		{"audit.type", "audit.format"},
-		{"audit.file", "audit.filename"},
-		{"security.type", "security.format"},
-		{"security.file", "security.filename"},
-		{"debug.type", "debug.format"},
-		{"debug.file", "debug.filename"},
-		{"syslog.tls_verify_peer", "syslog.tls.verify_peer"},
-		{"syslog.tls_ca_file", "syslog.tls.ca_file"},
-		{"syslog.tls_client_cert_file", "syslog.tls.client_cert_file"},
-		{"syslog.tls_client_key_file", "syslog.tls.client_key_file"},
+		{"retention", "defaults.keep"},
+		{"access_log", "access"},
+		{"server_log", "server"},
+		{"error_log", "error"},
+		{"app_log", "app"},
+		{"auth_log", "auth"},
+		{"audit_log", "audit"},
+		{"security_log", "security"},
+		{"debug_log", "debug"},
 	},
 	"notify": {
-		{"email.smtp_host", "email.smtp.host"},
-		{"email.smtp_port", "email.smtp.port"},
-		{"email.smtp_username", "email.smtp.username"},
-		{"email.smtp_password", "email.smtp.password"},
-		{"email.smtp_tls", "email.smtp.tls"},
-		{"email.from_name", "email.from.name"},
-		{"email.from_email", "email.from.email"},
-		{"email.events_startup", "email.events.startup"},
-		{"email.events_shutdown", "email.events.shutdown"},
-		{"email.events_backup_complete", "email.events.backup_complete"},
-		{"email.events_backup_failed", "email.events.backup_failed"},
-		{"email.events_ssl_expiring", "email.events.ssl_expiring"},
-		{"email.events_ssl_renewed", "email.events.ssl_renewed"},
-		{"email.events_ssl_renewal_failed", "email.events.ssl_renewal_failed"},
-		{"email.events_security_alert", "email.events.security_alert"},
-		{"email.events_scheduler_error", "email.events.scheduler_error"},
-		{"email.events_update_available", "email.events.update_available"},
-		{"email.events_update_installed", "email.events.update_installed"},
-		{"email.events_update_failed", "email.events.update_failed"},
-		{"email.events_update_staged", "email.events.update_staged"},
+		{"email.smtp.user", "email.smtp.username"},
+		{"email.smtp.tls.mode", "email.smtp.tls"},
+		{"email.from.address", "email.from.email"},
 	},
 	"backup": {{"encryption.password", "encryption_password"}},
 	"privacy": {
@@ -304,12 +288,21 @@ func canonicalFieldsToRuntime(root map[string]any) {
 		if section == "web" {
 			container = root
 		}
-		runtimeSection, ok := container[runtimeServerSection(section)].(map[string]any)
+		var runtimeSection map[string]any
+		var ok bool
+		if section == "server" {
+			runtimeSection, ok = container, true
+		} else {
+			runtimeSection, ok = container[runtimeServerSection(section)].(map[string]any)
+		}
 		if !ok {
 			continue
 		}
 		for _, alias := range aliases {
 			moveConfigPath(runtimeSection, alias.canonical, alias.runtime, false)
+		}
+		if section == "logging" {
+			normalizeLoggingFileFields(runtimeSection, false)
 		}
 	}
 	if contact, ok := root["server"].(map[string]any)["contact"].(map[string]any); ok {
@@ -324,9 +317,18 @@ func runtimeFieldsToCanonical(root map[string]any) {
 		if section == "web" {
 			container = root
 		}
-		runtimeSection, ok := container[runtimeServerSection(section)].(map[string]any)
+		var runtimeSection map[string]any
+		var ok bool
+		if section == "server" {
+			runtimeSection, ok = container, true
+		} else {
+			runtimeSection, ok = container[runtimeServerSection(section)].(map[string]any)
+		}
 		if !ok {
 			continue
+		}
+		if section == "logging" {
+			normalizeLoggingFileFields(runtimeSection, true)
 		}
 		for _, alias := range aliases {
 			moveConfigPath(runtimeSection, alias.canonical, alias.runtime, true)
@@ -337,11 +339,117 @@ func runtimeFieldsToCanonical(root map[string]any) {
 	}
 }
 
+func normalizeLoggingFileFields(logging map[string]any, toCanonical bool) {
+	for _, name := range []string{"access", "server", "error", "app", "auth", "audit", "security", "debug"} {
+		section, ok := logging[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		from, to := "file", "filename"
+		if toCanonical {
+			from, to = to, from
+		}
+		if value, exists := section[from]; exists {
+			section[to] = value
+			delete(section, from)
+		}
+	}
+}
+
 func runtimeServerSection(canonical string) string {
 	if runtime, ok := canonicalServerSections[canonical]; ok {
 		return runtime
 	}
 	return canonical
+}
+
+func moveCanonicalCacheToRuntime(server map[string]any) {
+	database, _ := server["database"].(map[string]any)
+	databaseCache, _ := database["cache"].(map[string]any)
+	cache, _ := server["cache"].(map[string]any)
+	if cache == nil {
+		cache = map[string]any{}
+		server["cache"] = cache
+	}
+	for _, key := range []string{"type", "url", "host", "port", "password", "db", "pool_size", "min_idle", "timeout", "key_prefix", "ttl"} {
+		if value, ok := databaseCache[key]; ok {
+			target := key
+			if key == "key_prefix" {
+				target = "prefix"
+			}
+			cache[target] = value
+			delete(databaseCache, key)
+		}
+	}
+	if value, ok := databaseCache["user"]; ok {
+		cache["username"] = value
+		delete(databaseCache, "user")
+	}
+	if tlsSettings, ok := databaseCache["tls"].(map[string]any); ok {
+		mode, _ := tlsSettings["mode"].(string)
+		cache["tls"] = mode != "" && mode != "off"
+		cache["tls_skip_verify"] = mode == "require"
+		for source, target := range map[string]string{"ca": "tls_ca", "cert": "tls_cert", "key": "tls_key"} {
+			if value, exists := tlsSettings[source]; exists {
+				cache[target] = value
+			}
+		}
+		delete(databaseCache, "tls")
+	}
+}
+
+func moveRuntimeCacheToCanonical(root map[string]any) {
+	cache, _ := root["cache"].(map[string]any)
+	if cache == nil {
+		return
+	}
+	database := ensureMap(root, "db")
+	databaseCache := ensureMap(database, "cache")
+	for _, key := range []string{"type", "url", "host", "port", "username", "password", "db", "pool_size", "min_idle", "timeout", "prefix", "ttl", "tls", "tls_skip_verify", "tls_ca", "tls_cert", "tls_key"} {
+		if value, ok := cache[key]; ok {
+			target := key
+			switch key {
+			case "username":
+				target = "user"
+			case "prefix":
+				target = "key_prefix"
+			case "tls_ca", "tls_cert", "tls_key":
+				continue
+			}
+			databaseCache[target] = value
+			delete(cache, key)
+		}
+	}
+	mode := "off"
+	if enabled, _ := databaseCache["tls"].(bool); enabled {
+		mode = "verify-full"
+		if skipVerify, _ := databaseCache["tls_skip_verify"].(bool); skipVerify {
+			mode = "require"
+		}
+	}
+	if _, exists := databaseCache["tls"]; exists || cacheTLSFiles(cache) {
+		tlsSettings := map[string]any{"mode": mode}
+		for source, target := range map[string]string{"tls_ca": "ca", "tls_cert": "cert", "tls_key": "key"} {
+			if value, ok := cache[source]; ok {
+				tlsSettings[target] = value
+				delete(cache, source)
+			}
+		}
+		databaseCache["tls"] = tlsSettings
+		delete(databaseCache, "tls_skip_verify")
+	}
+	if len(cache) == 0 {
+		delete(root, "cache")
+	}
+}
+
+func cacheTLSFiles(cache map[string]any) bool {
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		if value, ok := cache[key]; ok && value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func contactWebhookFields(contact map[string]any, toCanonical bool) bool {
@@ -443,31 +551,6 @@ func deleteConfigPath(root map[string]any, path string) {
 	}
 }
 
-func canonicalizeLegacyFields(root map[string]any) bool {
-	changed := false
-	for section, aliases := range configPathAliases {
-		values, ok := root[section].(map[string]any)
-		if !ok {
-			continue
-		}
-		for _, alias := range aliases {
-			legacy, hasLegacy := lookupConfigPath(values, alias.runtime)
-			_, hasCanonical := lookupConfigPath(values, alias.canonical)
-			if hasLegacy {
-				if !hasCanonical {
-					setConfigPath(values, alias.canonical, legacy)
-				}
-				deleteConfigPath(values, alias.runtime)
-				changed = true
-			}
-		}
-	}
-	if contact, ok := root["contact"].(map[string]any); ok {
-		changed = contactWebhookFields(contact, true) || changed
-	}
-	return changed
-}
-
 func splitLimitConfig(values map[string]any) (map[string]any, map[string]any) {
 	limitFields := structYAMLFields(reflect.TypeOf(LimitsConfig{}))
 	rateFields := structYAMLFields(reflect.TypeOf(RateLimitConfig{}))
@@ -508,7 +591,7 @@ func mergeRuntimeValue(existing, incoming any) any {
 	if !oldOK || !newOK {
 		return incoming
 	}
-	return mergeLegacyMapping(oldMap, newMap)
+	return mergeConfigMapping(oldMap, newMap)
 }
 
 func mergeMapInto(target map[string]any, value any) {
@@ -524,12 +607,11 @@ func canonicalConfigKey(key string) string {
 	if len(parts) < 2 || parts[0] != "server" {
 		return key
 	}
-	if parts[1] == "pidfile" {
-		parts[1] = "pid"
-		return strings.Join(parts, ".")
-	}
 	if parts[1] == "data_dir" {
 		return appendCanonicalTail("data.dir", parts[2:])
+	}
+	if parts[1] == "cache" {
+		return appendCanonicalTail("db.cache", parts[2:])
 	}
 	if parts[1] == "cors" || parts[1] == "csrf" {
 		return "web." + strings.Join(parts[1:], ".")
@@ -550,6 +632,9 @@ func runtimeConfigKey(key string) string {
 	}
 	if key == "data.dir" {
 		return "server.data_dir"
+	}
+	if len(parts) > 2 && parts[0] == "db" && parts[1] == "cache" {
+		return "server.cache." + strings.Join(parts[2:], ".")
 	}
 	if parts[0] == "web" && (parts[1] == "cors" || parts[1] == "csrf") {
 		return "server." + strings.Join(parts[1:], ".")

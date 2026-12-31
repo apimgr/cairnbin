@@ -62,8 +62,8 @@ func TestExpandedSecretKeyIsClamped(t *testing.T) {
 		seed[i] = byte(i)
 	}
 	key := expandedSecretKey(seed)
-	if len(key) != legacyKeyBlobLen {
-		t.Fatalf("expected %d bytes, got %d", legacyKeyBlobLen, len(key))
+	if len(key) != expandedSecretKeyLen {
+		t.Fatalf("expected %d bytes, got %d", expandedSecretKeyLen, len(key))
 	}
 	if key[0]&7 != 0 {
 		t.Fatalf("low three bits must be cleared, got %08b", key[0])
@@ -247,19 +247,13 @@ func TestResolveVanityCandidateAmbiguousPrefix(t *testing.T) {
 }
 
 func TestNormalizeSecretKeyBlob(t *testing.T) {
-	legacy := make([]byte, legacyKeyBlobLen)
-	for i := range legacy {
-		legacy[i] = byte(i)
-	}
-	native, err := normalizeSecretKeyBlob(legacy)
+	native := append(append([]byte{}, nativeKeyHeader...), make([]byte, expandedSecretKeyLen)...)
+	got, err := normalizeSecretKeyBlob(native)
 	if err != nil {
-		t.Fatalf("legacy blob: %v", err)
+		t.Fatalf("native blob: %v", err)
 	}
-	if len(native) != nativeKeyFileLen {
-		t.Fatalf("native length = %d, want %d", len(native), nativeKeyFileLen)
-	}
-	if !strings.HasPrefix(string(native), string(nativeKeyHeader)) {
-		t.Fatal("native blob missing header")
+	if len(got) != nativeKeyFileLen {
+		t.Fatalf("native length = %d, want %d", len(got), nativeKeyFileLen)
 	}
 	again, err := normalizeSecretKeyBlob(native)
 	if err != nil {
@@ -268,8 +262,8 @@ func TestNormalizeSecretKeyBlob(t *testing.T) {
 	if string(again) != string(native) {
 		t.Fatal("native blob must pass through unchanged")
 	}
-	if _, err := normalizeSecretKeyBlob([]byte("short")); err == nil {
-		t.Fatal("bad length must be rejected")
+	if _, err := normalizeSecretKeyBlob(make([]byte, expandedSecretKeyLen)); err == nil {
+		t.Fatal("bare expanded keys must be rejected")
 	}
 	bogus := make([]byte, nativeKeyFileLen)
 	if _, err := normalizeSecretKeyBlob(bogus); err == nil {

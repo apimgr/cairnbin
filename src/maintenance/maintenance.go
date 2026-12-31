@@ -1150,8 +1150,7 @@ func backupPairCompressedSize(archivePath, password string, maxArchiveSize int64
 }
 
 // NewestFullBackup selects the scheduled daily full with the latest UTC date
-// encoded in its filename. It accepts legacy date-only and current timestamped
-// names. A same-date tie is resolved by modification time.
+// encoded in its filename. A same-date tie is resolved by modification time.
 func NewestFullBackup(dir, projectName string) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -2123,7 +2122,7 @@ func rejectSymlinkedPath(path string) error {
 const (
 	backupHeaderMagic = "BKUP1"
 	backupMemoryKiB   = uint32(64 * 1024)
-	backupIterations  = uint32(1)
+	backupIterations  = uint32(3)
 	backupThreads     = uint32(4)
 	backupHeaderFixed = 5 + 16 + 4 + 4 + 4 + 12 + 8 + 2
 )
@@ -2185,17 +2184,10 @@ func ParseEncryptedBackupHeader(data []byte) (EncryptedBackupHeader, error) {
 	mem := binary.BigEndian.Uint32(data[21:25])
 	iterations := binary.BigEndian.Uint32(data[25:29])
 	threads := binary.BigEndian.Uint32(data[29:33])
-	legacy := threads < 1 || threads > 8
 	fixed := backupHeaderFixed
 	nameOffset := 53
 	nonceOffset, keyIDOffset := 33, 45
-	if legacy {
-		threads = uint32(data[29])
-		fixed = 5 + 16 + 4 + 4 + 1 + 12 + 8 + 2
-		nameOffset = 50
-		nonceOffset, keyIDOffset = 30, 42
-	}
-	if mem < 8*1024 || mem > 256*1024 || iterations < 1 || iterations > 10 || threads < 1 || threads > 8 {
+	if mem < 8*1024 || mem > 64*1024 || iterations < 1 || iterations > 3 || threads < 1 || threads > 4 || mem < 8*threads {
 		return EncryptedBackupHeader{}, fmt.Errorf("invalid BKUP1 Argon2id parameters")
 	}
 	if len(data) < fixed {
@@ -2256,11 +2248,7 @@ func ReadEncryptedBackupHeader(path string) (header EncryptedBackupHeader, retEr
 	if _, err := io.ReadFull(f, data[len(magic):]); err != nil {
 		return EncryptedBackupHeader{}, fmt.Errorf("invalid or truncated BKUP1 header")
 	}
-	threads := binary.BigEndian.Uint32(data[29:33])
 	baseOffset, fixed := 53, backupHeaderFixed
-	if threads < 1 || threads > 8 {
-		baseOffset, fixed = 50, 5+16+4+4+1+12+8+2
-	}
 	data = append(data, make([]byte, fixed-len(data))...)
 	if _, err := io.ReadFull(f, data[33:]); err != nil {
 		return EncryptedBackupHeader{}, fmt.Errorf("invalid or truncated BKUP1 header")
@@ -2339,34 +2327,16 @@ func ReadBackupManifest(path, password string) (manifestResult *Manifest, retErr
 	return nil, fmt.Errorf("backup manifest missing")
 }
 
-// decrypt reverses encrypt and continues to accept archives written before
-// BKUP1 was introduced.
+// decrypt opens an archive using its current BKUP1 header.
 func decrypt(data []byte, password string) ([]byte, error) {
-	if bytes.HasPrefix(data, []byte(backupHeaderMagic)) {
-		header, err := ParseEncryptedBackupHeader(data)
-		if err != nil {
-			return nil, err
-		}
-		key := argon2.IDKey([]byte(password), header.Salt, header.Iterations, header.MemoryKiB, uint8(header.Threads), 32)
-		if !hmac.Equal([]byte(header.KeyID), []byte(BackupKeyIDForPassword(password, header))) {
-			return nil, fmt.Errorf("backup password does not match header key id")
-		}
-		block, err := aes.NewCipher(key)
-		if err != nil {
-			return nil, err
-		}
-		gcm, err := cipher.NewGCM(block)
-		if err != nil {
-			return nil, err
-		}
-		return gcm.Open(nil, header.Nonce, data[header.Offset:], header.AAD)
+	header, err := ParseEncryptedBackupHeader(data)
+	if err != nil {
+		return nil, err
 	}
-	if len(data) < 16+12 {
-		return nil, fmt.Errorf("backup too short to be valid")
+	key := argon2.IDKey([]byte(password), header.Salt, header.Iterations, header.MemoryKiB, uint8(header.Threads), 32)
+	if !hmac.Equal([]byte(header.KeyID), []byte(BackupKeyIDForPassword(password, header))) {
+		return nil, fmt.Errorf("backup password does not match header key id")
 	}
-	salt := data[:16]
-	key := argon2Key(password, salt)
-
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -2376,19 +2346,7 @@ func decrypt(data []byte, password string) ([]byte, error) {
 		return nil, err
 	}
 
-	nonceSize := gcm.NonceSize()
-	if len(data) < 16+nonceSize {
-		return nil, fmt.Errorf("backup truncated")
-	}
-	nonce := data[16 : 16+nonceSize]
-	ciphertext := data[16+nonceSize:]
-
-	return gcm.Open(nil, nonce, ciphertext, nil)
-}
-
-// argon2Key derives a 32-byte AES key from a password and salt using Argon2id.
-func argon2Key(password string, salt []byte) []byte {
-	return argon2.IDKey([]byte(password), salt, 1, 64*1024, 4, 32)
+	return gcm.Open(nil, header.Nonce, data[header.Offset:], header.AAD)
 }
 
 // addDataDir walks dataDir for --include-data, skipping db/ (server.db and

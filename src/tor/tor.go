@@ -114,9 +114,6 @@ const (
 	// nativeKeyFileLen is the total size of a native-format secret-key file:
 	// 32-byte header + 64-byte expanded ed25519 private key.
 	nativeKeyFileLen = 32 + 64
-	// legacyKeyBlobLen is the size of the raw 64-byte expanded ed25519 private
-	// key as previously persisted (no header) via the bine ADD_ONION blob.
-	legacyKeyBlobLen = 64
 )
 
 // commonTorPaths lists well-known Tor binary locations per OS.
@@ -364,9 +361,6 @@ func (m *Manager) startLocked() error {
 	}
 
 	siteDir := filepath.Join(m.cfg.DataDir, "tor", "site")
-	if err := migrateLegacyKey(siteDir); err != nil {
-		log.Printf("Tor: warning: key migration: %v", err)
-	}
 
 	// Dedicated loopback backend listener — Tor forwards hidden-service
 	// connections here (never the clearnet port). Tor prepends a HAProxy
@@ -503,44 +497,6 @@ func waitForHostname(ctx context.Context, siteDir string) (string, error) {
 			return "", fmt.Errorf("timed out waiting for hostname file: %w", ctx.Err())
 		case <-ticker.C:
 		}
-	}
-}
-
-// migrateLegacyKey converts a pre-migration secret-key file (raw 64-byte
-// expanded ed25519 key, as previously persisted via the bine ADD_ONION blob
-// format with no header) into Tor's native on-disk format (32-byte header +
-// the same 64-byte key), preserving the exact private key material so the
-// resulting .onion address is identical to the pre-migration address.
-//
-// Files already in native format (96 bytes, correct header) are left
-// untouched. Files of any other size are left untouched and logged — Tor
-// will fail loudly on an unrecognized file rather than the app silently
-// generating a new identity.
-func migrateLegacyKey(siteDir string) error {
-	keyPath := filepath.Join(siteDir, "hs_ed25519_secret_key")
-	data, err := os.ReadFile(keyPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read secret key: %w", err)
-	}
-	switch len(data) {
-	case nativeKeyFileLen:
-		if strings.HasPrefix(string(data), string(nativeKeyHeader)) {
-			// Already native format; nothing to do.
-			return nil
-		}
-		return fmt.Errorf("secret key file has unexpected header, leaving untouched: %s", keyPath)
-	case legacyKeyBlobLen:
-		native := append(append([]byte{}, nativeKeyHeader...), data...)
-		if err := writeSecureTorFile(keyPath, native); err != nil {
-			return fmt.Errorf("write migrated secret key: %w", err)
-		}
-		log.Printf("Tor: migrated legacy hidden-service key to native format (%s)", keyPath)
-		return nil
-	default:
-		return fmt.Errorf("secret key file has unexpected size %d, leaving untouched: %s", len(data), keyPath)
 	}
 }
 

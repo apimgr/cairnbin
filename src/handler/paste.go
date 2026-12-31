@@ -27,6 +27,7 @@ import (
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/gabriel-vasile/mimetype"
 
 	"github.com/apimgr/cairnbin/src/cache"
 	"github.com/apimgr/cairnbin/src/common/browsercookie"
@@ -388,8 +389,12 @@ func (h *PasteHandler) createFromRequest(r *http.Request) (*model.CreateResponse
 			// Non-text binary data (images, executables, archives, etc.) is
 			// stored as base64 so it round-trips safely through the TEXT column.
 			// ContentType is set so viewers know to decode before rendering.
-			if strings.HasPrefix(detectedCT, "text/") {
+			if model.IsTextualContentType(detectedCT) {
 				req.Content = string(raw)
+				mediaType, _, _ := mime.ParseMediaType(detectedCT)
+				if strings.HasSuffix(mediaType, "/json") || strings.HasSuffix(mediaType, "+json") {
+					req.ContentType = detectedCT
+				}
 			} else {
 				req.Content = base64.StdEncoding.EncodeToString(raw)
 				req.ContentType = detectedCT
@@ -456,7 +461,7 @@ func (h *PasteHandler) createFromRequest(r *http.Request) (*model.CreateResponse
 		// Binary uploads that arrive with ContentType already set (multipart, JSON
 		// clients) MUST carry base64 content — reject anything that will not decode,
 		// otherwise the stored paste can never be rendered or downloaded correctly.
-		if req.ContentType != "" && !strings.HasPrefix(req.ContentType, "text/") {
+		if req.ContentType != "" && !model.IsTextualContentType(req.ContentType) {
 			if _, err := base64.StdEncoding.DecodeString(req.Content); err != nil {
 				return nil, http.StatusBadRequest, fmt.Errorf("binary content must be base64-encoded")
 			}
@@ -471,7 +476,7 @@ func (h *PasteHandler) createFromRequest(r *http.Request) (*model.CreateResponse
 				sample = sample[:512]
 			}
 			detected := http.DetectContentType(sample)
-			if !strings.HasPrefix(detected, "text/") {
+			if !model.IsTextualContentType(detected) {
 				req.ContentType = detected
 				req.Content = base64.StdEncoding.EncodeToString([]byte(req.Content))
 			}
@@ -795,7 +800,7 @@ var activeContentTypes = map[string]bool{
 
 var inlineRawContentTypes = map[string]bool{
 	"text/plain": true, "text/markdown": true, "text/csv": true,
-	"application/json": true, "image/avif": true, "image/bmp": true,
+	"application/json": true, "application/pdf": true, "image/avif": true, "image/bmp": true,
 	"image/gif": true, "image/jpeg": true, "image/png": true,
 	"image/vnd.microsoft.icon": true,
 	"image/webp":               true,
@@ -808,7 +813,7 @@ func splitRawPasteID(value string) (string, string) {
 	}
 	extension := strings.ToLower(value[dot:])
 	switch extension {
-	case ".bin", ".dat", ".md", ".markdown", ".txt", ".text",
+	case ".bin", ".dat", ".md", ".markdown", ".txt", ".text", ".pdf",
 		".html", ".htm", ".php", ".js", ".mjs", ".cjs", ".css", ".scss", ".sass",
 		".json", ".xml", ".yaml", ".yml", ".toml", ".ini", ".conf", ".env", ".sql",
 		".py", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb",
@@ -854,6 +859,10 @@ func rawPasteExtensionType(paste *model.Paste, extension, detectedType string) (
 		return detectedType, true
 	case ".bin", ".dat":
 		if detectedType == "application/octet-stream" {
+			return detectedType, true
+		}
+	case ".pdf":
+		if detectedType == "application/pdf" {
 			return detectedType, true
 		}
 	}
@@ -911,7 +920,7 @@ func (h *PasteHandler) GetRawPaste(w http.ResponseWriter, r *http.Request) {
 	// Binary pastes are stored as base64 to survive the TEXT DB column; decode
 	// them back to raw bytes before serving. Text pastes use the string directly.
 	var body []byte
-	if paste.ContentType != "" && !strings.HasPrefix(paste.ContentType, "text/") {
+	if paste.ContentType != "" && !model.IsTextualContentType(paste.ContentType) {
 		if decoded, err := base64.StdEncoding.DecodeString(paste.Content); err == nil {
 			body = decoded
 		} else {
@@ -986,16 +995,25 @@ func min512(n int) int {
 	return n
 }
 
-// detectUploadContentType combines byte sniffing with a conservative extension
-// map for formats Go's 512-byte sniffer cannot distinguish, such as Office ZIPs.
+// detectUploadContentType uses signatures for broad format coverage and the
+// extension registry only to refine formats whose bytes identify as plain text.
 func detectUploadContentType(raw []byte, filename string) string {
-	detected := http.DetectContentType(raw[:min512(len(raw))])
-	if detected != "text/plain; charset=utf-8" && detected != "application/octet-stream" && detected != "application/zip" {
+	detected := mimetype.Detect(raw).String()
+	detectedType, _, parseErr := mime.ParseMediaType(detected)
+	if parseErr != nil || (detectedType != "text/plain" && detectedType != "application/octet-stream") {
+		if detected == "application/zip" {
+			if contentType, ok := uploadContentTypes[strings.ToLower(filepath.Ext(filename))]; ok && !model.IsTextualContentType(contentType) {
+				return contentType
+			}
+		}
 		return detected
 	}
 	ext := strings.ToLower(filepath.Ext(filename))
-	if contentType, ok := uploadContentTypes[ext]; ok {
+	if contentType, ok := uploadContentTypes[ext]; ok && model.IsTextualContentType(contentType) {
 		return contentType
+	}
+	if registered := mime.TypeByExtension(ext); model.IsTextualContentType(registered) {
+		return registered
 	}
 	return detected
 }
@@ -1264,7 +1282,7 @@ func (h *PasteHandler) Exists(id string) (bool, error) {
 // When lineNumbers is true, line numbers are rendered in their own table cell
 // (styled non-selectable via CSS) so they are never included in copy/selection.
 func HighlightedContent(paste *model.Paste, lineNumbers bool) template.HTML {
-	if paste.ContentType != "" && !strings.HasPrefix(paste.ContentType, "text/") {
+	if paste.ContentType != "" && !model.IsTextualContentType(paste.ContentType) {
 		return ""
 	}
 
@@ -1418,7 +1436,7 @@ func (h *PasteHandler) createPasteInternal(
 		if len(sample) > 512 {
 			sample = sample[:512]
 		}
-		if detected := http.DetectContentType(sample); !strings.HasPrefix(detected, "text/") {
+		if detected := http.DetectContentType(sample); !model.IsTextualContentType(detected) {
 			contentType = detected
 			content = base64.StdEncoding.EncodeToString([]byte(content))
 		}

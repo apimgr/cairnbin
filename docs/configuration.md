@@ -60,7 +60,7 @@ These settings define an explicit meaning for empty values:
 
 Server-generated changes and CLI-managed settings are saved to the file that currently supplies the setting. When only a built-in default supplies it, the server uses `server.yml`. Credentials are written to `secrets.yml`. The server preserves unrelated keys and comments, writes atomically with mode `0600`, and refuses a change when its supplying file is read-only. It does not move settings between files, except that credentials found outside `secrets.yml` are moved there.
 
-The `geoip_update`, `blocklist_update`, `cve_update` and `update_check` tasks get independent cryptographically random start minutes from 03:00 through 05:59. Their schedules are saved on first run and remain stable across restarts. GeoIP runs weekly on Sunday; the other tasks run daily. A missing schedule is generated, and the former fixed defaults are migrated to randomized schedules. Any other configured schedule is preserved.
+The `geoip_update`, `blocklist_update`, `cve_update` and `update_check` tasks get independent cryptographically random start minutes from 03:00 through 05:59. Their schedules are saved on first run and remain stable across restarts. GeoIP runs weekly on Sunday; the other tasks run daily. A missing schedule is generated. Any configured schedule is preserved.
 
 ## Environment variables
 
@@ -82,9 +82,9 @@ Every-start variables override files and are never stored. Init-only variables a
 | `I2P_ENABLED` | `i2p.enabled` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS`, `SMTP_PASSWORD`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | SMTP settings; password goes to `secrets.yml` |
 
-## Upgrading
+## Configuration and database reset
 
-If `server.d/` is absent and legacy `yaml.d/` exists, startup renames it to `server.d/`. If both exist, `server.d/` wins and the legacy directory is ignored with one warning. A read-only config directory leaves `yaml.d/` in place and reads it as the drop-in directory. Legacy setting names are renamed in place in the file where they occur, with a byte-for-byte `.bak` copy beside that file.
+Cairnbin does not migrate old configuration keys, files, or database schemas. This project enables the destructive reset in `SPEC.md`. An install with a missing or pre-cutoff template marker is reset at startup; the cutoff is `202612310712`. A remote database keeps the database itself and tables that do not belong to Cairnbin, while all Cairnbin tables and application cache keys are removed. The config, data, database, cache, log, and backup directories are cleared; this includes backups and mirror or sync state. The reset keeps the database connection settings, `{config_dir}/ssl/`, the `tor/` and `i2p/` directories under config and data, and `audit.log`, its `.anchor`, and `{log_dir}/audit/`. Symlinks are removed without following them. There is no backup to restore after the reset; the operator must configure the application again.
 
 ## Reference
 
@@ -116,7 +116,7 @@ The sections below document Cairnbin's settings, defaults, behavior, and reload 
 --update [CMD]            Check/perform updates
 ```
 
-`--status` reads the configured bind address, port, and API version, then reports the health response to stdout. It exits `0` only for `healthy`; `degraded`, `unhealthy`, invalid responses, and failed probes exit nonzero and include a concise reason on stderr. It does not create, migrate, or rewrite configuration files, so it is safe for container health checks.
+`--status` reads the configured bind address, port, and API version, then reports the health response to stdout. It exits `0` only for `healthy`; `degraded`, `unhealthy`, invalid responses, and failed probes exit nonzero and include a concise reason on stderr. It does not create or rewrite configuration files, so it is safe for container health checks.
 
 ## server.yml Reference
 
@@ -610,7 +610,7 @@ Size suffixes are binary (`kb`, `mb`, `gb`, or `tb`). Bare numbers mean MiB. The
 
 A first run creates only `server.yml` and `secrets.yml`. Existing values remain in the file where the operator placed them; the server does not assign sections to named drop-in files. Any setting may appear in `server.yml` or any `server.d/*.yml` file.
 
-Credentials live in private `secrets.yml` and override the same key from other files. The server automatically migrates legacy monolithic settings at startup. For fields with special
+Credentials live in private `secrets.yml` and override the same key from other files. For fields with special
 validation or privacy behavior, see the relevant section above and the
 [Security](security.md), [Integrations](integrations.md), and [API](api.md)
 references.

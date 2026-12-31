@@ -897,6 +897,15 @@ body:has(.nav-checkbox:checked) {
   height: auto;
 }
 
+iframe.illustration {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+}
+
 /* Spec-exact validation states (AI.md PART 16, Form Validation §22497) */
 input:user-invalid,
 select:user-invalid,

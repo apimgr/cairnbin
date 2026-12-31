@@ -30,6 +30,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/apimgr/cairnbin/src/audit"
+	"github.com/apimgr/cairnbin/src/cache"
 	"github.com/apimgr/cairnbin/src/common/email"
 	"github.com/apimgr/cairnbin/src/common/i18n"
 	"github.com/apimgr/cairnbin/src/config"
@@ -200,6 +201,10 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	maintenancePGP, updateCmd := options.MaintenanceArgs, options.Update
 	includeSSL, includeData := options.IncludeSSL, options.IncludeData
 	positional := options.Positional
+	originalDataDirEnv := os.Getenv("DATA_DIR")
+	originalLogDirEnv := os.Getenv("LOG_DIR")
+	originalCacheDirEnv := os.Getenv("CACHE_DIR")
+	originalBackupDirEnv := os.Getenv("BACKUP_DIR")
 
 	// Apply --color flag before any output.
 	applyColor(colorFlag, options.ColorSet)
@@ -1151,7 +1156,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		pidFile = pidFlag
 	}
 	// --status is read-only. Docker runs it as root, so loading the full config
-	// here could migrate drop-ins and leave them root-owned after privilege drop.
+	// here could rewrite drop-ins and leave them root-owned after privilege drop.
 	if showStatus {
 		cfgPath := filepath.Join(configDir, "server.yml")
 		port := earlyPortOverride(portFlag)
@@ -1337,24 +1342,35 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		log.Printf("ERROR: %v", err)
 		return 73
 	}
+	reset := false
+	recordedTemplateVersion := ""
+	if database.AppReset && !database.IsRemoteDriver(runtimeCfg.Database.Type) {
+		databasePath, pathErr := database.ResolveSQLitePath(runtimeCfg.Database.Path, sqliteDatabaseDir(dataDir))
+		if pathErr != nil {
+			log.Printf("ERROR: could not resolve database path for reset check: %v", pathErr)
+			return 78
+		}
+		databaseExists, databaseVersion, versionErr := database.ReadSQLiteTemplateVersion(databasePath)
+		if versionErr != nil {
+			log.Printf("ERROR: could not read database template version: %v", versionErr)
+			return 78
+		}
+		if databaseExists && !config.TemplateVersionAtOrAfterCutoff(databaseVersion) {
+			reset = true
+			recordedTemplateVersion = databaseVersion
+		}
+	}
+	if database.AppReset && strings.TrimSpace(runtimeCfg.TemplateVersion) != "" && !config.TemplateVersionAtOrAfterCutoff(runtimeCfg.TemplateVersion) {
+		reset = true
+		if recordedTemplateVersion == "" {
+			recordedTemplateVersion = strings.TrimSpace(runtimeCfg.TemplateVersion)
+		}
+	}
 
 	// ── Load config ───────────────────────────────────────────────────────────
 
 	cfgFile := filepath.Join(configDir, "server.yml")
 
-	// Auto-migrate server.yaml → server.yml if the old filename exists and the new one does not.
-	{
-		yamlPath := filepath.Join(configDir, "server.yaml")
-		if _, statErr := os.Stat(yamlPath); statErr == nil {
-			if _, statErr2 := os.Stat(cfgFile); os.IsNotExist(statErr2) {
-				if renameErr := os.Rename(yamlPath, cfgFile); renameErr == nil {
-					log.Printf("config: migrated server.yaml → server.yml")
-				} else {
-					log.Printf("config: could not migrate server.yaml → server.yml: %v", renameErr)
-				}
-			}
-		}
-	}
 	if err := paths.EnforcePrivatePath(cfgFile, false); err != nil {
 		log.Printf("ERROR: %v", err)
 		return 73
@@ -1574,12 +1590,118 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		cfg.Server.Database.Cache.Path = cacheConfig.Path
 	}
 
-	db, err := database.NewDatabaseWithCacheAndTLS(cfg.Server.Database.Type, databasePath, cfg.Server.Database.Token, database.PoolConfig{
+	db, err := database.NewDatabaseWithCacheAndTLSAndReset(cfg.Server.Database.Type, databasePath, cfg.Server.Database.Token, database.PoolConfig{
 		MaxOpen:     cfg.Server.Database.Pool.MaxOpen,
 		MaxIdle:     cfg.Server.Database.Pool.MaxIdle,
 		MaxLifetime: cfg.Server.Database.Pool.MaxLifetime,
 		MaxIdleTime: cfg.Server.Database.Pool.MaxIdleTime,
-	}, cacheConfig, cfg.DatabaseTLSFiles())
+	}, cacheConfig, cfg.DatabaseTLSFiles(), func(ctx context.Context) error {
+		cacheCfg := cache.Config{
+			Type: cfg.Server.Cache.Type, URL: cfg.Server.Cache.URL,
+			Host: cfg.Server.Cache.Host, Port: cfg.Server.Cache.Port,
+			Username: cfg.Server.Cache.Username, Password: cfg.Server.Cache.Password,
+			DB: cfg.Server.Cache.DB, TLS: cfg.Server.Cache.TLS,
+			TLSSkipVerify: cfg.Server.Cache.TLSSkipVerify,
+			TLSVerify:     cfg.Server.Cache.TLSCA != "" || (cfg.SourceFile("server.cache.tls_skip_verify") != "" && !cfg.Server.Cache.TLSSkipVerify),
+			TLSCA:         resolveCacheResetPath(configDir, cfg.Server.Cache.TLSCA),
+			TLSCert:       resolveCacheResetPath(configDir, cfg.Server.Cache.TLSCert),
+			TLSKey:        resolveCacheResetPath(configDir, cfg.Server.Cache.TLSKey),
+			PoolSize:      cfg.Server.Cache.PoolSize, MinIdle: cfg.Server.Cache.MinIdle,
+			Prefix: cfg.Server.Cache.Prefix,
+		}
+		cacheCfg.Timeout = parseDurationOr(cfg.Server.Cache.Timeout, 0)
+		cacheCfg.TTL = parseDurationOr(cfg.Server.Cache.TTL, 0)
+		store, cacheErr := cache.New(cacheCfg)
+		if cacheErr != nil {
+			return cacheErr
+		}
+		defer func() { _ = store.Close() }()
+		return store.Clear(ctx)
+	})
+	databaseTemplateVersion, databaseWasReset := database.DatabaseResetVersion()
+	resetRequiresRestart := false
+	if err != nil && !databaseWasReset {
+		reset = false
+	}
+	if databaseWasReset || reset {
+		resetVersion := recordedTemplateVersion
+		if databaseWasReset {
+			resetVersion = databaseTemplateVersion
+		}
+		resetDirectories := []config.ResetDirectory{}
+		var skippedResetPaths []string
+		dataOwned := dataFlag == "" && originalDataDirEnv == "" && runtimeCfg.DataDir == ""
+		if dataOwned {
+			resetDirectories = append(resetDirectories, config.ResetDirectory{Path: dataDir, Keep: []string{"tor", "i2p"}})
+		} else {
+			skippedResetPaths = append(skippedResetPaths, dataDir)
+		}
+		cacheOwned := cacheFlag == "" && originalCacheDirEnv == "" && dataFlag == "" && originalDataDirEnv == ""
+		if cacheOwned {
+			resetDirectories = append(resetDirectories, config.ResetDirectory{Path: cacheDir})
+		} else {
+			skippedResetPaths = append(skippedResetPaths, cacheDir)
+		}
+		logOwned := logFlag == "" && originalLogDirEnv == ""
+		if logOwned {
+			resetDirectories = append(resetDirectories, config.ResetDirectory{Path: logsDir, Keep: []string{"audit.log", "audit.log.anchor", "audit"}})
+		} else {
+			skippedResetPaths = append(skippedResetPaths, logsDir)
+		}
+		backupOwned := backupFlag == "" && originalBackupDirEnv == "" && dataFlag == "" && originalDataDirEnv == ""
+		if backupOwned {
+			resetDirectories = append(resetDirectories, config.ResetDirectory{Path: backupDir})
+		} else {
+			skippedResetPaths = append(skippedResetPaths, backupDir)
+		}
+		pathWithinData := func(path string) bool {
+			if path == "" {
+				return true
+			}
+			rel, relErr := filepath.Rel(dataDir, path)
+			return relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		}
+		if !remoteDB && !pathWithinData(databasePath) {
+			skippedResetPaths = append(skippedResetPaths, databasePath)
+		}
+		if remoteDB && !pathWithinData(cacheConfig.Path) {
+			skippedResetPaths = append(skippedResetPaths, cacheConfig.Path)
+		}
+		configReset, resetErr := config.ResetManagedApplication(configDir, resetVersion, resetDirectories)
+		if resetErr != nil {
+			log.Printf("ERROR: could not reset outdated configuration: %v", resetErr)
+			return 73
+		}
+		reset = reset || configReset
+		resetRequiresRestart = true
+		if len(skippedResetPaths) > 0 {
+			log.Printf("WARN: app reset left configured paths outside its owned directories unchanged: %s", strings.Join(skippedResetPaths, ", "))
+		}
+	}
+	if reset || databaseWasReset {
+		recorded := recordedTemplateVersion
+		if !reset {
+			recorded = databaseTemplateVersion
+		}
+		log.Printf("WARN: configuration and database reset (recorded template version %q, required reset cutoff %s); configure the application again", recorded, config.ResetCutoff)
+	}
+	if resetRequiresRestart {
+		if state, ok := db.(database.ServerStateDB); ok {
+			if stateErr := state.PutServerStateIfAbsent("template_version", config.TemplateVersion); stateErr != nil {
+				log.Printf("ERROR: remote database reset completed but its template version could not be recorded: %v", stateErr)
+			}
+		}
+		if err := db.Close(); err != nil {
+			log.Printf("ERROR: reset completed but database shutdown failed: %v", err)
+			return 78
+		}
+		log.Printf("INFO: application reset complete; restarting with the reset configuration")
+		if err := updater.RestartSelf(); err != nil {
+			log.Printf("ERROR: reset completed but restart failed: %v", err)
+			return 78
+		}
+		return 0
+	}
 	if err != nil {
 		log.Printf("database: startup is degraded: %v", err)
 	}
@@ -1588,6 +1710,14 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 70
 	}
 	defer func() { _ = db.Close() }()
+	if state, ok := db.(database.ServerStateDB); ok {
+		if stateErr := state.PutServerStateIfAbsent("template_version", config.TemplateVersion); stateErr != nil {
+			log.Printf("database: template version could not be recorded: %v", stateErr)
+		}
+		if removeErr := config.RemoveConfigValue(cfgFile, "server.template_version"); removeErr != nil && !os.IsNotExist(removeErr) {
+			log.Printf("database: template version remains in configuration: %v", removeErr)
+		}
+	}
 
 	log.Printf("%s %s — database: %s (%s)", appName, Version, db.Type(), safeDatabaseURL(databasePath))
 	if err := task.CleanupUpdateStaging(dataDir); err != nil {
@@ -3585,6 +3715,13 @@ func parseDurationOr(value string, fallback time.Duration) time.Duration {
 	return parsed
 }
 
+func resolveCacheResetPath(configDir, value string) string {
+	if value == "" || filepath.IsAbs(value) {
+		return value
+	}
+	return filepath.Join(configDir, "ssl", value)
+}
+
 func safeDatabaseURL(raw string) string {
 	encodedURL, encodeErr := dbconfig.EncodeRawURLUserInfo(raw)
 	if encodeErr == nil {
@@ -3796,7 +3933,7 @@ func (g *schedulerFailureEmailGate) reset(taskName string) {
 
 func (g *schedulerFailureEmailGate) release(taskName string, reservedAt time.Time) {
 	g.mu.Lock()
-	if g.lastSent[taskName] == reservedAt {
+	if g.lastSent[taskName].Equal(reservedAt) {
 		delete(g.lastSent, taskName)
 	}
 	g.mu.Unlock()

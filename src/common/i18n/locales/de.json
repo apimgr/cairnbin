@@ -239,8 +239,7 @@
     "degraded_reasons": {
       "server_token_invalid": "Ungültiges Betreiber-Token",
       "secrets_unreadable": "Secrets-Datei konnte nicht gelesen werden",
-      "config_conflict": "Widersprüchliche alte Konfigurationsschlüssel",
-      "config_migration_failed": "Alter Konfigurationswert konnte nicht migriert werden"
+      "config_conflict": "Widersprüchliche alte Konfigurationsschlüssel"
     }
   },
   "status_values": {
@@ -1778,6 +1777,19 @@
     "active_content_desc": "Dieser Dateityp kann Scripts im Browser ausführen und kann aus Sicherheitsgründen nicht inline angezeigt werden.",
     "binary_title": "Binärdatei",
     "binary_desc": "Diese Datei ist kein Textformat und kann nicht im Browser angezeigt werden.",
+    "format_archive": "Archiv",
+    "format_audio": "Audio",
+    "format_binary": "Binär",
+    "format_document": "Dokument",
+    "format_file": "Datei",
+    "format_image": "Bild",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "Präsentation",
+    "format_spreadsheet": "Tabelle",
+    "format_text": "Text",
+    "format_video": "Video",
     "embed_title": "Diesen Paste einbetten",
     "title_placeholder": "Ohne Titel",
     "owner_token_placeholder": "own_... (optional — wird nach dem ersten Paste automatisch gespeichert)"

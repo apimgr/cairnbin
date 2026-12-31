@@ -248,6 +248,19 @@
     "active_content_desc": "questo tipo di file può eseguire script in un browser e non può essere reso in linea per motivi di sicurezza.",
     "binary_title": "file binario",
     "binary_desc": "questo file non è in formato testo e non può essere visualizzato nel browser.",
+    "format_archive": "Archivio",
+    "format_audio": "Audio",
+    "format_binary": "Binario",
+    "format_document": "Documento",
+    "format_file": "File",
+    "format_image": "Immagine",
+    "format_json": "JSON",
+    "format_markdown": "Markdown",
+    "format_pdf": "PDF",
+    "format_presentation": "Presentazione",
+    "format_spreadsheet": "Foglio di calcolo",
+    "format_text": "Testo",
+    "format_video": "Video",
     "embed_title": "incorpora questa pasta",
     "title_placeholder": "Senza titolo",
     "owner_token_placeholder": "own_... (opzionale: salvato automaticamente dopo il primo incollaggio)"
@@ -401,8 +414,7 @@
     "degraded_reasons": {
       "server_token_invalid": "Il token operatore non è valido",
       "secrets_unreadable": "Impossibile leggere il file dei segreti",
-      "config_conflict": "Alias di configurazione in conflitto",
-      "config_migration_failed": "Impossibile migrare un valore di configurazione precedente"
+      "config_conflict": "Alias di configurazione in conflitto"
     }
   },
   "status_values": {
