@@ -206,7 +206,7 @@ func (s *Server) handleCLIBinary(w http.ResponseWriter, r *http.Request) {
 	s.auditLog(r, audit.Entry{
 		Event: "cli.update_started", Category: "cli", Severity: audit.SeverityInfo,
 		Result: audit.ResultSuccess, Target: &audit.Target{Type: "cli-binary", ID: m[1] + "-" + m[2]},
-		Details: map[string]any{"os_arch": m[1] + "-" + m[2], "version": bin.Version, "client_ip": clientIP(r)},
+		Details: map[string]any{"os_arch": m[1] + "-" + m[2], "version": bin.Version},
 	})
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)

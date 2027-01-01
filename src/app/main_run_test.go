@@ -180,6 +180,108 @@ func TestStartupDatabaseDirsIncludeConfiguredDirectory(t *testing.T) {
 	}
 }
 
+func TestDirectoryHasStoredState(t *testing.T) {
+	dir := t.TempDir()
+	if found, err := directoryHasStoredState(dir); err != nil || found {
+		t.Fatalf("empty directory state = %t, %v", found, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := directoryHasStoredState(dir); err != nil || found {
+		t.Fatalf("empty nested directory state = %t, %v", found, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "empty", "paste.txt"), []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := directoryHasStoredState(dir); err != nil || !found {
+		t.Fatalf("stored file state = %t, %v", found, err)
+	}
+}
+
+func TestShouldResetConfigStore(t *testing.T) {
+	cases := []struct {
+		name          string
+		enabled       bool
+		version       string
+		hasPriorState bool
+		want          bool
+	}{
+		{name: "disabled", version: "202612300000", hasPriorState: true},
+		{name: "first run without marker or state", enabled: true},
+		{name: "missing marker with prior state", enabled: true, hasPriorState: true, want: true},
+		{name: "old marker", enabled: true, version: "202612300000", want: true},
+		{name: "current marker", enabled: true, version: config.CurrentSpecVersion(), hasPriorState: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := shouldResetConfigStore(test.enabled, test.version, test.hasPriorState); got != test.want {
+				t.Fatalf("shouldResetConfigStore() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestPreserveSQLiteDatabaseInReset(t *testing.T) {
+	contains := func(values []string, want string) bool {
+		for _, value := range values {
+			if value == want {
+				return true
+			}
+		}
+		return false
+	}
+	dataDir := appTestTempDir(t)
+	databasePath := filepath.Join(dataDir, "db", "sqlite", "server.db")
+	if err := os.MkdirAll(filepath.Dir(databasePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
+		if err := os.WriteFile(databasePath+suffix, []byte("sqlite"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directories := preserveSQLiteDatabaseInReset([]config.ResetDirectory{{Path: dataDir, Keep: []string{"tor", "i2p"}}}, dataDir, databasePath)
+	if len(directories) != 3 {
+		t.Fatalf("reset directories = %#v, want data, db, and sqlite entries", directories)
+	}
+	if !contains(directories[0].Keep, "db") || directories[1].Path != filepath.Join(dataDir, "db") || !contains(directories[1].Keep, "sqlite") {
+		t.Fatalf("nested database path is not preserved through the data reset: %#v", directories)
+	}
+	if directories[2].Path != filepath.Dir(databasePath) {
+		t.Fatalf("database reset path = %q, want %q", directories[2].Path, filepath.Dir(databasePath))
+	}
+	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
+		if !contains(directories[2].Keep, "server.db"+suffix) {
+			t.Errorf("database reset does not preserve %q", "server.db"+suffix)
+		}
+	}
+
+	external := filepath.Join(filepath.Dir(dataDir), "external", "server.db")
+	unchanged := preserveSQLiteDatabaseInReset([]config.ResetDirectory{{Path: dataDir, Keep: []string{"tor", "i2p"}}}, dataDir, external)
+	if len(unchanged) != 1 || len(unchanged[0].Keep) != 2 {
+		t.Fatalf("external database path changed app reset directories: %#v", unchanged)
+	}
+
+	linkedDataDir := appTestTempDir(t)
+	linkedDir := filepath.Join(linkedDataDir, "db")
+	if err := os.MkdirAll(linkedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkedTarget := filepath.Join(linkedDataDir, "outside.db")
+	if err := os.WriteFile(linkedTarget, []byte("sqlite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkedPath := filepath.Join(linkedDir, "server.db")
+	if err := os.Symlink(linkedTarget, linkedPath); err != nil {
+		t.Fatal(err)
+	}
+	linked := preserveSQLiteDatabaseInReset([]config.ResetDirectory{{Path: linkedDataDir, Keep: []string{"tor", "i2p"}}}, linkedDataDir, linkedPath)
+	if len(linked) != 1 {
+		t.Fatalf("linked database was kept or followed during reset: %#v", linked)
+	}
+}
+
 func TestConfiguredSQLiteDatabasePathUsesDatabaseDirectory(t *testing.T) {
 	dataDir := appTestTempDir(t)
 	configuredPath := filepath.Join("custom", "server.db")

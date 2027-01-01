@@ -493,8 +493,10 @@ func ensureSchemaContextDriver(ctx context.Context, db *sql.DB, driver string) e
 }
 
 func ensureSchemaContextDriverAndResetCache(ctx context.Context, db *sql.DB, driver string, clearCache func(context.Context) error) error {
-	if err := resetIfOutdatedDatabaseWithCache(ctx, db, driver, clearCache); err != nil {
-		return err
+	if clearCache != nil {
+		if err := resetIfOutdatedDatabaseWithCache(ctx, db, driver, clearCache); err != nil {
+			return err
+		}
 	}
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS pastes (
@@ -734,12 +736,7 @@ func ensureSchemaContextDriverAndResetCache(ctx context.Context, db *sql.DB, dri
 			return schemaStatementError(statement, err)
 		}
 	}
-	statement = `INSERT OR IGNORE INTO server_state(key,value) VALUES ('template_version','` + AppResetCutoff + `')`
-	if err := schemaExec(ctx, db, driver, statement); err != nil {
-		return schemaStatementError(statement, err)
-	}
-
-	return nil
+	return runDatabaseMigrations(ctx, db, driver, migrationSteps)
 }
 
 func (s *SQLiteDB) PutServerStateIfAbsent(key, value string) error {

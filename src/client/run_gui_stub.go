@@ -1,12 +1,10 @@
-//go:build !gui || freebsd || netbsd || openbsd
+//go:build !linux && !windows && !darwin
 
 package main
 
 import "time"
 
-// runGUI is unreachable without the `gui` build tag: main only dispatches
-// here after guiAvailable() has returned true, and that is compiled to a
-// constant false in this build. It exists so main.go needs no build tags of
-// its own.
+// runGUI is unreachable on platforms without a GUI backend because
+// guiAvailable is compiled to a constant false there.
 func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Duration, retries int, retryDelay time.Duration) {
 }

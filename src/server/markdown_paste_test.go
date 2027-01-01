@@ -32,6 +32,8 @@ func TestClassifyPasteContentLabelsSupportedFormats(t *testing.T) {
 		{"zip archive", "archive.zip", "text", "application/zip", "", "paste.format_archive", false, false, false, true},
 		{"octet stream", "unknown.bin", "text", "application/octet-stream", "", "paste.format_binary", false, false, false, true},
 		{"opendocument text", "report.odt", "text", "application/vnd.oasis.opendocument.text", "ODT", "paste.format_document", false, false, false, true},
+		{"unknown vendor document", "report.bin", "text", "application/vnd.example.unknown", "", "paste.format_document", false, false, false, true},
+		{"unknown application type", "payload.bin", "text", "application/x-example", "", "paste.format_file", false, false, false, true},
 		{"text", "notes.txt", "text", "", "", "paste.format_text", false, false, false, false},
 	}
 	for _, tt := range tests {
@@ -41,6 +43,30 @@ func TestClassifyPasteContentLabelsSupportedFormats(t *testing.T) {
 				t.Errorf("classification = {label:%q labelKey:%q markdown:%t image:%t pdf:%t binary:%t}, want {label:%q labelKey:%q markdown:%t image:%t pdf:%t binary:%t}", got.ContentLabel, got.ContentLabelKey, got.IsMarkdown, got.IsImage, got.IsPDF, got.IsBinary, tt.wantLabel, tt.wantLabelKey, tt.wantMarkdown, tt.wantImage, tt.wantPDF, tt.wantBinary)
 			}
 		})
+	}
+}
+
+func TestRecentPasteViewsUseLocalizedContentLabels(t *testing.T) {
+	views := recentPasteViews([]model.PasteListItem{
+		{Title: "data.json", Language: "text", ContentType: "application/json; charset=utf-8"},
+		{Title: "archive.zip", Language: "text", ContentType: "application/zip"},
+		{Title: "report.doc", Language: "text", ContentType: "application/msword"},
+	})
+	want := []struct {
+		label string
+		key   string
+	}{
+		{"", "paste.format_json"},
+		{"", "paste.format_archive"},
+		{"DOC", "paste.format_document"},
+	}
+	if len(views) != len(want) {
+		t.Fatalf("recent paste views = %d, want %d", len(views), len(want))
+	}
+	for i, expected := range want {
+		if views[i].ContentLabel != expected.label || views[i].ContentLabelKey != expected.key {
+			t.Errorf("view %d labels = %q/%q, want %q/%q", i, views[i].ContentLabel, views[i].ContentLabelKey, expected.label, expected.key)
+		}
 	}
 }
 

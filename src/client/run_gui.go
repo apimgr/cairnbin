@@ -1,4 +1,4 @@
-//go:build gui && !freebsd && !netbsd && !openbsd
+//go:build linux || windows || darwin
 
 package main
 
@@ -24,8 +24,8 @@ func runGUI(server, lang string, cfg cliConfig, token string, timeout time.Durat
 	guiCfg := gui.Config{
 		Server:     server,
 		APIVersion: cfg.Server.APIVersion,
-		Token:  token,
-		Lang:   lang,
+		Token:      token,
+		Lang:       lang,
 		TestSetup: func(serverURL, apiToken string) (setup.ServerInfo, error) {
 			info, err := setup.TestConnection(serverURL, apiToken, cfg.Server.APIVersion, fmt.Sprintf("%s-cli/%s", projectName, Version))
 			if err != nil {

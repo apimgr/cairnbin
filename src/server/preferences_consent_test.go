@@ -221,22 +221,26 @@ func TestPreferencesConsentChangesAreAudited(t *testing.T) {
 				t.Fatalf("read audit log: %v", err)
 			}
 			var event struct {
-				Event   string         `json:"event"`
-				Details map[string]any `json:"details"`
+				Metadata struct {
+					EventCode string `json:"event_code"`
+				} `json:"metadata"`
+				Unmapped struct {
+					Details map[string]any `json:"details"`
+				} `json:"unmapped"`
 			}
 			if err := json.Unmarshal(data, &event); err != nil {
 				t.Fatalf("decode audit event: %v", err)
 			}
-			if event.Event != "compliance.consent_updated" {
-				t.Fatalf("event = %q, want compliance.consent_updated", event.Event)
+			if event.Metadata.EventCode != "compliance.consent_updated" {
+				t.Fatalf("event = %q, want compliance.consent_updated", event.Metadata.EventCode)
 			}
 			for key, want := range tc.want {
-				if got := event.Details[key]; got != want {
+				if got := event.Unmapped.Details[key]; got != want {
 					t.Errorf("details[%q] = %v, want %v", key, got, want)
 				}
 			}
-			if timestamp, ok := event.Details["timestamp"].(float64); !ok || timestamp <= 0 {
-				t.Errorf("details[timestamp] = %v, want positive Unix timestamp", event.Details["timestamp"])
+			if timestamp, ok := event.Unmapped.Details["timestamp"].(float64); !ok || timestamp <= 0 {
+				t.Errorf("details[timestamp] = %v, want positive Unix timestamp", event.Unmapped.Details["timestamp"])
 			}
 		})
 	}

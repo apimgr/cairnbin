@@ -1065,10 +1065,10 @@ func applyRetention(cfg BackupConfig) error {
 // channel (PART 18/22, daily at 06:00, skippable). When autoInstall is false
 // the task only logs and, if notifyAvailable is true, fires an update_available
 // email. When autoInstall is true and an eligible release exists, a root-started
-// Unix server stages it and requests a supervised restart. deferDays delays
-// eligibility: a release must be at least that many days old before the task
+// Unix server stages it and requests a supervised restart. deferDuration delays
+// eligibility by the configured duration before the task
 // acts on it. A nil mailer or empty operatorEmail skips email.
-func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail string, autoInstall bool, deferDays int, notifyAvailable, notifyStaged, notifyFailed bool, mailer Mailer, auditW *audit.Writer, dataDir string, startedElevated bool, onStaged func(), httpClients ...*http.Client) func(ctx context.Context) error {
+func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail string, autoInstall bool, deferDuration time.Duration, notifyAvailable, notifyStaged, notifyFailed bool, mailer Mailer, auditW *audit.Writer, dataDir string, startedElevated bool, onStaged func(), httpClients ...*http.Client) func(ctx context.Context) error {
 	var httpClient *http.Client
 	if len(httpClients) > 0 {
 		httpClient = httpClients[0]
@@ -1083,8 +1083,8 @@ func UpdateCheck(currentVersion, branch string, buildEpoch int64, operatorEmail 
 		checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		// PART 22: the scheduled task selects the newest release that is both
-		// newer than the running version and at least defer_days old.
-		rel, err := updater.CheckForUpdateDeferredWithClient(checkCtx, currentVersion, branch, buildEpoch, deferDays, httpClient)
+		// newer than the running version and old enough for update.defer.
+		rel, err := updater.CheckForUpdateDeferredWithClient(checkCtx, currentVersion, branch, buildEpoch, deferDuration, httpClient)
 		if err != nil {
 			return fmt.Errorf("update_check: %w", err)
 		}

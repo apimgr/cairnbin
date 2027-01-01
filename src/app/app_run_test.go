@@ -53,7 +53,7 @@ func TestStartupResetsConfigurationOnlyAfterDatabaseReset(t *testing.T) {
 		t.Fatalf("read startup implementation: %v", err)
 	}
 	text := string(source)
-	readMarker := strings.Index(text, "database.ReadSQLiteTemplateVersion(databasePath)")
+	readMarker := strings.Index(text, "database.ReadSQLiteSpecVersion(databasePath)")
 	databaseOpen := strings.Index(text, "database.NewDatabaseWithCacheAndTLSAndReset(")
 	configReset := strings.Index(text, "config.ResetManagedApplication(configDir, resetVersion, resetDirectories)")
 	if readMarker < 0 || databaseOpen <= readMarker || configReset <= databaseOpen {
@@ -205,7 +205,7 @@ func TestRunStartsServesAndShutsDown(t *testing.T) {
 		t.Fatalf("assign child project temp directory to service user: %v", err)
 	}
 	serverConfig := filepath.Join(configDir, "server.yml")
-	if err := os.WriteFile(serverConfig, []byte("server:\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\nnotify:\n  email:\n    smtp_host: 127.0.0.1\n    smtp_port: "+strconv.Itoa(smtpPort)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(serverConfig, []byte("server:\n  spec_version: '"+config.CurrentSpecVersion()+"'\n  address: 127.0.0.1\n  port: \""+strconv.Itoa(port)+"\"\nnotify:\n  email:\n    smtp_host: 127.0.0.1\n    smtp_port: "+strconv.Itoa(smtpPort)+"\n"), 0o600); err != nil {
 		t.Fatalf("write test server config: %v", err)
 	}
 	if err := os.Chown(serverConfig, serviceUID, serviceGID); err != nil {

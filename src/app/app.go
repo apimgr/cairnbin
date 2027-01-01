@@ -1125,6 +1125,9 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// ── Directory resolution ─────────────────────────────────────────────────
 
 	configDir := paths.GetConfigDir(appName)
+	if configFlag != "" {
+		configDir = configFlag
+	}
 	dataDir := paths.GetDataDir(appName)
 	logsDir := paths.GetLogsDir(appName)
 	cacheDir := paths.GetCacheDir(appName)
@@ -1227,6 +1230,28 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 1
 	}
 
+	if err := paths.EnsureDir(configDir); err != nil {
+		log.Printf("ERROR: could not prepare instance lock directory: %v", err)
+		return 73
+	}
+	instanceLock, err := acquireSharedInstanceLock(configDir)
+	if err != nil {
+		log.Printf("ERROR: %v", err)
+		return 75
+	}
+	defer func() { _ = instanceLock.Unlock() }()
+	if paths.PIDFilesSupported() {
+		running, existingPID, err := pid.CheckPIDFile(pidFile)
+		if err != nil {
+			log.Printf("ERROR: could not check server PID file: %v", err)
+			return 75
+		}
+		if running {
+			log.Printf("ERROR: already running (pid %d)", existingPID)
+			return 75
+		}
+	}
+
 	var pendingAttempt, pendingFinalized *updater.PendingUpdate
 	var startupUpdateFailure error
 	executable, err := os.Executable()
@@ -1323,6 +1348,11 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 69
 	}
 
+	hasPriorAppState, stateErr := directoryHasStoredState(dataDir)
+	if stateErr != nil {
+		log.Printf("ERROR: could not inspect application data for reset: %v", stateErr)
+		return 78
+	}
 	databaseDirs := startupDatabaseDirs(dataDir)
 	startupDirs := []string{configDir, dataDir, logsDir, cacheDir, backupDir}
 	startupDirs = append(startupDirs, databaseDirs...)
@@ -1343,27 +1373,50 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		return 73
 	}
 	reset := false
-	recordedTemplateVersion := ""
+	recordedSpecVersion := ""
+	configSpecVersion := ""
+	databaseExistsAtStart := false
+	staleDatabaseAtStart := false
+	if database.AppReset {
+		var configVersionErr error
+		_, configSpecVersion, configVersionErr = config.ReadStoredSpecVersion(configDir)
+		if configVersionErr != nil {
+			log.Printf("ERROR: could not read server specification version: %v", configVersionErr)
+			return 78
+		}
+	}
 	if database.AppReset && !database.IsRemoteDriver(runtimeCfg.Database.Type) {
 		databasePath, pathErr := database.ResolveSQLitePath(runtimeCfg.Database.Path, sqliteDatabaseDir(dataDir))
 		if pathErr != nil {
 			log.Printf("ERROR: could not resolve database path for reset check: %v", pathErr)
 			return 78
 		}
-		databaseExists, databaseVersion, versionErr := database.ReadSQLiteTemplateVersion(databasePath)
+		databaseExists, databaseVersion, versionErr := database.ReadSQLiteSpecVersion(databasePath)
 		if versionErr != nil {
-			log.Printf("ERROR: could not read database template version: %v", versionErr)
+			log.Printf("ERROR: could not read database specification version: %v", versionErr)
 			return 78
 		}
-		if databaseExists && !config.TemplateVersionAtOrAfterCutoff(databaseVersion) {
-			reset = true
-			recordedTemplateVersion = databaseVersion
+		databaseExistsAtStart = databaseExists
+		if databaseExists {
+			hasPriorAppState = true
+		}
+		if databaseExists && !config.SpecVersionAtOrAfterCutoff(databaseVersion) {
+			staleDatabaseAtStart = true
+			if recordedSpecVersion == "" {
+				recordedSpecVersion = databaseVersion
+			}
 		}
 	}
-	if database.AppReset && strings.TrimSpace(runtimeCfg.TemplateVersion) != "" && !config.TemplateVersionAtOrAfterCutoff(runtimeCfg.TemplateVersion) {
+	if shouldResetConfigStore(database.AppReset, configSpecVersion, hasPriorAppState) {
 		reset = true
-		if recordedTemplateVersion == "" {
-			recordedTemplateVersion = strings.TrimSpace(runtimeCfg.TemplateVersion)
+		if recordedSpecVersion == "" {
+			recordedSpecVersion = configSpecVersion
+		}
+	}
+	if reset || staleDatabaseAtStart || (database.AppReset && database.IsRemoteDriver(runtimeCfg.Database.Type)) {
+		if err := acquireExclusiveInstanceLock(instanceLock); err != nil {
+			log.Printf("ERROR: %v", err)
+			return 75
 		}
 	}
 
@@ -1613,21 +1666,47 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		cacheCfg.TTL = parseDurationOr(cfg.Server.Cache.TTL, 0)
 		store, cacheErr := cache.New(cacheCfg)
 		if cacheErr != nil {
+			var unavailable *cache.UnavailableError
+			if errors.As(cacheErr, &unavailable) {
+				return database.CacheUnavailable(cacheErr)
+			}
 			return cacheErr
 		}
 		defer func() { _ = store.Close() }()
 		return store.Clear(ctx)
 	})
-	databaseTemplateVersion, databaseWasReset := database.DatabaseResetVersion()
+	databaseSpecVersion, databaseWasReset := database.DatabaseResetVersion()
 	resetRequiresRestart := false
+	databaseRecordVersion := databaseSpecVersion
+	databaseRecordFound := false
+	databaseRecordCurrent := false
+	if state, ok := db.(database.ServerStateDB); ok {
+		version, found, stateErr := state.GetServerState("spec_version")
+		if stateErr != nil {
+			log.Printf("database: specification version could not be read: %v", stateErr)
+		} else {
+			databaseRecordFound = found
+			if found {
+				databaseRecordVersion = version
+				databaseRecordCurrent = config.SpecVersionAtOrAfterCutoff(version)
+			}
+		}
+	}
+	if (databaseWasReset || databaseRecordFound) && shouldResetConfigStore(database.AppReset, configSpecVersion, true) {
+		reset = true
+		if recordedSpecVersion == "" {
+			if databaseRecordFound {
+				recordedSpecVersion = databaseRecordVersion
+			} else {
+				recordedSpecVersion = databaseSpecVersion
+			}
+		}
+	}
 	if err != nil && !databaseWasReset {
 		reset = false
 	}
 	if databaseWasReset || reset {
-		resetVersion := recordedTemplateVersion
-		if databaseWasReset {
-			resetVersion = databaseTemplateVersion
-		}
+		resetVersion := recordedSpecVersion
 		resetDirectories := []config.ResetDirectory{}
 		var skippedResetPaths []string
 		dataOwned := dataFlag == "" && originalDataDirEnv == "" && runtimeCfg.DataDir == ""
@@ -1667,28 +1746,45 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		if remoteDB && !pathWithinData(cacheConfig.Path) {
 			skippedResetPaths = append(skippedResetPaths, cacheConfig.Path)
 		}
-		configReset, resetErr := config.ResetManagedApplication(configDir, resetVersion, resetDirectories)
-		if resetErr != nil {
-			log.Printf("ERROR: could not reset outdated configuration: %v", resetErr)
-			return 73
+		if databaseRecordCurrent && !remoteDB && dataOwned && pathWithinData(databasePath) {
+			resetDirectories = preserveSQLiteDatabaseInReset(resetDirectories, dataDir, databasePath)
 		}
-		reset = reset || configReset
-		resetRequiresRestart = true
-		if len(skippedResetPaths) > 0 {
+		if reset {
+			configReset, resetErr := config.ResetManagedApplication(configDir, resetVersion, resetDirectories)
+			if resetErr != nil {
+				log.Printf("ERROR: could not reset outdated configuration: %v", resetErr)
+				return 73
+			}
+			reset = configReset
+			if reset {
+				if markerErr := config.SetConfigValue(cfgFile, "server.spec_version", config.CurrentSpecVersion()); markerErr != nil {
+					log.Printf("ERROR: reset completed but the current specification version could not be recorded: %v", markerErr)
+					return 73
+				}
+			}
+			resetRequiresRestart = true
+		}
+		if reset && len(skippedResetPaths) > 0 {
 			log.Printf("WARN: app reset left configured paths outside its owned directories unchanged: %s", strings.Join(skippedResetPaths, ", "))
 		}
 	}
 	if reset || databaseWasReset {
-		recorded := recordedTemplateVersion
+		recorded := recordedSpecVersion
 		if !reset {
-			recorded = databaseTemplateVersion
+			recorded = databaseSpecVersion
 		}
-		log.Printf("WARN: configuration and database reset (recorded template version %q, required reset cutoff %s); configure the application again", recorded, config.ResetCutoff)
+		resetScope := "database"
+		if reset && databaseWasReset {
+			resetScope = "configuration and database"
+		} else if reset {
+			resetScope = "configuration"
+		}
+		log.Printf("WARN: %s reset (recorded specification version %q, required reset cutoff %s); configure the application again", resetScope, recorded, config.ResetCutoff)
 	}
 	if resetRequiresRestart {
 		if state, ok := db.(database.ServerStateDB); ok {
-			if stateErr := state.PutServerStateIfAbsent("template_version", config.TemplateVersion); stateErr != nil {
-				log.Printf("ERROR: remote database reset completed but its template version could not be recorded: %v", stateErr)
+			if stateErr := state.PutServerStateIfAbsent("spec_version", config.CurrentSpecVersion()); stateErr != nil {
+				log.Printf("ERROR: remote database reset completed but its specification version could not be recorded: %v", stateErr)
 			}
 		}
 		if err := db.Close(); err != nil {
@@ -1711,11 +1807,20 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	}
 	defer func() { _ = db.Close() }()
 	if state, ok := db.(database.ServerStateDB); ok {
-		if stateErr := state.PutServerStateIfAbsent("template_version", config.TemplateVersion); stateErr != nil {
-			log.Printf("database: template version could not be recorded: %v", stateErr)
+		if cfg.FirstRun || databaseWasReset || (!remoteDB && !databaseExistsAtStart) || (configSpecVersion == "" && !hasPriorAppState) {
+			if stateErr := state.PutServerStateIfAbsent("spec_version", config.CurrentSpecVersion()); stateErr != nil {
+				log.Printf("database: specification version could not be recorded: %v", stateErr)
+			}
 		}
-		if removeErr := config.RemoveConfigValue(cfgFile, "server.template_version"); removeErr != nil && !os.IsNotExist(removeErr) {
-			log.Printf("database: template version remains in configuration: %v", removeErr)
+		if configSpecVersion == "" && !hasPriorAppState {
+			if configErr := config.SetConfigValue(cfgFile, "server.spec_version", config.CurrentSpecVersion()); configErr != nil {
+				log.Printf("database: configuration specification version could not be recorded: %v", configErr)
+			}
+		}
+		if databaseRecordCurrent && configSpecVersion != databaseRecordVersion {
+			if syncErr := config.SetConfigValue(cfgFile, "server.spec_version", databaseRecordVersion); syncErr != nil {
+				log.Printf("database: configuration specification version could not be synchronized: %v", syncErr)
+			}
 		}
 	}
 
@@ -1804,12 +1909,22 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	// backup, and server-lifecycle events, one JSON object per line. Built here
 	// so backup tasks can record backup.skipped_disk_full events.
 	ac := cfg.Server.Logging.Audit
+	if os.Geteuid() != 0 && ac.Group != "" {
+		log.Printf("logging: ignoring logging.audit_log.group %q outside system mode", ac.Group)
+		ac.Group = ""
+	}
 	auditW := audit.New(audit.Config{
 		Enabled:          ac.Enabled,
 		Dir:              logsDir,
 		Filename:         ac.Filename,
+		Format:           ac.Format,
+		ProjectName:      "cairnbin",
+		VendorName:       "apimgr",
+		ProductVersion:   Version,
+		PCIDSS:           cfg.Server.Compliance.PCIDSS,
 		IncludeUserAgent: ac.IncludeUserAgent,
 		MaskEmails:       ac.MaskEmails,
+		MaskUsernames:    ac.MaskUsernames,
 		Events: audit.EventCategories{
 			Configuration: ac.Events.Configuration,
 			Security:      ac.Events.Security,
@@ -1859,13 +1974,14 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 	logCfg := cfg.Server.Logging
 	// Compliance standards set a minimum audit retention that overrides a
 	// shorter configured keep policy (PART 11 Compliance Requirements Matrix).
-	auditKeep := logging.EnforceMinimumAge(ac.Keep, cfg.Server.Compliance.AuditRetentionYears()*365)
-	if auditKeep != ac.Keep {
-		log.Printf("compliance: audit log keep %q raised to %q to meet the enabled standards' minimum retention", ac.Keep, auditKeep)
+	auditKeep := logging.EnforceMinimumAge(ac.Retention, cfg.Server.Compliance.AuditRetentionYears()*365)
+	if auditKeep != ac.Retention {
+		log.Printf("compliance: audit log retention %q raised to %q to meet the enabled standards' minimum retention", ac.Retention, auditKeep)
 	}
 	logMgr := logging.New(logging.Options{
 		Dir:       logsDir,
 		Level:     logCfg.Level,
+		Compress:  logCfg.Compress,
 		Tag:       appName,
 		DebugGate: mode.IsDebugEnabled,
 		Remote: logging.RemoteOptions{
@@ -1932,7 +2048,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 			Filename: ac.Filename,
 			Rotate:   ac.Rotate,
 			Keep:     auditKeep,
-			Compress: ac.Compress,
+			Group:    ac.Group,
 		},
 		Security: logFileOpts(logCfg.Security),
 	})
@@ -2290,7 +2406,7 @@ func runWithConfigWithError(parent context.Context, runtimeCfg config.ServerConf
 		}
 	}
 	logSchedErr(sched.Register("update_check", "Update Check", "0 6 * * *", true,
-		task.UpdateCheck(Version, cfg.Server.Update.Branch, buildEpoch(), taskOperatorEmail, cfg.Server.Update.AutoInstall, cfg.Server.Update.DeferDays,
+		task.UpdateCheck(Version, cfg.Server.Update.Branch, buildEpoch(), taskOperatorEmail, cfg.Server.Update.AutoInstall, cfg.Server.Update.DeferDuration(),
 			cfg.Server.Notifications.Email.Events.UpdateAvailable, cfg.Server.Notifications.Email.Events.UpdateStaged,
 			cfg.Server.Notifications.Email.Events.UpdateFailed,
 			taskMailer, auditW, dataDir, startedElevated, requestUpdateRestart, srv.OutboundHTTPClient())))
@@ -3705,6 +3821,91 @@ func startupDatabaseDirs(dataDir string) []string {
 		dirs = append(dirs, configuredDir)
 	}
 	return dirs
+}
+
+func directoryHasStoredState(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !info.IsDir() {
+		return true, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			return true, nil
+		}
+		found, err := directoryHasStoredState(filepath.Join(path, entry.Name()))
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
+func shouldResetConfigStore(resetEnabled bool, recordedVersion string, hasPriorState bool) bool {
+	return resetEnabled && !config.SpecVersionAtOrAfterCutoff(recordedVersion) && (recordedVersion != "" || hasPriorState)
+}
+
+func preserveSQLiteDatabaseInReset(directories []config.ResetDirectory, dataDir, databasePath string) []config.ResetDirectory {
+	if len(directories) == 0 || filepath.Clean(directories[0].Path) != filepath.Clean(dataDir) {
+		return directories
+	}
+	databaseDir := filepath.Dir(databasePath)
+	relativeDir, err := filepath.Rel(dataDir, databaseDir)
+	if err != nil || relativeDir == ".." || strings.HasPrefix(relativeDir, ".."+string(filepath.Separator)) {
+		return directories
+	}
+	parent := dataDir
+	if relativeDir != "." {
+		for _, segment := range strings.Split(relativeDir, string(filepath.Separator)) {
+			parent = filepath.Join(parent, segment)
+			info, statErr := os.Lstat(parent)
+			if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return directories
+			}
+		}
+	}
+	base := filepath.Base(databasePath)
+	databaseInfo, statErr := os.Lstat(databasePath)
+	if statErr != nil || !databaseInfo.Mode().IsRegular() {
+		return directories
+	}
+	files := make([]string, 0, 4)
+	files = append(files, base)
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		name := base + suffix
+		info, statErr := os.Lstat(filepath.Join(databaseDir, name))
+		if statErr == nil && info.Mode().IsRegular() {
+			files = append(files, name)
+		}
+	}
+	if len(files) == 0 {
+		return directories
+	}
+	if relativeDir == "." {
+		directories[0].Keep = append(directories[0].Keep, files...)
+		return directories
+	}
+	segments := strings.Split(relativeDir, string(filepath.Separator))
+	directories[0].Keep = append(directories[0].Keep, segments[0])
+	parent = dataDir
+	for index, segment := range segments {
+		parent = filepath.Join(parent, segment)
+		if index+1 < len(segments) {
+			directories = append(directories, config.ResetDirectory{Path: parent, Keep: []string{segments[index+1]}})
+			continue
+		}
+		directories = append(directories, config.ResetDirectory{Path: parent, Keep: files})
+	}
+	return directories
 }
 
 func parseDurationOr(value string, fallback time.Duration) time.Duration {

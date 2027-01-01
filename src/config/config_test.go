@@ -71,14 +71,38 @@ func TestDefaultConfig(t *testing.T) {
 	if a.Filename != "audit.log" {
 		t.Errorf("Logging.Audit.Filename: got %q, want audit.log", a.Filename)
 	}
-	if a.Format != "json" {
-		t.Errorf("Logging.Audit.Format: got %q, want json", a.Format)
+	if a.Format != "ocsf" {
+		t.Errorf("Logging.Audit.Format: got %q, want ocsf", a.Format)
 	}
 	if !a.MaskEmails {
 		t.Error("Logging.Audit.MaskEmails: got false, want true")
 	}
+	if !cfg.Server.Logging.Compress {
+		t.Error("Logging.Compress: got false, want true")
+	}
+	if a.Retention != "0" || a.Rotate != "daily" || !a.IncludeUserAgent || a.MaskUsernames {
+		t.Errorf("audit defaults = %+v, want retention 0, daily rotation, user agent enabled, username masking disabled", a)
+	}
 	if !a.Events.Configuration || !a.Events.Security || !a.Events.Backup || !a.Events.Server {
 		t.Errorf("Logging.Audit.Events: all categories should default true, got %+v", a.Events)
+	}
+}
+
+func TestValidateAuditSettingsAreRequiredAndCanonical(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.Logging.Audit.Enabled = false
+	cfg.Server.Logging.Audit.Format = "invalid"
+	cfg.Server.Logging.Audit.Events = config.AuditEventCategories{}
+	cfg.Server.Logging.Audit.TokenUsage = true
+	cfg.Server.Logging.Audit.MaskEmails = false
+	cfg.Server.Logging.Compress = false
+	config.Validate(cfg)
+	auditCfg := cfg.Server.Logging.Audit
+	if !auditCfg.Enabled || auditCfg.Format != "ocsf" || !auditCfg.Events.Configuration || !auditCfg.Events.Security || !auditCfg.Events.Backup || !auditCfg.Events.Server {
+		t.Fatalf("required audit settings were not restored: %+v", auditCfg)
+	}
+	if auditCfg.TokenUsage || !auditCfg.MaskEmails || auditCfg.Compress {
+		t.Fatalf("fixed privacy/compression settings were not applied: %+v", auditCfg)
 	}
 }
 

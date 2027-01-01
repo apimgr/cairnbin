@@ -84,7 +84,7 @@ Every-start variables override files and are never stored. Init-only variables a
 
 ## Configuration and database reset
 
-Cairnbin does not migrate old configuration keys, files, or database schemas. This project enables the destructive reset in `SPEC.md`. An install with a missing or pre-cutoff template marker is reset at startup; the cutoff is `202612310712`. A remote database keeps the database itself and tables that do not belong to Cairnbin, while all Cairnbin tables and application cache keys are removed. The config, data, database, cache, log, and backup directories are cleared; this includes backups and mirror or sync state. The reset keeps the database connection settings, `{config_dir}/ssl/`, the `tor/` and `i2p/` directories under config and data, and `audit.log`, its `.anchor`, and `{log_dir}/audit/`. Symlinks are removed without following them. There is no backup to restore after the reset; the operator must configure the application again.
+Cairnbin has no migration steps. This project enables the destructive reset in `SPEC.md`. Startup checks the node's `server.spec_version` in `server.yml` and the database's `spec_version` in `server_state` independently against cutoff `202612311651`. A stale database record resets the application tables; a stale node record wipes the owned config, data, database, cache, log, and backup contents. A first run with no prior application state records the current version in both stores and is not reset. The database reset clears application cache keys before dropping Cairnbin tables; a remote database itself and its unrelated tables remain. The reset keeps database connection settings, `{config_dir}/ssl/`, the `tor/` and `i2p/` directories under config and data, and `audit.log`, its `.anchor`, and `{log_dir}/audit/`. Symlinks found inside a tree are removed without following their targets; symlinks that are themselves app paths remain, with only the specified contents of their targets cleaned. Configured external directories are left untouched. There is no backup to restore after the reset; the operator must configure the application again.
 
 ## Reference
 
@@ -125,7 +125,7 @@ server:
   address: "[::]"
   port: 64123
   mode: production
-  baseurl: "/"
+  base_path: "/"
 web:
   cors: "fqdn"
   csrf:
@@ -305,14 +305,15 @@ Other settings hot-reload after a configuration file change.
 | `log.access.file` | `string` | &#96;access.log&#96; | No | Access log file name inside `log.dir` |
 | `log.access.rotate` | `string` | &#96;monthly&#96; | No | Rotation policy of the access log, overriding `log.rotate` |
 | `log.access.type` | `string` | &#96;apache&#96; | No | Access log layout: `apache`, `nginx`, `json` or `custom` |
-| `log.audit.compress` | `bool` | &#96;false&#96; | No | Compress rotated logs (only useful if keep > 0) |
-| `log.audit.enabled` | `bool` | &#96;true&#96; | No | Write the audit log |
-| `log.audit.file` | `string` | &#96;audit.log&#96; | No | Audit log file name inside `log.dir` |
-| `log.audit.group` | `string` | &#96;""&#96; | No | System mode: an existing group that may read the audit log; empty = none |
-| `log.audit.include_user_agent` | `bool` | &#96;true&#96; | No | Add the User-Agent to audit entries |
-| `log.audit.keep` | `string` | &#96;none&#96; | No | none, N, Nd, Nw, Nm |
-| `log.audit.rotate` | `string` | &#96;daily&#96; | No | Rotation policy of the audit log |
-| `log.audit.type` | `string` | &#96;json&#96; | No | Audit log format |
+| `logging.compress` | `bool` | &#96;true&#96; | No | Gzip rotated log files; live logs stay uncompressed |
+| `logging.audit_log.file` | `string` | &#96;audit.log&#96; | No | Safe file name inside `logging.dir` |
+| `logging.audit_log.format` | `string` | &#96;ocsf&#96; | No | OCSF 1.10 JSON Lines or `cef` |
+| `logging.audit_log.group` | `string` | &#96;""&#96; | No | System installs: existing OS group that may read `audit.log` |
+| `logging.audit_log.include_user_agent` | `bool` | &#96;true&#96; | No | Record a request's user agent in its audit event |
+| `logging.audit_log.mask_usernames` | `bool` | &#96;false&#96; | No | Mask usernames in audit events; email addresses are always masked |
+| `logging.audit_log.retention` | `string` | &#96;0&#96; | No | `0`, a file count, age (`30d`, `4w`, `6mo`) or `forever` |
+| `logging.audit_log.rotate` | `string` | &#96;daily&#96; | No | Rotation policy for the audit log |
+| `logging.audit_log.format` | `string` | &#96;ocsf&#96; | No | OCSF 1.10 JSON Lines or `cef` |
 | `log.custom` | `string` | &#96;""&#96; | No | Format string used when a kind's `type` is `custom` |
 | `log.debug.enabled` | `bool` | &#96;false&#96; | No | Debug log has an enabled flag since it's for troubleshooting only |
 | `log.debug.type` | `string` | &#96;text&#96; | No | Debug log format |
@@ -494,7 +495,7 @@ Other settings hot-reload after a configuration file change.
 | `seo.verification.yandex` | `string` | &#96;""&#96; | No | Yandex Webmaster |
 | `server.address` | `string` | &#96;"[::]"&#96; | Yes | Listen address; quote it, a bare `[::]` is a YAML list (default dual-stack) |
 | `server.api_version` | `string` | &#96;v1&#96; | No | API version prefix of `/api/{api_version}/` routes |
-| `server.baseurl` | `string` | &#96;/&#96; | No | Path prefix when served below a sub-path; empty or `/` serves from the root |
+| `server.base_path` | `string` | &#96;/&#96; | No | Path prefix when served below a sub-path; empty or `/` serves from the root |
 | `server.daemonize` | `bool` | &#96;false&#96; | Yes | Detach from the terminal at start (a service manager is the normal way) |
 | `server.fqdn` | `string` | &#96;{hostname}&#96; | No | Host name detected at first run, informational: `DOMAIN` fixes the public host |
 | `server.mode` | `string` | &#96;production&#96; | No | `production`, `development` or `debug` (explicit opt-in) |
@@ -541,7 +542,7 @@ Other settings hot-reload after a configuration file change.
 | `update.auto_install` | `bool` | &#96;false&#96; | No | Install updates the update check finds (false: notify only) |
 | `update.branch` | `string` | &#96;stable&#96; | No | Release channel |
 | `update.cli_min_version` | `string` | &#96;""&#96; | No | Lowest CLI version the server accepts; empty = no minimum |
-| `update.defer_days` | `int` | &#96;0&#96; | No | Adopt a release only after it is this many days old (0-365) |
+| `update.defer` | `duration (bare number is days)` | &#96;0&#96; | No | Delay scheduled stable and beta update checks; a bare number means days |
 | `url_detection.learning` | `bool` | &#96;true&#96; | No | Enable smart domain learning |
 | `url_detection.live_reload` | `bool` | &#96;true&#96; | No | Allow live reload without restart |
 | `url_detection.log_changes` | `bool` | &#96;true&#96; | No | Log domain changes to application log |
@@ -733,7 +734,7 @@ defaults that per-log settings can override.
 | `log.access` | `access.log`, `apache`, rotate `monthly`, keep `none` | `apache`, `nginx`, `json`, `custom` |
 | `log.server` | `server.log`, `text`, rotate `weekly,50MB`, keep `none` | `text`, `json` |
 | `log.error` | `error.log`, `text`, rotate `weekly,50MB`, keep `none` | `text`, `json` |
-| `log.audit` | `audit.log`, `json`, rotate `daily`, keep `none`, `compress: false` | `json` only |
+| `log.audit` | required, `audit.log`, `ocsf`, rotate `daily`, retention `0` | `ocsf` or `cef` |
 | `log.security` | `security.log`, `fail2ban`, rotate `weekly,50MB`, keep `none` | `fail2ban`, `syslog`, `cef`, `json`, `text` |
 | `log.debug` | `enabled: false`, `debug.log`, `text`, rotate `weekly,50MB`, keep `none` | `text`, `json`; only written when debug mode is active |
 
@@ -764,7 +765,6 @@ never fails. Rotation is checked on every write (size) and by the
 |-----|---------|---------|
 | `branch` | `stable` | Release channel: `stable`, `beta`, or `devel` (aliases `daily`, `rolling`, `dev`, `development`) |
 | `auto_install` | `false` | Let the `update_check` task install eligible releases; off means notify only |
-| `defer_days` | `0` | Scheduled task only: a release must be this many days old (0-365); ignored on `devel` |
 | `cli_min_version` | empty | Minimum CLI version, returned as `cli_min_version` by `/api/autodiscover` |
 
 Channels are cumulative: `beta` also sees stable releases, and `devel` also

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -101,8 +100,7 @@ func inspectChain(logPath, anchorPath string) (lastHash string, issue *chainIssu
 			lineNumber++
 			content := strings.TrimSuffix(string(line), "\n")
 			content = strings.TrimSuffix(content, "\r")
-			var entry Entry
-			decodeErr := json.Unmarshal([]byte(content), &entry)
+			entry, decodeErr := decodeAuditLine([]byte(content))
 			badReason := ""
 			switch {
 			case decodeErr != nil:

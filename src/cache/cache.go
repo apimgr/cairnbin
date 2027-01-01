@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,6 +42,22 @@ type Cache interface {
 
 // ErrCacheMiss is returned by Get when the key is not present.
 var ErrCacheMiss = fmt.Errorf("cache miss")
+
+// UnavailableError marks a remote cache connection that could not be reached.
+type UnavailableError struct {
+	Err error
+}
+
+func (e *UnavailableError) Error() string {
+	return fmt.Sprintf("cache unavailable: %v", e.Err)
+}
+
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+func isCacheConnectionUnavailable(err error) bool {
+	var networkErr net.Error
+	return errors.As(err, &networkErr) || errors.Is(err, context.DeadlineExceeded)
+}
 
 // Config holds cache driver settings (PART 9/12).
 type Config struct {
@@ -478,7 +496,11 @@ func newRedisCache(cfg Config, prefix string, defaultTTL time.Duration) (*redisC
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {
 		_ = client.Close()
-		return nil, fmt.Errorf("cache: redis/valkey ping failed: %w", err)
+		wrapped := fmt.Errorf("cache: redis/valkey ping failed: %w", err)
+		if isCacheConnectionUnavailable(err) {
+			return nil, &UnavailableError{Err: wrapped}
+		}
+		return nil, wrapped
 	}
 
 	return &redisCache{client: client, prefix: prefix, defaultTTL: defaultTTL}, nil

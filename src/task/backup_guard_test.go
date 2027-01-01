@@ -405,7 +405,7 @@ func TestAuditBackupComplianceBlocked(t *testing.T) {
 		if !strings.Contains(string(data), "backup.compliance_blocked") {
 			t.Fatalf("audit log missing backup.compliance_blocked event: %s", data)
 		}
-		if !strings.Contains(string(data), `"severity":"warn"`) {
+		if !strings.Contains(string(data), `"severity_id":3`) {
 			t.Fatalf("audit log entry missing severity=warn: %s", data)
 		}
 	})
@@ -439,7 +439,7 @@ func TestAuditBackupRetentionCleanupEmitsDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audit log not written: %v", err)
 	}
-	if n := strings.Count(string(data), `"event":"backup.deleted"`); n != 2 {
+	if n := strings.Count(string(data), `"event_code":"backup.deleted"`); n != 2 {
 		t.Fatalf("want 2 backup.deleted entries, got %d: %s", n, data)
 	}
 	if !strings.Contains(string(data), "backup.retention_cleanup") {
@@ -463,7 +463,7 @@ func TestAuditUpdateInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audit log not written: %v", err)
 	}
-	for _, want := range []string{`"event":"update.installed"`, `"previous_version":"1.0.0"`, `"new_version":"1.1.0"`} {
+	for _, want := range []string{`"event_code":"update.installed"`, `"previous_version":"1.0.0"`, `"new_version":"1.1.0"`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("audit log missing %s: %s", want, data)
 		}

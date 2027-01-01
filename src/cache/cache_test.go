@@ -157,6 +157,10 @@ func TestNew_ValkeyURLSchemesParse(t *testing.T) {
 			if strings.Contains(err.Error(), "parse url") {
 				t.Fatalf("Valkey URL scheme was rejected before dialing: %v", err)
 			}
+			var unavailable *cache.UnavailableError
+			if !errors.As(err, &unavailable) {
+				t.Fatalf("unreachable Valkey did not return UnavailableError: %v", err)
+			}
 		})
 	}
 }

@@ -1,4 +1,4 @@
-# {PROJECT_NAME} GO API Specification - 0.0.202612311520
+# {PROJECT_NAME} GO API Specification - 0.0.202701010244
 
 **Name**: {project_name}
 
@@ -2326,7 +2326,7 @@ This distinction exists for clarity. When referring to OS-level resources that b
 |------|------------|
 | **Rate Limiting** | Server protection against abuse/DDoS - NOT usage limits for monetization (we never do that) |
 | **Background Job** | Server-side scheduled or queued task (backup, sync, cleanup) - managed by internal scheduler, NOT cron |
-| **Canonical Terms Only** | New rules, docs, config, APIs, and UI MUST use the current canonical name only. Do NOT add legacy/compatibility aliases, duplicate terms, or migration wording unless the user explicitly asks for a migration feature. That covers the application's data, settings and schema; moving an existing project or its spec files onto this specification is a different thing and keeps its own procedures ("No Migrations"). |
+| **Canonical Terms Only** | New rules, docs, config, APIs, and UI MUST use the current canonical name only. Do NOT add legacy/compatibility aliases, duplicate terms, or migration wording unless the user explicitly asks for a migration feature. That covers the application's data, settings and schema; moving an existing project or its spec files onto this specification is a different thing and keeps its own procedures ("No Migrations"). A spelling this specification lists as accepted for a value (the database types of `DB_TYPE` and `db.cluster`) is not such an alias. |
 
 ## Account Types
 
@@ -5999,7 +5999,7 @@ jobs:
 
 ### License Verification Script
 
-**Scan scope and reviewed overrides.** The scan covers the packages of the shipped binaries, `./src/...`; `tests/` and tooling are not shipped and are not scanned. A dependency whose license the scanner cannot classify (`Unknown`, for example a BSD-3-Clause text with a non-standard copyright line) is resolved by a reviewed override, never by skipping the check: `.github/license-overrides.txt` holds one line per module, `{module path} {SPDX id} {reviewer note}`, added only after a person read that module's license statement: its LICENSE file (the official repository's root LICENSE at that module version counts when the module archive omits it) or, when there is none, the README, COPYING or NOTICE file that states the license. The scan ignores that one module and the override's SPDX id takes its place in the report, so the license check still sees it; a module not listed, and a denied or AGPL id that `license-exceptions.txt` does not cover, still fails the scan, and a missing file means no overrides. The file is whitespace-separated, never comma-separated: the `{module},{SPDX}` pairs in the examples are only the csv rows the verifier appends to the scanner's report. The scanner reads only the first two fields; everything after them is the reviewer note (free text: who read which file, and when), which stays in the committed file as the review record (the maintainer's handle who read the file, and the date; an AI is never named as reviewer, and an AI-assisted review is recorded as the maintainer's own), and a line starting with `#` is a comment. A module whose archive has NO LICENSE file is never overridden on a guess: either its archive or repository states the license in README, COPYING or NOTICE, which the person reads and the reviewer note names by file, or the license cannot be established and the dependency is replaced or removed.
+**Scan scope and reviewed overrides.** The scan covers the packages of the shipped binaries, `./src/...`; `tests/` and tooling are not shipped and are not scanned. A dependency whose license the scanner cannot classify (`Unknown`, for example a BSD-3-Clause text with a non-standard copyright line) is resolved by a reviewed override, never by skipping the check: `.github/license-overrides.txt` holds one line per module, `{module path} {SPDX id} {reviewer note}`, added only after a person read that module's license statement: its LICENSE file (the official repository's root LICENSE at that module version counts when the module archive omits it) or, when there is none, the README, COPYING or NOTICE file that states the license. The scan ignores that one module and the override's SPDX id takes its place in the report, so the license check still sees it; a module not listed, and a denied or AGPL id that `license-exceptions.txt` does not cover, still fails the scan, and a missing file means no overrides. The file is whitespace-separated, never comma-separated: the `{module},{SPDX}` pairs in the examples are only the csv rows the verifier appends to the scanner's report. The scanner reads only the first two fields; everything after them is the reviewer note (free text: who read which file, and when), which stays in the committed file as the review record (the maintainer's handle who read the file, and the date; an AI is never named as reviewer, and an AI-assisted review is recorded as the maintainer's own), and a line starting with `#` is a comment. A module is never overridden on a guess: when its archive has no LICENSE file, either the official repository's root LICENSE at that module version states the license, or a README, COPYING or NOTICE of the archive or repository does, which the person reads and the reviewer note names by file, or the license cannot be established and the dependency is replaced or removed.
 
 **Include in project repository:**
 
@@ -8663,7 +8663,7 @@ Only tasks an operator may turn off have `enabled`; every other task always runs
 | `backup.encryption.password` | `""` | | Setting it encrypts backups (secret) |
 | `update.branch` | `stable` | | Release channel: `stable`, `beta` or `devel` |
 | `update.auto_install` | `false` | | Install updates instead of only announcing them; needs the update check |
-| `update.defer` | `0` | days | Wait this long after a release before installing it |
+| `update.defer` | `0` | duration; a bare number is days | Wait this long after a release before installing it |
 | `update.min_version.cli` | `""` | | Oldest CLI accepted; empty accepts any |
 | `cli.binary_download.require_auth` | `false` | | A token is needed to download the CLI |
 
@@ -8877,6 +8877,7 @@ These values are constants in code, never settings. A key of this name in a conf
 
 - **Every project supports migrations.** It carries an ordered list of migration steps, each with the specification version it belongs to, a runner that at startup, after the schema step, applies the steps newer than the install's record, and a test that runs a fixture step. The list is empty while migrations are off, and the runner then does nothing and writes nothing. After a step succeeds the runner writes that step's version as the record, so a completed step never runs again; a failed step leaves the record and runs again at the next start, so every step is safe to repeat. A test hands the runner its fixture step; the shipped list holds none.
 - **Actual migrations are removed.** A project that carries any deletes them: migration steps, files, tools and commands; data conversions and backfills; handling of legacy keys, columns, tables, paths and formats; table rebuilds and their snapshots; and the tests and documentation for them. The list, the runner and its test stay. Every table is written in its final form in its `CREATE TABLE` statement and every key under its current name. A column added after the reset cutoff is in that statement and also has a guarded `ADD COLUMN`, so an install at or above the cutoff gains it without a reset (PART 10); that is the only schema statement that changes an existing table. Creating a missing table, index, view or trigger is not a change to one, and the schema step does it at every start (PART 10).
+- **A reset or migration cleanup never deletes the defaults in the code (NON-NEGOTIABLE).** "Delete", "wipe", "remove" and "reset" in these rules mean what an install has on its machine (config files, data, cache, log and backup directories, database tables and stored credentials) and the compatibility code named above. The default settings and values written in the code, the schema, the seed and built-in data and the embedded files all stay: they are what a wiped install starts from again.
 - **Why a reset, and what the project does meanwhile.** The changes are too large to migrate, so existing installs are reset instead. While migrations are off the project removes every existing migration and the compatibility code around it, keeps the migration list and runner (rewritten clean, with no step), writes every schema, key and name in its final form, cleans up the code, renames and fixes what is wrong and fixes every bug it finds; nothing is written to keep an old form, name or file working.
 - **Verifying an older password hash is not a migration.** A stored bcrypt hash is verified and replaced with Argon2id at the next successful sign-in, at every version and with migrations off (PART 11). It matters only for an install that is not reset; a reset install holds no old hash. New hashes are always Argon2id.
 - **Handling what an operator writes today is not a migration.** Moving a credential written in `server.yml` or a drop-in (a URL token included) into `secrets.yml`, and encrypting a credential written in plain text, are current features that run at every version ("Secrets File").
@@ -8894,23 +8895,23 @@ These values are constants in code, never settings. A key of this name in a conf
 
   - **Only this, only there.** The line `app_reset:` stands under the heading `## App reset` of `SPEC.md`, outside code blocks and comments, with a truthy value ("Boolean Handling"). No file, an absent section or line, a falsey, empty or unrecognized value, or two lines that disagree all mean off. `AI.md` (the example above included), `IDEA.md`, `TODO.AI.md`, a configuration key, an environment variable, a CLI flag and an API call can never turn it on.
   - **The AI sets and removes it, for two reasons only.** The temporary rule below, and the user asking to turn the reset on or off or to force one; where the two differ the user's word wins. Beyond these, its only write is a newer `reset_cutoff` for a breaking change in a project that already has the reset on (below); it has no other ground to write these lines and never proposes a reset as a fix; the check of `SPEC.md` after a newer cutoff leaves it as it is.
-  - **Decided at build time.** The binary carries one constant, `AppReset`, set from `SPEC.md` when it is built and `false` by default. With `false` and no floor, step 0 changes nothing (the record of a first run is written by normal startup, not by step 0): it only reads the record to give the one WARN below, and drops and deletes nothing. A test fails when the constant and `SPEC.md` disagree.
+  - **Decided at build time.** The binary carries one constant, `AppReset`, set from `SPEC.md` when it is built and `false` by default. With `false` and no floor, step 0 changes nothing but its lock file (the record of a first run is written by normal startup, not by step 0): it only reads the record to give the one WARN below, and drops and deletes nothing. A test fails when the constant and `SPEC.md` disagree.
   - **Off and behind the cutoff:** an install older than the `reset_floor` below is reset; any other is left as it is, one WARN says it is older than the cutoff and `app_reset` is not set, and startup continues.
   - **On:** an install is still reset only when its record is older than the cutoff, so a restart never resets it twice.
   - **`reset_cutoff` (optional).** A `%Y%m%d%H%M` under the same heading, read only while `app_reset` is truthy. The cutoff in force is the later of it and this specification's, and the value recorded at first run is the later of it and the title line's timestamp, so one value resets an install exactly once. The AI sets a newer value (the current time, `date -u +%Y%m%d%H%M`) when the user asks for another reset, or for the point the user names, and on its own, in the same commit, whenever it makes a breaking change in a project whose `app_reset` is truthy: a setting or the database schema changes in a way an existing install cannot take as it is (a rename, a removal, a type or constraint change, data that would have to move). An addition with a default is not one. A date or time the user gives in any form (`10pm two days from now`, `jan 16, 26`, `tonight`) is converted by the AI to `YYYYMMDDHHMM`: it is read as the user's local time and written in UTC, a date without a time means 00:00, a date without a year the current year, and the AI states the result back in both, asking only when the words fit two different moments. A value in the future is allowed and takes effect when that time is reached: until then it counts neither in the comparison nor in the value recorded at first run, so the first start after it resets an install made before it. A value that is not twelve digits fails the build. It is set at build time as the constant `AppResetCutoff`.
   - **`reset_floor`: installs from before migrations are always reset.** When the user has the reset turned off so that migrations start, the AI sets `app_reset: false` and writes `reset_floor: {the cutoff then in force}` under the same heading, in the same commit. From then on an install whose record is missing or older than the floor is reset in every later build, whatever `app_reset` says and however many builds it skipped; an install at or above the floor is never reset and is migrated. The floor is never lowered or removed, it is set at build time as the constant `AppResetFloor`, and a project that never had the reset on has none. While `app_reset` is off, the floor is the cutoff the steps below compare against.
   - **Turning it off:** `app_reset: false` together with `reset_floor`, as above; the section then stays in `SPEC.md`. A project that never had the reset on removes the section, or keeps `app_reset: false`.
 - **Temporary, while migrations are off: the AI turns the reset on.** A new project, one with no application code when the AI first works on it, has no install to reset: the AI adds nothing there. In every other project the AI adds the override to `SPEC.md` (creating the file when there is none) when it next works on the project, with the extra line `set_by: specification` under the same heading. It adds nothing when `SPEC.md` already has an `app_reset` line, and never changes a line the user decided, `app_reset: false` included. When this specification no longer holds this paragraph, the AI turns every `## App reset` section marked `set_by: specification` into `app_reset: false` with its `reset_floor`, as above.
-- **Reset is step 0 of startup, then startup runs as normal.** It exists only for a project whose `SPEC.md` sets `app_reset` or a `reset_floor` (above); without either, none of the following happens. Only a server start runs it, never `--help`, `--version`, `--status`, `--service`, `--maintenance` or `--update`. It runs in exactly this order, and each step uses only what the earlier ones produced:
-  1. **Run context and paths.** Resolve root or user, container or host, and every app directory. When another instance of this server is running, stop here as a normal start does; nothing is touched.
+- **Reset is step 0 of startup, then startup runs as normal.** It deletes only for a project whose `SPEC.md` sets `app_reset` or a `reset_floor` (above); without either it only reads the record, gives the one WARN for an install older than the cutoff and goes on. Only a server start runs it, never `--help`, `--version`, `--status`, `--service`, `--maintenance` or `--update`. It runs in exactly this order, and each step uses only what the earlier ones produced:
+  1. **Run context and paths.** Resolve root or user, container or host, and every app directory. Every instance holds a shared advisory lock on `{config_dir}/instance.lock` (the file and its directory are created when missing) from here until it exits, whether or not its build can reset. A start with a stale store takes that lock exclusive before it changes anything; when it cannot, another instance is running: stop as "already running". It also stops when the PID file (the path of `--pid`, else `PID_FILE`, else the platform default; no configuration is read) names another running instance of this server; `server.pid_file` is not read here. Nothing else is touched.
   2. **Read the configuration, read-only.** `server.yml`, `server.d/`, `secrets.yml` and, when nothing is saved, the init-only `DATABASE_URL`, `DB_*`, `CACHE_URL` and `CACHE_*`, with `${NAME}` references expanded. Current key names only. Nothing is written, generated or defaulted to disk; the private-path rules apply to this read as to any other, and a permission they correct is the one change allowed. Step 0 is not a setup command, so the rule that setup never resets a configuration does not apply to it.
   3. **Connect to the database.** Open the database named by `db.url` or `db.driver`, with the TLS files the configuration names; without a remote database, open `server.db` read-only. When a configured remote database, the primary or any member, cannot be reached, delete nothing: startup continues into `maintenance` and the next start tries again.
-  4. **Read the two records.** The database's, `server_state`, and the node's own, `server.spec_version` in its `server.yml`. An install that has run has a record or a database (the local mirror counts); a configuration written by hand for a first start has neither and is never wiped. A store is **stale** when its record is missing or older than the cutoff. When neither is stale, close the connections and go to normal startup.
+  4. **Read the two records.** The database's, `server_state`, and the node's own, `server.spec_version` in its `server.yml`. An install that has run has a record or a database (the local mirror counts); a configuration written by hand for a first start has neither and is never wiped. A store is **stale** when its record is missing or older than the cutoff; a database that holds none of the application's tables is not a store and is never stale. When neither is stale, close the connections and go to normal startup.
   5. **Reset the database**, when it is stale: remove the application's cache keys (an unreachable cache is one WARN), then drop every table of the application, on the primary, dependent tables first and `server_state` last, so an interrupted drop runs again. On a remote database the database itself, and tables that are not the application's, stay. A SQLite database is reset by this same drop, wherever its file is; step 6 then also deletes the files that lie inside application-owned directories.
   6. **Wipe the directories**, when the node's store is stale, and only after step 5 has succeeded where it applies (on any failure in step 5 nothing is deleted). The connection settings are kept, so the next run uses the same database. In exactly this order:
-     1. Rewrite `secrets.yml`, then `server.yml`, each atomically, holding only the connection keys (`db.*` and `db.cache.*`) that step 2 read from any of the files, as they are written there (`${NAME}` references stay references), and in `server.yml` `server.spec_version: 0`.
-     2. Delete everything else in the config, data, database, cache, log and backup directories, `server.d/`, backups and mirror or sync state included. **Kept, when they exist:** those two files, the SQLite database files with their journals when step 5 did not reset them (the database record is current), `{config_dir}/ssl/`, the `tor/` and `i2p/` directories of the config and data directories, and the audit log (`audit.log`, its `.anchor` and `{log_dir}/audit/`). A symbolic link found inside a tree is removed and never followed. An app path that is itself a link ("Symlinked App Paths") keeps its link: in a linked directory only the files and directories this specification gives that directory are deleted, anything else stays and is named in one WARN; a linked database file that step 5 reset has its target and journal files deleted; a linked `server.yml` or `secrets.yml` is rewritten in the target's directory. Only directories the application owns are wiped ("Path Checks"): a configured data, cache, log, database or backup path outside the app-owned tree (a configured value, unlike a symlink at an app path) is left untouched by this step (an external database's application tables were already dropped in step 5) and named in one WARN. Normal startup's "Path Checks" then apply to it as on any start.
-     3. Remove `server.spec_version` from `server.yml`, atomically. Until this last write the old record stands, so an interrupted wipe runs again with the settings intact.
+     1. Rewrite `secrets.yml`, then `server.yml`, each atomically, holding only the connection keys (`db.*` and `db.cache.*`) that step 2 read from any of the files, as they are written there (`${NAME}` references stay references), and in `server.yml` `server.spec_version: 0`, the marker that a wipe is under way: 0 is older than every cutoff, so an interrupted wipe is stale and runs again.
+     2. Delete everything else in the config, data, database, cache, log and backup directories, `server.d/`, backups and mirror or sync state included. **Kept, when they exist:** those two files, `{config_dir}/instance.lock`, the SQLite database files with their journals when step 5 did not reset them (the database record is current), `{config_dir}/ssl/`, the `tor/` and `i2p/` directories of the config and data directories, and the audit log (`audit.log`, its `.anchor` and `{log_dir}/audit/`). A symbolic link found inside a tree is removed and never followed. An app path that is itself a link ("Symlinked App Paths") keeps its link: in a linked directory only the files and directories this specification gives that directory are deleted, anything else stays and is named in one WARN; a linked database file that step 5 reset has its target and journal files deleted; a linked `server.yml` or `secrets.yml` is rewritten in the target's directory. Only directories the application owns are wiped ("Path Checks"): a configured data, cache, log, database or backup path outside the app-owned tree (a configured value, unlike a symlink at an app path) is left untouched by this step (an external database's application tables were already dropped in step 5) and named in one WARN. Normal startup's "Path Checks" then apply to it as on any start.
+     3. Replace the marker in `server.yml` with the `server.spec_version` a first run records, atomically. This is the last write: until it the marker stands, so an interrupted wipe runs again with the settings intact. Normal startup writes the same value into `server_state` once the schema step has created it.
   7. **Continue as normal.** Close every connection, discard the loaded configuration, log one WARN naming the recorded and required versions, and go on with the next startup step. Nothing after step 0 knows that a reset happened: it is an ordinary first run whose database connection is already configured, and the operator sets the rest up again.
 - **A database connected later is checked the same way.** With `app_reset` or a `reset_floor` set, whenever the server connects to a database that holds the application's tables and whose record is missing or older than the cutoff (setup, a changed `db.url`), step 5 runs on it before the schema step.
 - An install at or after the cutoff is never reset.
@@ -8955,7 +8956,7 @@ These values are constants in code, never settings. A key of this name in a conf
 
 | Variable | Field | Values |
 |----------|-------|--------|
-| `DB_TYPE` | `driver` | `sqlite` (`sqlite3`), `postgres` (`pgsql`, `postgresql`), `mysql` (`mariadb`), `mssql`, `libsql` (`turso`), case-insensitive. The spellings in parentheses are current spellings of the value, not legacy aliases |
+| `DB_TYPE` | `driver` | `sqlite` (`sqlite3`), `postgres` (`pgsql`, `postgresql`), `mysql` (`mariadb`), `mssql`, `libsql` (`turso`), case-insensitive. The spellings in parentheses are current spellings of the value, not legacy aliases: each is accepted as input, and the server stores and shows the name outside the parentheses |
 | `DB_HOST` | `host` | a host name or IP (`mydbserver`); a Unix socket as `unix:///run/postgresql` (PostgreSQL: the socket directory) or `unix:///run/mysqld/mysqld.sock` (MySQL/MariaDB: the socket file); a libSQL host (`your-db.turso.io`, used as `libsql://{host}`); or, for SQLite, the database file as `file:///{db_dir}/server.db` or an absolute path (`/{db_dir}/server.db`). A SQLite file is saved as the URL (`db.url`), not as `host` |
 | `DB_PORT` | `port` | The port; the driver's default when unset (PostgreSQL `5432`, MySQL/MariaDB `3306`, SQL Server `1433`) |
 | `DB_NAME` | `name` | The database name |
@@ -8982,7 +8983,7 @@ These values are constants in code, never settings. A key of this name in a conf
 |------|----------|
 | **Precedence** | First run, with no saved connection: the environment variable seeds the saved connection (a URL that carries a credential goes to `secrets.yml`, any other to `server.yml`); after that the variable is IGNORED, and one warning (variable name only) is logged when it differs from the saved value. Every later change comes from the CLI or the files. At any time a saved `url` wins over the separate fields (`db.host`, `db.port`, `db.name`, `db.user`, `db.password`, `db.tls.mode`, and the cache equivalents), which are then ignored; the database `token` always applies, because a libSQL URL never carries it ("libSQL token in a URL") |
 | **Driver** | The scheme (or a native connection string's own form) selects the driver ("Accepted forms"). When `DB_TYPE` disagrees with it, the connection string wins, with one warning |
-| **Native forms** | Besides URLs, each driver's OWN documented connection-string form is accepted and parsed into the same fields: SQL Server ADO.NET (`Server=myServerAddress;Database=myDataBase;User Id=myUsername;Password=myPassword;Encrypt=True;TrustServerCertificate=True`: `;`-separated `Key=Value` pairs, keys case-insensitive, `Server=host,port` for a port, a value holding `;` written in braces `{...}`; `Encrypt=True` turns TLS on, `TrustServerCertificate=True` leaves the certificate unverified ("require") and `False` verifies it ("verify-full")) and PostgreSQL libpq key-value (`host=mydbserver port=5432 dbname=mydb user=root password=secret sslmode=require`: space-separated, a value holding spaces in single quotes). A native string is stored as given and follows every rule of this table (a `Password`/`password` in it makes it a secret, and it is shown redacted) |
+| **Native forms** | Besides URLs, each driver's OWN documented connection-string form is accepted and parsed into the same fields: SQL Server ADO.NET (`Server=myServerAddress;Database=myDataBase;User Id=myUsername;Password=myPassword;Encrypt=True;TrustServerCertificate=True`: `;`-separated `Key=Value` pairs, keys case-insensitive, `Server=host,port` for a port, an optional `tcp:` prefix, `UID` and `PWD` as `User Id` and `Password`, `Data Source` as `Server`, `yes` and `no` as `True` and `False`, a value holding `;` written in braces `{...}`; `Encrypt=True` turns TLS on, `TrustServerCertificate=True` leaves the certificate unverified ("require") and `False` verifies it ("verify-full")) and PostgreSQL libpq key-value (`host=mydbserver port=5432 dbname=mydb user=root password=secret sslmode=require`: space-separated, a value holding spaces in single quotes). A native string is stored as given and follows every rule of this table (a `Password`/`password` in it makes it a secret, and it is shown redacted) |
 | **Not accepted** | `jdbc:` URLs and a key-value form of any other driver. The server reports one error that names the key and says "use the URL form or the driver's native form", never the value. The "Invalid → default" rule does NOT apply to a connection URL: a rejected database URL is never replaced by another database (not even SQLite) and is reported exactly like an unreachable database: the process still starts, enters maintenance mode with the database-connection reason ("Maintenance Mode"), and serves the maintenance page and the health endpoint. Like every `db.*` setting, a corrected URL is restart-required ("Smart Config Reload"): it applies at the next start, which `--service restart` triggers; the running process never swaps its active database. Self-healing ("Maintenance Mode") only reconnects to the connection the process started with, during an outage or otherwise; no recovery path applies a changed URL to a running server, so the restart rule has no exception. It is the one configuration value with no default substitute, and it never stops startup |
 | **Encoding** | The user does NOT have to encode a password. The userinfo ends at the LAST `@` before the host (a host name cannot contain `@`), and the user name is split from the password at the FIRST `:`, so a password may hold `@`, `:`, `/`, `?`, `#`, `[`, `]` and spaces as typed. A valid `%XX` is read as already encoded and decoded; a `%` that is not followed by two hex digits is a literal. A password that literally contains something like `%41` is ambiguous: put it in the separate `password` field (raw value) or write the percent sign as `%25`. Query values are left as written. The server never rewrites a URL it was given, with the one libSQL exception of "Query options"; a URL it builds itself (for example from the setup wizard fields) is percent-encoded per RFC 3986. In a Docker Compose file a `$` in the value must be written `$$` (Compose's own rule) |
 | **Password only** | A cache URL may carry only a password: `valkey://:{password}@host:6379/0` (empty user name), or `valkey://{password}@host:6379/0` (no colon: the whole userinfo is the password) |
@@ -11763,7 +11764,7 @@ PHASE 4: Handle update commands (NO startup)
 
 PHASE 5: Server startup (actual server start)
 ─────────────────────────────────────────────
-0. Reset check, only when the build has `AppReset` set from `SPEC.md`, before anything creates or changes state, in the order of "No Migrations" (paths, read the
+0. Instance lock ("No Migrations", step 1), on every start; then the reset check, only when the build has `AppReset` or a reset floor set from `SPEC.md`, before anything creates or changes state, in the order of "No Migrations" (paths, read the
    configuration, connect, read the records, drop tables, wipe directories); startup then continues as normal
 6. Determine run context:
    ├─ Root vs user (UID == 0?)
@@ -14470,7 +14471,7 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 
 ### Client IP Normalization & IPv6
 
-**Every client IP is a full, normalized address. IPv4 and IPv6 are both first-class, and IPv6 is NEVER truncated to a prefix (no `/64` grouping) for rate limiting, bans, counters, logs or audit entries.**
+**Every client IP is a full, normalized address. IPv4 and IPv6 are both first-class, and IPv6 is NEVER truncated to a prefix (no `/64` grouping) for rate limiting, bans, counters or logs, or in an audit entry where one carries an address ("Client Addresses").**
 
 | Step | Rule |
 |------|------|
@@ -14491,7 +14492,7 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 | Bans, blocks, abuse counters | The same normalized address. An IPv6 ban matches that one address |
 | Allow/deny lists, blocklists, `trusted_proxies` | A single address or a CIDR. A bare IPv6 is `/128` and a bare IPv4 is `/32`, matched against the normalized address. Prefix rules are an operator's explicit choice in the list, never an automatic grouping |
 | GeoIP / ASN lookup | The normalized address (an IPv4-mapped address is already unmapped) |
-| Access and audit logs | The canonical string, full address, never masked or truncated |
+| Access logs, and audit entries that carry an address ("Client Addresses") | The canonical string, full address, never masked or truncated |
 
 **Expiry rule:** every limiter uses one shared retention horizon equal to `max(48 hours, twice the longest configured rate-limit window)`. Since configured windows are capped at 24 hours, this horizon is at least 48 hours and covers the weighted current and previous windows. Rows of every endpoint class share that one horizon, so persisted rows are deleted only when `window_start + shared_retention_horizon <= now`; there is no class-specific expiry. A config reduction retains old rows until their original shared retention horizon expires.
 
@@ -15399,7 +15400,7 @@ Table names and their stores are listed in **Full Database Schema Summary** (PAR
 
 ### Schema Updates (Idempotent Approach)
 
-**The schema step needs no migration files and no schema version tracking: all schema changes are idempotent and run on every startup.**
+**The schema step needs no migration files and no schema version tracking: all schema changes are idempotent and run on every startup.** The `spec_version` record of "No Migrations" is not schema version tracking: it is the specification version of the install, and it is still written to `server.yml` and `server_state`.
 
 ```go
 // EnsureSchema runs on startup: three phases, always in this order, each idempotent
@@ -17477,6 +17478,8 @@ metric:
 
 ## Audit Log Events
 
+**`IP` and `user agent` in the Logged Data columns.** `IP` is the address the request came from: it stays in the access log, the security log and the session record and is never written to the audit entry, except where the address is what was acted on (it is the event's target) and while `pci_dss` is enabled ("Client Addresses" below). `user agent` is written only while `logging.audit_log.include_user_agent` is on.
+
 ### Configuration Events
 
 | Event | Description | Logged Data |
@@ -18263,13 +18266,13 @@ func validateConfig(cfg *Config) {
 server:
   # Default: serve from root (auto-detects from reverse proxy)
   base_path: /
-  # baseurl: /myproject   # Serve from /myproject/*
-  # baseurl: /api/v2      # Serve from /api/v2/*
+  # base_path: /myproject   # Serve from /myproject/*
+  # base_path: /api/v2      # Serve from /api/v2/*
 ```
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `baseurl` | URL path prefix for all routes | `/` (auto-detect) |
+| `server.base_path` | URL path prefix for all routes | `/` (auto-detect) |
 
 **Use cases:**
 - `/` - Standard deployment (default)
@@ -18708,7 +18711,7 @@ contact:
 
 | Transport | Format expected | Server adapts to |
 |-----------|------------------|-------------------|
-| `telegram` | Bot HTTP API URL with `chat_id` query param | `POST {url}&text={urlencoded message}` |
+| `telegram` | Bot HTTP API URL with `chat_id` query param | `POST {url without its query}` with the JSON body `{"chat_id": "{chat_id}", "text": "{message}"}`, so the message is inside the signed bytes |
 | `discord` | Webhook URL | `POST {url}` body `{"content": "<message>", "username": "{app_name}"}` |
 | `slack` | Incoming Webhook URL | `POST {url}` body `{"text": "<message>"}` |
 | `mattermost` | Incoming Webhook URL | Slack-compatible body |
@@ -52092,7 +52095,7 @@ func EnsureConfigured() error {
 
 ```go
 // src/client/gui/gui.go
-//go:build gui
+//go:build windows || darwin
 
 package gui
 
@@ -52110,15 +52113,12 @@ import (
     "github.com/gogpu/ui/widget"
 )
 
-// GUI is conditionally compiled
-//go:build windows || darwin
+// Built for Windows and macOS only; the Linux backend is separate ("Built-in GUI")
 
 func IsGUIAvailable() bool {
     env := display.DetectDisplayEnv()
     return env.HasDisplay && !env.IsSSH && !env.IsMosh
 }
-
-//go:build windows || darwin
 
 // LaunchGUI opens the gogpu/ui window through gogpu/gogpu; the Linux file presents the same widget tree through its own backend ("Built-in GUI")
 func LaunchGUI(config *Config) error {
@@ -56285,7 +56285,7 @@ After each significant change:
 **If project has existing database:**
 
 1. Write every table in its final form in `CREATE TABLE IF NOT EXISTS` (PART 10, "Schema Updates")
-2. Delete the existing migration files, tools, version tracking and data conversions; the empty list and its runner replace them
+2. Delete the existing migration files, tools, schema version tracking (`spec_version` stays, "No Migrations") and data conversions; the empty list and its runner replace them
 3. An existing install is not converted: its databases are recreated ("No Migrations")
 4. Test the schema step on an empty database, twice, so the second run changes nothing
 

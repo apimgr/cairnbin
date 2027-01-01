@@ -64,7 +64,7 @@ func (s *SQLiteDB) CheckConnection(parent context.Context) error {
 		s.databaseAnomaly.CompareAndSwap(anomaly, nil)
 	}
 	if failure := s.schemaErr.Load(); failure != nil {
-		return fmt.Errorf("schema initialization pending: %w", failure.err)
+		return fmt.Errorf("database schema initialization failed: %w", failure.err)
 	}
 	if !s.schemaReady.Load() {
 		return fmt.Errorf("database schema initialization is pending")

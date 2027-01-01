@@ -91,7 +91,7 @@
         {{range .Pastes}}
         <li class="result-item">
           <h2 class="result-title"><a href="{{path (printf "/pastes/%s" .ID)}}">{{.Title}}</a></h2>
-          <p class="result-meta"><span class="badge badge-neutral">{{if .ContentType}}{{.ContentType}}{{else}}{{.Language}}{{end}}</span> · {{formatCount $.Lang .Views}} {{t $.Lang "recent.views"}} · <time datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time></p>
+          <p class="result-meta"><span class="badge badge-neutral">{{if .ContentLabel}}{{.ContentLabel}}{{if .ContentLabelKey}} {{t $.Lang .ContentLabelKey}}{{end}}{{else}}{{t $.Lang .ContentLabelKey}}{{end}}</span> · {{formatCount $.Lang .Views}} {{t $.Lang "recent.views"}} · <time datetime="{{fmtISOTime .CreatedAt}}">{{fmtDate .CreatedAt $.Lang $.TimeZone}}</time></p>
           {{if or $.OwnedOnly .Owned}}
           <div class="result-actions">
             <a class="btn btn-danger" href="{{path (printf "/pastes/%s/delete" .ID)}}">{{t $.Lang "common.delete"}}</a>

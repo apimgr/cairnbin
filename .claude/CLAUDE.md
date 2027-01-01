@@ -28,6 +28,7 @@ Role: Efficient loader for AI.md
 3. Preserve existing features; when a rule moves a feature, move and keep its behavior.
 4. Check the final compliance checklist and add tests for observable requirements.
 5. Never leave stubs, TODOs, or commented-out code in committed changes.
+6. Before every change, inventory the whole topic across code, tests, docs, config, i18n, templates, examples, workflows, Makefile, checklists, and `.claude/rules/`; read every match, update every place stating the rule, then search again and account for remaining matches.
 
 ## Binary Terminology
 
@@ -51,7 +52,7 @@ Role: Efficient loader for AI.md
 - Store credentials only in `secrets.yml`; never log or commit secret values.
 - Keep operator authentication fail-closed; malformed tokens degrade health without stopping startup.
 - Never replace unreadable `secrets.yml`; start degraded without using or regenerating its secrets.
-- Reset managed config and database state below cutoff `202612310712`; the database marker is authoritative once it exists, and reset preserves configuration symlinks and targets.
+- Compare node and database `spec_version` records independently below reset cutoff `202701010102`; reset stale database tables and wipe owned directories only when their corresponding records are stale. Clear application cache keys before dropping tables, preserve required paths, and leave external configured directories untouched.
 - Run Go builds, tests, and linters only in the required Docker toolchain.
 - Validate with the project test and lint gates before committing.
 - Commit and push through `gitcommit --dir /root/Projects/github/apimgr/cairnbin all` with a fresh `.git/COMMIT_MESS`.

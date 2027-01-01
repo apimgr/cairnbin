@@ -5,12 +5,72 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestReadStoredSpecVersion(t *testing.T) {
+	dir := t.TempDir()
+	if exists, version, err := ReadStoredSpecVersion(dir); err != nil || exists || version != "" {
+		t.Fatalf("missing configuration version = %t, %q, %v", exists, version, err)
+	}
+	path := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  spec_version: '202612311651'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if exists, version, err := ReadStoredSpecVersion(dir); err != nil || !exists || version != "202612311651" {
+		t.Fatalf("stored configuration version = %t, %q, %v", exists, version, err)
+	}
+}
+
+func TestSpecVersionAndResetMatchProjectFiles(t *testing.T) {
+	ai, err := os.ReadFile(filepath.Join("..", "..", "AI.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const titlePrefix = "# {PROJECT_NAME} GO API Specification - 0.0."
+	title := strings.SplitN(string(ai), "\n", 2)[0]
+	if version := strings.TrimPrefix(title, titlePrefix); version == title || version != SpecVersion {
+		t.Fatalf("SpecVersion = %q, AI.md title version = %q", SpecVersion, version)
+	}
+	spec, err := os.ReadFile(filepath.Join("..", "..", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := strings.SplitN(string(spec), "## App reset", 2)
+	configured := false
+	if len(section) == 2 {
+		for _, line := range strings.Split(section[1], "\n") {
+			key, value, ok := strings.Cut(line, ":")
+			if ok && strings.TrimSpace(key) == "app_reset" {
+				configured = ParseBoolOrDefault("SPEC.md app_reset", strings.TrimSpace(value), false)
+				break
+			}
+		}
+	}
+	if configured != AppReset {
+		t.Fatalf("AppReset = %t, SPEC.md app_reset = %t", AppReset, configured)
+	}
+}
+
+func TestEffectiveSpecVersionDefersFutureResetCutoff(t *testing.T) {
+	cutoff := "202701010000"
+	beforeCutoff := time.Date(2026, time.December, 31, 23, 59, 0, 0, time.UTC)
+	afterCutoff := beforeCutoff.Add(time.Minute)
+	if got := effectiveSpecVersion("202612311520", cutoff, true, beforeCutoff); got != "202612311520" {
+		t.Fatalf("spec version before future cutoff = %q", got)
+	}
+	if got := effectiveSpecVersion("202612311520", cutoff, true, afterCutoff); got != cutoff {
+		t.Fatalf("spec version after cutoff = %q", got)
+	}
+	if got := effectiveSpecVersion("202612311520", cutoff, false, afterCutoff); got != "202612311520" {
+		t.Fatalf("spec version with reset disabled = %q", got)
+	}
+}
 
 func TestResetOutdatedManagedConfig(t *testing.T) {
 	dir := t.TempDir()
 	for path, data := range map[string]string{
-		"server.yml":            "server:\n  template_version: '202612301450'\n  port: '9000'\ndb:\n  driver: postgres\n  url: postgres://db.example.test/cairnbin\n  cache:\n    type: valkey\n",
+		"server.yml":            "server:\n  spec_version: '202612301450'\n  port: '9000'\ndb:\n  driver: postgres\n  url: postgres://db.example.test/cairnbin\n  cache:\n    type: valkey\n",
 		"secrets.yml":           "server:\n  operator_token: old-token\ndb:\n  password: db-secret\n",
 		"server.d/20-extra.yml": "branding:\n  title: Old title\n",
 		"yaml.d/old.yml":        "server:\n  mode: debug\n",
@@ -33,7 +93,7 @@ func TestResetOutdatedManagedConfig(t *testing.T) {
 		t.Fatalf("reset = %t, recorded version = %q", reset, version)
 	}
 	serverData, err := os.ReadFile(filepath.Join(dir, "server.yml"))
-	if err != nil || strings.Contains(string(serverData), "port:") || strings.Contains(string(serverData), "template_version") || !strings.Contains(string(serverData), "postgres://db.example.test/cairnbin") {
+	if err != nil || strings.Contains(string(serverData), "port:") || strings.Contains(string(serverData), "spec_version") || !strings.Contains(string(serverData), "postgres://db.example.test/cairnbin") {
 		t.Errorf("reset server configuration did not retain only connection settings: %s (%v)", serverData, err)
 	}
 	secretData, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
@@ -54,7 +114,8 @@ func TestResetOutdatedManagedConfig(t *testing.T) {
 func TestResetOutdatedManagedConfigKeepsCutoffVersion(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(root, []byte("server:\n  template_version: '"+ResetCutoff+"'\n"), 0o600); err != nil {
+	currentVersion := CurrentSpecVersion()
+	if err := os.WriteFile(root, []byte("server:\n  spec_version: '"+currentVersion+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dropIns := filepath.Join(dir, "server.d")
@@ -66,7 +127,7 @@ func TestResetOutdatedManagedConfigKeepsCutoffVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResetOutdatedManagedConfig: %v", err)
 	}
-	if reset || version != ResetCutoff {
+	if reset || version != currentVersion {
 		t.Fatalf("reset = %t, recorded version = %q", reset, version)
 	}
 	if _, err := os.Stat(root); err != nil {
@@ -80,7 +141,7 @@ func TestResetOutdatedManagedConfigKeepsCutoffVersion(t *testing.T) {
 func TestResetManagedConfigUsesDatabaseVersion(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(root, []byte("server:\n  template_version: '"+ResetCutoff+"'\n  port: '9000'\n"), 0o600); err != nil {
+	if err := os.WriteFile(root, []byte("server:\n  spec_version: '"+ResetCutoff+"'\n  port: '9000'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -92,7 +153,7 @@ func TestResetManagedConfigUsesDatabaseVersion(t *testing.T) {
 		t.Fatal("configuration was not reset for an outdated database marker")
 	}
 	data, err := os.ReadFile(root)
-	if err != nil || strings.Contains(string(data), "template_version") || strings.Contains(string(data), "port:") {
+	if err != nil || strings.Contains(string(data), "spec_version") || strings.Contains(string(data), "port:") {
 		t.Fatalf("server.yml after reset = %s (%v)", data, err)
 	}
 }
@@ -100,7 +161,7 @@ func TestResetManagedConfigUsesDatabaseVersion(t *testing.T) {
 func TestResetOutdatedManagedConfigPreservesSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(t.TempDir(), "external.yml")
-	if err := os.WriteFile(target, []byte("server:\n  template_version: '202612301450'\n  port: '9000'\n"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte("server:\n  spec_version: '202612301450'\n  port: '9000'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "server.yml")
@@ -122,7 +183,7 @@ func TestResetOutdatedManagedConfigPreservesSymlinks(t *testing.T) {
 		t.Fatalf("configuration symlink changed: target=%q err=%v", got, err)
 	}
 	data, err := os.ReadFile(target)
-	if err != nil || strings.Contains(string(data), "template_version") || strings.Contains(string(data), "port:") {
+	if err != nil || strings.Contains(string(data), "spec_version") || strings.Contains(string(data), "port:") {
 		t.Fatalf("symlink target was not reset: %s (%v)", data, err)
 	}
 }
@@ -130,7 +191,7 @@ func TestResetOutdatedManagedConfigPreservesSymlinks(t *testing.T) {
 func TestResetOutdatedManagedConfigPreservesSymlinksInDropIns(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(root, []byte("server:\n  template_version: '202612301450'\n"), 0o600); err != nil {
+	if err := os.WriteFile(root, []byte("server:\n  spec_version: '202612301450'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(t.TempDir(), "external.yml")
@@ -202,7 +263,7 @@ func TestResetManagedApplicationWipesOwnedDirectoriesAndKeepsRequiredPaths(t *te
 	logDir := filepath.Join(root, "log")
 	backupDir := filepath.Join(root, "backup")
 	files := map[string]string{
-		filepath.Join(configDir, "server.yml"):             "server:\n  template_version: '202612301450'\n  port: '9000'\ndb:\n  url: sqlite:///old/path.db\n",
+		filepath.Join(configDir, "server.yml"):             "server:\n  spec_version: '202612301450'\n  port: '9000'\ndb:\n  url: sqlite:///old/path.db\n",
 		filepath.Join(configDir, "secrets.yml"):            "server:\n  operator_token: old-token\ndb:\n  password: db-secret\n",
 		filepath.Join(configDir, "server.d", "old.yml"):    "branding:\n  title: old\n",
 		filepath.Join(configDir, "ssl", "cert.pem"):        "preserved ssl\n",
@@ -259,7 +320,7 @@ func TestResetManagedApplicationWipesOwnedDirectoriesAndKeepsRequiredPaths(t *te
 		}
 	}
 	serverData, err := os.ReadFile(filepath.Join(configDir, "server.yml"))
-	if err != nil || strings.Contains(string(serverData), "template_version") || strings.Contains(string(serverData), "port:") || !strings.Contains(string(serverData), "sqlite:///old/path.db") {
+	if err != nil || strings.Contains(string(serverData), "spec_version") || strings.Contains(string(serverData), "port:") || !strings.Contains(string(serverData), "sqlite:///old/path.db") {
 		t.Errorf("reset server configuration = %s (%v)", serverData, err)
 	}
 	secretData, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
@@ -271,7 +332,7 @@ func TestResetManagedApplicationWipesOwnedDirectoriesAndKeepsRequiredPaths(t *te
 func TestResetManagedApplicationKeepsMarkerWhenDirectoryWipeFails(t *testing.T) {
 	configDir := t.TempDir()
 	serverPath := filepath.Join(configDir, "server.yml")
-	if err := os.WriteFile(serverPath, []byte("server:\n  template_version: '202612301450'\n"), 0o600); err != nil {
+	if err := os.WriteFile(serverPath, []byte("server:\n  spec_version: '202612301450'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	wrongType := filepath.Join(t.TempDir(), "not-a-directory")
@@ -282,25 +343,25 @@ func TestResetManagedApplicationKeepsMarkerWhenDirectoryWipeFails(t *testing.T) 
 		t.Fatalf("reset = %t, error = %v; wrong path type must stop the wipe", reset, err)
 	}
 	serverData, err := os.ReadFile(serverPath)
-	if err != nil || !strings.Contains(string(serverData), "template_version: 0") {
+	if err != nil || !strings.Contains(string(serverData), "spec_version: 0") {
 		t.Fatalf("reset marker = %s (%v); interrupted wipe must keep marker 0", serverData, err)
 	}
 }
 
 func TestRemoveConfigValuePreservesOtherKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
-	contents := "server:\n  template_version: '" + ResetCutoff + "'\n  port: '9000'\n"
+	contents := "server:\n  spec_version: '" + ResetCutoff + "'\n  port: '9000'\n"
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveConfigValue(path, "server.template_version"); err != nil {
+	if err := RemoveConfigValue(path, "server.spec_version"); err != nil {
 		t.Fatalf("RemoveConfigValue: %v", err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "template_version") || !strings.Contains(string(data), "port: '9000'") {
-		t.Fatalf("configuration after removing template version = %q", data)
+	if strings.Contains(string(data), "spec_version") || !strings.Contains(string(data), "port: '9000'") {
+		t.Fatalf("configuration after removing specification version = %q", data)
 	}
 }

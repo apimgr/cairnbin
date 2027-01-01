@@ -110,7 +110,7 @@ func TestPublicFromPrivate_RejectsPublicKey(t *testing.T) {
 // ─── KeyLifetime ──────────────────────────────────────────────────────────────
 
 func TestKeyLifetime_WithExpiry(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	lifetime := 2 * 365 * 24 * time.Hour
 	kp, err := Generate("Cairnbin", "sec@example.com", now, lifetime)
 	if err != nil {
@@ -169,7 +169,7 @@ func TestKeyLifetime_WorksOnPrivateKey(t *testing.T) {
 // ─── SignPublicKey ────────────────────────────────────────────────────────────
 
 func TestSignPublicKey_ProducesSignedKey(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	oldKP, err := Generate("OldCairnbin", "sec@example.com", now, 365*24*time.Hour)
 	if err != nil {
 		t.Fatalf("Generate old keypair: %v", err)

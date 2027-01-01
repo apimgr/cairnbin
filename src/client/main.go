@@ -186,6 +186,9 @@ func printNotFoundError(resource string) {
 
 // cliConfig mirrors the complete structure of cli.yml (PART 32).
 type cliConfig struct {
+	App struct {
+		SpecVersion string `yaml:"spec_version"`
+	} `yaml:"app"`
 	Server struct {
 		Primary    string `yaml:"primary"`
 		APIVersion string `yaml:"api_version"`
@@ -270,11 +273,6 @@ func loadCLIConfig() (cliConfig, error) {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// PART 32: cli.yml is auto-created on first run with sane defaults.
-			// Failure to write is non-fatal — the defaults still apply in memory.
-			if werr := saveCLIConfig(cfg); werr != nil {
-				log.Println("warning: " + tf("warn_save_config", "error", werr))
-			}
 			return cfg, nil
 		}
 		return cfg, err
@@ -770,19 +768,23 @@ func main() {
 	log.SetFlags(0)
 	log.SetPrefix(binName() + ": ")
 
-	paths.EnsureDirs()
-
 	// PART 32: --config selects a named profile (or explicit path) before
 	// cli.yml is loaded, so the chosen profile feeds every flag default.
 	if name := paths.PrescanConfigFlag(os.Args[1:]); name != "" {
 		paths.ActiveConfigPath = paths.Resolve(name)
+	}
+	if !clientCommandSkipsReset(os.Args[1:]) {
+		if err := prepareClientState(paths.ConfigFile()); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: client state reset: %v\n", binName(), err)
+			os.Exit(exitConfig)
+		}
+		paths.EnsureDirs()
 	}
 
 	// Load cli.yml.
 	fileCfg, cfgErr := loadCLIConfig()
 	fileCfg = applyCLIConfigEnv(fileCfg)
 	setCLIOutputTheme(fileCfg.TUI.Theme)
-	initializeLogging(fileCfg)
 	if cfgErr != nil {
 		// A present but unreadable or malformed cli.yml is a configuration
 		// failure, not a network/runtime warning. The shared exit-code table
@@ -936,6 +938,8 @@ func main() {
 		writeUsage(checkedStdoutWriter{os.Stdout})
 		return
 	}
+
+	initializeLogging(fileCfg)
 
 	// --help/--version/--shell are served above and are never gated on a
 	// readable cli.yml. Everything past this point needs working config, so a
@@ -1847,7 +1851,7 @@ func (c *client) cmdList(args []string) {
 
 // renderBorderedTable prints a PART 32 "Output Formats" style box-drawing
 // table (┌─┬─┐ borders) to w. Column widths are sized to the longest cell
-	// (header or data) per column, mirroring the AI.md --format table example.
+// (header or data) per column, mirroring the AI.md --format table example.
 func renderBorderedTable(w io.Writer, headers []string, rows [][]string) {
 	widths := make([]int, len(headers))
 	for i, h := range headers {

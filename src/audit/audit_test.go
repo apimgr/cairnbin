@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func newTestWriter(t *testing.T, cfg Config) (*Writer, string) {
@@ -36,8 +37,8 @@ func readEntries(t *testing.T, path string) []Entry {
 		if len(line) == 0 {
 			continue
 		}
-		var e Entry
-		if err := json.Unmarshal(line, &e); err != nil {
+		e, err := decodeAuditLine(line)
+		if err != nil {
 			t.Fatalf("unmarshal %q: %v", line, err)
 		}
 		out = append(out, e)
@@ -155,7 +156,7 @@ func TestLogSyncsBeforeMirroringAndIncludesAuditID(t *testing.T) {
 		if len(entries) != 1 || entries[0].Event != action {
 			t.Fatalf("mirror ran before durable file append: %#v", entries)
 		}
-		if entries[0].Actor.IP != actorIP || action != "security.status_viewed" || targetType != "endpoint" || targetID != "/server/status" || !success {
+		if entries[0].Actor.IP != "" || actorIP != "" || action != "security.status_viewed" || targetType != "endpoint" || targetID != "/server/status" || !success {
 			t.Fatalf("mirrored fields differ from file entry: entry=%+v actor_ip=%q target=%s/%s success=%t", entries[0], actorIP, targetType, targetID, success)
 		}
 		var mirrored map[string]any
@@ -167,9 +168,28 @@ func TestLogSyncsBeforeMirroringAndIncludesAuditID(t *testing.T) {
 		}
 		return nil
 	}))
-	w.Log(Entry{Event: "security.status_viewed", Actor: Actor{IP: "203.0.113.7"}, Target: &Target{Type: "endpoint", ID: "/server/status"}})
+	w.Log(Entry{Event: "security.status_viewed", Actor: Actor{IP: "203.0.113.7"}, Details: map[string]any{"ip": "203.0.113.7", "client_ip": "203.0.113.7"}, Target: &Target{Type: "endpoint", ID: "/server/status"}})
 	if !called {
 		t.Fatal("database mirror was not called")
+	}
+}
+
+func TestLog_RemovesClientAddresses(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled()})
+	w.Log(Entry{
+		Event:   "security.csp_violation",
+		Actor:   Actor{IP: "2001:db8::1"},
+		Details: map[string]any{"ip": "2001:db8::1", "route": "/report"},
+	})
+	e := readEntries(t, path)[0]
+	if e.Actor.IP != "" {
+		t.Fatalf("audit actor retained client IP %q", e.Actor.IP)
+	}
+	if _, ok := e.Details["ip"]; ok {
+		t.Fatalf("audit details retained client IP: %#v", e.Details)
+	}
+	if _, ok := e.Details["route"]; !ok {
+		t.Fatalf("non-address detail was removed: %#v", e.Details)
 	}
 }
 
@@ -280,6 +300,17 @@ func TestLog_MaskEmails(t *testing.T) {
 	}
 }
 
+func TestLog_MaskUsernames(t *testing.T) {
+	w, path := newTestWriter(t, Config{
+		Enabled: true, MaskUsernames: true, Events: allEnabled(),
+	})
+	w.Log(Entry{Event: "admin.login", Details: map[string]any{"username": "janedoe"}})
+	e := readEntries(t, path)[0]
+	if got := e.Details["username"]; got != "j******" {
+		t.Fatalf("masked details username = %#v, want j******", got)
+	}
+}
+
 func TestLog_IncludeUserAgentToggle(t *testing.T) {
 	w, path := newTestWriter(t, Config{
 		Enabled: true, IncludeUserAgent: false, Events: allEnabled(),
@@ -288,6 +319,72 @@ func TestLog_IncludeUserAgentToggle(t *testing.T) {
 	e := readEntries(t, path)[0]
 	if e.Actor.UserAgent != "" {
 		t.Errorf("user agent should be stripped, got %q", e.Actor.UserAgent)
+	}
+}
+
+func TestOCSFFormatAndPrivacy(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled(), IncludeUserAgent: true})
+	w.Log(Entry{Event: "admin.login", Category: "admin", Actor: Actor{Type: "admin", ID: "opaque-user", IP: "203.0.113.9", UserAgent: "browser\x00/1"}, Details: map[string]any{"mfa_used": true}})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(data))), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event["class_uid"] != float64(3002) || event["activity_id"] != float64(1) || event["type_uid"] != float64(300201) {
+		t.Fatalf("unexpected OCSF classification: %#v", event)
+	}
+	actor := event["actor"].(map[string]any)["user"].(map[string]any)
+	if actor["uid"] != "opaque-user" {
+		t.Fatalf("actor uid = %#v", actor)
+	}
+	request := event["http_request"].(map[string]any)
+	if request["user_agent"] != "browser/1" {
+		t.Fatalf("user agent = %#v", request)
+	}
+	if _, exists := event["src_endpoint"]; exists {
+		t.Fatal("client IP included while PCI-DSS is disabled")
+	}
+}
+
+func TestPCIAddressAndSystemUserAgent(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Events: allEnabled(), IncludeUserAgent: true, PCIDSS: true})
+	w.Log(Entry{Event: "security.rate_limit_exceeded", Actor: Actor{Type: "system", IP: "2001:db8::1", UserAgent: "must-not-appear"}})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(data))), &event); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := event["src_endpoint"].(map[string]any)
+	if endpoint["ip"] != "2001:db8::1" {
+		t.Fatalf("PCI source = %#v", endpoint)
+	}
+	if _, exists := event["http_request"]; exists {
+		t.Fatal("system user agent was included")
+	}
+}
+
+func TestCEFFormatPreservesChainAndDetails(t *testing.T) {
+	w, path := newTestWriter(t, Config{Enabled: true, Format: "cef", Events: allEnabled(), PCIDSS: true})
+	w.Log(Entry{Event: "security.audit_chain_broken", Category: "security", Severity: SeverityCritical, Actor: Actor{Type: "system", IP: "192.0.2.8"}, Details: map[string]any{"reason": "bad chain", "line": 9}, Result: ResultFailure})
+	entries := readEntries(t, path)
+	if len(entries) != 1 || entries[0].Event != "security.audit_chain_broken" || entries[0].Actor.IP != "192.0.2.8" || entries[0].Result != ResultFailure || entries[0].Details["reason"] != "bad chain" {
+		t.Fatalf("decoded CEF entry = %#v", entries)
+	}
+	if _, issue, _, err := inspectChain(path, filepath.Join(filepath.Dir(path), "audit.anchor")); err != nil || issue != nil {
+		t.Fatalf("CEF chain inspect issue=%v err=%v", issue, err)
+	}
+}
+
+func TestSanitizeUserAgentIsUTF8SafeAt256Bytes(t *testing.T) {
+	got := sanitizeUserAgent(strings.Repeat("a", 255) + "🙂")
+	if len(got) != 255 || !utf8.ValidString(got) {
+		t.Fatalf("sanitized user agent length=%d valid=%v", len(got), utf8.ValidString(got))
 	}
 }
 

@@ -139,7 +139,7 @@ invalid. A match is rejected with `403` before the request handler runs.
 
 ## Audit Records
 
-Audit events are written as append-only JSON Lines to the configured audit log and synced before a best-effort insert into the database `audit_log` mirror. Mirror rows retain the event ULID as `details.audit_id`; a failed insert creates an `audit.mirror_failed` audit entry and never replaces the file record. Each JSONL record includes an actor type, a top-level source when applicable, and a `prev` SHA-256 link to the prior line. Rotation stores the final line hash in the mode-0600 `audit.anchor`, so the chain continues when old files are pruned. Autonomous events use `actor.type: system` and omit actor IP; network events include the client IP. Configuration reload records include changed or rejected key names only and never include configuration values or credentials.
+Audit events use append-only OCSF 1.10 JSON Lines by default or CEF when configured, and are synced before a best-effort insert into the database `audit_log` mirror. Mirror rows retain the event ULID as `details.audit_id`; a failed insert creates an `audit.mirror_failed` audit entry and never replaces the file record. Each record includes an actor type and a `prev` SHA-256 link to the prior line. Rotation stores the final line hash in the mode-0600 `audit.anchor`, so the chain continues when old files are pruned. Client addresses are omitted except for network events while PCI-DSS is enabled. Configuration reload records include changed or rejected key names only and never include configuration values or credentials.
 
 ## Well-Known Namespace
 

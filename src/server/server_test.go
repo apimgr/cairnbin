@@ -4130,6 +4130,29 @@ func TestHandleRecentSearchAndSort(t *testing.T) {
 		}
 	})
 
+	t.Run("html renders localized MIME labels", func(t *testing.T) {
+		s := newRecentTestServer(t)
+		paste := &model.Paste{
+			ID: "id-json-label", Title: "data.json", Content: "{}",
+			ContentType: "application/json; charset=utf-8", Language: "text", Visibility: model.VisibilityPublic,
+		}
+		if err := s.db.CreatePaste(paste); err != nil {
+			t.Fatal(err)
+		}
+
+		r := httptest.NewRequest(http.MethodGet, "/recent", nil)
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		s.handleRecent(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\nbody: %s", w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "JSON") || strings.Contains(body, "application/json; charset=utf-8") {
+			t.Fatalf("recent page did not show the localized JSON label: %s", body)
+		}
+	})
+
 	t.Run("search filters by title", func(t *testing.T) {
 		s := newRecentTestServer(t)
 		seedRecentPaste(t, s, "id-zebra", "Zebra notes", "unique-alpha-content")
@@ -5636,7 +5659,7 @@ func TestOnConfigChangeRestartPrefixMatch(t *testing.T) {
 		next := config.DefaultConfig()
 		next.Server.BaseURL = "/paste"
 		s.OnConfigChange(next)
-		markedContains(t, s, "baseurl")
+		markedContains(t, s, "server.base_path")
 	})
 
 	t.Run("database credential change marks restart", func(t *testing.T) {

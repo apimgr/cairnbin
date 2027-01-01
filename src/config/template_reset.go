@@ -10,10 +10,29 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type templateVersionFile struct {
+type specVersionFile struct {
 	Server struct {
-		Version string `yaml:"template_version"`
+		Version string `yaml:"spec_version"`
 	} `yaml:"server"`
+}
+
+func ReadStoredSpecVersion(configDir string) (exists bool, version string, err error) {
+	path := filepath.Join(configDir, "server.yml")
+	if _, err := os.Lstat(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, "", nil
+		}
+		return false, "", fmt.Errorf("inspect server configuration version: %w", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return true, "", fmt.Errorf("read server configuration version: %w", err)
+	}
+	var stored specVersionFile
+	if err := yaml.Unmarshal(data, &stored); err != nil {
+		return true, "", fmt.Errorf("parse server configuration version: %w", err)
+	}
+	return true, strings.TrimSpace(stored.Server.Version), nil
 }
 
 type ResetDirectory struct {
@@ -50,7 +69,7 @@ func resetManagedConfig(configDir string, force bool, databaseVersion string, di
 			if readErr != nil {
 				return false, "", fmt.Errorf("read server configuration for reset check: %w", readErr)
 			}
-			var stored templateVersionFile
+			var stored specVersionFile
 			if parseErr := yaml.Unmarshal(data, &stored); parseErr != nil {
 				return false, "", fmt.Errorf("parse server configuration for reset check: %w", parseErr)
 			}
@@ -76,7 +95,7 @@ func resetManagedConfig(configDir string, force bool, databaseVersion string, di
 		}
 	}
 
-	if !force && templateVersionAtOrAfterCutoff(recordedVersion) {
+	if !force && specVersionAtOrAfterCutoff(recordedVersion) {
 		return false, recordedVersion, nil
 	}
 	if err := preserveResetConnections(configDir); err != nil {
@@ -108,7 +127,7 @@ func resetManagedConfig(configDir string, force bool, databaseVersion string, di
 			return false, recordedVersion, fmt.Errorf("wipe reset directory %s: %w", directory.Path, err)
 		}
 	}
-	if err := RemoveConfigValue(rootPath, "server.template_version"); err != nil && !os.IsNotExist(err) {
+	if err := RemoveConfigValue(rootPath, "server.spec_version"); err != nil && !os.IsNotExist(err) {
 		return false, recordedVersion, fmt.Errorf("remove reset marker from server configuration: %w", err)
 	}
 	return true, recordedVersion, nil
@@ -162,7 +181,7 @@ func preserveResetConnections(configDir string) error {
 	if len(serverConnection) > 0 {
 		server["db"] = serverConnection
 	}
-	serverNode := map[string]any{"server": map[string]any{"template_version": 0}}
+	serverNode := map[string]any{"server": map[string]any{"spec_version": 0}}
 	mergeResetMap(serverNode, server)
 	if err := writePrivateYAML(filepath.Join(configDir, "secrets.yml"), marshalResetYAML(secrets), ".reset-secrets.*.tmp"); err != nil {
 		return fmt.Errorf("rewrite reset secrets file: %w", err)
@@ -244,15 +263,15 @@ func clearManagedConfigDirExcept(dir string, keep map[string]struct{}) (bool, er
 	return changed, nil
 }
 
-func templateVersionAtOrAfterCutoff(version string) bool {
+func specVersionAtOrAfterCutoff(version string) bool {
 	if _, err := time.Parse("200601021504", version); err != nil {
 		return false
 	}
-	return version >= ResetCutoff
+	return version >= CurrentSpecVersion()
 }
 
-// TemplateVersionAtOrAfterCutoff reports whether a stored template version is
+// SpecVersionAtOrAfterCutoff reports whether a stored specification version is
 // valid and at least the current reset cutoff.
-func TemplateVersionAtOrAfterCutoff(version string) bool {
-	return templateVersionAtOrAfterCutoff(version)
+func SpecVersionAtOrAfterCutoff(version string) bool {
+	return specVersionAtOrAfterCutoff(version)
 }

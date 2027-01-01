@@ -1,8 +1,6 @@
-// Package audit implements the JSON Lines audit-log writer (AI.md PART 11,
-// "Audit Log"). Each event is one JSON object per line with a ULID id, an
-// ISO 8601 UTC timestamp with milliseconds, and the actor/target/result fields
-// the spec requires. The writer is append-only, concurrency-safe, and never
-// blocks a request: write failures are reported to stderr and swallowed.
+// Package audit implements the OCSF and CEF audit-log writer (AI.md PART 11,
+// "Audit Log"). The writer is append-only, concurrency-safe, and never blocks
+// a request: write failures are reported to stderr and swallowed.
 package audit
 
 import (
@@ -75,8 +73,14 @@ type Config struct {
 	Enabled          bool
 	Dir              string
 	Filename         string
+	Format           string
+	ProjectName      string
+	VendorName       string
+	ProductVersion   string
+	PCIDSS           bool
 	IncludeUserAgent bool
 	MaskEmails       bool
+	MaskUsernames    bool
 	Events           EventCategories
 }
 
@@ -191,16 +195,33 @@ func (w *Writer) Log(e Entry) {
 			e.Actor.Type = "anonymous"
 		}
 	}
+	// Client addresses belong in access/security logs unless PCI-DSS requires
+	// the origin on network events.
+	if !w.cfg.PCIDSS || !isNetworkEvent(e.Event) {
+		e.Actor.IP = ""
+	}
+	for key := range e.Details {
+		normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), ".", ""))
+		if normalized == "ip" || normalized == "clientip" || normalized == "actorip" {
+			delete(e.Details, key)
+		}
+	}
 	if !w.cfg.IncludeUserAgent {
 		e.Actor.UserAgent = ""
+	} else if e.Actor.Type == "system" {
+		e.Actor.UserAgent = ""
+	} else {
+		e.Actor.UserAgent = sanitizeUserAgent(e.Actor.UserAgent)
 	}
-	if w.cfg.MaskEmails {
-		e.Actor.UserAgent = maskEmails(e.Actor.UserAgent)
-		e.Reason = maskEmails(e.Reason)
-		for k, v := range e.Details {
-			if s, ok := v.(string); ok {
-				e.Details[k] = maskEmails(s)
+	e.Actor.UserAgent = maskEmails(e.Actor.UserAgent)
+	e.Reason = maskEmails(e.Reason)
+	for key, value := range e.Details {
+		if text, ok := value.(string); ok {
+			text = maskEmails(text)
+			if w.cfg.MaskUsernames && isUsernameKey(key) {
+				text = maskUsername(text)
 			}
+			e.Details[key] = text
 		}
 	}
 
@@ -212,7 +233,7 @@ func (w *Writer) Log(e Entry) {
 
 func (w *Writer) appendLocked(e Entry, mirror bool) {
 	e.Prev = w.prevHash
-	line, err := json.Marshal(e)
+	line, err := marshalEntry(e, w.cfg)
 	if err != nil {
 		log.Printf("audit: marshal failed: %v", err)
 		return
@@ -350,4 +371,17 @@ func maskEmails(s string) string {
 		s = strings.Replace(s, tok, masked, 1)
 	}
 	return s
+}
+
+func isUsernameKey(key string) bool {
+	normalized := strings.ToLower(strings.NewReplacer("_", "", ".", "", "-", "").Replace(key))
+	return normalized == "username" || normalized == "attemptedname" || normalized == "loginname"
+}
+
+func maskUsername(s string) string {
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) == 0 {
+		return ""
+	}
+	return string(runes[0]) + strings.Repeat("*", len(runes)-1)
 }

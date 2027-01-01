@@ -1697,7 +1697,7 @@ func (s *Server) OnConfigChange(next *config.Config) {
 	// Detect restart-required changes and record them for healthz. Settings
 	// are prefix-matched per AI.md restartRequiredSettings: "server.port",
 	// "server.address", "server.daemonize" are exact-match; "ssl." and "database."
-	// cover their whole section. logging.* file/format and server.baseurl are
+	// cover their whole section. logging.* file/format and server.base_path are
 	// also restart-required; HTTP limits apply without a restart.
 	prev := s.liveCfg()
 	if prev.Server.Port != next.Server.Port {
@@ -1738,7 +1738,7 @@ func (s *Server) OnConfigChange(next *config.Config) {
 		s.MarkPendingRestart("ssl")
 	}
 	if prev.Server.BaseURL != next.Server.BaseURL {
-		s.MarkPendingRestart("server.baseurl")
+		s.MarkPendingRestart("server.base_path")
 	}
 	if loggingFileOrFormatChanged(prev.Server.Logging, next.Server.Logging) {
 		s.MarkPendingRestart("logging")
@@ -1905,8 +1905,10 @@ func loggingFileOrFormatChanged(prev, next config.LoggingConfig) bool {
 		prev.Audit.Filename != next.Audit.Filename ||
 		prev.Audit.Format != next.Audit.Format ||
 		prev.Audit.Rotate != next.Audit.Rotate ||
-		prev.Audit.Keep != next.Audit.Keep ||
-		prev.Audit.Compress != next.Audit.Compress {
+		prev.Audit.Retention != next.Audit.Retention ||
+		prev.Audit.Group != next.Audit.Group ||
+		prev.Audit.MaskUsernames != next.Audit.MaskUsernames ||
+		prev.Audit.IncludeUserAgent != next.Audit.IncludeUserAgent {
 		return true
 	}
 	return false
@@ -5247,11 +5249,12 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 		pages = 1
 	}
 	pageLinks := recentPageLinks(page, pages)
+	recentItems := recentPasteViews(pastes)
 	data := map[string]interface{}{
 		"SiteTitle":         s.liveCfg().Web.SiteTitle,
 		"Theme":             s.liveCfg().Web.Theme,
 		"BaseURL":           s.baseURL(r),
-		"Pastes":            pastes,
+		"Pastes":            recentItems,
 		"Total":             total,
 		"Page":              page,
 		"Limit":             limit,
@@ -5301,6 +5304,29 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.renderTemplate(w, r, "recent.html", data)
+}
+
+type recentPasteView struct {
+	model.PasteListItem
+	ContentLabel    string
+	ContentLabelKey string
+}
+
+func recentPasteViews(pastes []model.PasteListItem) []recentPasteView {
+	items := make([]recentPasteView, 0, len(pastes))
+	for _, paste := range pastes {
+		content := classifyPasteContent(&model.Paste{
+			Title:       paste.Title,
+			Language:    paste.Language,
+			ContentType: paste.ContentType,
+		})
+		items = append(items, recentPasteView{
+			PasteListItem:   paste,
+			ContentLabel:    content.ContentLabel,
+			ContentLabelKey: content.ContentLabelKey,
+		})
+	}
+	return items
 }
 
 // detectClientType returns "html", "json", or "text" based on User-Agent and
@@ -5655,8 +5681,10 @@ func pasteContentLabel(paste *model.Paste, contentType string) (string, string) 
 	case contentType == "application/vnd.ms-powerpoint" || strings.Contains(contentType, "presentation") ||
 		strings.Contains(contentType, "opendocument.presentation"):
 		return "", "paste.format_presentation"
+	case strings.HasPrefix(contentType, "application/vnd."):
+		return "", "paste.format_document"
 	case contentType != "":
-		return contentType, ""
+		return "", "paste.format_file"
 	case paste.Language != "":
 		return paste.Language, ""
 	default:

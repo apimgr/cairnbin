@@ -52,7 +52,7 @@ Role: Efficient loader for AI.md
 - Store credentials only in `secrets.yml`; never log or commit secret values.
 - Keep operator authentication fail-closed; malformed tokens degrade health without stopping startup.
 - Never replace unreadable `secrets.yml`; start degraded without using or regenerating its secrets.
-- Reset managed config and database state below cutoff `202612311651`; clear application cache keys before dropping application tables, preserve configured connection settings and required paths, and leave external configured directories untouched.
+- Compare node and database `spec_version` records independently below reset cutoff `202701010102`; reset stale database tables and wipe owned directories only when their corresponding records are stale. Clear application cache keys before dropping tables, preserve required paths, and leave external configured directories untouched.
 - Run Go builds, tests, and linters only in the required Docker toolchain.
 - Validate with the project test and lint gates before committing.
 - Commit and push through `gitcommit --dir /root/Projects/github/apimgr/cairnbin all` with a fresh `.git/COMMIT_MESS`.

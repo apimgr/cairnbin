@@ -43,7 +43,7 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 	-e PROJECT_TMP_DIR=$(PROJECT_TMP_CONTAINER_DIR)
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker test check-linux-gui-deps clean help
 
 build: clean
 	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD)
@@ -80,7 +80,11 @@ docker:
 	@bash tests/image_check.sh $(REGISTRY):$(VERSION)
 	@echo "Docker build complete: $(REGISTRY):$(VERSION)"
 
-test:
+check-linux-gui-deps:
+	@mkdir -p $(GO_CACHE) $(GO_BUILD)
+	@$(GO_DOCKER) sh -c 'set -e; go mod download; LINUX_GUI_DEPS=$$(GOOS=linux GOARCH=amd64 go list -deps ./src/client); if printf "%s\n" "$$LINUX_GUI_DEPS" | grep -E "^(github.com/gogpu/gogpu|github.com/go-webgpu/goffi)$$"; then echo "ERROR: Linux CLI depends on a GPU-only package" >&2; exit 1; fi; printf "%s\n" "$$LINUX_GUI_DEPS" | grep -Fxq github.com/jezek/xgb; printf "%s\n" "$$LINUX_GUI_DEPS" | grep -Fxq github.com/rajveermalviya/go-wayland/wayland/client'
+
+test: check-linux-gui-deps
 	@mkdir -p $(GO_CACHE) $(GO_BUILD) $(PROJECT_TMP_DIR)/runs
 	@$(GO_DOCKER) bash scripts/check-api-snapshots.sh
 	@$(GO_DOCKER) sh -c 'set -e; mkdir -p "$$PROJECT_TMP_DIR/runs"; COVDIR=$$(mktemp -d "$$PROJECT_TMP_DIR/runs/$(INTERNAL_NAME)-XXXXXX"); trap '\''rm -rf "$$COVDIR"'\'' EXIT INT TERM; go mod download; go vet ./...; staticcheck ./...; GOMEMLIMIT=4GiB govulncheck ./...; if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi; mkdir -p "$$COVDIR/data"; TMPDIR="$$COVDIR" go test -p 1 -v -cover ./... -args -test.gocoverdir="$$COVDIR/data"; go tool covdata textfmt -i="$$COVDIR/data" -o="$$COVDIR/coverage.out"; COVERAGE=$$(go tool cover -func="$$COVDIR/coverage.out" | grep "^total:" | awk "{print \$$3}" | sed "s/%//"); echo "Coverage: $$COVERAGE%"; if [ $$(echo "$$COVERAGE < 60" | bc -l) -eq 1 ]; then echo "ERROR: Coverage is $$COVERAGE%, must be >= 60%"; exit 1; fi; echo "Tests complete - Coverage: $$COVERAGE% (>= 60% required) ✓"'

@@ -58,9 +58,9 @@ func TestBuildRequestTransports(t *testing.T) {
 		bodyContains []string
 	}{
 		{
-			"telegram", "https://api.telegram.org/botX/sendMessage?chat_id=5", "POST", "",
-			[]string{"chat_id=5", "text=", "CRITICAL"},
-			nil,
+			"telegram", "https://api.telegram.org/botX/sendMessage?chat_id=5", "POST", "application/json",
+			[]string{"https://api.telegram.org/botX/sendMessage"},
+			[]string{`"chat_id":"5"`, `"text"`, "CRITICAL"},
 		},
 		{
 			"discord", "https://discord.com/api/webhooks/1/x", "POST", "application/json",
@@ -122,6 +122,37 @@ func TestBuildRequestTransports(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTelegramRequestMovesChatIDIntoSignedJSONBody(t *testing.T) {
+	dispatcher := New(testMeta(), nil)
+	request, err := dispatcher.buildSigned(context.Background(), testMsg(), Target{
+		Transport: "telegram",
+		URL:       "https://api.telegram.org/botX/sendMessage?chat_id=5&other=discarded",
+		Secret:    "topsecret",
+	}, "telegram-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.URL.RawQuery != "" {
+		t.Fatalf("Telegram request retained URL query %q", request.URL.RawQuery)
+	}
+	body, err := io.ReadAll(request.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.Header.Get("Content-Type") != "application/json" || !strings.Contains(string(body), `"chat_id":"5"`) {
+		t.Fatalf("Telegram request has content type %q and body %s", request.Header.Get("Content-Type"), body)
+	}
+	if request.Header.Get("X-Webhook-Signature") != signBody("topsecret", body) {
+		t.Fatal("Telegram signature does not cover the JSON body")
+	}
+}
+
+func TestTelegramRequestRequiresChatID(t *testing.T) {
+	if _, err := buildRequest("telegram", testMsg(), testMeta(), "https://api.telegram.org/botX/sendMessage"); err == nil {
+		t.Fatal("Telegram request without chat_id was accepted")
 	}
 }
 

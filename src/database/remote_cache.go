@@ -1010,7 +1010,7 @@ func SeedRemoteFromSQLite(remote DB, seedPath string) (bool, error) {
 		}
 		if strings.TrimPrefix(table, "srv_") == "server_state" && count == 1 {
 			var otherState int64
-			if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifierForDriver(table, primary.driver)+` WHERE key <> 'template_version'`).Scan(&otherState); err != nil {
+			if err := targetTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifierForDriver(table, primary.driver)+` WHERE key <> 'spec_version'`).Scan(&otherState); err != nil {
 				return false, fmt.Errorf("check remote server state: %w", err)
 			}
 			if otherState == 0 {

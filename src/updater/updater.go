@@ -716,17 +716,17 @@ func matchesBranch(r Release, branch string) bool {
 
 // CheckForUpdateDeferred is the scheduled-task variant of CheckForUpdate
 // (PART 22 "Defer Semantics"): it selects the newest release on the channel
-// that is newer than the running version AND at least deferDays old
-// (published_at, UTC). The devel channel ignores deferDays because its rolling
+// that is newer than the running version AND at least deferDuration old
+// (published_at, UTC). The devel channel ignores deferDuration because its rolling
 // release is recreated nightly. Manual --update check/yes never use this.
-func CheckForUpdateDeferred(ctx context.Context, currentVersion, branch string, buildEpoch int64, deferDays int) (*Release, error) {
-	return CheckForUpdateDeferredWithClient(ctx, currentVersion, branch, buildEpoch, deferDays, nil)
+func CheckForUpdateDeferred(ctx context.Context, currentVersion, branch string, buildEpoch int64, deferDuration time.Duration) (*Release, error) {
+	return CheckForUpdateDeferredWithClient(ctx, currentVersion, branch, buildEpoch, deferDuration, nil)
 }
 
 // CheckForUpdateDeferredWithClient applies deferred eligibility with an
 // injected client for the release API request.
-func CheckForUpdateDeferredWithClient(ctx context.Context, currentVersion, branch string, buildEpoch int64, deferDays int, client *http.Client) (*Release, error) {
-	if deferDays <= 0 {
+func CheckForUpdateDeferredWithClient(ctx context.Context, currentVersion, branch string, buildEpoch int64, deferDuration time.Duration, client *http.Client) (*Release, error) {
+	if deferDuration <= 0 {
 		return CheckForUpdateWithClient(ctx, currentVersion, branch, buildEpoch, client)
 	}
 	canon, ok := NormalizeBranch(branch)
@@ -736,17 +736,17 @@ func CheckForUpdateDeferredWithClient(ctx context.Context, currentVersion, branc
 	if canon == devel {
 		return CheckForUpdateWithClient(ctx, currentVersion, canon, buildEpoch, client)
 	}
-	return checkDeferredURLWithClient(ctx, currentVersion, canon, deferDays, configuredAPIBase()+"?per_page=100", time.Now(), client)
+	return checkDeferredURLWithClient(ctx, currentVersion, canon, deferDuration, configuredAPIBase()+"?per_page=100", time.Now(), client)
 }
 
 // checkDeferredURL lists releases from apiURL (newest first) and returns the
 // newest eligible one newer than currentVersion. Scanning stops at the running
 // version, since everything after it is older.
-func checkDeferredURL(ctx context.Context, currentVersion, branch string, deferDays int, apiURL string, now time.Time) (*Release, error) {
-	return checkDeferredURLWithClient(ctx, currentVersion, branch, deferDays, apiURL, now, nil)
+func checkDeferredURL(ctx context.Context, currentVersion, branch string, deferDuration time.Duration, apiURL string, now time.Time) (*Release, error) {
+	return checkDeferredURLWithClient(ctx, currentVersion, branch, deferDuration, apiURL, now, nil)
 }
 
-func checkDeferredURLWithClient(ctx context.Context, currentVersion, branch string, deferDays int, apiURL string, now time.Time, client *http.Client) (*Release, error) {
+func checkDeferredURLWithClient(ctx context.Context, currentVersion, branch string, deferDuration time.Duration, apiURL string, now time.Time, client *http.Client) (*Release, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -770,6 +770,6 @@ func checkDeferredURLWithClient(ctx context.Context, currentVersion, branch stri
 	if err != nil {
 		return nil, fmt.Errorf("decode releases: %w", err)
 	}
-	eligibleAfter := now.Add(-time.Duration(deferDays) * 24 * time.Hour)
-	return selectUpdate(releases, currentVersion, branch, 0, eligibleAfter, deferDays > 0), nil
+	eligibleAfter := now.Add(-deferDuration)
+	return selectUpdate(releases, currentVersion, branch, 0, eligibleAfter, deferDuration > 0), nil
 }

@@ -51,6 +51,19 @@ func TestTemplatesHaveNoInlineScriptOrStyle(t *testing.T) {
 	}
 }
 
+func TestPasteContentViewsDoNotRenderRawMIMEValues(t *testing.T) {
+	for _, path := range []string{"template/page/paste.tmpl", "template/page/emb.tmpl", "template/page/recent.tmpl"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		body := string(data)
+		if strings.Contains(body, `{{.FileContentType}}</code>`) || strings.Contains(body, `{{.ContentType}}`) {
+			t.Errorf("%s visibly renders a raw MIME value instead of a localized format label", path)
+		}
+	}
+}
+
 // TestJSHasNoBlockingDialogs forbids alert(), confirm() and prompt() in the
 // frontend scripts (PART 16: use native <dialog> and toasts).
 func TestJSHasNoBlockingDialogs(t *testing.T) {

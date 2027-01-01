@@ -35,6 +35,12 @@ fi
 if [[ -z "${DOCKER_VERSION}" ]]; then
   DOCKER_VERSION="${DOCKER_COMMIT_ID}"
 fi
+DOCKER_SPEC_VERSION="$(sed -n 's/^const SpecVersion = "\([0-9]\{12\}\)"$/\1/p' "${DOCKER_PROJECT_DIR}/src/config/config.go")"
+DOCKER_RESET_CUTOFF="$(sed -n 's/^const ResetCutoff = "\([0-9]\{12\}\)"$/\1/p' "${DOCKER_PROJECT_DIR}/src/config/config.go")"
+DOCKER_SPEC_NOW="$(date -u +%Y%m%d%H%M)"
+if [[ "${DOCKER_RESET_CUTOFF}" > "${DOCKER_SPEC_VERSION}" && ("${DOCKER_RESET_CUTOFF}" < "${DOCKER_SPEC_NOW}" || "${DOCKER_RESET_CUTOFF}" == "${DOCKER_SPEC_NOW}") ]]; then
+  DOCKER_SPEC_VERSION="${DOCKER_RESET_CUTOFF}"
+fi
 
 for wait_value in "${DOCKER_TOR_WAIT}" "${DOCKER_I2P_WAIT}"; do
   case "${wait_value}" in
@@ -126,7 +132,9 @@ __skip_overlay_if_network_missing() {
 __cleanup() {
   __remove_test_container "${DOCKER_CONTAINER_NAME}" || true
   timeout -k 5 60 docker network rm "${DOCKER_NETWORK_NAME}" >/dev/null 2>&1 || true
-  [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]] && rm -rf "${DOCKER_RUN_DIR}"
+  if [[ -n "${DOCKER_RUN_DIR}" && -d "${DOCKER_RUN_DIR}" ]]; then
+    rm -r -- "${DOCKER_RUN_DIR}"
+  fi
 }
 trap __cleanup EXIT
 trap '__cleanup; exit 130' INT
@@ -171,7 +179,9 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --name 
   if [ -d src/client ]; then go build -buildvcs=false -gcflags "$BUILD_GCFLAGS" -ldflags "$BUILD_LDFLAGS" -o /go/bin/cairnbin-cli ./src/client; fi; \
   go run ./src/tools/geoipfixture /fixtures/geoip'
 chmod 755 "${DOCKER_BIN_DIR}"
-cat >"${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml" <<'EOF'
+cat >"${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml" <<EOF
+server:
+  spec_version: "${DOCKER_SPEC_VERSION}"
 tor:
   expose: true
 i2p:
@@ -184,6 +194,14 @@ limit:
   write:
     requests: 1000
     window: 60
+  strict:
+    requests: 1000
+    window: 60
+  auth_failures:
+    requests: 1000
+    window: 60
+    prefix_requests: 1000
+    global_requests: 10000
   global_burst: 2000
 EOF
 chmod 600 "${DOCKER_RUN_DIR}/volumes/config/${DOCKER_INTERNAL_NAME}/server.yml"
@@ -297,7 +315,7 @@ else
     __fail "CLI get did not return the created paste"
   fi
   DOCKER_OPERATOR_TOKEN=$(__docker_exec "${DOCKER_CONTAINER_NAME}" sh -c \
-    "awk -F': ' '\$1 == \"  operator_token\" { print \$2; exit }' /config/${DOCKER_INTERNAL_NAME}/secrets.yml")
+    "awk -F': ' '\$1 ~ /operator_token\$/ { print \$2; exit }' /config/${DOCKER_INTERNAL_NAME}/secrets.yml")
   if [[ -z "${DOCKER_OPERATOR_TOKEN}" ]]; then
     __fail "Could not read server.operator_token for protected debug-route checks"
   else

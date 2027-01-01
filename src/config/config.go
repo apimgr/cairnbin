@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -38,8 +39,27 @@ import (
 	"github.com/apimgr/cairnbin/src/updater"
 )
 
-const TemplateVersion = "202612311651"
-const ResetCutoff = "202612311651"
+const AppReset = true
+const SpecVersion = "202701010244"
+const ResetCutoff = "202701010102"
+
+// CurrentSpecVersion returns the version recorded by a new installation.
+func CurrentSpecVersion() string {
+	return effectiveSpecVersion(SpecVersion, ResetCutoff, AppReset, time.Now().UTC())
+}
+
+func effectiveSpecVersion(specVersion, resetCutoff string, resetEnabled bool, now time.Time) string {
+	if !resetEnabled || resetCutoff <= specVersion {
+		return specVersion
+	}
+	if _, err := time.Parse("200601021504", resetCutoff); err != nil {
+		return specVersion
+	}
+	if now.UTC().Format("200601021504") < resetCutoff {
+		return specVersion
+	}
+	return resetCutoff
+}
 
 // Config is the top-level configuration for the cairnbin server.
 type Config struct {
@@ -101,10 +121,10 @@ type ServerConfig struct {
 	// Lang is the runtime language resolved from i18n.default_language.
 	Lang string `yaml:"-"`
 	// APIVersion is the API route prefix segment (default v1): /api/{api_version}/.
-	APIVersion      string `yaml:"api_version"`
-	TemplateVersion string `yaml:"template_version"`
+	APIVersion  string `yaml:"api_version"`
+	SpecVersion string `yaml:"spec_version"`
 	// BaseURL is the URL path prefix used for routes, links, and assets.
-	BaseURL string `yaml:"baseurl"`
+	BaseURL string `yaml:"base_path"`
 	// Branding holds the site title/tagline/description (PART 12/16).
 	Branding BrandingConfig `yaml:"branding"`
 	// SEO holds search-engine metadata such as keywords (PART 12/16).
@@ -756,10 +776,11 @@ type MetricsConfig struct {
 // level plus one sub-block per server-owned log file. Every file has its own
 // rotate/keep policy; formats are per-file (access: apache/nginx/json/custom,
 // server/error/debug: text/json, app: logfmt/json, auth: syslog/json,
-// security: fail2ban/syslog/cef/json/text, audit: json only).
+// security: fail2ban/syslog/cef/json/text, audit: OCSF or CEF).
 type LoggingConfig struct {
 	Level        string             `yaml:"level"`
 	IncludeDebug bool               `yaml:"include_debug"`
+	Compress     bool               `yaml:"compress"`
 	Defaults     LogDefaultsConfig  `yaml:"defaults"`
 	Syslog       RemoteSyslogConfig `yaml:"syslog"`
 	Access       AccessLogConfig    `yaml:"access"`
@@ -831,20 +852,21 @@ type DebugLogConfig struct {
 	Keep     string `yaml:"keep"`
 }
 
-// AuditConfig controls the JSON Lines audit log (AI.md `server.logs.audit`).
-// The audit log records configuration, security, backup, and server-lifecycle
-// events as one JSON object per line.
+// AuditConfig controls the OCSF or CEF audit log (AI.md `server.logs.audit`).
+// The audit log records configuration, security, backup, and lifecycle events.
 type AuditConfig struct {
-	Enabled          bool                 `yaml:"enabled"`
+	Enabled          bool                 `yaml:"-"`
 	Filename         string               `yaml:"filename"`
 	Format           string               `yaml:"format"`
 	Rotate           string               `yaml:"rotate"`
-	Keep             string               `yaml:"keep"`
-	Compress         bool                 `yaml:"compress"`
+	Retention        string               `yaml:"retention"`
+	Group            string               `yaml:"group"`
 	IncludeUserAgent bool                 `yaml:"include_user_agent"`
-	MaskEmails       bool                 `yaml:"mask_emails"`
-	TokenUsage       bool                 `yaml:"token_usage"`
-	Events           AuditEventCategories `yaml:"events"`
+	MaskUsernames    bool                 `yaml:"mask_usernames"`
+	Compress         bool                 `yaml:"-"`
+	MaskEmails       bool                 `yaml:"-"`
+	TokenUsage       bool                 `yaml:"-"`
+	Events           AuditEventCategories `yaml:"-"`
 }
 
 // AuditEventCategories toggles which categories of events are recorded.
@@ -2062,9 +2084,8 @@ type UpdateConfig struct {
 	// AutoInstall causes the daily update_check task to install eligible updates
 	// automatically. Default false — the task notifies only.
 	AutoInstall bool `yaml:"auto_install"`
-	// DeferDays delays eligibility of a release: a release is only considered once
-	// it has been public for this many days (0 = adopt immediately).
-	DeferDays int `yaml:"defer_days"`
+	// Defer delays stable and beta releases by a duration; bare numbers mean days.
+	Defer string `yaml:"defer"`
 	// CLIMinVersion is the minimum CLI version the server accepts; returned
 	// verbatim as cli_min_version by /api/autodiscover. Empty = no minimum.
 	CLIMinVersion string `yaml:"cli_min_version"`
@@ -2142,7 +2163,7 @@ func DefaultConfig() *Config {
 			Trivy: TrivyConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"},
 		},
 		Server: ServerConfig{
-			TemplateVersion: TemplateVersion,
+			SpecVersion: CurrentSpecVersion(),
 			Debug: DebugConfig{
 				Pprof:                true,
 				LogQueries:           true,
@@ -2290,6 +2311,7 @@ func DefaultConfig() *Config {
 			Logging: LoggingConfig{
 				Level:        "warn",
 				IncludeDebug: false,
+				Compress:     true,
 				Defaults:     LogDefaultsConfig{Rotate: "weekly,50MB", Keep: "none"},
 				Syslog: RemoteSyslogConfig{
 					Transport: "udp",
@@ -2347,10 +2369,10 @@ func DefaultConfig() *Config {
 				Audit: AuditConfig{
 					Enabled:          true,
 					Filename:         "audit.log",
-					Format:           "json",
+					Format:           "ocsf",
 					Rotate:           "daily",
-					Keep:             "none",
-					Compress:         false,
+					Retention:        "0",
+					Compress:         true,
 					IncludeUserAgent: true,
 					MaskEmails:       true,
 					TokenUsage:       false,
@@ -2412,7 +2434,7 @@ func DefaultConfig() *Config {
 			Update: UpdateConfig{
 				Branch:      "stable",
 				AutoInstall: false,
-				DeferDays:   0,
+				Defer:       "0",
 			},
 			Backup: BackupConfig{
 				Encryption: BackupEncryptionConfig{Enabled: false},
@@ -4256,6 +4278,67 @@ func validateLogFile(name string, c *LogFileConfig, def LogFileConfig, formats .
 	}
 }
 
+func validateAuditConfig(cfg, defaults *Config) {
+	audit := &cfg.Server.Logging.Audit
+	defaultAudit := defaults.Server.Logging.Audit
+	audit.Enabled = true
+	audit.Events = AuditEventCategories{Configuration: true, Security: true, Backup: true, Server: true}
+	audit.TokenUsage = false
+	audit.MaskEmails = true
+	audit.Compress = cfg.Server.Logging.Compress
+
+	name := strings.TrimSpace(audit.Filename)
+	validName := len(name) >= 1 && len(name) <= 64 && regexp.MustCompile(`^[A-Za-z0-9._-]+$`).MatchString(name) && !strings.HasSuffix(strings.ToLower(name), ".anchor")
+	for _, other := range []string{
+		cfg.Server.Logging.Access.Filename, cfg.Server.Logging.Server.Filename,
+		cfg.Server.Logging.Error.Filename, cfg.Server.Logging.App.Filename,
+		cfg.Server.Logging.Auth.Filename, cfg.Server.Logging.Security.Filename,
+		cfg.Server.Logging.Debug.Filename,
+	} {
+		if name == other {
+			validName = false
+			break
+		}
+	}
+	if !validName {
+		log.Printf("[config] WARNING: invalid logging.audit_log.file %q, using default %q", audit.Filename, defaultAudit.Filename)
+		audit.Filename = defaultAudit.Filename
+	} else {
+		audit.Filename = name
+	}
+
+	audit.Format = strings.ToLower(strings.TrimSpace(audit.Format))
+	if audit.Format == "" {
+		audit.Format = defaultAudit.Format
+	}
+	if audit.Format != "ocsf" && audit.Format != "cef" {
+		log.Printf("[config] WARNING: invalid logging.audit_log.format %q, using default %q", audit.Format, defaultAudit.Format)
+		audit.Format = defaultAudit.Format
+	}
+	if strings.TrimSpace(audit.Rotate) == "" {
+		audit.Rotate = defaultAudit.Rotate
+	}
+	if _, err := logging.ParseRotate(audit.Rotate); err != nil {
+		log.Printf("[config] WARNING: invalid logging.audit_log.rotate %q, using default %q", audit.Rotate, defaultAudit.Rotate)
+		audit.Rotate = defaultAudit.Rotate
+	}
+	audit.Retention = strings.TrimSpace(audit.Retention)
+	if audit.Retention == "" {
+		audit.Retention = defaultAudit.Retention
+	}
+	if _, err := logging.ParseKeep(audit.Retention); err != nil {
+		log.Printf("[config] WARNING: invalid logging.audit_log.retention %q, using default %q", audit.Retention, defaultAudit.Retention)
+		audit.Retention = defaultAudit.Retention
+	}
+	audit.Group = strings.TrimSpace(audit.Group)
+	if audit.Group != "" {
+		if _, err := user.LookupGroup(audit.Group); err != nil {
+			log.Printf("[config] WARNING: invalid logging.audit_log.group %q, ignoring group", audit.Group)
+			audit.Group = ""
+		}
+	}
+}
+
 // Validate checks all config values, replaces invalid ones with defaults, and
 // logs a warning for each replacement. It never returns an error; the server
 // must always start with sane defaults even if the config file is malformed (PART 12).
@@ -4311,7 +4394,7 @@ func Validate(cfg *Config) {
 	}
 	prefix, prefixErr := paths.SafePath(cfg.Server.BaseURL)
 	if prefixErr != nil {
-		log.Printf("[config] WARNING: invalid server.baseurl %q, using default %q", cfg.Server.BaseURL, d.Server.BaseURL)
+		log.Printf("[config] WARNING: invalid server.base_path %q, using default %q", cfg.Server.BaseURL, d.Server.BaseURL)
 		cfg.Server.BaseURL = d.Server.BaseURL
 	} else if prefix == "" {
 		cfg.Server.BaseURL = "/"
@@ -4714,6 +4797,7 @@ func Validate(cfg *Config) {
 	cfg.Server.Logging.Debug.Format = debugAsFile.Format
 	cfg.Server.Logging.Debug.Rotate = debugAsFile.Rotate
 	cfg.Server.Logging.Debug.Keep = debugAsFile.Keep
+	validateAuditConfig(cfg, d)
 	validateRemoteLogging(cfg)
 
 	// Consent banner position must be top or bottom.
@@ -6542,7 +6626,7 @@ func (c *Config) StartupScheme() string {
 
 // StartupBaseURL builds the canonical base URL when no HTTP request is
 // available (startup banner, background-task email links, the raw-TCP termbin
-// reply). server.baseurl is a path prefix, never an absolute origin (PART 12).
+// reply). server.base_path is a path prefix, never an absolute origin (PART 12).
 func (c *Config) StartupBaseURL() string {
 	proto := c.StartupScheme()
 	fqdn := c.ResolveFQDN()
@@ -6768,8 +6852,7 @@ func (c I18nConfig) I18nCookieSeconds() int {
 	return 365 * 24 * 60 * 60
 }
 
-// validateUpdate canonicalizes server.update.branch (devel aliases accepted)
-// and bounds defer_days to 0-365; invalid values warn and take the default.
+// validateUpdate canonicalizes server.update.branch and validates the release deferral.
 func validateUpdate(u *UpdateConfig) {
 	if canon, ok := updater.NormalizeBranch(u.Branch); ok {
 		u.Branch = canon
@@ -6777,8 +6860,74 @@ func validateUpdate(u *UpdateConfig) {
 		log.Printf("[config] WARNING: invalid update.branch %q, using default stable", u.Branch)
 		u.Branch = "stable"
 	}
-	if u.DeferDays < 0 || u.DeferDays > 365 {
-		log.Printf("[config] WARNING: invalid update.defer_days %d (0-365), using default 0", u.DeferDays)
-		u.DeferDays = 0
+	if strings.TrimSpace(u.Defer) == "" {
+		u.Defer = "0"
 	}
+	if _, err := ParseUpdateDefer(u.Defer); err != nil {
+		log.Printf("[config] WARNING: invalid update.defer %q, using default 0", u.Defer)
+		u.Defer = "0"
+	}
+}
+
+var updateDeferPartRE = regexp.MustCompile(`(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h|d)`)
+
+// ParseUpdateDefer accepts a Go-style duration with an added day unit, or a
+// bare non-negative number of days.
+func ParseUpdateDefer(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, nil
+	}
+	sign := 1.0
+	if value[0] == '+' || value[0] == '-' {
+		if value[0] == '-' {
+			sign = -1
+		}
+		value = value[1:]
+	}
+	if value == "" {
+		return 0, fmt.Errorf("duration has no value")
+	}
+	if days, err := strconv.ParseFloat(value, 64); err == nil {
+		return checkedUpdateDeferDuration(sign * days * float64(24*time.Hour))
+	}
+	parts := updateDeferPartRE.FindAllStringSubmatch(value, -1)
+	if len(parts) == 0 {
+		return 0, fmt.Errorf("invalid duration %q", value)
+	}
+	joined := ""
+	nanos := 0.0
+	for _, part := range parts {
+		joined += part[0]
+		amount, err := strconv.ParseFloat(part[1], 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid duration component %q", part[0])
+		}
+		unit := map[string]float64{
+			"ns": 1, "us": float64(time.Microsecond), "µs": float64(time.Microsecond),
+			"μs": float64(time.Microsecond), "ms": float64(time.Millisecond),
+			"s": float64(time.Second), "m": float64(time.Minute),
+			"h": float64(time.Hour), "d": float64(24 * time.Hour),
+		}[part[2]]
+		nanos += amount * unit
+	}
+	if joined != value {
+		return 0, fmt.Errorf("invalid duration %q", value)
+	}
+	return checkedUpdateDeferDuration(sign * nanos)
+}
+
+func checkedUpdateDeferDuration(nanos float64) (time.Duration, error) {
+	if nanos != nanos || nanos < 0 || nanos >= float64(1<<63) {
+		return 0, fmt.Errorf("duration is outside the supported range")
+	}
+	return time.Duration(nanos), nil
+}
+
+func (u UpdateConfig) DeferDuration() time.Duration {
+	duration, err := ParseUpdateDefer(u.Defer)
+	if err != nil {
+		return 0
+	}
+	return duration
 }

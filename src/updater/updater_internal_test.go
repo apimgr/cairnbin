@@ -792,7 +792,7 @@ func TestNormalizeBranch(t *testing.T) {
 }
 
 // TestCheckDeferred_PicksNewestEligible mirrors the spec example: running
-// v1.2.2, v1.2.3 is 40 days old, v1.2.4 is 5 days old, defer_days 30 → v1.2.3.
+// v1.2.2, v1.2.3 is 40 days old, v1.2.4 is 5 days old, defer 30d → v1.2.3.
 func TestCheckDeferred_PicksNewestEligible(t *testing.T) {
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	releases := []Release{
@@ -805,12 +805,12 @@ func TestCheckDeferred_PicksNewestEligible(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel, err := checkDeferredURL(context.Background(), "v1.2.2", "stable", 30, srv.URL, now)
+	rel, err := checkDeferredURL(context.Background(), "v1.2.2", "stable", 30*24*time.Hour, srv.URL, now)
 	if err != nil || rel == nil || rel.TagName != "v1.2.3" {
 		t.Fatalf("got %+v, %v; want v1.2.3", rel, err)
 	}
 	// Nothing eligible and newer: running v1.2.3 with only v1.2.4 (too new).
-	rel, err = checkDeferredURL(context.Background(), "v1.2.3", "stable", 30, srv.URL, now)
+	rel, err = checkDeferredURL(context.Background(), "v1.2.3", "stable", 30*24*time.Hour, srv.URL, now)
 	if err != nil || rel != nil {
 		t.Fatalf("got %+v, %v; want nil", rel, err)
 	}

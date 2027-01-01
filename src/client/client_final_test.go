@@ -160,12 +160,11 @@ func TestArgsAreConfigOnly(t *testing.T) {
 	}
 }
 
-// TestDetectMode_GUIAvailableFalseNeverSelectsGUI documents the no-tag build
-// contract: guiAvailable() compiles to a constant false there, so auto must
-// never return "gui" and every config-only invocation stays tui/plain.
-func TestDetectMode_GUIAvailableFalseNeverSelectsGUI(t *testing.T) {
+// TestDetectMode_GUIUnavailableNeverSelectsGUI documents the no-display
+// contract: auto must never return "gui" without a usable display.
+func TestDetectMode_GUIUnavailableNeverSelectsGUI(t *testing.T) {
 	if guiAvailable() {
-		t.Skip("built with -tags gui; guiAvailable() is display-dependent")
+		t.Skip("guiAvailable() is true in this display session")
 	}
 	if got := detectMode([]string{"--config=dev"}, "auto"); got == "gui" {
 		t.Error("detectMode selected gui without a display")

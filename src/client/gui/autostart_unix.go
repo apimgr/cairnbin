@@ -1,4 +1,4 @@
-//go:build gui && !windows && !freebsd && !netbsd && !openbsd
+//go:build !windows && !freebsd && !netbsd && !openbsd
 
 package gui
 
@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -52,7 +51,7 @@ func setAutostartDarwin(enabled bool, executable string) error {
 }
 
 func setAutostartWindows(bool, string) error {
-	return fmt.Errorf("Windows autostart is unavailable on this platform")
+	return fmt.Errorf("windows autostart is unavailable on this platform")
 }
 
 func writeAutostartFile(path string, data []byte) error {
@@ -62,10 +61,8 @@ func writeAutostartFile(path string, data []byte) error {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("write login autostart entry: %w", err)
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(path, 0o600); err != nil {
-			return fmt.Errorf("protect login autostart entry: %w", err)
-		}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("protect login autostart entry: %w", err)
 	}
 	return nil
 }

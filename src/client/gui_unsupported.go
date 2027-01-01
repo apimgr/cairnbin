@@ -1,10 +1,8 @@
-//go:build !gui || freebsd || netbsd || openbsd
+//go:build !linux && !windows && !darwin
 
 package main
 
-// guiAvailable reports whether a native GUI can be launched. Without the
-// `gui` build tag — or on an OS with no gogpu/ui windowing backend (netbsd,
-// openbsd) — no GUI code is linked in at all, so GUI mode is never available.
+// guiAvailable reports whether a native GUI can be launched on this platform.
 func guiAvailable() bool {
 	return false
 }

@@ -113,19 +113,25 @@ func ParseKeep(s string) (KeepPolicy, error) {
 		}
 		return KeepPolicy{}, fmt.Errorf("keep %q: unknown prefix", s)
 	}
-	// Age forms: Nd / Nw / Nm.
+	// Age forms: Nd / Nw / Nm / Nmo.
 	if len(s) > 1 {
 		var mult time.Duration
-		switch s[len(s)-1] {
-		case 'd':
+		value := s[:len(s)-1]
+		unit := s[len(s)-1:]
+		if strings.HasSuffix(s, "mo") {
+			value = s[:len(s)-2]
+			unit = "mo"
+		}
+		switch unit {
+		case "d":
 			mult = 24 * time.Hour
-		case 'w':
+		case "w":
 			mult = 7 * 24 * time.Hour
-		case 'm':
+		case "m", "mo":
 			mult = 30 * 24 * time.Hour
 		}
 		if mult != 0 {
-			n, err := strconv.Atoi(s[:len(s)-1])
+			n, err := strconv.Atoi(value)
 			if err != nil || n <= 0 {
 				return KeepPolicy{}, fmt.Errorf("keep %q: invalid age", s)
 			}
@@ -167,6 +173,7 @@ type fileWriter struct {
 	rotate   RotatePolicy
 	keep     KeepPolicy
 	compress bool
+	groupID  int
 	// holdOpen keeps the file descriptor open between writes. Writers whose
 	// files are also written by other packages (audit.log) set this false so
 	// rotation renames never orphan another writer's handle.
@@ -187,8 +194,24 @@ func newFileWriter(dir, filename string, perm os.FileMode, rotate RotatePolicy, 
 		rotate:   rotate,
 		keep:     keep,
 		compress: compress,
+		groupID:  -1,
 		holdOpen: holdOpen,
 	}
+}
+
+func (w *fileWriter) prepareGroupFile() error {
+	if err := os.MkdirAll(filepath.Dir(w.path), 0o750); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, w.perm)
+	if err != nil {
+		return err
+	}
+	if err := f.Chown(-1, w.groupID); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // open ensures the file handle is ready and the size/period state is loaded.
@@ -203,6 +226,12 @@ func (w *fileWriter) open() error {
 	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, w.perm)
 	if err != nil {
 		return err
+	}
+	if w.groupID >= 0 {
+		if err := f.Chown(-1, w.groupID); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	w.file = f
 	w.size = 0

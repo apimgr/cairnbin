@@ -230,7 +230,7 @@ func (s *Server) handleReports(w http.ResponseWriter, r *http.Request) {
 				Severity: audit.SeverityWarn,
 				Result:   audit.ResultFailure,
 				Target:   &audit.Target{Type: "endpoint", ID: r.URL.Path},
-				Details:  map[string]any{"ip": ip, "route": name, "media_type": mt},
+				Details:  map[string]any{"route": name, "media_type": mt},
 			})
 		}
 		if name == "default" {
@@ -277,7 +277,7 @@ func reportBatchCount(body []byte) int {
 
 func (s *Server) logBrowserReports(r *http.Request, ip, route, media string, count int) {
 	s.securityLog("security.browser_report", "ip", ip, "route", route, "media_type", media, "count", strconv.Itoa(count))
-	s.auditLog(r, audit.Entry{Event: "security.browser_report", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Target: &audit.Target{Type: "endpoint", ID: r.URL.Path}, Details: map[string]any{"ip": ip, "route": route, "media_type": media, "count": count}})
+	s.auditLog(r, audit.Entry{Event: "security.browser_report", Severity: audit.SeverityInfo, Result: audit.ResultSuccess, Target: &audit.Target{Type: "endpoint", ID: r.URL.Path}, Details: map[string]any{"route": route, "media_type": media, "count": count}})
 }
 
 func (s *Server) consumeReportLimits(ip string, now time.Time) (bool, bool, time.Duration) {

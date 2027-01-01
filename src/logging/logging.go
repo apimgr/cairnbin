@@ -10,6 +10,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/user"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,8 @@ type FileOptions struct {
 	Keep string
 	// Compress gzips rotated files when retention keeps them (audit.log).
 	Compress bool
+	// Group grants the named existing group read access to the audit file.
+	Group string
 }
 
 // Options configures a Manager.
@@ -49,6 +53,7 @@ type Options struct {
 	Tag string
 	// DebugGate reports whether debug logging is active (mode.IsDebugEnabled).
 	DebugGate func() bool
+	Compress  bool
 
 	Access LogFileSet
 	Server LogFileSet
@@ -139,12 +144,33 @@ func writer(dir, name string, o FileOptions, perm os.FileMode, holdOpen bool) *f
 		return nil
 	}
 	rp, kp := policies(name, o)
-	return newFileWriter(dir, o.Filename, perm, rp, kp, o.Compress, holdOpen)
+	groupID := -1
+	if o.Group != "" {
+		group, err := user.LookupGroup(o.Group)
+		if err != nil {
+			log.Printf("logging: %s group %q is unavailable: %v", name, o.Group, err)
+		} else if id, err := strconv.Atoi(group.Gid); err != nil {
+			log.Printf("logging: %s group %q has invalid gid: %v", name, o.Group, err)
+		} else {
+			groupID = id
+		}
+	}
+	file := newFileWriter(dir, o.Filename, perm, rp, kp, o.Compress, holdOpen)
+	file.groupID = groupID
+	if groupID >= 0 {
+		if err := file.prepareGroupFile(); err != nil {
+			log.Printf("logging: prepare %s group: %v", name, err)
+		}
+	}
+	return file
 }
 
 // New builds a Manager from opts. It never fails: files that cannot be
 // configured are disabled and writes report errors to stderr.
 func New(opts Options) *Manager {
+	for _, file := range []*FileOptions{&opts.Access, &opts.Server, &opts.Error, &opts.App, &opts.Auth, &opts.Debug, &opts.Audit, &opts.Security} {
+		file.Compress = opts.Compress
+	}
 	m := &Manager{
 		level:        levelRank(opts.Level),
 		hostname:     opts.Hostname,

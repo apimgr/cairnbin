@@ -68,6 +68,7 @@ func TestParseKeep(t *testing.T) {
 		{"30d", KeepPolicy{Mode: "age", Age: 30 * 24 * time.Hour}, false},
 		{"4w", KeepPolicy{Mode: "age", Age: 4 * 7 * 24 * time.Hour}, false},
 		{"6m", KeepPolicy{Mode: "age", Age: 6 * 30 * 24 * time.Hour}, false},
+		{"6mo", KeepPolicy{Mode: "age", Age: 6 * 30 * 24 * time.Hour}, false},
 		{"weekly:4", KeepPolicy{Mode: "count", Count: 4}, false},
 		{"monthly:12", KeepPolicy{Mode: "count", Count: 12}, false},
 		{"FOREVER", KeepPolicy{Mode: "forever"}, false},

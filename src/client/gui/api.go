@@ -1,4 +1,4 @@
-//go:build gui && !freebsd && !netbsd && !openbsd
+//go:build !freebsd && !netbsd && !openbsd
 
 package gui
 

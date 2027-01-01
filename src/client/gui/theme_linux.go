@@ -1,4 +1,4 @@
-//go:build gui && linux
+//go:build linux
 
 package gui
 
@@ -17,8 +17,5 @@ func systemPrefersDark() bool {
 		return true
 	}
 	lower := strings.ToLower(string(out))
-	if strings.Contains(lower, "light") {
-		return false
-	}
-	return true
+	return !strings.Contains(lower, "light")
 }

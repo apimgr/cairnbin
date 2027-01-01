@@ -2,6 +2,7 @@ package notify
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -56,13 +57,33 @@ func buildRequest(transport string, msg Message, meta Meta, dest string) (builtR
 	text := plainMessage(msg)
 	switch transport {
 	case "telegram":
-		sep := "&"
-		if !strings.Contains(dest, "?") {
-			sep = "?"
+		destination, err := url.Parse(dest)
+		if err != nil {
+			return builtRequest{}, fmt.Errorf("parse telegram webhook URL: %w", err)
+		}
+		query, err := url.ParseQuery(destination.RawQuery)
+		if err != nil {
+			return builtRequest{}, fmt.Errorf("parse Telegram webhook query: %w", err)
+		}
+		chatID := strings.TrimSpace(query.Get("chat_id"))
+		if chatID == "" {
+			return builtRequest{}, fmt.Errorf("telegram webhook URL is missing chat_id")
+		}
+		destination.RawQuery = ""
+		destination.ForceQuery = false
+		destination.Fragment = ""
+		body, err := json.Marshal(struct {
+			ChatID string `json:"chat_id"`
+			Text   string `json:"text"`
+		}{ChatID: chatID, Text: text})
+		if err != nil {
+			return builtRequest{}, err
 		}
 		return builtRequest{
-			method: "POST",
-			url:    dest + sep + "text=" + url.QueryEscape(text),
+			method:      "POST",
+			url:         destination.String(),
+			contentType: "application/json",
+			body:        body,
 		}, nil
 
 	case "discord":

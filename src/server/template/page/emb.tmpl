@@ -29,7 +29,7 @@
       </iframe>
       {{else if or .IsActiveContent .IsBinary}}
       <div class="stack">
-        <p><code class="long-string">{{.FileContentType}}</code></p>
+        <p>{{if .IsActiveContent}}{{t .Lang "paste.active_content_title"}}{{else}}{{t .Lang "paste.binary_title"}}{{end}}</p>
         <a href="{{ path (printf "/dl/%s" .ID) }}" class="btn btn-primary">{{t .Lang "common.download"}}</a>
       </div>
       {{else}}

@@ -8,7 +8,7 @@
 - NEVER silently discard errors or expose stack traces/secrets in user-facing output.
 
 ## CRITICAL - ALWAYS DO
-- ALWAYS parameterize SQL, honor transaction and connection-pool requirements, and use idempotent startup schema creation. Record the template version for reset-cutoff checks; do not add migration code.
+- ALWAYS parameterize SQL, honor transaction and connection-pool requirements, and use idempotent startup schema creation. Record the specification version for reset-cutoff checks; keep the migration list empty and its runner ready for the version when migrations start.
 - Support the five documented SQL drivers; remote table/index names use the `srv_` prefix and remote primaries keep one local SQLite mirror for outage reads and writes.
 - ALWAYS enforce security headers, request limits, rate limits, safe logging, and audit integrity.
 - Store security-report content encrypted and researcher contact separately under AES-256-GCM; persist the canonical researcher locale for acknowledgments and later status notices. Re-encrypt both report content and contact records during encryption-key rotation.

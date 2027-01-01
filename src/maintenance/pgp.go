@@ -65,8 +65,11 @@ func RunPGP(action string, actionArgs []string, opts PGPOptions) error {
 		Enabled:          ac.Enabled,
 		Dir:              opts.LogDir,
 		Filename:         ac.Filename,
+		Format:           ac.Format,
+		PCIDSS:           cfg.Server.Compliance.PCIDSS,
 		IncludeUserAgent: ac.IncludeUserAgent,
 		MaskEmails:       ac.MaskEmails,
+		MaskUsernames:    ac.MaskUsernames,
 		Events: audit.EventCategories{
 			Configuration: ac.Events.Configuration,
 			Security:      ac.Events.Security,

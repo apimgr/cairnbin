@@ -81,7 +81,7 @@ func TestNullConfigValueFallsThroughWithoutDiscardingSiblingValues(t *testing.T)
 	if err := os.Mkdir(dropDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dropDir, "10-partial.yml"), []byte("server:\n  address: null\n  baseurl: /docs\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dropDir, "10-partial.yml"), []byte("server:\n  address: null\n  base_path: /docs\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFile(root)
@@ -91,8 +91,8 @@ func TestNullConfigValueFallsThroughWithoutDiscardingSiblingValues(t *testing.T)
 	if cfg.Server.Address != "127.0.0.1" || cfg.SourceFile("server.address") != root {
 		t.Fatalf("null did not fall through to root: address=%q source=%q", cfg.Server.Address, cfg.SourceFile("server.address"))
 	}
-	if cfg.Server.BaseURL != "/docs" || cfg.SourceFile("server.baseurl") != filepath.Join(dropDir, "10-partial.yml") {
-		t.Fatalf("valid sibling value was discarded: baseurl=%q source=%q", cfg.Server.BaseURL, cfg.SourceFile("server.baseurl"))
+	if cfg.Server.BaseURL != "/docs" || cfg.SourceFile("server.base_path") != filepath.Join(dropDir, "10-partial.yml") {
+		t.Fatalf("valid sibling value was discarded: base_path=%q source=%q", cfg.Server.BaseURL, cfg.SourceFile("server.base_path"))
 	}
 }
 
