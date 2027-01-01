@@ -5282,11 +5282,16 @@ func TestRunBindError(t *testing.T) {
 	db := &stubDB{}
 	cfg := config.DefaultConfig()
 	s := New(db, cfg, nil, "1.0.0", "abc", "now", t.TempDir(), t.TempDir())
+	backgroundStarted := false
+	s.SetAfterPrivilegeDropFn(func() { backgroundStarted = true })
 
 	// An unbindable address makes bindAndDrop fail; Run must surface the error.
 	err := s.Run(context.Background(), "127.0.0.1:99999")
 	if err == nil {
 		t.Error("expected a bind error for an invalid port")
+	}
+	if backgroundStarted {
+		t.Error("background services must not start before the listener binds")
 	}
 }
 

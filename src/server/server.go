@@ -4100,12 +4100,12 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 			if err != nil {
 				return fmt.Errorf("bind %s: %w", addr, err)
 			}
-			s.afterPrivilegeDrop(ctx, cfg)
-			s.startManagedNetworkServices(ctx)
 			ln, err := bindListenerAfterDrop(addr, listeners[0])
 			if err != nil {
 				return fmt.Errorf("bind %s: %w", addr, err)
 			}
+			s.afterPrivilegeDrop(ctx, cfg)
+			s.startManagedNetworkServices(ctx)
 			go func() {
 				if err := srv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {
 					errCh <- err
@@ -4135,12 +4135,12 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 	if err != nil {
 		return fmt.Errorf("bind %s: %w", addr, err)
 	}
-	s.afterPrivilegeDrop(ctx, cfg)
-	s.startManagedNetworkServices(ctx)
 	ln, err := bindListenerAfterDrop(addr, listeners[0])
 	if err != nil {
 		return fmt.Errorf("bind %s: %w", addr, err)
 	}
+	s.afterPrivilegeDrop(ctx, cfg)
+	s.startManagedNetworkServices(ctx)
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			errCh <- err
@@ -4237,8 +4237,6 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 	if err != nil {
 		return fmt.Errorf("dual-port: %w", err)
 	}
-	s.afterPrivilegeDrop(ctx, cfg)
-	s.startManagedNetworkServices(ctx)
 	httpsIndex := 0
 	var httpLn net.Listener
 	if httpAddr != "" {
@@ -4255,6 +4253,8 @@ func (s *Server) runDualPort(ctx context.Context, cfg *config.Config, host, http
 		}
 		return fmt.Errorf("dual-port: listen HTTPS %s: %w", httpsAddr, err)
 	}
+	s.afterPrivilegeDrop(ctx, cfg)
+	s.startManagedNetworkServices(ctx)
 
 	errCh := make(chan error, 1+httpsIndex)
 	go func() {
